@@ -314,6 +314,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 
 .trend-grid{stroke:var(--surface-raised,#edf1f6);stroke-width:1;vector-effect:non-scaling-stroke}.trend-time-tick{stroke:var(--theme-line,#ccd5e1);stroke-width:1;vector-effect:non-scaling-stroke}.trend-axis-label{fill:var(--muted);font:11px "Segoe UI",sans-serif}.trend-axis-title{fill:var(--ink-secondary,#53647c);font:600 11px "Segoe UI",sans-serif;letter-spacing:.08em}
+.trend-time-axis .trend-axis-label{paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round}
+.trend-date-guide{stroke:var(--chart-guide,#9baabd);stroke-width:1;stroke-dasharray:2 3;opacity:.7;pointer-events:none;vector-effect:non-scaling-stroke}
 .trend-date-label{fill:var(--ink-secondary,#53647c);font:600 11px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
 .trend-curve{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;transition:stroke-width .14s}
 .trend-curve,.trend-sample,.trend-event-node{cursor:pointer}
