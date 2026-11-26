@@ -109,10 +109,17 @@ async function run(){
    assert.equal(await installButton.getAttribute('aria-busy'),String(installing));
    if(hasInstall)assert.equal(await installButton.isDisabled(),installing);
    assert.equal(await installButton.locator('.update-spinner').isVisible(),installing);
-   await noPopup(page);assert(await feedback.isVisible());
-   assert.equal(await feedback.getAttribute('title'),await feedback.textContent());
-   const [version,result]=await geometry(page,['updates-versions','updates-message']);
+   await noPopup(page);
+   const hasFeedback=status!=='complete';
+   assert.equal(await feedback.isVisible(),hasFeedback);
+   const feedbackText=await feedback.textContent();
+   assert.equal(await feedback.getAttribute('title'),feedbackText);
+   const [version,result]=await geometry(page,hasFeedback?['updates-versions','updates-message']:['updates-versions']);
    assert.deepEqual(version,current,'The version stays left-aligned when feedback appears');
+   if(!hasFeedback){
+    assert.equal(feedbackText,'','Completion clears the status text and tooltip');
+    continue;
+   }
    const textGap=result[0]-(button[0]+button[2]);
    assert(Math.abs(textGap-6)<=1,'Update feedback follows the check icon');
    assert(Math.abs(result[1]+result[3]/2-version[1]-version[3]/2)<=1);
@@ -293,6 +300,8 @@ async function run(){
   assert.equal(await installButton.getAttribute('aria-busy'),'true');
   assert.equal(await installButton.isDisabled(),true);
   await page.evaluate(async()=>{cachedUpdate={state:'complete',current_version:'1.1.0'};await loadUpdates();});
+  assert.equal(await feedback.isVisible(),false);
+  assert.equal(await updates.locator('#updates-versions').textContent(),'1.1.0');
   assert.equal(await checkButton.isDisabled(),false);
   assert.equal(await installButton.isVisible(),false);cases++;
   await page.evaluate(async()=>{closeSettings();cachedUpdate={state:'current',current_version:'1.1.0',latest_version:'1.1.0'};updateStatus=null;await openSettings();});

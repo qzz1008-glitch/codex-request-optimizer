@@ -993,7 +993,6 @@ const uiI18n = (() => {
     "升级期间中转服务平稳切换，可正常处理请求":"Requests continue as usual",
     "正在下载并校验升级包…":"Downloading and verifying the upgrade…",
     "正在升级，旧请求继续完成…":"Upgrading. Existing requests continue to completion…",
-    "升级已完成。":"Upgrade complete.",
     "设置":"Settings",
     "语言":"Language",
     "界面语言":"Language",
