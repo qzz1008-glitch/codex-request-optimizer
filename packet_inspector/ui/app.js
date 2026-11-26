@@ -4172,6 +4172,22 @@ class TokenTrendView {
     for(let stamp=origin+Math.ceil((start-origin)/step)*step;stamp<=end;stamp+=step)ticks.push(stamp);
     return ticks;
   }
+  static dateTicks(start,end,gaps) {
+    const ticks=[start];
+    let cursor=start,gapIndex=0;
+    while(cursor<end) {
+      const nextDay=new Date(cursor*1000);
+      nextDay.setHours(24,0,0,0);
+      const midnight=nextDay.getTime()/1000;
+      if(midnight>end)break;
+      while(gapIndex<gaps.length&&gaps[gapIndex].end<midnight)gapIndex++;
+      const gap=gaps[gapIndex];
+      // Skip dates that passed entirely inside a folded idle interval.
+      cursor=gap&&gap.start<=midnight?Math.min(end,gap.end):midnight;
+      ticks.push(cursor);
+    }
+    return ticks;
+  }
   static compactTimeScale(start,end,activity,coverage={start,end}) {
     const minimumGapSeconds=30*60;
     const intervals=activity.filter(([a,b])=>Number.isFinite(a)&&Number.isFinite(b)&&b>=a&&a-60<=coverage.end&&b+60>=coverage.start)
@@ -4595,8 +4611,9 @@ class TokenTrendView {
     const emphasis=this.eventKey()?null:this.emphasis||this.hoverSeries||pointSeries||this.focusSeries;
     const {start,end}=model.view;
     const axis=this.chartAxis(model.view,Math.max(1,this.charts[0].plot.clientWidth-132));
+    const axisHeight=this.timeAxis.clientHeight;
     for(const chart of this.charts)this.renderChart(chart,model,start,end,emphasis,axis);
-    this.renderTimeAxis();
+    this.renderTimeAxis(axisHeight);
     this.renderFocus();
   }
   renderChart(chart,model,start,end,emphasis,axis) {
@@ -4663,20 +4680,32 @@ class TokenTrendView {
     const missingWindow=!this.packets.size||!this.covers(this.loadedBounds);
     chart.empty.textContent=t((this.loading||this.windowTimer!==null)&&missingWindow?"正在加载趋势…":this.error&&missingWindow?"暂时无法加载趋势，请稍后重试":!model.matched.length?(this.query?"没有匹配的会话":"此时间范围内没有请求"):chart.key==="size"?"暂无可确认的请求大小":"暂无可确认的 Token 用量");
   }
-  renderTimeAxis() {
+  renderTimeAxis(height) {
     const bounds=this.charts[0].bounds,root=document.createDocumentFragment();
-    if(bounds) {
-      const {width,left,right,x,ticks,axis}=bounds;
-      this.timeAxis.setAttribute("viewBox",`0 0 ${width} 32`);
+    if(bounds&&height) {
+      const {width,left,right,start,end,x,ticks,axis}=bounds;
+      const locale=uiI18n.language==="en"?"en-GB":"zh-CN";
+      this.timeAxis.setAttribute("viewBox",`0 0 ${width} ${height}`);
       root.append(this.svgNode("line",{x1:left,y1:1,x2:width-right,y2:1,class:"trend-time-tick"}));
       const withSeconds=ticks.some(stamp=>new Date(stamp*1000).getSeconds()!==0);
       for(const stamp of ticks) {
         const px=x(stamp);
-        const label=new Date(stamp*1000).toLocaleTimeString(uiI18n.language==="en"?"en-GB":"zh-CN",{hour:"2-digit",minute:"2-digit",...(withSeconds?{second:"2-digit"}:{}),hourCycle:"h23"});
+        const label=new Date(stamp*1000).toLocaleTimeString(locale,{hour:"2-digit",minute:"2-digit",...(withSeconds?{second:"2-digit"}:{}),hourCycle:"h23"});
         root.append(this.svgNode("line",{x1:px,y1:1,x2:px,y2:5,class:"trend-time-tick","data-time":stamp}),this.svgNode("text",{x:px,y:22,"text-anchor":px>width-right-40?"end":px<left+40?"start":"middle",class:"trend-axis-label","data-time":stamp},label));
       }
+      const dateFormat=new Intl.DateTimeFormat(locale,{month:"2-digit",day:"2-digit"}),dateY=height-6;
+      const dateTicks=TokenTrendView.dateTicks(start,end,axis.gaps),dateLabels=[];
+      let nextDateX=Infinity;
+      // Work from the right so the most recent date remains visible in crowded regions.
+      for(let index=dateTicks.length-1;index>0;index--) {
+        const stamp=dateTicks[index],px=x(stamp);
+        if(nextDateX-px<44)continue;
+        dateLabels.push(this.svgNode("text",{x:px,y:dateY,"text-anchor":"middle",class:"trend-date-label","data-time":stamp},dateFormat.format(stamp*1000)));
+        nextDateX=px;
+      }
+      root.append(this.svgNode("text",{x:left-24,y:dateY,"text-anchor":"end",class:"trend-date-label","data-time":start},dateFormat.format(start*1000)),...dateLabels.reverse());
       for(const gap of axis.gaps) {
-        const a=x(Math.max(bounds.start,gap.start)),b=x(Math.min(bounds.end,gap.end)),center=(a+b)/2,offset=3;
+        const a=x(Math.max(start,gap.start)),b=x(Math.min(end,gap.end)),center=(a+b)/2,offset=3;
         const mark=this.svgNode("g",{class:"trend-time-break","data-start":gap.start,"data-end":gap.end});
         mark.append(this.svgNode("title",{},t("无请求时间段：{start} – {end}").replace("{start}",this.time(gap.start,true)).replace("{end}",this.time(gap.end,true))),
           this.svgNode("rect",{x:center-11,y:0,width:22,height:13,rx:3}),this.svgNode("path",{d:`M${center-offset+1},2l-2,7M${center+offset+1},2l-2,7`}));root.append(mark);
@@ -4727,7 +4756,7 @@ class TokenTrendView {
         this.timeTooltip.textContent=this.time(anchor.packet.created,true);this.timeTooltip.hidden=false;
         const timeX=rect.left-originX+first.bounds.x(anchor.packet.created)*rect.width/first.bounds.width;
         this.timeTooltip.style.left=Math.max(8,Math.min(this.tooltipHost.clientWidth-this.timeTooltip.offsetWidth-8,timeX-this.timeTooltip.offsetWidth/2))+"px";
-        this.timeTooltip.style.top=axis.top-originY+Math.max(0,(axis.height-this.timeTooltip.offsetHeight)/2)+"px";
+        this.timeTooltip.style.top=axis.top-originY+Math.max(0,(Math.min(axis.height,28)-this.timeTooltip.offsetHeight)/2)+"px";
       }
     }
     for(const chart of this.charts) {
