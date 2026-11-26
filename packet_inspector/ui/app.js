@@ -4165,30 +4165,12 @@ class TokenTrendView {
     }
     return bestSlot;
   }
+  static timeTickSpacing=100;
   static timeTicks(start,end,width) {
-    const target=(end-start)/Math.max(2,Math.min(8,Math.floor(width/100)));
-    const step=[1,2,5,10,15,30,60,120,300,600,1200,1800,3600,7200,10800,21600,43200].find(value=>value>=target)||43200;
+    const target=(end-start)/Math.max(2,Math.min(8,Math.floor(width/TokenTrendView.timeTickSpacing)));
+    const step=[60,120,300,600,1200,1800,3600,7200,10800,21600,43200].find(value=>value>=target)||43200;
     const day=new Date(start*1000);day.setHours(0,0,0,0);const origin=day.getTime()/1000,ticks=[];
     for(let stamp=origin+Math.ceil((start-origin)/step)*step;stamp<=end;stamp+=step)ticks.push(stamp);
-    return ticks;
-  }
-  static nextDayStart(stamp) {
-    const day=new Date(stamp*1000);
-    day.setHours(24,0,0,0);
-    return day.getTime()/1000;
-  }
-  static dateTicks(start,end,gaps) {
-    const ticks=[start];
-    let cursor=start,gapIndex=0;
-    while(cursor<end) {
-      const midnight=TokenTrendView.nextDayStart(cursor);
-      if(midnight>end)break;
-      while(gapIndex<gaps.length&&gaps[gapIndex].end<midnight)gapIndex++;
-      const gap=gaps[gapIndex];
-      // Skip dates that passed entirely inside a folded idle interval.
-      cursor=gap&&gap.start<=midnight?Math.min(end,gap.end):midnight;
-      ticks.push(cursor);
-    }
     return ticks;
   }
   static compactTimeScale(start,end,activity,coverage={start,end}) {
@@ -4247,14 +4229,21 @@ class TokenTrendView {
     const fraction=stamp=>(scale.offset(stamp,extendStart)-startOffset)/duration;
     const timeAt=value=>scale.at(startOffset+Math.max(0,Math.min(1,value))*duration,extendStart);
     const gaps=scale.gaps.filter(gap=>gap.end>start&&gap.start<end);
-    let ticks=TokenTrendView.timeTicks(start,end,width);
+    let candidates=TokenTrendView.timeTicks(start,end,width);
     if(gaps.length) {
-      const candidates=scale.segments.filter(part=>!part.compressed&&part.end>start&&part.start<end).flatMap(part=>{
+      candidates=scale.segments.filter(part=>!part.compressed&&part.end>start&&part.start<end).flatMap(part=>{
         const a=Math.max(start,part.start),b=Math.min(end,part.end);
         return [a,...TokenTrendView.timeTicks(a,b,(fraction(b)-fraction(a))*width),b];
       });
-      ticks=[];
-      for(const stamp of [...new Set(candidates)].sort((a,b)=>a-b))if(!ticks.length||(fraction(stamp)-fraction(ticks.at(-1)))*width>=80)ticks.push(stamp);
+    }
+    const ticks=[];
+    for(const stamp of candidates) {
+      const previous=ticks.at(-1);
+      if(previous!==undefined) {
+        const pixelDistance=Math.round((fraction(stamp)-fraction(previous))*width);
+        if(Math.floor(stamp/60)===Math.floor(previous/60)||pixelDistance<TokenTrendView.timeTickSpacing)continue;
+      }
+      ticks.push(stamp);
     }
     return {fraction,timeAt,gaps,ticks};
   }
@@ -4688,39 +4677,16 @@ class TokenTrendView {
     if(bounds&&height) {
       const {width,left,right,start,end,x,ticks,axis}=bounds;
       const locale=uiI18n.language==="en"?"en-GB":"zh-CN";
-      const tickAnchor=px=>px>width-right-40?"end":px<left+40?"start":"middle";
-      const dateGuides=this.svgNode("g",{"aria-hidden":"true"});
+      const dateFormat=new Intl.DateTimeFormat(locale,{month:"2-digit",day:"2-digit"});
+      const timeFormat=new Intl.DateTimeFormat(locale,{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
       this.timeAxis.setAttribute("viewBox",`0 0 ${width} ${height}`);
-      root.append(this.svgNode("line",{x1:left,y1:1,x2:width-right,y2:1,class:"trend-time-tick"}),dateGuides);
-      const withSeconds=ticks.some(stamp=>new Date(stamp*1000).getSeconds()!==0);
+      root.append(this.svgNode("line",{x1:left,y1:1,x2:width-right,y2:1,class:"trend-time-tick"}));
       for(const stamp of ticks) {
-        const px=x(stamp);
-        const label=new Date(stamp*1000).toLocaleTimeString(locale,{hour:"2-digit",minute:"2-digit",...(withSeconds?{second:"2-digit"}:{}),hourCycle:"h23"});
-        root.append(this.svgNode("line",{x1:px,y1:1,x2:px,y2:5,class:"trend-time-tick","data-time":stamp}),this.svgNode("text",{x:px,y:22,"text-anchor":tickAnchor(px),class:"trend-axis-label","data-time":stamp},label));
+        const px=x(stamp),instant=stamp*1000;
+        const label=`${dateFormat.format(instant)} ${timeFormat.format(instant)}`;
+        root.append(this.svgNode("line",{x1:px,y1:1,x2:px,y2:5,class:"trend-time-tick","data-time":stamp}),
+          this.svgNode("text",{x:px,y:23,"text-anchor":px>width-right-40?"end":"middle",class:"trend-axis-label","data-time":stamp},label));
       }
-      const dateFormat=new Intl.DateTimeFormat(locale,{month:"2-digit",day:"2-digit"}),dateY=height-6;
-      const dateTicks=TokenTrendView.dateTicks(start,end,axis.gaps),dateMarks=[];
-      const dateSpacing=44;
-      let nextDateX=Infinity;
-      // Work from the right so the most recent date remains visible in crowded regions.
-      for(let index=dateTicks.length-1;index>0;index--) {
-        const stamp=dateTicks[index],px=x(stamp);
-        if(nextDateX-px<dateSpacing)continue;
-        dateMarks.push({stamp,px});
-        nextDateX=px;
-      }
-      const appendDate=(stamp,px,labelX,anchor)=>{
-        dateGuides.append(this.svgNode("line",{x1:px,y1:1,x2:px,y2:25,class:"trend-date-guide","data-time":stamp}));
-        root.append(this.svgNode("text",{x:labelX,y:dateY,"text-anchor":anchor,class:"trend-date-label","data-time":stamp},dateFormat.format(stamp*1000)));
-      };
-      const firstMidnight=TokenTrendView.nextDayStart(start);
-      const firstX=x(ticks.find(stamp=>stamp<firstMidnight)??start),firstAnchor=tickAnchor(firstX);
-      const firstRight=firstX+(firstAnchor==="start"?36:firstAnchor==="middle"?18:0);
-      // When midnight is close to the left edge, move only the label to make room.
-      const availableRight=nextDateX-dateSpacing/2;
-      if(firstRight>availableRight)appendDate(start,firstX,Math.min(firstX,availableRight),"end");
-      else appendDate(start,firstX,firstX,firstAnchor);
-      for(const {stamp,px} of dateMarks.reverse())appendDate(stamp,px,px,"middle");
       for(const gap of axis.gaps) {
         const a=x(Math.max(start,gap.start)),b=x(Math.min(end,gap.end)),center=(a+b)/2,offset=3;
         const mark=this.svgNode("g",{class:"trend-time-break","data-start":gap.start,"data-end":gap.end});

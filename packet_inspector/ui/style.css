@@ -291,7 +291,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .trend-event-legend>button:hover,.trend-event-legend>button.highlighted{background:var(--soft);color:var(--ink)}
 .trend-event-legend>button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .trend-legend-marker{display:block;width:20px;height:20px;flex:none;overflow:visible}
-.trend-charts{position:relative;display:grid;grid-template-rows:repeat(2,minmax(0,1fr)) 44px;flex:1;min-height:0;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 10px #16284205;overflow:hidden}
+.trend-charts{position:relative;display:grid;grid-template-rows:repeat(2,minmax(0,1fr)) 32px;flex:1;min-height:0;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 10px #16284205;overflow:hidden}
 .trend-plot{position:relative;min-height:0;min-width:0;overflow:hidden}
 #trend-size-plot{box-shadow:0 1px 0 var(--line-subtle,#e8edf3)}
 #trend-chart,#trend-size-chart{display:block;width:100%;height:100%;outline:0;touch-action:pan-y}
@@ -314,9 +314,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 
 .trend-grid{stroke:var(--surface-raised,#edf1f6);stroke-width:1;vector-effect:non-scaling-stroke}.trend-time-tick{stroke:var(--theme-line,#ccd5e1);stroke-width:1;vector-effect:non-scaling-stroke}.trend-axis-label{fill:var(--muted);font:11px "Segoe UI",sans-serif}.trend-axis-title{fill:var(--ink-secondary,#53647c);font:600 11px "Segoe UI",sans-serif;letter-spacing:.08em}
-.trend-time-axis .trend-axis-label{paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round}
-.trend-date-guide{stroke:var(--chart-guide,#9baabd);stroke-width:1;stroke-dasharray:2 3;opacity:.7;pointer-events:none;vector-effect:non-scaling-stroke}
-.trend-date-label{fill:var(--ink-secondary,#53647c);font:600 11px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.trend-time-axis .trend-axis-label{paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round;font-variant-numeric:tabular-nums}
 .trend-curve{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;transition:stroke-width .14s}
 .trend-curve,.trend-sample,.trend-event-node{cursor:pointer}
 .trend-budget-line{stroke:var(--theme-warn,#b58332);stroke-width:1.25;stroke-dasharray:6 5;vector-effect:non-scaling-stroke}

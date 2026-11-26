@@ -53,9 +53,9 @@ class Node {
 function rendered(rows,services={}){
  const ids=new Map(),html=fs.readFileSync('packet_inspector/ui/index.html','utf8'),frames=[],events=new Map();
  for(const match of html.matchAll(/<(\w+)\b[^>]*\bid="([^"]+)"[^>]*>/g))ids.set(match[2],new Node(match[1]));
- ids.get('trend-charts').clientHeight=524;ids.get('trend-focus').clientHeight=524;
+ ids.get('trend-charts').clientHeight=512;ids.get('trend-focus').clientHeight=512;
  ids.get('trend-range-slider').clientWidth=180;
- ids.get('trend-time-axis').clientHeight=44;ids.get('trend-time-axis').top=480;
+ ids.get('trend-time-axis').clientHeight=32;ids.get('trend-time-axis').top=480;
  for(const id of ['trend-size-tooltip','trend-tooltip']){ids.get(id).offsetWidth=150;ids.get(id).offsetHeight=30;}
  ids.get('trend-time-tooltip').offsetWidth=128;ids.get('trend-time-tooltip').offsetHeight=24;
  context.document={hidden:false,addEventListener:(type,handler)=>events.set(type,handler),createDocumentFragment:()=>new Node('#fragment'),createElementNS:(_,tag)=>new Node(tag),
@@ -84,7 +84,7 @@ function renderPeriod(result,start,end,activity=[]){
  const scale=View.compactTimeScale(start,end,activity);
  result.viewport=()=>({start,end,scale,startOffset:0,endOffset:scale.length,duration:scale.length});
  result.render();
- return chartNodes({svg:result.timeAxis},'trend-date-label');
+ return chartNodes({svg:result.timeAxis},'trend-axis-label');
 }
 async function clocked(fn){
  const previous=context.Date;let current=now*1000;context.Date=class extends Date{static now(){return current;}};
@@ -489,7 +489,7 @@ function eventRows(){return [
  await test('one adaptive bottom time axis aligns ticks with both equal-height metric panels',()=>{
   const {result}=rendered(dualRows());result.loadedBounds=null;result.render();
   const labels=chartNodes({svg:result.timeAxis},'trend-axis-label');
-  assert.ok(labels.length>=3&&labels.length<=9);assert.ok(labels.every(label=>/^\d{2}:[0-5]0$/.test(label.textContent)));assert.equal(result.timeAxis.attrs.viewBox,'0 0 640 44');
+  assert.ok(labels.length>=3&&labels.length<=9);assert.ok(labels.every(label=>/^\d{2}\/\d{2} \d{2}:[0-5]0$/.test(label.textContent)));assert.equal(result.timeAxis.attrs.viewBox,'0 0 640 32');
   const [size,token]=result.charts;
   assert.equal(size.bounds.height-size.bounds.top-size.bounds.bottom,token.bounds.height-token.bounds.top-token.bounds.bottom);
   for(const chart of result.charts){
@@ -504,53 +504,59 @@ function eventRows(){return [
   assert.ok(fine.length>=6&&fine.length<=9);assert.ok(fine.slice(1).every((stamp,index)=>stamp-fine[index]===600));
   assert.ok(fine.some(stamp=>new Date(stamp*1000).getMinutes()!==0));
   for(const ticks of [narrow,distant]){assert.ok(ticks.length>=2&&ticks.length<=9);assert.ok(ticks.slice(1).every((stamp,index)=>stamp-ticks[index]>600));}
+  for(const chart of result.charts)chart.plot.clientWidth=732;
+  const start=new Date(2026,10,26,14,0,17).getTime()/1000;
+  assert.equal(renderPeriod(result,start,start+3600).length,6);
  });
- await test('the shared axis labels a local date once and updates it when the viewport moves',()=>{
+ await test('every tick contains a local date and minute on one row',()=>{
   const {result}=rendered([]),midnight=new Date(2026,10,27).getTime()/1000;
-  const axis={svg:result.timeAxis};
   context.uiI18n.language='zh';
-  let labels=renderPeriod(result,midnight-3540,midnight-600);
-  assert.deepEqual(labels.map(node=>node.textContent),['11/26']);
-  const [firstTime]=chartNodes(axis,'trend-axis-label'),[firstGuide]=chartNodes(axis,'trend-date-guide');
-  assert.equal(labels[0].attrs.x,firstTime.attrs.x);
-  assert.equal(labels[0].attrs['text-anchor'],firstTime.attrs['text-anchor']);
-  assert.equal(firstGuide.attrs.x1,firstTime.attrs.x);
-  assert.ok(Number(firstGuide.attrs.y2)>Number(firstTime.attrs.y));
-  labels=renderPeriod(result,midnight-1800,midnight+1800);
-  assert.deepEqual(labels.map(node=>node.textContent),['11/26','11/27']);
-  assert.equal(Number(labels[1].dataset.time),midnight);
-  for(const chart of result.charts)assert.equal(Number(labels[1].attrs.x),chart.bounds.x(midnight));
-  const times=chartNodes(axis,'trend-axis-label');
-  assert.ok(times.length>2&&times.every(node=>/^\d{2}:\d{2}$/.test(node.textContent)));
-  assert.ok(labels.every(node=>Number(node.attrs.y)>Number(times[0].attrs.y)));
-  labels=renderPeriod(result,midnight-30,midnight+3570);
-  const [leadingGuide,midnightGuide]=chartNodes(axis,'trend-date-guide');
-  assert.equal(Number(leadingGuide.attrs.x1),result.charts[0].bounds.left);
-  assert.ok(Number(labels[0].attrs.x)<Number(leadingGuide.attrs.x1));
-  assert.equal(Number(midnightGuide.attrs.x1),result.charts[0].bounds.x(midnight));
+  const labels=renderPeriod(result,midnight-1800,midnight+1800);
+  assert.deepEqual(labels.map(node=>node.textContent),['11/26 23:40','11/27 00:00','11/27 00:20']);
+  assert.equal(new Set(labels.map(node=>node.attrs.y)).size,1);
+  const midnightLabel=labels[1];
+  assert.equal(Number(midnightLabel.dataset.time),midnight);
+  for(const chart of result.charts)assert.equal(Number(midnightLabel.attrs.x),chart.bounds.x(midnight));
   context.uiI18n.language='en';
-  assert.deepEqual(renderPeriod(result,midnight+600,midnight+3600).map(node=>node.textContent),['27/11']);
+  assert.deepEqual(renderPeriod(result,midnight-1800,midnight+1800).map(node=>node.textContent),['26/11 23:40','27/11 00:00','27/11 00:20']);
  });
- await test('folded time shows the date at the end of the gap and skips the dates inside it',()=>{
-  const {result}=rendered([]),start=new Date(2026,10,24,22).getTime()/1000;
-  const resumed=new Date(2026,10,27,1).getTime()/1000,end=resumed+1800;
+ await test('folded intervals with non-minute endpoints keep dated minute labels at both sides of the gap',()=>{
+  const {result}=rendered([]),start=new Date(2026,10,24,22,0,17).getTime()/1000;
+  const resumed=new Date(2026,10,27,1,0,43).getTime()/1000,end=resumed+1800;
   const labels=renderPeriod(result,start,end,[[start,start+1800],[resumed,end]]);
   const {axis,x}=result.charts[0].bounds;
   assert.equal(axis.gaps.length,1);
-  assert.deepEqual(labels.map(node=>node.textContent),['24/11','27/11']);
-  assert.equal(Number(labels[1].dataset.time),axis.gaps[0].end);
-  assert.equal(Number(labels[1].attrs.x),x(axis.gaps[0].end));
+  assert.equal(Number(labels[0].dataset.time),start);
+  assert.equal(labels[0].textContent,'24/11 22:00');
+  assert.ok(labels.some(node=>node.textContent.startsWith('27/11 ')));
+  for(const label of labels){
+   const stamp=Number(label.dataset.time);
+   assert.match(label.textContent,/^(24|27)\/11 \d{2}:\d{2}$/);
+   assert.ok(stamp<=axis.gaps[0].start||stamp>=axis.gaps[0].end);
+   assert.equal(Number(label.attrs.x),x(stamp));
+  }
  });
- await test('crowded date labels leave the latest date visible',()=>{
+ await test('crowded folded ticks use the available plot width to avoid overlapping labels',()=>{
   const {result}=rendered([]),start=new Date(2026,10,24,18).getTime()/1000;
+  for(const chart of result.charts)chart.plot.clientWidth=400;
   const requests=[25,26,27].map(day=>new Date(2026,10,day,8).getTime()/1000);
   const end=new Date(2026,10,27,18).getTime()/1000;
   const labels=renderPeriod(result,start,end,[[start,start+7200],...requests.slice(0,2).map(stamp=>[stamp,stamp]),[requests[2],end]]);
-  assert.deepEqual(labels.map(node=>node.textContent),['24/11','27/11']);
+  assert.equal(labels[0].textContent,'24/11 18:00');
+  assert.match(labels.at(-1).textContent,/^27\/11 \d{2}:\d{2}$/);
+  assert.ok(labels.slice(1).every((node,index)=>Math.round(Number(node.attrs.x)-Number(labels[index].attrs.x))>=View.timeTickSpacing));
  });
- await test('calendar day boundaries follow local midnight through daylight-saving changes',()=>{
-  const days=[new Date(2026,2,7,23),new Date(2026,2,8),new Date(2026,2,9),new Date(2026,2,9,1)].map(date=>date.getTime()/1000);
-  assert.deepEqual(Array.from(View.dateTicks(days[0],days[3],[])),days.slice(0,3));
+ await test('dated ticks follow local time across a daylight-saving change',()=>{
+  const previousZone=process.env.TZ;
+  process.env.TZ='America/New_York';
+  try{
+   const {result}=rendered([]),start=new Date(2026,2,8).getTime()/1000,end=new Date(2026,2,8,5).getTime()/1000;
+   const labels=renderPeriod(result,start,end);
+   assert.deepEqual(labels.map(node=>node.textContent),['08/03 00:00','08/03 01:00','08/03 03:00','08/03 04:00','08/03 05:00']);
+  }finally{
+   if(previousZone===undefined)delete process.env.TZ;
+   else process.env.TZ=previousZone;
+  }
  });
  await test('one global time coordinate shortens long idle intervals to one minute',()=>{
   const secondRequestStart=200+32*60;
@@ -689,10 +695,10 @@ function eventRows(){return [
    assert.equal(chart.focusLayer.children.length,0);
   }
   for(const chart of result.charts){chart.plot.clientWidth=900;chart.svg.clientWidth=900;chart.plot.clientHeight=300;chart.svg.clientHeight=300;}
-  ids.get('trend-chart').top=300;ids.get('trend-time-axis').top=600;result.guide.clientWidth=900;result.guide.clientHeight=644;
+  ids.get('trend-chart').top=300;ids.get('trend-time-axis').top=600;result.guide.clientWidth=900;result.guide.clientHeight=632;
   result.render();lines=focusLines(result);assert.equal(lines.length,1);assert.equal(lines[0].attrs.y2,'605');
   assert.ok(Math.abs(Number(lines[0].attrs.x1)-result.charts[0].points.find(point=>point.packet.id===result.hover).x)<1e-6);
-  assert.equal(result.guide.attrs.viewBox,'0 0 900 644');assert.equal(result.timeAxis.attrs.viewBox,'0 0 900 44');
+  assert.equal(result.guide.attrs.viewBox,'0 0 900 632');assert.equal(result.timeAxis.attrs.viewBox,'0 0 900 32');
   result.charts[1].svg.onpointerleave();assert.equal(focusLines(result).length,0);
  });
  await test('hover splits time and both metrics into three matching callouts without fabricating missing values',()=>{
