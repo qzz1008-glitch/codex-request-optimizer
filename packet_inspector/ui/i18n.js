@@ -953,7 +953,7 @@ const uiI18n = (() => {
     "设置已保存。以下配置仍需重启 ChatGPT App 后生效：":"Settings saved. Restart the ChatGPT App to apply these settings:",
     "我知道了":"Got it",
     "图片处理":"Image handling",
-    "开启后由独立会话解析图片。启用请求大小保护时，建议同时开启。":"Uses a separate session for image analysis. Recommended when request size protection is enabled.",
+    "由独立会话解析图片，使用请求大小保护时建议开启":"Analyze images in a separate session. Recommended with request size protection",
     "保存后恢复原生图片解析":"Save to restore native image analysis",
     "当前中转仅支持原生图片解析":"This relay supports native image analysis only",
     "保存目录":"Save folder",
