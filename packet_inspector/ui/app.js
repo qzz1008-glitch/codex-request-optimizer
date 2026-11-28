@@ -2073,12 +2073,12 @@ function fillImageAnalysisMode() {
   const canSwitch=nativeSupported&&imageAnalysisModeSupported("optimized");
   if(!settingsEditing)input.checked=imageAnalysisMode()==="optimized";
   input.disabled=settingsSaving||!canSwitch;
-  let hint=input.checked
-    ?"图片由独立会话解析，主请求较小"
-    :"图片由主会话解析，主请求较大";
-  if(!input.checked&&legacyImageAnalysisPending())hint="保存后恢复原生图片解析";
-  else if(!canSwitch)hint=nativeSupported?"当前中转仅支持原生图片解析":"当前中转暂不支持此功能";
-  uiI18n.text($("image-isolation-hint"),hint);
+  const feedback=$("image-isolation-message");
+  let message="";
+  if(!input.checked&&legacyImageAnalysisPending())message="保存后恢复原生图片解析";
+  else if(!canSwitch)message=nativeSupported?"当前中转仅支持原生图片解析":"当前中转暂不支持此功能";
+  uiI18n.text(feedback,message);
+  feedback.hidden=!message;
 }
 function fillZstdLevel() {
   const s=state.status,input=$("zstd-level"),supported=Number.isInteger(s.zstd_level);
