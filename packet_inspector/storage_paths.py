@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import tempfile
 
+from .image_names import MAX_IMAGE_DIRECTORY_BYTES, MAX_STORAGE_DIRECTORY_BYTES, check_image_path_length
+
 
 def resolve_directory(data_dir, value=""):
     if not isinstance(value, str) or "\x00" in value:
@@ -36,7 +38,11 @@ def path_settings(data_dir, data):
     if "storage_dir" in data:
         if {"log_dir", "cache_dir", "image_save_dir"}.intersection(data):
             raise ValueError("数据目录不能与独立目录同时设置。")
-        result = grouped_paths(data_dir, data["storage_dir"])
+        value = data["storage_dir"]
+        if isinstance(value, str):
+            check_image_path_length(value.strip(), MAX_STORAGE_DIRECTORY_BYTES)
+        result = grouped_paths(data_dir, value)
+        check_image_path_length(Path(result["image_save_dir"]).resolve(), MAX_IMAGE_DIRECTORY_BYTES)
         for key in ("log_dir", "cache_dir", "image_save_dir"):
             check_directory(Path(result[key]))
         return result

@@ -1,9 +1,12 @@
 """Image cache retention uses only synthetic files and no model calls."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 import threading
 import time
@@ -12,6 +15,7 @@ from unittest.mock import patch
 
 from packet_inspector.analyzer import encode
 from packet_inspector.image_isolation import ATTACHMENT_TTL, CLEANUP_INTERVAL, ImageIsolation, ImageIsolationFailure
+from packet_inspector.image_names import IMAGE_NAME_ALPHABET, IMAGE_NAME_SLOTS, image_cache_name
 from packet_inspector.locking import file_lock
 
 
@@ -109,20 +113,23 @@ class ImageCacheTests(unittest.TestCase):
         stale = self.cache.directory / ("a" * 32 + ".new")
         fresh = self.cache.directory / ("b" * 32 + ".new")
         foreign = self.cache.directory / "keep-my-photo.png"
-        unregistered = self.cache.directory / "i-001.png"
+        unregistered = [self.cache.directory / name for name in ("i-001.png", "q001.png")]
         nested = self.cache.directory / "nested" / ("c" * 32 + ".png")
         nested.parent.mkdir()
-        for path in (stale, fresh, foreign, unregistered, nested):
+        for path in (stale, fresh, foreign, *unregistered, nested):
             path.write_bytes(b"synthetic")
-        for path in (stale, foreign, unregistered, nested):
+        for path in (stale, foreign, *unregistered, nested):
             self.age(path, 4000 if path == stale else ATTACHMENT_TTL + 1)
         self.cache.maintenance(self.busy)
         self.assertFalse(stale.exists())
-        self.assertTrue(all(path.exists() for path in (fresh, foreign, unregistered, nested)))
+        self.assertTrue(all(path.exists() for path in (fresh, foreign, *unregistered, nested)))
 
     def test_expired_short_path_stays_reserved_for_the_same_image(self):
-        first_payload = b"synthetic image 15"
-        collision_payload = b"synthetic image 265"
+        first_payload = b"synthetic image 2850"
+        collision_payload = b"synthetic image 3448"
+        first_slot, collision_slot = (int(hashlib.sha256(payload).hexdigest()[:8], 16) % IMAGE_NAME_SLOTS
+                                      for payload in (first_payload, collision_payload))
+        self.assertEqual(first_slot, collision_slot)
         first = self.cache._store_payload(first_payload, ".png", set())
         self.age(first)
         self.cache.maintenance(self.busy)
@@ -133,6 +140,25 @@ class ImageCacheTests(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertFalse(first.exists())
         self.assertEqual(reopened._store_payload(first_payload, ".png", set()), first)
+
+    def test_prefixed_registration_keeps_its_path_and_expiry(self):
+        payload = b"synthetic legacy registration"
+        path = self.cache._store_payload(payload, ".png", set())
+        legacy = path.with_name("i-abc.png")
+        path.rename(legacy)
+        with closing(sqlite3.connect(path.parent / ".image-names.sqlite")) as db, db:
+            db.execute("UPDATE image_names SET name = ? WHERE name = ?", (legacy.name, path.name))
+        self.assertEqual(self.cache.refresh_references([str(legacy)]), {legacy})
+        self.age(legacy)
+        self.cache.maintenance(self.busy, force=True)
+        self.assertFalse(legacy.exists())
+        self.assertEqual(self.cache._store_payload(payload, ".png", set()), legacy)
+
+    def test_short_name_allocator_skips_windows_device_names(self):
+        for device in ("com1", "lpt1"):
+            slot = int(device, len(IMAGE_NAME_ALPHABET))
+            digest = f"{slot:08x}" + "0" * 56
+            self.assertEqual(image_cache_name(self.root, digest, ".png", reserve=True), device[:3] + "a.png")
 
     def test_expired_aliases_and_aliases_to_removed_files_are_reclaimed(self):
         source = self.root / "codex-clipboard-00000000-0000-0000-0000-000000000001.png"

@@ -229,7 +229,7 @@ class ClipboardImageTests(unittest.TestCase):
         target = Path(metrics["image_paths"][0])
         self.assertEqual(target.parent, self.isolation.directory)
         self.assertFalse((self.temp / "CodexRequestOptimizer").exists())
-        self.assertRegex(target.stem, r"^i-[a-z0-9]{3}$")
+        self.assertRegex(target.stem, r"^[a-z0-9]{4}$")
         self.assertEqual(target.read_bytes(), source.read_bytes())
         self.assertTrue(source.is_file())
         self.assertEqual(result["input"][:3], body["input"][:3])
@@ -256,7 +256,7 @@ class ClipboardImageTests(unittest.TestCase):
         names = [Path(copied[str(path)]).name for path in sources]
         self.assertEqual(len(set(names)), len(sources))
         for name in names:
-            self.assertRegex(name, r"^i-[a-z0-9]{3}\.png$")
+            self.assertRegex(name, r"^[a-z0-9]{4}\.png$")
         duplicate = self.source(2, sources[0].read_bytes())
         self.assertEqual(self.cache.prepare([str(duplicate)])[str(duplicate)], copied[str(sources[0])])
 

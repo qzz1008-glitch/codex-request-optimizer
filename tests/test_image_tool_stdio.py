@@ -598,7 +598,7 @@ $arguments = $script:ObservedArguments
         path_field = next(value for value in report["metadata"] if "image_source_path=" in value)
         source = Path(tomllib.loads(path_field)["responses_api_metadata"]["codex_inspector_image_source_path"])
         self.assertLessEqual(len(str(source).encode("utf-8")), 128)
-        self.assertRegex(source.stem, r"^i-[a-z0-9]{3}$")
+        self.assertRegex(source.stem, r"^[a-z0-9]{4}$")
         self.assertEqual(source, Path(report["upload"]))
         self.assertEqual(source.read_text(encoding="ascii"), image.read_text(encoding="ascii"))
 

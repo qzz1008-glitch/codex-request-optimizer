@@ -33,13 +33,16 @@ let browser,cases=0;
   });
   await page.addScriptTag({content:source.slice(source.indexOf('function setText('),source.indexOf('function renderNodeKey('))+
     '\n'+source.slice(source.indexOf('function imageAnalysisMode('),source.indexOf('function fillZstdLevel('))+
-    '\n'+source.slice(source.indexOf('function renderLinuxStorageTargets('),source.indexOf('function fillDirectoryOpenButtons('))+
+    '\n'+source.slice(source.indexOf('function storageDirectoryBytes('),source.indexOf('function fillDirectoryOpenButtons('))+
     '\n'+source.slice(source.indexOf('function readSettingsDraft('),source.indexOf('async function loadUpdates('))});
   await page.evaluate(()=>{
+    bindStorageDirectoryLimit($('storage-dir'));
     $('image-analysis-mode').addEventListener('change',()=>{fillImageAnalysisMode();updateSettingsSaveState();});
   });
   const toggle=page.locator('#request-protection-settings #image-analysis-mode');
   const hint=page.locator('#image-isolation-hint');
+  const modeMessage=page.locator('#image-isolation-message');
+  const englishHint='Analyze images in a separate session. Recommended with request size protection';
   for(const lang of ['zh','en']){
     await page.evaluate(lang=>{uiI18n.setLanguage(lang);fillImageAnalysisMode();renderUpdates();},lang);
     const name=lang==='zh'?'解图优化':'Image analysis optimization';
@@ -50,7 +53,8 @@ let browser,cases=0;
     assert((await hint.boundingBox()).x>=modeBox.x+modeBox.width,'The mode hint sits beside the switch');
     assert.equal(await toggle.isChecked(),false);
     assert.equal(await toggle.isDisabled(),true);
-    assert.equal(await hint.textContent(),lang==='zh'?'当前中转仅支持原生图片解析':'This relay supports native image analysis only');
+    assert.equal(await hint.textContent(),lang==='zh'?'由独立会话解析图片，使用请求大小保护时建议开启':englishHint);
+    assert.equal(await modeMessage.textContent(),lang==='zh'?'当前中转仅支持原生图片解析':'This relay supports native image analysis only');
     assert.equal(await page.locator('#updates-check').isDisabled(),true);
     assert.equal(await page.locator('#updates-install').isVisible(),false);
     assert.match(await page.locator('#updates-message').textContent(),/Linux/);cases++;
@@ -58,7 +62,7 @@ let browser,cases=0;
   await page.evaluate(()=>{delete state.status.image_analysis_modes;delete state.status.updates_supported;state.status.image_analysis_mode='optimized';updateStatus={state:'available'};fillImageAnalysisMode();renderUpdates();});
   assert.equal(await toggle.isDisabled(),false);
   assert.equal(await toggle.isChecked(),true);
-  assert.equal(await hint.textContent(),'A separate session analyzes images, so the main request is smaller');
+  assert.equal(await hint.textContent(),englishHint);
   assert.equal(await page.locator('#updates-check').isDisabled(),false);
   assert(await page.locator('#updates-install').isVisible());
   assert.equal(await page.locator('#updates-install').isDisabled(),false);
@@ -75,7 +79,7 @@ let browser,cases=0;
     },status);
     assert.equal(await toggle.isChecked(),before==='optimized');
     if(before==='disabled'){
-      assert.equal(await hint.textContent(),'Save to restore native image analysis');
+      assert.equal(await modeMessage.textContent(),'Save to restore native image analysis');
       assert.equal(await page.locator('#settings-restore').isDisabled(),true);
     }else{
       assert.equal(await save.isDisabled(),true);
@@ -83,7 +87,7 @@ let browser,cases=0;
     }
     assert.equal(await toggle.isChecked(),after==='optimized');
     if(before==='optimized'){
-      assert.equal(await hint.textContent(),'The main session analyzes images, so the main request is larger');
+      assert.equal(await hint.textContent(),englishHint);
     }
     assert.deepEqual(await page.evaluate(()=>imageSaves),[],'Choosing a mode does not save it');
     assert.equal(await save.isDisabled(),false);
@@ -95,7 +99,8 @@ let browser,cases=0;
   }
   await page.evaluate(()=>{
     uiI18n.floatingFeedback();
-    state.status={image_analysis_mode:'native',linux_data_directories:{'ssh-build':'~/saved','offline':'~/offline'},
+    state.status={image_analysis_mode:'native',storage_dir_supported:true,storage_dir_max_bytes:111,
+      linux_data_directories:{'ssh-build':'~/saved','offline':'~/offline'},
       wsl_connection:{targets:[{id:'wsl:ubuntu',distribution:'Ubuntu',
         image_storage:{data_dir:'',directory:'/home/test/.cache/codex-request-optimizer/images'}}]}};
     settingsEditing=false;settingsBaseline=null;
@@ -133,6 +138,28 @@ let browser,cases=0;
   assert.equal(await sshFolder.getAttribute('aria-describedby'),'linux-data-dir-0-message');
   assert.equal(await wslFolder.inputValue(),'');
   assert.equal(await wslFolder.getAttribute('placeholder'),'/home/test/.cache/codex-request-optimizer');
+  for(const [field,prefix] of [[localFolder,'C:/'],[wslFolder,'/']]){
+    const remaining=111-Buffer.byteLength(prefix),boundary=prefix+'图'.repeat(Math.floor(remaining/3))+'a'.repeat(remaining%3);
+    await field.fill(boundary);
+    assert.equal(await field.inputValue(),boundary);
+    await field.press('End');await page.keyboard.insertText('x');
+    assert.equal(await field.inputValue(),boundary);
+    await field.selectText();await page.keyboard.insertText(boundary+'x');
+    assert.equal(await field.inputValue(),boundary,'An overlong replacement is rejected in full');
+    assert.match(await page.locator('#settings-message').textContent(),/at most 111 UTF-8 bytes/);
+    await field.evaluate(input=>{
+      input.dispatchEvent(new CompositionEvent('compositionstart'));
+      input.value+='图';
+      input.dispatchEvent(new InputEvent('input',{isComposing:true,bubbles:true}));
+      input.dispatchEvent(new CompositionEvent('compositionend'));
+    });
+    assert.equal(await field.inputValue(),boundary,'An overlong IME edit is reverted on commit');
+    await field.evaluate((input,value)=>{input.value=value;},boundary+'x');
+    await page.evaluate(()=>saveSettings());
+    assert.equal(await field.getAttribute('aria-invalid'),'true');
+    assert.deepEqual(await page.evaluate(()=>imageSaves),[],'Programmatic changes are also checked at save');
+    await field.fill('');cases++;
+  }
   for(const invalid of ['~/cache','relative/cache','C:/cache','/srv\\cache']){
     await wslFolder.fill(invalid);
     await page.evaluate(()=>{updateSettingsSaveState();return saveSettings();});

@@ -615,6 +615,8 @@ const uiI18n = (() => {
     "图片保存路径必须是绝对文件夹路径。":"The image folder must use an absolute path.",
     "无法访问图片保存路径，请检查文件夹路径。":"The image folder cannot be accessed. Check its path.",
     "图片保存路径必须是可写的文件夹。":"The image folder must be writable.",
+    "数据目录路径过长，请缩短后重试。":"The data folder path is too long. Shorten it and try again.",
+    "数据目录最多 {limit} 个 UTF-8 字节，请缩短路径。":"Use at most {limit} UTF-8 bytes for the data folder path.",
     "未找到 PowerShell，无法安装独立图片工具。":"PowerShell was not found. The image tool could not be installed.",
     "独立图片工具目录不能是链接。":"The image tool folder cannot be a link.",
     "图片工具安装记录不匹配，未修改。":"The image tool installation record does not match. No changes were made.",

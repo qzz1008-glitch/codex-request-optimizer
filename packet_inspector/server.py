@@ -65,6 +65,7 @@ from .usage_trigger import (raw_chunks, request_size as usage_trigger_size,
 from .overflow import CheckpointStream, OverflowCompactor, OverflowFailure, encode_changed_info
 from .image_config import IMAGE_MODES, LEGACY_IMAGE_WORKER_HEADER, ImageToolConfig, image_mode
 from .image_isolation import ImageIsolation, ImageIsolationFailure, check_image_directory, resolve_image_directory, is_analysis_request
+from .image_names import MAX_STORAGE_DIRECTORY_BYTES
 from .linux_images import LinuxImageTransfer, SETTINGS_BYTES, linux_data_directories
 from .sharing import Sharing, SharingError, forwarding_headers, allowed_request as sharing_request_allowed
 from .sharing_errors import prepare_shared_error
@@ -780,6 +781,7 @@ class InspectorServer(ThreadingHTTPServer):
                 "network_diagnostics_errors": self.network_diagnostics.errors,
                 "storage_paths_supported": True,
                 "storage_dir_supported": True,
+                "storage_dir_max_bytes": MAX_STORAGE_DIRECTORY_BYTES,
                 "storage_dir": str(resolve_directory(self.data_dir, self.settings.get("storage_dir") or "")),
                 "storage_layout": "grouped" if isinstance(self.settings.get("storage_dir"), str) else "legacy",
                 "log_dir": str(resolve_directory(self.data_dir, self.settings["log_dir"])),

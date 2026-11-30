@@ -71,8 +71,9 @@ def prune_source_aliases(root):
             info = folder.lstat()
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mtime >= cutoff:
                 continue
+            stems = (folder.name[-4:], "i-" + folder.name[-3:])
             for source in folder.iterdir():
-                if source.stem == "i-" + folder.name[-3:] and source.suffix in IMAGE_EXTENSIONS:
+                if source.stem in stems and source.suffix in IMAGE_EXTENSIONS:
                     source.unlink(missing_ok=True)
             folder.rmdir()
         except OSError:
@@ -87,7 +88,7 @@ def image_metadata_path(image):
     except UnicodeError:
         pass
     identity = uuid.uuid4().hex[:16]
-    name = "i-" + identity[-3:] + image.suffix.lower()
+    name = identity[-4:] + image.suffix.lower()
     roots = (Path.home() / ".cache" / "codex-request-optimizer" / "sources",
              Path("/tmp") / f"codex-img-{os.getuid()}")
     for root in roots:

@@ -87,9 +87,9 @@ function Remove-ExpiredImageSources([string]$Root) {
     foreach ($folder in Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue) {
         if ($folder.Name -notmatch '\A[0-9a-f]{16}\z' -or $folder.LastWriteTimeUtc -ge $cutoff -or
             ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-        $stem = 'i-' + $folder.Name.Substring(13)
+        $stems = @($folder.Name.Substring(12), ('i-' + $folder.Name.Substring(13)))
         foreach ($entry in Get-ChildItem -LiteralPath $folder.FullName -File -ErrorAction SilentlyContinue) {
-            if ($entry.BaseName -ne $stem -or $entry.Extension -notin @('.png','.jpg','.jpeg','.webp','.gif')) { continue }
+            if ($entry.BaseName -notin $stems -or $entry.Extension -notin @('.png','.jpg','.jpeg','.webp','.gif')) { continue }
             try { [IO.File]::Delete($entry.FullName) } catch [IO.IOException], [UnauthorizedAccessException] {}
         }
         try { [IO.Directory]::Delete($folder.FullName) } catch [IO.IOException], [UnauthorizedAccessException] {}
@@ -99,7 +99,7 @@ function Remove-ExpiredImageSources([string]$Root) {
 function Get-ImageMetadataPath([IO.FileInfo]$Image) {
     if ([Text.Encoding]::UTF8.GetByteCount($Image.FullName) -le 128) { return $Image.FullName }
     $id = [guid]::NewGuid().ToString('N').Substring(0,16)
-    $name = 'i-' + $id.Substring(13) + $Image.Extension.ToLowerInvariant()
+    $name = $id.Substring(12) + $Image.Extension.ToLowerInvariant()
     foreach ($base in @($env:LOCALAPPDATA, $env:USERPROFILE) | Select-Object -Unique) {
         if (-not $base -or -not [IO.Path]::IsPathRooted($base)) { continue }
         $root = [IO.Path]::GetFullPath((Join-Path $base 'codex-img-src'))

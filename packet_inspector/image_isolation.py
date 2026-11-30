@@ -14,7 +14,8 @@ import uuid
 
 from .analyzer import JsonBytes, decode_body, encode
 from .clipboard_images import ATTACHMENT_NAME, STAGING_NAME, ClipboardImageCache, rewrite_clipboard_text
-from .image_names import SHORT_IMAGE_NAME, image_cache_name, registered_image_names
+from .image_names import (MAX_IMAGE_DIRECTORY_BYTES, SHORT_IMAGE_NAME, check_image_path_length,
+                          image_cache_name, registered_image_names)
 from .overflow import encode_changed_info
 from .locking import file_lock
 from .request_context import IMAGE_PATH_ATTRIBUTE, image_analysis_metadata, local_image_path, request_image_paths
@@ -51,6 +52,7 @@ def resolve_image_directory(data_dir, value=""):
 
 
 def check_image_directory(directory):
+    check_image_path_length(directory, MAX_IMAGE_DIRECTORY_BYTES)
     try:
         directory.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryFile(prefix=".codex-image-check-", dir=directory):

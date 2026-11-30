@@ -52,6 +52,23 @@ class RuntimeSettingsTests(unittest.TestCase):
         self.assertEqual(result["linux_data_directories"], expected)
         self.assertEqual(json.loads(self.server.settings_path.read_text(encoding="utf8"))["linux_data_directories"], expected)
 
+    def test_linux_directory_length_rejects_new_overrides_and_keeps_saved_paths(self):
+        previous = dict(self.server.settings)
+        self.addCleanup(self.server.save_settings, previous)
+        limit = self.server.status()["storage_dir_max_bytes"]
+        boundary = "/" + "图" * 36 + "aa"
+        self.assertEqual(len(boundary.encode("utf-8")), limit)
+        long_path = boundary + "a"
+        saved = {"ssh-old": long_path}
+        self.server.save_settings({**previous, "linux_data_directories": saved})
+
+        status, _ = self.api("/api/settings", {"linux_data_directories": {**saved, "ssh-new": long_path}})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.server.settings["linux_data_directories"], saved)
+        status, result = self.api("/api/settings", {"linux_data_directories": {**saved, "ssh-new": boundary}})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["linux_data_directories"], {**saved, "ssh-new": boundary})
+
     def test_fractional_storage_limits_are_rounded_and_stay_normalized(self):
         previous = dict(self.server.settings)
         def restore():

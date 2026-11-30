@@ -1,11 +1,14 @@
 """Storage grouping must not silently relocate a live or historical database."""
 import json
 from contextlib import closing
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from packet_inspector.image_names import MAX_IMAGE_PATH_BYTES, MAX_STORAGE_DIRECTORY_BYTES
 from packet_inspector.server import InspectorServer
 from packet_inspector.startup_diagnostics import log_directory
 from packet_inspector.storage_paths import grouped_paths, path_settings
@@ -36,6 +39,21 @@ class StoragePathTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 path_settings(self.data, {"storage_dir": "", key: ""})
 
+    def test_grouped_directory_limit_reserves_the_full_filename_and_checks_expansion(self):
+        remaining = MAX_STORAGE_DIRECTORY_BYTES - len(str(self.root).encode("utf-8")) - 1
+        unicode_count, ascii_count = divmod(remaining, 3)
+        target = self.root / ("图" * unicode_count + "a" * ascii_count)
+        result = path_settings(self.data, {"storage_dir": str(target)})
+        image = Path(result["image_save_dir"]) / "a9z8.webp"
+        self.assertEqual(len(str(image).encode("utf-8")), MAX_IMAGE_PATH_BYTES)
+        too_long = target.with_name(target.name + "a")
+        with self.assertRaisesRegex(ValueError, "数据目录路径过长"):
+            path_settings(self.data, {"storage_dir": str(too_long)})
+        with patch.dict(os.environ, {"CODEX_IMAGE_TEST_DIRECTORY": str(too_long)}):
+            with self.assertRaisesRegex(ValueError, "数据目录路径过长"):
+                path_settings(self.data, {"storage_dir": "$CODEX_IMAGE_TEST_DIRECTORY"})
+        self.assertFalse(too_long.exists())
+
     def test_legacy_directory_api_stays_supported(self):
         result = path_settings(self.data, {"log_dir": str(self.root / "old logs")})
         self.assertEqual(result, {"log_dir": str(self.root / "old logs"), "storage_dir": None})
@@ -50,8 +68,8 @@ class StoragePathTests(unittest.TestCase):
         settings.write_text(json.dumps({"storage_dir": str(self.root / "custom"), "log_dir": "old logs"}), encoding="utf8")
         self.assertEqual(log_directory(self.data), self.root / "custom" / "logs")
 
-    def test_saved_root_is_authoritative_for_all_children(self):
-        target = self.root / "custom"
+    def test_previously_saved_root_remains_authoritative_above_the_new_limit(self):
+        target = self.root / ("a" * MAX_STORAGE_DIRECTORY_BYTES)
         (self.data / "settings.json").write_text(json.dumps({"storage_dir": str(target),
                                                             "cache_dir": "", "log_dir": ""}), encoding="utf8")
         config = self.root / "config.toml"

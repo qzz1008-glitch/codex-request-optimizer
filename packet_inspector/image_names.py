@@ -6,10 +6,22 @@ import re
 import sqlite3
 
 
-SHORT_IMAGE_STEM = r"i-[0-9a-z]{3}"
+IMAGE_NAME_LENGTH = 4
+SHORT_IMAGE_STEM = rf"(?:[0-9a-z]{{{IMAGE_NAME_LENGTH}}}|i-[0-9a-z]{{3}})"
 SHORT_IMAGE_NAME = re.compile(rf"{SHORT_IMAGE_STEM}\.(?:png|jpe?g|webp|gif)", re.I)
 IMAGE_NAME_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
-IMAGE_NAME_SLOTS = len(IMAGE_NAME_ALPHABET) ** 3
+IMAGE_NAME_SLOTS = len(IMAGE_NAME_ALPHABET) ** IMAGE_NAME_LENGTH
+WINDOWS_DEVICE_STEM = re.compile(r"(?:com|lpt)[0-9]")
+
+# The complete source path is sent as a single Codex metadata value.
+MAX_IMAGE_PATH_BYTES = 128
+MAX_IMAGE_DIRECTORY_BYTES = MAX_IMAGE_PATH_BYTES - 1 - IMAGE_NAME_LENGTH - len(".webp")
+MAX_STORAGE_DIRECTORY_BYTES = MAX_IMAGE_DIRECTORY_BYTES - len("/images")
+
+
+def check_image_path_length(path, limit):
+    if len(str(path).encode("utf-8")) > limit:
+        raise ValueError("数据目录路径过长，请缩短后重试。")
 
 
 def registered_image_names(directory, name=None):
@@ -50,10 +62,13 @@ def image_cache_name(directory, digest, extension, *, reserve):
             return None
         start = int(digest[:8], 16) % IMAGE_NAME_SLOTS
         base = len(IMAGE_NAME_ALPHABET)
+        places = [base ** power for power in range(IMAGE_NAME_LENGTH - 1, -1, -1)]
         for offset in range(IMAGE_NAME_SLOTS):
             slot = (start + offset) % IMAGE_NAME_SLOTS
-            suffix = "".join(IMAGE_NAME_ALPHABET[slot // place % base] for place in (base ** 2, base, 1))
-            name = "i-" + suffix + extension
+            stem = "".join(IMAGE_NAME_ALPHABET[slot // place % base] for place in places)
+            if WINDOWS_DEVICE_STEM.fullmatch(stem):
+                continue
+            name = stem + extension
             if not os.path.lexists(directory / name):
                 inserted = db.execute("INSERT OR IGNORE INTO image_names VALUES (?, ?)", (identity, name))
                 if inserted.rowcount == 1:

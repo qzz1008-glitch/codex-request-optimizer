@@ -2401,9 +2401,49 @@ async function confirmServiceRestart(action) {
     uiI18n.text($("service-restart-message"),error.message);$("service-restart-message").hidden=false;
   } finally {serviceRestartSaving=false;serviceRestartAction="";serviceRestartRevision++;renderServiceRestart();}
 }
+function storageDirectoryBytes(value) {
+  return new TextEncoder().encode(value).length;
+}
+function storageDirectoryLengthError(value) {
+  const limit=state.status?.storage_dir_max_bytes;
+  return Number.isInteger(limit)&&storageDirectoryBytes(value)>limit
+    ?t("数据目录最多 {limit} 个 UTF-8 字节，请缩短路径。").replace("{limit}",limit):"";
+}
+function bindStorageDirectoryLimit(input) {
+  let previous=input.value,start=0,end=0;
+  function remember() {
+    previous=input.value;start=input.selectionStart;end=input.selectionEnd;
+  }
+  function check(event) {
+    if(event.isComposing) {
+      event.stopPropagation();
+      return;
+    }
+    const error=storageDirectoryLengthError(input.value);
+    // An existing longer path can be shortened in more than one edit.
+    if(error&&storageDirectoryBytes(input.value)>=storageDirectoryBytes(previous)) {
+      input.value=previous;
+      input.setSelectionRange(start,end);
+      event.stopPropagation();
+      setSettingsMessage(error,true);
+      return;
+    }
+    input.setCustomValidity("");
+    remember();
+    if(event.type==="compositionend")updateSettingsSaveState();
+  }
+  input.addEventListener("focus",remember);
+  input.addEventListener("beforeinput",event=>{if(!event.isComposing)remember();});
+  input.addEventListener("compositionstart",remember);
+  input.addEventListener("compositionend",check);
+  input.addEventListener("input",check);
+}
 function fillStorageDirectories() {
   const s=state.status,supported=!!s.storage_dir_supported,input=$("storage-dir");
-  if(!settingsEditing)input.value=s.storage_dir||s.data_dir||"";
+  if(!settingsEditing) {
+    input.value=s.storage_dir||s.data_dir||"";
+    input.setCustomValidity("");
+  }
   input.placeholder=s.data_dir||"";
   input.disabled=settingsSaving||!supported;
   $("storage-paths-hint").hidden=!s.storage_paths_pending;
@@ -2432,7 +2472,7 @@ function renderLinuxStorageTargets(remote) {
       ? storage.directory.slice(0,-"/images".length)||"/"
       : "~/.cache/codex-request-optimizer";
     input.value=status.linux_data_directories?.[identity]||"";
-    input.addEventListener("input",()=>input.setCustomValidity(""));
+    bindStorageDirectoryLimit(input);
     row.append(label,input);
     if(storage?.error) {
       const message=el("p","help error",t(storage.error));message.id=input.id+"-message";
@@ -2670,10 +2710,13 @@ async function saveSettings() {
   if(!changed.size)return;
   for(const input of $("settings-dialog").querySelectorAll(".settings-content input:not(:disabled)")) {
     const target=input.dataset.linuxStorageTarget;
+    if(input.id==="storage-dir"&&changed.has("storage_dir"))
+      input.setCustomValidity(storageDirectoryLengthError(input.value));
     if(target&&changed.has("linux_data_directories")) {
       const value=input.value.trim(),previous=s.linux_data_directories?.[target];
       const valid=!value||value===previous||(value.startsWith("/")&&!/[\u0000-\u001f\\]/.test(value));
-      input.setCustomValidity(valid?"":"数据目录须为 Linux 绝对路径。");
+      const lengthError=value===previous?"":storageDirectoryLengthError(input.value);
+      input.setCustomValidity(valid?lengthError:"数据目录须为 Linux 绝对路径。");
     }
     if(!input.reportValidity())return;
   }
@@ -3903,6 +3946,7 @@ globalThis.addEventListener("inspector-appearance-change",renderThemeSelection);
 for(const id of ["capacity-retry-count","capacity-retry-delay"])$(id).addEventListener("input",event=>{
   if(event.target.valueAsNumber>99)event.target.value="99";
 });
+bindStorageDirectoryLimit($("storage-dir"));
 $("settings-dialog").querySelector(".settings-content").addEventListener("input",event=>{
   if(event.target.matches("#packet-limit, #storage-limit"))renderRecordLimit(event.target);
   updateSettingsSaveState();

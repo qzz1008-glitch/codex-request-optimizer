@@ -21,7 +21,7 @@ DIRECTORY = "/home/test/.cache/codex-request-optimizer/images"
 TEST_ATTACHMENT = b"\x89PNG\r\n\x1a\nsynthetic-picture"
 ATTACHMENT = "data:image/png;base64," + base64.b64encode(TEST_ATTACHMENT).decode()
 IDENTITY = hashlib.sha256(TEST_ATTACHMENT).hexdigest() + ".png"
-NAME = "i-b1m.png"
+NAME = "0b1m.png"
 NATIVE = {"type": "function", "name": "view_image"}
 
 
@@ -92,9 +92,21 @@ class ImageTransferTests(unittest.TestCase):
 
     def test_rejects_an_acknowledged_name_outside_the_image_directory(self):
         self.target = LinuxImageTarget(DIRECTORY, lambda *args, **kwargs: {
-            "directory": DIRECTORY, "confirmed": {IDENTITY: "../i-b1m.png"}})
+            "directory": DIRECTORY, "confirmed": {IDENTITY: "../" + NAME}})
         with self.assertRaisesRegex(ValueError, "文件名"):
             self.rewrite()
+
+    def test_accepts_and_refreshes_previously_registered_prefixed_names(self):
+        previous = "i-b1m.png"
+        self.request["input"][0]["content"][0]["text"] = DIRECTORY + "/" + previous
+
+        def send(action, data_dir, entries, referenced):
+            self.assertIn(previous, referenced)
+            return {"directory": DIRECTORY, "confirmed": {IDENTITY: previous}}
+
+        self.target = LinuxImageTarget(DIRECTORY, send)
+        _, metadata = self.rewrite()
+        self.assertEqual(metadata["image_paths"], [DIRECTORY + "/" + previous])
 
 
 class LinuxToolTests(unittest.TestCase):

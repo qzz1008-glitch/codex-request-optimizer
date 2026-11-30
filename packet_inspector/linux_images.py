@@ -16,6 +16,7 @@ import tomlkit
 from .analyzer import JsonBytes, decode_body, encode
 from .image_config import TOOL_SERVER, remove_legacy_image_setting
 from .image_isolation import ImageIsolationFailure, decode_inline_image
+from .image_names import MAX_STORAGE_DIRECTORY_BYTES, check_image_path_length
 from .linux_image_control import LINUX_IMAGE_DATA_DIR, LINUX_IMAGE_NAME, LINUX_IMAGE_PATTERN
 from .providers import _get, _put
 from .request_context import IMAGE_PATH_ATTRIBUTE
@@ -40,9 +41,12 @@ def linux_data_directories(values, *, previous=None):
         path = value.strip()
         if not path:
             continue
-        saved_home_path = path.startswith("~/") and path == previous.get(key, "").strip()
+        unchanged = path == previous.get(key, "").strip()
+        saved_home_path = path.startswith("~/") and unchanged
         if (not path.startswith("/") and not saved_home_path) or "\\" in path or any(ord(char) < 32 for char in path):
             raise ValueError("数据目录须为 Linux 绝对路径。")
+        if not unchanged:
+            check_image_path_length(path, MAX_STORAGE_DIRECTORY_BYTES)
         if path != LINUX_IMAGE_DATA_DIR:
             result[key] = path
     return result
