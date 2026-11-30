@@ -4037,6 +4037,7 @@ class TokenTrendView {
     this.windowCenter=null;this.sessionSlide=null;this.slideNeedsRender=false;
     this.revision=null;this.lastFull=0;this.query="";this.error=false;this.limited=false;
     this.series=[];this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.hoverEvent=null;this.focusEvent=null;this.frame=null;
+    this.chartModel=null;
     this.emphasis=null;this.focusSeries=null;this.highlightedSeries=null;this.sidebarColors=new Map();
     this.sidebarOutside=new Map();
     this.sessionList=$("session-list");
@@ -4069,7 +4070,7 @@ class TokenTrendView {
     this.sessionList.addEventListener("pointerleave",()=>this.setSidebarEmphasis("emphasis",null));
     this.sessionList.addEventListener("focusin",event=>this.setSidebarEmphasis("focusSeries",event.target.matches(":focus-visible")?event.target:null));
     this.sessionList.addEventListener("focusout",()=>this.setSidebarEmphasis("focusSeries",null));
-    this.resize=new ResizeObserver(()=>this.scheduleRender());
+    this.resize=new ResizeObserver(()=>this.resizeCharts());
     for(const chart of this.charts) {
       this.resize.observe(chart.plot);
       chart.svg.onpointermove=event=>this.pointAt(event,chart);
@@ -4387,7 +4388,10 @@ class TokenTrendView {
   cancelPending() {this.controller?.abort();this.nativeController?.abort();clearTimeout(this.windowTimer);this.windowTimer=null;this.controller=null;this.nativeController=null;this.requestBounds=null;this.paintRefresh=null;this.previewPackets=null;this.loading=false;this.hydrating=false;}
   setActive(active) {
     this.active=active;this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.hoverEvent=null;this.focusEvent=null;this.emphasis=null;this.focusSeries=null;
-    if(!active){this.stopSessionSlide();this.cancelPending();this.highlightSidebar(null);this.guide.replaceChildren();this.timeTooltip.hidden=true;for(const chart of this.charts)chart.tooltip.hidden=true;}
+    if(!active){
+      this.chartModel=null;this.stopSessionSlide();this.cancelPending();this.highlightSidebar(null);
+      this.guide.replaceChildren();this.timeTooltip.hidden=true;for(const chart of this.charts)chart.tooltip.hidden=true;
+    }
     else {
       this.render();const ticket={};this.paintRefresh=ticket;
       requestAnimationFrame(()=>setTimeout(()=>{if(this.active&&this.paintRefresh===ticket){this.paintRefresh=null;this.refresh();}},0));
@@ -4589,6 +4593,19 @@ class TokenTrendView {
     if(key!=="overflow"&&events.length>1)node.append(this.svgNode("text",{x:6,y:-6,class:"trend-event-count",fill:point.series.color},"+"+(events.length-1)));
     layer.append(node);return node;
   }
+  chartSizes() {return this.charts.map(({plot})=>plot.getBoundingClientRect());}
+  resizeCharts() {
+    if(!this.active||!this.chartModel)return;
+    const sizes=this.chartSizes();
+    const changed=sizes.some(({width,height},index)=>{
+      const bounds=this.charts[index].bounds;
+      return bounds?width!==bounds.width||height!==bounds.height:width>0&&height>0;
+    });
+    if(!changed)return;
+    if(this.sessionSlide){this.slideNeedsRender=true;return;}
+    // ResizeObserver runs before paint; draw with the new size in that same frame.
+    this.renderCharts(this.chartModel,sizes);
+  }
   render(duringSlide=false) {
     if(!this.active)return;
     if(this.sessionSlide&&!duringSlide){this.slideNeedsRender=true;return;}
@@ -4599,18 +4616,21 @@ class TokenTrendView {
     if(!model.visible.some(group=>group.id===this.hoverSeries&&(group.lines.input.length||group.lines.size.length)))this.hoverSeries=null;
     if(!this.sidebarColors.has("thread:"+this.emphasis))this.emphasis=null;
     if(!this.sidebarColors.has("thread:"+this.focusSeries))this.focusSeries=null;
+    this.chartModel=model;
+    this.renderCharts(model,this.chartSizes());
+  }
+  renderCharts(model,sizes) {
+    const axisHeight=this.timeAxis.getBoundingClientRect().height;
+    const axis=this.chartAxis(model.view,Math.max(1,sizes[0].width-132));
     const pointSeries=this.hover?model.visible.find(group=>group.points.some(point=>point.packet.id===this.hover&&(point.input!==null||point.size!==null)))?.id:null;
     const emphasis=this.eventKey()?null:this.emphasis||this.hoverSeries||pointSeries||this.focusSeries;
-    const {start,end}=model.view;
-    const axis=this.chartAxis(model.view,Math.max(1,this.charts[0].plot.clientWidth-132));
-    const axisHeight=this.timeAxis.clientHeight;
-    for(const chart of this.charts)this.renderChart(chart,model,start,end,emphasis,axis);
+    for(const [index,chart] of this.charts.entries())this.renderChart(chart,model,sizes[index],axis,emphasis);
     this.renderTimeAxis(axisHeight);
     this.renderFocus();
   }
-  renderChart(chart,model,start,end,emphasis,axis) {
-    const width=chart.plot.clientWidth,height=chart.plot.clientHeight;
+  renderChart(chart,model,{width,height},axis,emphasis) {
     if(!width||!height){chart.points=[];chart.linePoints=[];chart.eventNodes=[];chart.bounds=null;return;}
+    const {start,end}=model.view;
     chart.eventKey=this.eventKey();chart.svg.classList.toggle("trend-event-filtering",!!chart.eventKey);chart.eventNodes=[];
     const left=104,right=28,top=30,bottom=12,plotWidth=Math.max(1,width-left-right),plotHeight=Math.max(1,height-top-bottom);
     const known=model.visible.flatMap(group=>group.lines[chart.field]);
@@ -4669,7 +4689,7 @@ class TokenTrendView {
     }
     chart.focusLayer=this.svgNode("g",{"pointer-events":"none"});root.append(chart.focusLayer);chart.svg.replaceChildren(root);
     chart.empty.hidden=known.length>0;
-    const missingWindow=!this.packets.size||!this.covers(this.loadedBounds);
+    const missingWindow=!this.packets.size||!this.covers(this.loadedBounds,model.view);
     chart.empty.textContent=t((this.loading||this.windowTimer!==null)&&missingWindow?"正在加载趋势…":this.error&&missingWindow?"暂时无法加载趋势，请稍后重试":!model.matched.length?(this.query?"没有匹配的会话":"此时间范围内没有请求"):chart.key==="size"?"暂无可确认的请求大小":"暂无可确认的 Token 用量");
   }
   renderTimeAxis(height) {

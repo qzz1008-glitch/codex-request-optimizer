@@ -696,7 +696,7 @@ function eventRows(){return [
   }
   for(const chart of result.charts){chart.plot.clientWidth=900;chart.svg.clientWidth=900;chart.plot.clientHeight=300;chart.svg.clientHeight=300;}
   ids.get('trend-chart').top=300;ids.get('trend-time-axis').top=600;result.guide.clientWidth=900;result.guide.clientHeight=632;
-  result.render();lines=focusLines(result);assert.equal(lines.length,1);assert.equal(lines[0].attrs.y2,'605');
+  result.resize.callback();lines=focusLines(result);assert.equal(lines.length,1);assert.equal(lines[0].attrs.y2,'605');
   assert.ok(Math.abs(Number(lines[0].attrs.x1)-result.charts[0].points.find(point=>point.packet.id===result.hover).x)<1e-6);
   assert.equal(result.guide.attrs.viewBox,'0 0 900 632');assert.equal(result.timeAxis.attrs.viewBox,'0 0 900 32');
   result.charts[1].svg.onpointerleave();assert.equal(focusLines(result).length,0);
@@ -863,9 +863,18 @@ function eventRows(){return [
   for(const chart of result.charts)assert.ok(chart.points.some(point=>point.packet.id===id(106)));
   slider.value='1';slider.oninput();assert.equal(result.hours,3);result.setRange(1);result.seek(1);frames.shift()();
   assert.equal(result.viewport().duration,3600);
-  for(const chart of result.charts){assert.ok(chart.bounds.end-chart.bounds.start>3600);assert.ok(chart.points.some(point=>point.packet.id===id(106)));chart.plot.clientWidth=800;chart.plot.clientHeight=260;}
-  result.resize.callback();frames.shift()();
-  for(const chart of result.charts)assert.equal(chart.svg.attrs.viewBox,'0 0 800 260');
+  const previousModel=result.chartModel;
+  for(const chart of result.charts){
+   assert.ok(chart.bounds.end-chart.bounds.start>3600);assert.ok(chart.points.some(point=>point.packet.id===id(106)));
+   chart.plot.clientWidth=chart.svg.clientWidth=800.25;chart.plot.clientHeight=chart.svg.clientHeight=260.5;
+  }
+  result.resize.callback();
+  assert.equal(frames.length,0);assert.equal(result.chartModel,previousModel);
+  for(const chart of result.charts)assert.equal(chart.svg.attrs.viewBox,'0 0 800.25 260.5');
+  const points=result.charts.map(chart=>chart.points);
+  result.resize.callback();
+  for(const [index,chart] of result.charts.entries())assert.equal(chart.points,points[index]);
+  assert.equal(frames.length,0);
   assert.equal(result.charts[0].bounds.x(now-100),result.charts[1].bounds.x(now-100));
   const point=result.charts[0].points[0];result.charts[0].svg.onpointermove({clientX:point.x,clientY:point.y});
   result.emphasis='session-a';result.setActive(false);
