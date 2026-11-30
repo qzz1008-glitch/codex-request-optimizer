@@ -20,7 +20,8 @@ from packet_inspector.linux_images import LinuxImageTarget, LinuxImageTransfer, 
 DIRECTORY = "/home/test/.cache/codex-request-optimizer/images"
 TEST_ATTACHMENT = b"\x89PNG\r\n\x1a\nsynthetic-picture"
 ATTACHMENT = "data:image/png;base64," + base64.b64encode(TEST_ATTACHMENT).decode()
-NAME = "i-" + hashlib.sha256(TEST_ATTACHMENT).hexdigest()[:30] + ".png"
+IDENTITY = hashlib.sha256(TEST_ATTACHMENT).hexdigest() + ".png"
+NAME = "i-b1m.png"
 NATIVE = {"type": "function", "name": "view_image"}
 
 
@@ -48,14 +49,14 @@ class ImageTransferTests(unittest.TestCase):
                 data = base64.b64decode(entry["data"], validate=True)
                 self.assertEqual(len(data), entry["size"])
                 self.stored[key] = data
-        return {"directory": DIRECTORY, "confirmed": [key for key in entries if key in self.stored]}
+        return {"directory": DIRECTORY, "confirmed": {key: NAME for key in entries if key in self.stored}}
 
     def rewrite(self):
         return self.transfer.rewrite(encode(self.request), {}, self.target, "device/account")
 
     def test_replaces_paths_only_after_confirming_bytes_and_reuploads_if_missing(self):
         changed, metadata = self.rewrite()
-        self.assertEqual(self.stored, {NAME: TEST_ATTACHMENT})
+        self.assertEqual(self.stored, {IDENTITY: TEST_ATTACHMENT})
         path = DIRECTORY + "/" + NAME
         parts = json.loads(changed)["input"][0]["content"]
         self.assertIn(path, parts[0]["text"])
@@ -63,11 +64,11 @@ class ImageTransferTests(unittest.TestCase):
         self.assertEqual(json.loads(changed)["extra"], self.request["extra"])
         self.assertEqual(metadata["image_paths"], [path])
         self.rewrite()
-        self.assertEqual(self.calls, [{NAME: True}, {NAME: False}])
+        self.assertEqual(self.calls, [{IDENTITY: True}, {IDENTITY: False}])
         self.stored.clear()
         self.rewrite()
-        self.assertEqual(self.calls[-2:], [{NAME: False}, {NAME: True}])
-        self.assertEqual(self.stored, {NAME: TEST_ATTACHMENT})
+        self.assertEqual(self.calls[-2:], [{IDENTITY: False}, {IDENTITY: True}])
+        self.assertEqual(self.stored, {IDENTITY: TEST_ATTACHMENT})
 
     def test_old_native_tool_and_tool_results_are_preserved(self):
         self.request["tools"] = [{"type": "namespace", "name": "functions", "tools": [NATIVE]}]
@@ -85,8 +86,14 @@ class ImageTransferTests(unittest.TestCase):
 
     def test_rejects_acknowledgement_from_a_different_directory(self):
         self.target = LinuxImageTarget(DIRECTORY, lambda *args, **kwargs: {
-            "directory": "/tmp/other/images", "confirmed": [NAME]})
+            "directory": "/tmp/other/images", "confirmed": {IDENTITY: NAME}})
         with self.assertRaisesRegex(ValueError, "未确认"):
+            self.rewrite()
+
+    def test_rejects_an_acknowledged_name_outside_the_image_directory(self):
+        self.target = LinuxImageTarget(DIRECTORY, lambda *args, **kwargs: {
+            "directory": DIRECTORY, "confirmed": {IDENTITY: "../i-b1m.png"}})
+        with self.assertRaisesRegex(ValueError, "文件名"):
             self.rewrite()
 
 
@@ -163,6 +170,8 @@ class LinuxToolTests(unittest.TestCase):
                 self.assertIn("read-only", argv)
                 self.assertIn('mcp_servers={"isolated_vision"={enabled=false,command="/usr/bin/python3"}}', argv)
                 self.assertIn('responses_api_metadata.codex_inspector_parent_thread_id="' + metadata["threadId"] + '"', argv)
+                self.assertIn("responses_api_metadata.codex_inspector_image_source_path="
+                              + json.dumps(str(image), ensure_ascii=False), argv)
                 self.assertEqual(argv[-3:], ["-", "--image", str(image)])
                 Path(argv[argv.index("--output-last-message") + 1]).write_text("Only text", encoding="utf-8")
                 return subprocess.CompletedProcess(argv, 0)

@@ -116,7 +116,7 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
         (manifest, "packet_inspector"), (icon, "packet_inspector/assets"), (licenses, "THIRD_PARTY_LICENSES"),
         *((package / file, "packet_inspector") for file in (
             "update_channel.json", "compress_image.ps1", "isolated_image_tool.ps1", "isolated_image_tool.py",
-            "linux_image_control.py", "windows_install.ps1", "provider_migration_worker.py",
+            "image_names.py", "linux_image_control.py", "windows_install.ps1", "provider_migration_worker.py",
         )),
     )]
     # Pillow is used for PNG, JPEG, WebP and GIF plus drawing the upgrade progress bar.

@@ -4,10 +4,14 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
+import uuid
 
 
 DESCRIPTION = (
@@ -33,6 +37,9 @@ PROMPT = (
 )
 THREAD_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 VERSIONS = {"2025-03-26", "2025-06-18", "2025-11-25"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+MAX_METADATA_BYTES = 128
+SOURCE_ALIAS_TTL = 7 * 24 * 3600
 
 
 def json_quote(value):
@@ -55,6 +62,61 @@ def mcp_override(cli, cwd):
     return "mcp_servers={" + ",".join(entries) + "}"
 
 
+def prune_source_aliases(root):
+    cutoff = time.time() - SOURCE_ALIAS_TTL
+    for folder in root.iterdir():
+        if not re.fullmatch(r"[a-f0-9]{16}", folder.name):
+            continue
+        try:
+            info = folder.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mtime >= cutoff:
+                continue
+            for source in folder.iterdir():
+                if source.stem == "i-" + folder.name[-3:] and source.suffix in IMAGE_EXTENSIONS:
+                    source.unlink(missing_ok=True)
+            folder.rmdir()
+        except OSError:
+            continue
+
+
+def image_metadata_path(image):
+    source = str(image)
+    try:
+        if len(source.encode("utf-8")) <= MAX_METADATA_BYTES and all(ord(char) >= 32 for char in source):
+            return source
+    except UnicodeError:
+        pass
+    identity = uuid.uuid4().hex[:16]
+    name = "i-" + identity[-3:] + image.suffix.lower()
+    roots = (Path.home() / ".cache" / "codex-request-optimizer" / "sources",
+             Path("/tmp") / f"codex-img-{os.getuid()}")
+    for root in roots:
+        try:
+            if len(str(root.resolve() / identity / name).encode("utf-8")) > MAX_METADATA_BYTES:
+                continue
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = root.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                continue
+            root = root.resolve()
+            folder = root / identity
+            target = folder / name
+            if len(str(target).encode("utf-8")) > MAX_METADATA_BYTES:
+                continue
+            prune_source_aliases(root)
+            folder.mkdir(mode=0o700)
+            try:
+                shutil.copyfile(image, target)
+            except OSError:
+                target.unlink(missing_ok=True)
+                folder.rmdir()
+                raise
+            return str(target)
+        except OSError:
+            continue
+    raise ValueError("Could not create a private image path within Codex's 128-byte metadata limit.")
+
+
 def analyze(arguments, metadata):
     if not isinstance(arguments, dict) or not arguments.keys() <= SCHEMA["properties"].keys():
         raise ValueError("Invalid image tool arguments.")
@@ -62,7 +124,7 @@ def analyze(arguments, metadata):
     if not isinstance(source, str) or not source.startswith("/") or "\x00" in source:
         raise ValueError("path must be an absolute Linux image path.")
     image = Path(source).resolve(strict=True)
-    if not image.is_file() or image.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+    if not image.is_file() or image.suffix.lower() not in IMAGE_EXTENSIONS:
         raise ValueError("path must identify a PNG, JPEG, WebP or GIF file.")
     if not 0 < image.stat().st_size <= 50 * 1024 * 1024:
         raise ValueError("Image is empty or larger than 50 MiB.")
@@ -75,11 +137,13 @@ def analyze(arguments, metadata):
     cli = os.environ["CODEX_CLI_PATH"]
     with tempfile.TemporaryDirectory(prefix="codex-isolated-vision-") as work:
         result = Path(work) / "last-message.txt"
+        override = mcp_override(cli, work)
+        source_path = image_metadata_path(image)
         command = [cli, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
                    "--color", "never", "--output-last-message", str(result), "-C", work,
-                   "-c", mcp_override(cli, work),
+                   "-c", override,
                    "-c", 'responses_api_metadata.codex_inspector_request_kind="image_analysis"',
-                   "-c", "responses_api_metadata.codex_inspector_image_source_path=" + json_quote(str(image))]
+                   "-c", "responses_api_metadata.codex_inspector_image_source_path=" + json_quote(source_path)]
         metadata = metadata if isinstance(metadata, dict) else {}
         turn = metadata.get("x-codex-turn-metadata")
         model = turn.get("model") if isinstance(turn, dict) else None
@@ -90,7 +154,7 @@ def analyze(arguments, metadata):
         if isinstance(parent, str) and THREAD_ID.fullmatch(parent):
             command += ["-c", "responses_api_metadata.codex_inspector_parent_thread_id=" + json_quote(parent.lower())]
         # --image accepts multiple paths. Put the stdin prompt marker first.
-        subprocess.run([*command, "-", "--image", str(image)], cwd=work,
+        subprocess.run([*command, "-", "--image", source_path], cwd=work,
                        input=PROMPT + "\n\nRequest: " + instruction, encoding="utf-8",
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=240, check=True)
         with result.open(encoding="utf-8") as stream:

@@ -16,7 +16,7 @@ import tomlkit
 from .analyzer import JsonBytes, decode_body, encode
 from .image_config import TOOL_SERVER, remove_legacy_image_setting
 from .image_isolation import ImageIsolationFailure, decode_inline_image
-from .linux_image_control import LINUX_IMAGE_DATA_DIR
+from .linux_image_control import LINUX_IMAGE_DATA_DIR, LINUX_IMAGE_NAME, LINUX_IMAGE_PATTERN
 from .providers import _get, _put
 from .request_context import IMAGE_PATH_ATTRIBUTE
 
@@ -24,7 +24,7 @@ from .request_context import IMAGE_PATH_ATTRIBUTE
 SETTINGS_BYTES = 512 * 1024
 MAX_STAGE_BYTES = 64 * 1024 * 1024
 NATIVE_NAMES = {"view_image", "functions.view_image"}
-IMAGE_NAMES = re.compile(rb"/(i-[0-9a-f]{30}\.(?:png|jpg|webp|gif))\b")
+IMAGE_NAMES = re.compile(rf"/({LINUX_IMAGE_PATTERN})\b".encode("ascii"))
 MCP_TOOL = ["mcp_servers", TOOL_SERVER]
 
 
@@ -137,13 +137,19 @@ class LinuxImageTransfer:
 
         def store(entries):
             result = target.store(entries, referenced)
-            if result.get("directory") != directory or not isinstance(result.get("confirmed"), list):
+            names = result.get("confirmed")
+            if result.get("directory") != directory or not isinstance(names, dict):
                 raise ValueError("Linux 未确认图片上传结果。")
-            return {name for name in result["confirmed"] if isinstance(name, str) and name in entries}
+            if any(identity not in entries or not isinstance(name, str) or not LINUX_IMAGE_NAME.fullmatch(name)
+                   or not name.endswith(PurePosixPath(identity).suffix) for identity, name in names.items()):
+                raise ValueError("Linux 未确认有效的图片文件名。")
+            return names
 
         confirmed = store(manifest(payloads, payloads.keys() - known))
-        missing = payloads.keys() - confirmed
-        if missing and store(manifest(missing, missing)) != missing:
+        missing = payloads.keys() - confirmed.keys()
+        if missing:
+            confirmed.update(store(manifest(missing, missing)))
+        if confirmed.keys() != payloads.keys() or len(set(confirmed.values())) != len(confirmed):
             raise ValueError("Linux 未确认所有图片已写入。")
         with self._lock:
             for name in payloads:
@@ -152,6 +158,7 @@ class LinuxImageTransfer:
                 self._known.move_to_end(key)
             while len(self._known) > 4096:
                 self._known.popitem(last=False)
+        return confirmed
 
     def rewrite(self, raw, headers, target, scope):
         encoding = headers.get("Content-Encoding", headers.get("content-encoding", "identity"))
@@ -191,24 +198,27 @@ class LinuxImageTransfer:
                     payload, extension = decode_inline_image(part.get("image_url"))
                 except ImageIsolationFailure:
                     continue
-                name = "i-" + hashlib.sha256(payload).hexdigest()[:30] + extension
-                payloads.setdefault(name, payload)
+                identity = hashlib.sha256(payload).hexdigest() + extension
+                payloads.setdefault(identity, payload)
                 pointer = f"/input/{number}/{field}"
-                path = str(directory / name)
-                attachments[f"{pointer}/{index}"] = path
+                attachments[f"{pointer}/{index}"] = identity
                 if field == "content" and index and isinstance(parts[index - 1], dict):
                     previous = parts[index - 1].get("text")
                     if isinstance(previous, str):
                         tags = list(IMAGE_PATH_ATTRIBUTE.finditer(previous))
                         if len(tags) == 1:
                             a, b = tags[0].span(1)
-                            texts[f"{pointer}/{index - 1}/text"] = previous[:a] + escape(path, quote=True) + previous[b:]
+                            texts[f"{pointer}/{index - 1}/text"] = (previous[:a], identity, previous[b:])
         if not attachments:
             return None
         if sum(map(len, payloads.values())) > MAX_STAGE_BYTES:
             raise ValueError("此请求的图片超过单次 Linux 上传上限。")
+        names = self._stage(target, scope, payloads, sorted({value.decode() for value in IMAGE_NAMES.findall(decoded)}))
+        paths = {identity: str(directory / name) for identity, name in names.items()}
         spans = JsonBytes(decoded).spans
-        values = {**texts, **{pointer: {"type": "input_text", "text": path} for pointer, path in attachments.items()}}
+        values = {pointer: before + escape(paths[identity], quote=True) + after
+                  for pointer, (before, identity, after) in texts.items()}
+        values.update({pointer: {"type": "input_text", "text": paths[identity]} for pointer, identity in attachments.items()})
         replacements = sorted((spans[pointer][0], spans[pointer][1], encode(value))
                               for pointer, value in values.items())
         pieces, cursor = [], 0
@@ -216,9 +226,8 @@ class LinuxImageTransfer:
             pieces.extend((decoded[cursor:start], replacement))
             cursor = end
         changed = b"".join((*pieces, decoded[cursor:]))
-        self._stage(target, scope, payloads, sorted({value.decode() for value in IMAGE_NAMES.findall(decoded)}))
         return changed, {"image_isolation_applied": True, "image_isolation_removed": len(attachments),
-                         "image_paths": sorted(set(attachments.values())),
+                         "image_paths": sorted(paths.values()),
                          "image_isolation_decoded_before": len(decoded), "image_isolation_decoded_after": len(changed)}
 
 

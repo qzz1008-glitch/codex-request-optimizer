@@ -14,6 +14,7 @@ import uuid
 
 from .analyzer import JsonBytes, decode_body, encode
 from .clipboard_images import ATTACHMENT_NAME, STAGING_NAME, ClipboardImageCache, rewrite_clipboard_text
+from .image_names import SHORT_IMAGE_NAME, image_cache_name, registered_image_names
 from .overflow import encode_changed_info
 from .locking import file_lock
 from .request_context import IMAGE_PATH_ATTRIBUTE, image_analysis_metadata, local_image_path, request_image_paths
@@ -93,6 +94,7 @@ class ImageIsolation:
             except OSError:
                 result["errors"] += 1
                 continue
+            registered = registered_image_names(directory)
             with entries:
                 for entry in entries:
                     if stop and stop():
@@ -100,6 +102,8 @@ class ImageIsolation:
                     path = Path(entry.path)
                     staging = STAGING_NAME.fullmatch(path.name)
                     if not (staging or ATTACHMENT_NAME.fullmatch(path.name)):
+                        continue
+                    if SHORT_IMAGE_NAME.fullmatch(path.name) and path.name.casefold() not in registered:
                         continue
                     try:
                         if not self.clipboard._regular(path):
@@ -207,15 +211,11 @@ class ImageIsolation:
                                 protected.add(existing)
                                 return existing.resolve()
             self.directory.mkdir(parents=True, exist_ok=True)
-            sequence = 0
-            while True:
-                suffix = "-" + str(sequence) if sequence else ""
-                target = self.directory / (stem[:32 - len(suffix)] + suffix + extension)
-                if (target.is_symlink() or getattr(target, "is_junction", lambda: False)()
-                        or target.exists() and not target.is_file()):
-                    raise ImageIsolationFailure("image_attachment_conflict", "本地附件路径异常。")
-                if not target.exists():
-                    break
+            target = self.directory / image_cache_name(self.directory, digest, extension, reserve=True)
+            if (target.is_symlink() or getattr(target, "is_junction", lambda: False)()
+                    or target.exists() and not target.is_file()):
+                raise ImageIsolationFailure("image_attachment_conflict", "本地附件路径异常。")
+            if target.is_file():
                 if target.stat().st_size == len(payload):
                     with target.open("rb") as stream:
                         same = hashlib.file_digest(stream, "sha256").hexdigest() == digest
@@ -223,8 +223,6 @@ class ImageIsolation:
                         target.touch()
                         protected.add(target)
                         return target.resolve()
-                # A short-name collision must never substitute another image.
-                sequence += 1
             total = self._prune(protected)["bytes"]
             if total + len(payload) > MAX_ATTACHMENTS_BYTES:
                 raise ImageIsolationFailure("image_attachment_storage_full", "图片附件缓存已满，未上传原始图片。", 507)

@@ -109,15 +109,30 @@ class ImageCacheTests(unittest.TestCase):
         stale = self.cache.directory / ("a" * 32 + ".new")
         fresh = self.cache.directory / ("b" * 32 + ".new")
         foreign = self.cache.directory / "keep-my-photo.png"
+        unregistered = self.cache.directory / "i-001.png"
         nested = self.cache.directory / "nested" / ("c" * 32 + ".png")
         nested.parent.mkdir()
-        for path in (stale, fresh, foreign, nested):
+        for path in (stale, fresh, foreign, unregistered, nested):
             path.write_bytes(b"synthetic")
-        for path in (stale, foreign, nested):
+        for path in (stale, foreign, unregistered, nested):
             self.age(path, 4000 if path == stale else ATTACHMENT_TTL + 1)
         self.cache.maintenance(self.busy)
         self.assertFalse(stale.exists())
-        self.assertTrue(all(path.exists() for path in (fresh, foreign, nested)))
+        self.assertTrue(all(path.exists() for path in (fresh, foreign, unregistered, nested)))
+
+    def test_expired_short_path_stays_reserved_for_the_same_image(self):
+        first_payload = b"synthetic image 15"
+        collision_payload = b"synthetic image 265"
+        first = self.cache._store_payload(first_payload, ".png", set())
+        self.age(first)
+        self.cache.maintenance(self.busy)
+        self.assertFalse(first.exists())
+
+        reopened = ImageIsolation(self.root / "data")
+        second = reopened._store_payload(collision_payload, ".png", set())
+        self.assertNotEqual(first, second)
+        self.assertFalse(first.exists())
+        self.assertEqual(reopened._store_payload(first_payload, ".png", set()), first)
 
     def test_expired_aliases_and_aliases_to_removed_files_are_reclaimed(self):
         source = self.root / "codex-clipboard-00000000-0000-0000-0000-000000000001.png"

@@ -82,6 +82,44 @@ function Get-ImageParentThreadId($Metadata) {
     return $null
 }
 
+function Remove-ExpiredImageSources([string]$Root) {
+    $cutoff = [DateTime]::UtcNow.AddDays(-7)
+    foreach ($folder in Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue) {
+        if ($folder.Name -notmatch '\A[0-9a-f]{16}\z' -or $folder.LastWriteTimeUtc -ge $cutoff -or
+            ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+        $stem = 'i-' + $folder.Name.Substring(13)
+        foreach ($entry in Get-ChildItem -LiteralPath $folder.FullName -File -ErrorAction SilentlyContinue) {
+            if ($entry.BaseName -ne $stem -or $entry.Extension -notin @('.png','.jpg','.jpeg','.webp','.gif')) { continue }
+            try { [IO.File]::Delete($entry.FullName) } catch [IO.IOException], [UnauthorizedAccessException] {}
+        }
+        try { [IO.Directory]::Delete($folder.FullName) } catch [IO.IOException], [UnauthorizedAccessException] {}
+    }
+}
+
+function Get-ImageMetadataPath([IO.FileInfo]$Image) {
+    if ([Text.Encoding]::UTF8.GetByteCount($Image.FullName) -le 128) { return $Image.FullName }
+    $id = [guid]::NewGuid().ToString('N').Substring(0,16)
+    $name = 'i-' + $id.Substring(13) + $Image.Extension.ToLowerInvariant()
+    foreach ($base in @($env:LOCALAPPDATA, $env:USERPROFILE) | Select-Object -Unique) {
+        if (-not $base -or -not [IO.Path]::IsPathRooted($base)) { continue }
+        $root = [IO.Path]::GetFullPath((Join-Path $base 'codex-img-src'))
+        $folder = Join-Path $root $id
+        $target = Join-Path $folder $name
+        if ([Text.Encoding]::UTF8.GetByteCount($target) -gt 128) { continue }
+        try {
+            $null = [IO.Directory]::CreateDirectory($root)
+            if ([IO.File]::GetAttributes($root) -band [IO.FileAttributes]::ReparsePoint) { continue }
+            Remove-ExpiredImageSources $root
+            $null = New-Item -ItemType Directory -Path $folder -ErrorAction Stop
+            [IO.File]::Copy($Image.FullName, $target, $false)
+            return $target
+        } catch [IO.IOException], [UnauthorizedAccessException] {
+            continue
+        }
+    }
+    throw "Could not create a private image path within Codex's 128-byte metadata limit."
+}
+
 function Invoke-ImageAnalysis($Arguments, [string]$ParentThreadId, $ParentModel) {
     if (-not $Arguments -or $Arguments -is [string] -or $Arguments -is [array]) { throw 'Invalid image tool arguments.' }
     foreach ($name in $Arguments.PSObject.Properties.Name) {
@@ -114,14 +152,15 @@ function Invoke-ImageAnalysis($Arguments, [string]$ParentThreadId, $ParentModel)
     $work = Join-Path $temporaryRoot ('codex-isolated-vision-' + [guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $work
     try {
-        $upload = $image.FullName
+        $sourcePath = Get-ImageMetadataPath $image
+        $upload = $sourcePath
         if ($image.Length -gt 409600) {
             $upload = Join-Path $work 'upload.jpg'
             $helper = Join-Path $PSScriptRoot 'compress_image.ps1'
             $powershell = Join-Path $PSHOME 'powershell.exe'
             if (-not (Test-Path -LiteralPath $powershell -PathType Leaf)) { $powershell = (Get-Process -Id $PID).Path }
             $converted = Invoke-ToolProcess $powershell @('-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',
-                '-File',$helper,'-InputPath',$image.FullName,'-OutputPath',$upload,'-MaxBytes','409600','-MaxDimension','1600') 90 $work
+                '-File',$helper,'-InputPath',$sourcePath,'-OutputPath',$upload,'-MaxBytes','409600','-MaxDimension','1600') 90 $work
             if ($converted.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $upload -PathType Leaf) -or
                 (Get-Item -LiteralPath $upload).Length -gt 409600) { throw 'Image compression failed.' }
         }
@@ -155,7 +194,7 @@ function Invoke-ImageAnalysis($Arguments, [string]$ParentThreadId, $ParentModel)
             '--skip-git-repo-check','--sandbox','read-only','--color','never',
             '--output-last-message',$resultPath,'-C',$work,'-c',$override,
             '-c','responses_api_metadata.codex_inspector_request_kind="image_analysis"',
-            '-c',('responses_api_metadata.codex_inspector_image_source_path=' + ($image.FullName | ConvertTo-Json -Compress)))
+            '-c',('responses_api_metadata.codex_inspector_image_source_path=' + ($sourcePath | ConvertTo-Json -Compress)))
         if ($ParentThreadId -match '\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z') {
             $cliArguments += @('-c',('responses_api_metadata.codex_inspector_parent_thread_id="' +
                 $ParentThreadId.ToLowerInvariant() + '"'))

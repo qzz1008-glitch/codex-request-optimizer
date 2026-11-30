@@ -12,9 +12,14 @@ import subprocess
 import tempfile
 import time
 
+if __package__:
+    from .image_names import SHORT_IMAGE_NAME, SHORT_IMAGE_STEM, image_cache_name, registered_image_names
+
 
 LINUX_IMAGE_DATA_DIR = "~/.cache/codex-request-optimizer"
-LINUX_IMAGE_NAME = re.compile(r"i-[a-f0-9]{30}\.(?:png|jpg|webp|gif)\Z")
+LINUX_IMAGE_PATTERN = rf"(?:{SHORT_IMAGE_STEM}|i-[a-f0-9]{{30}})\.(?:png|jpg|webp|gif)"
+LINUX_IMAGE_NAME = re.compile(LINUX_IMAGE_PATTERN)
+LINUX_IMAGE_ID = re.compile(r"([a-f0-9]{64})(\.(?:png|jpg|webp|gif))")
 LINUX_IMAGE_TTL = 7 * 24 * 3600
 LINUX_IMAGE_MAX = 50 * 1024 * 1024
 LINUX_TOOL_OWNER = "codex-packet-inspector/linux-image-tool"
@@ -49,39 +54,55 @@ def linux_image_directory(value):
 
 
 def linux_image_store(directory, entries, referenced):
-    confirmed = []
+    confirmed = {}
     now = time.time()
-    for name, entry in entries.items():
-        if not LINUX_IMAGE_NAME.fullmatch(name) or not 0 < entry["size"] <= LINUX_IMAGE_MAX:
+    for identity, entry in entries.items():
+        match = LINUX_IMAGE_ID.fullmatch(identity)
+        if not match or not 0 < entry["size"] <= LINUX_IMAGE_MAX:
             raise ValueError("图片缓存条目无效。")
+        digest, extension = match.groups()
+        data = base64.b64decode(entry["data"], validate=True) if "data" in entry else None
+        if data is not None and (len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != digest):
+            raise ValueError("图片上传校验失败。")
+        name = image_cache_name(directory, digest, extension, reserve=data is not None)
+        if not name:
+            continue
         path = directory / name
         try:
             info = path.lstat()
         except FileNotFoundError:
             info = None
-        if (info and stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
-                and not info.st_mode & 0o077 and info.st_size == entry["size"]):
+        if info and (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise ValueError("图片缓存路径异常。")
+        existing = None
+        if info and info.st_size == entry["size"]:
+            existing = hashlib.sha256()
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    existing.update(block)
+        if existing and existing.hexdigest() == digest:
             os.utime(path, None, follow_symlinks=False)
-        elif "data" in entry:
-            data = base64.b64decode(entry["data"], validate=True)
-            if len(data) != entry["size"] or hashlib.sha256(data).hexdigest()[:30] != name[2:32]:
-                raise ValueError("图片上传校验失败。")
+        elif data is not None:
             linux_write_private(path, data)
         else:
             continue
-        confirmed.append(name)
+        confirmed[identity] = name
 
     # Keep active references alive and make expiry independent of requests to
     # the Windows UI. Only our own filenames in this directory are eligible.
-    protected = set(entries) | set(referenced)
+    written = set(confirmed.values())
+    protected = written | referenced
+    registered = registered_image_names(directory)
     for path in directory.iterdir():
         if not LINUX_IMAGE_NAME.fullmatch(path.name):
+            continue
+        if SHORT_IMAGE_NAME.fullmatch(path.name) and path.name not in registered:
             continue
         try:
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
                 continue
-            if path.name in referenced and path.name not in entries:
+            if path.name in referenced and path.name not in written:
                 os.utime(path, None, follow_symlinks=False)
             elif path.name not in protected and max(info.st_atime, info.st_mtime) < now - LINUX_IMAGE_TTL:
                 path.unlink()

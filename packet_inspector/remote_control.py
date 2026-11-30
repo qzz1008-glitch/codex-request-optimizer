@@ -8,7 +8,8 @@ from .native_state import LABEL_READER
 RESULT_PREFIX = "INSPECTOR_CONNECTION_RESULT:"
 SSH_LABEL_BATCH = 32
 
-LINUX_IMAGE_SCRIPT = Path(__file__).with_name("linux_image_control.py").read_text(encoding="utf-8")
+LINUX_IMAGE_SCRIPT = "\n".join(Path(__file__).with_name(name).read_text(encoding="utf-8")
+                               for name in ("image_names.py", "linux_image_control.py"))
 PROVIDER_MIGRATION_WORKER = Path(__file__).with_name("provider_migration_worker.py").read_text(encoding="utf-8")
 
 SCRIPT = (f"PROVIDER_MIGRATION_WORKER = {PROVIDER_MIGRATION_WORKER!r}\n"

@@ -573,6 +573,35 @@ $arguments = $script:ObservedArguments
             self.assertEqual({server["name"] for server in listed}, set(servers))
             self.assertTrue(all(server["enabled"] is False for server in listed))
 
+    def test_unicode_long_path_is_always_attached_as_a_retained_short_source(self):
+        image = self.root / ("图" * 44 + ".png")
+        image.write_text("synthetic source", encoding="ascii")
+        path = str(image).replace("'", "''")
+        profile = str(self.root).replace("'", "''")
+        report = self.powershell("""
+$env:LOCALAPPDATA = '""" + profile + """'
+function Find-CodexCli { return 'fake-codex' }
+function Invoke-ToolProcess($Executable, $Arguments, $TimeoutSeconds, $WorkingDirectory, $InputText) {
+    if ($Arguments[0] -eq '--profile') { return @{ExitCode=0;Output='[]'} }
+    $script:ObservedArguments = $Arguments
+    $result = $Arguments[[array]::IndexOf($Arguments,'--output-last-message')+1]
+    [IO.File]::WriteAllText($result,'Analysis completed')
+    return @{ExitCode=0;Output=''}
+}
+$answer = Invoke-ImageAnalysis ([pscustomobject]@{path='""" + path + """'}) $null 'gpt-6.2-sol'
+$arguments = $script:ObservedArguments
+@{answer=$answer;upload=$arguments[[array]::IndexOf($arguments,'--image')+1];
+  metadata=@($arguments | Where-Object {$_ -like 'responses_api_metadata.*'})} | ConvertTo-Json -Compress
+""")
+        self.assertGreater(len(str(image).encode("utf-8")), 128)
+        self.assertEqual(report["answer"], "Analysis completed")
+        path_field = next(value for value in report["metadata"] if "image_source_path=" in value)
+        source = Path(tomllib.loads(path_field)["responses_api_metadata"]["codex_inspector_image_source_path"])
+        self.assertLessEqual(len(str(source).encode("utf-8")), 128)
+        self.assertRegex(source.stem, r"^i-[a-z0-9]{3}$")
+        self.assertEqual(source, Path(report["upload"]))
+        self.assertEqual(source.read_text(encoding="ascii"), image.read_text(encoding="ascii"))
+
     def test_compressed_upload_keeps_explicit_source_after_temporary_copy_is_removed(self):
         image = self.root / "source 原图.png"
         with image.open("wb") as fixture:

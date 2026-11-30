@@ -10,10 +10,13 @@ import uuid
 import weakref
 
 from .locking import file_lock
+from .image_names import SHORT_IMAGE_NAME, SHORT_IMAGE_STEM, registered_image_names
 from .request_context import IMAGE_PATH_ATTRIBUTE, local_image_path
 
 CLIPBOARD_NAME = re.compile(r"codex-clipboard-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(?:png|jpe?g|webp|gif)", re.I)
-ATTACHMENT_NAME = re.compile(r"(?:[a-f0-9]{64}|[a-f0-9]{32}|i-[a-f0-9]{30}|i-[a-f0-9]{1,28}-[1-9][0-9]*)\.(?:png|jpe?g|webp|gif)", re.I)
+ATTACHMENT_NAME = re.compile(
+    rf"(?:{SHORT_IMAGE_STEM}|[a-f0-9]{{64}}|[a-f0-9]{{32}}|i-[a-f0-9]{{30}}|i-[a-f0-9]{{1,28}}-[1-9][0-9]*)"
+    r"\.(?:png|jpe?g|webp|gif)", re.I)
 STAGING_NAME = re.compile(r"(?:\.clipboard-)?[0-9a-f]{32}\.new")
 MAX_ALIASES = 4096
 MAX_ALIAS_BYTES = 4 * 1024 * 1024
@@ -39,6 +42,8 @@ class ClipboardImageCache:
     def _eligible(self, path):
         parent = path.parent.resolve()
         if parent == self.directory or parent in self.previous_directories:
+            if SHORT_IMAGE_NAME.fullmatch(path.name):
+                return bool(registered_image_names(parent, path.name.casefold()))
             return bool(ATTACHMENT_NAME.fullmatch(path.name))
         return self.is_clipboard_source(path)
 

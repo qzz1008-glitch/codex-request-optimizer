@@ -570,7 +570,7 @@ class ImageRewriteTests(unittest.TestCase):
         self.assertEqual([p["type"] for p in parts], ["input_text"] * 3)
         attachments = list(self.isolation.directory.glob("*.png"))
         self.assertEqual(len(attachments), 1)
-        self.assertEqual(len(attachments[0].stem), 32)
+        self.assertEqual(len(attachments[0].stem), 5)
         self.assertEqual(parts[1], {"type": "input_text", "text": str(attachments[0].resolve())})
         self.assertEqual(parts[2], parts[1])
         self.assertNotIn("data:image", wire.decode())
@@ -582,12 +582,15 @@ class ImageRewriteTests(unittest.TestCase):
         payload = base64.b64decode(part["image_url"].split(",", 1)[1])
         digest = hashlib.sha256(payload).hexdigest()
         self.isolation.directory.mkdir()
-        occupied = self.isolation.directory / ("i-" + digest[:30] + ".png")
+        from packet_inspector.image_names import image_cache_name
+        with tempfile.TemporaryDirectory() as folder:
+            first_name = image_cache_name(Path(folder), digest, ".png", reserve=True)
+        occupied = self.isolation.directory / first_name
         other = b"x" * len(payload)
         occupied.write_bytes(other)
         target = self.isolation._store(part["image_url"], set())
         self.assertNotEqual(target, occupied)
-        self.assertLessEqual(len(target.stem), 32)
+        self.assertEqual(len(target.stem), 5)
         self.assertEqual(target.read_bytes(), payload)
         self.assertEqual(occupied.read_bytes(), other)
         self.assertEqual(self.isolation._store(part["image_url"], set()), target)
