@@ -3144,7 +3144,6 @@ function renderRetryTime(details,m) {
   hint.push(`${upstreamText} · ${t("上游要求（Retry-After）")}`);
   const value=fact(details,t("重试时间"),duration(wait)).lastChild;
   value.title=hint.join("\n");
-  value.classList.add("retry-time-value");
 }
 function requestProtectionPanel(m) {
   const flags=packetProtection(m);
