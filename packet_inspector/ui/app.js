@@ -3173,9 +3173,10 @@ function requestProtectionPanel(m) {
     const after=[m.relay_wire_bytes,m.outbound_wire_bytes].find(value=>Number.isSafeInteger(value)&&value>=0);
     fact(overflow,t("处理后大小"),size(after));
   }
-  const retryCount=autoRetryCount(m),retry=item("retry","retry");
+  const retry=item("retry","retry");
   if(retry) {
-    fact(retry,t("重试次数"),retryCount>0?nf.format(retryCount):"—");
+    const retryCount=autoRetryCount(m);
+    if(retryCount>0)fact(retry,t("重试次数"),nf.format(retryCount));
     renderRetryTime(retry,m);
   }
   const optimization=item("optimization","optimization");

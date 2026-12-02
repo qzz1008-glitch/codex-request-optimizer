@@ -150,29 +150,29 @@ assert.equal(headings()[2].value,'—');
 assert.equal(details('retry'),undefined);
 context.renderHeaders(packet({outcome:'cancelled',scheduled_retries:1}));
 assert.equal(headings()[2].value,'—');
-context.renderHeaders({capacity_retry_count:2});
+context.renderHeaders({capacity_retry_count:1});
 assert.equal(headings()[2].value,'✓');
-assert.deepEqual(fields(details('retry')),{'重试次数':'2'});
+assert.deepEqual(fields(details('retry')),{'重试次数':'1'});
 context.renderHeaders({source:'live',native_retry_advised:true,capacity_retry_count:0,
   native_retry_delay_ms:355000,capacity_retry_diagnostic:{max_retries:15,scheduled_retries:1}});
 assert.equal(headings()[2].value,'✓');
 const retryValue=()=>details('retry').children.at(-1).lastChild;
-assert.deepEqual(fields(details('retry')),{'重试次数':'—','重试时间':'355 秒'});
+assert.deepEqual(fields(details('retry')),{'重试时间':'355 秒'},'A retry wait does not record a retry count');
 assert.equal(retryValue().title,'未记录 · 本地设置\n未记录 · 上游要求（Retry-After）','A legacy delay cannot stand in for either input');
 const retryMeta={native_retry_advised:true,native_retry_delay_ms:355000,configured_retry_delay_ms:30000,upstream_retry_delay_ms:355000};
 context.renderHeaders(retryMeta);
-assert.deepEqual(fields(details('retry')),{'重试次数':'—','重试时间':'355 秒'});
+assert.deepEqual(fields(details('retry')),{'重试时间':'355 秒'});
 assert.equal(retryValue().title,'max(30, 355)\n30 秒 · 本地设置\n355 秒 · 上游要求（Retry-After）');
 for(const upstream of [0,10000,null]) {
   context.renderHeaders({...retryMeta,native_retry_delay_ms:30000,upstream_retry_delay_ms:upstream});
-  assert.deepEqual(fields(details('retry')),{'重试次数':'—','重试时间':'30 秒'});
+  assert.deepEqual(fields(details('retry')),{'重试时间':'30 秒'});
   const hint=upstream===null?'30 秒 · 本地设置\n未提供有效值 · 上游要求（Retry-After）':
     `max(30, ${upstream/1000})\n30 秒 · 本地设置\n${upstream/1000} 秒 · 上游要求（Retry-After）`;
   assert.equal(retryValue().title,hint);
 }
 english=true;
 context.renderHeaders(retryMeta);
-assert.deepEqual(fields(details('retry')),{'Retry count':'—','Retry wait':'355 s'});
+assert.deepEqual(fields(details('retry')),{'Retry wait':'355 s'});
 assert.equal(retryValue().title,'max(30, 355)\n30 s · Local setting\n355 s · Upstream Retry-After');
 english=false;
 context.renderHeaders({});
