@@ -38,7 +38,8 @@ class NativeRetryTests(unittest.TestCase):
                 self.assertTrue(result.startswith(CREATED + prefix))
                 value = json.loads(result[len(CREATED + prefix):].strip().removeprefix(b"data: "))
                 self.assertEqual(value["response"]["error"]["headers"]["Retry-After"], "7")
-                self.assertEqual(records, [{"native_retry_advised":True, "native_retry_delay_ms":7000}])
+                self.assertEqual(records, [{"native_retry_advised": True, "native_retry_delay_ms": 7000,
+                                            "configured_retry_delay_ms": 7000, "upstream_retry_delay_ms": None}])
 
     def test_visible_output_is_yielded_before_reading_the_failure(self):
         text = frame("response.output_text.delta", delta="show immediately")
@@ -99,7 +100,15 @@ class NativeRetryTests(unittest.TestCase):
                 result, records = self.stream(body)
                 self.assertIn(b'"Retry-After":"7"', result)
                 self.assertEqual(records[0]["native_retry_delay_ms"], 7000)
+                self.assertEqual(records[0]["configured_retry_delay_ms"], 7000)
                 self.assertEqual(records[0]["upstream_retry_delay_ms"], seconds * 1000)
+
+    def test_later_advice_clears_a_previous_upstream_value(self):
+        body = frame("response.failed", response={"error": {"code": "server_is_overloaded",
+                     "headers": {"Retry-After": "355"}}})
+        _, records = self.stream(body + FAILED, delay=30)
+        self.assertEqual([record["upstream_retry_delay_ms"] for record in records], [355000, None])
+        self.assertEqual([record["native_retry_delay_ms"] for record in records], [355000, 30000])
 
     def test_disabled_unknown_noncapacity_or_encoded_content_is_unchanged(self):
         cases = [frame("response.output_text.delta", delta="Selected model is at capacity. Please try a different model."),
@@ -123,6 +132,7 @@ class NativeRetryTests(unittest.TestCase):
             self.assertEqual(int(prepared.headers["Content-Length"]), len(result))
             self.assertNotIn("ETag", prepared.headers)
             self.assertTrue(records[0]["native_retry_advised"])
+            self.assertEqual(records[0]["configured_retry_delay_ms"], 9000)
             self.assertEqual(records[0]["upstream_retry_delay_ms"], 3000)
             prepared.close()
             self.assertTrue(response.closed)

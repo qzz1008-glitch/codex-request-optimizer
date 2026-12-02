@@ -373,7 +373,8 @@ class RuntimeSettingsTests(unittest.TestCase):
             self.assertEqual(meta["capacity_retry_diagnostic"]["attempt_count"], 1)
             status, detail = self.api("/api/packets/" + meta["id"])
             self.assertEqual(status, 200)
-            self.assertEqual(detail.get("upstream_retry_delay_ms"),
+            self.assertEqual(detail["configured_retry_delay_ms"], delay * 1000)
+            self.assertEqual(detail["upstream_retry_delay_ms"],
                              upstream_delay * 1000 if upstream_delay is not None else None)
 
     def test_invalid_wait_setting_does_not_partially_save(self):

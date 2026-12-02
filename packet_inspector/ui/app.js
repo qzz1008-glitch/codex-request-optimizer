@@ -2997,7 +2997,7 @@ function packetDetailVersion(p) {
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
     p.transport_input_bytes,p.transport_wire_bytes,p.inline_image_bytes,p.image_isolation_decoded_before,p.image_isolation_decoded_after,
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
-    p.native_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
+    p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
     p.upstream_usage,p.reported_usage,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
     p.relay_wire_bytes,p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
@@ -3132,6 +3132,20 @@ function requestForwardingPanel(m) {
   section.append(facts);
   return section;
 }
+function renderRetryTime(details,m) {
+  const valid=value=>Number.isSafeInteger(value)&&value>=0;
+  const wait=m.native_retry_delay_ms,configured=m.configured_retry_delay_ms,upstream=m.upstream_retry_delay_ms;
+  if(!valid(wait))return;
+  const duration=value=>nf.format(value/1000)+" "+t("秒");
+  const hint=[];
+  if(valid(configured)&&valid(upstream))hint.push(`max(${configured/1000}, ${upstream/1000})`);
+  hint.push(`${valid(configured)?duration(configured):t("未记录")} · ${t("本地设置")}`);
+  const upstreamText=valid(upstream)?duration(upstream):t(upstream===null?"未提供有效值":"未记录");
+  hint.push(`${upstreamText} · ${t("上游要求（Retry-After）")}`);
+  const value=fact(details,t("重试时间"),duration(wait)).lastChild;
+  value.title=hint.join("\n");
+  value.classList.add("retry-time-value");
+}
 function requestProtectionPanel(m) {
   const flags=packetProtection(m);
   const title=t("请求保护"),steps=panel(title,{headingTag:"h2"});
@@ -3163,8 +3177,7 @@ function requestProtectionPanel(m) {
   const retryCount=autoRetryCount(m),retry=item("retry","retry");
   if(retry) {
     fact(retry,t("重试次数"),retryCount>0?nf.format(retryCount):"—");
-    const wait=m.upstream_retry_delay_ms;
-    if(Number.isSafeInteger(wait)&&wait>=0)fact(retry,t("上游要求等待"),nf.format(wait/1000)+" "+t("秒"));
+    renderRetryTime(retry,m);
   }
   const optimization=item("optimization","optimization");
   if(optimization) {

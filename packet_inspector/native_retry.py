@@ -58,11 +58,10 @@ def advise(payload, seconds, headers, record):
     updated = {k: v for k, v in (current or {}).items() if k.lower() != "retry-after"}
     updated["Retry-After"] = str(delay)
     error["headers"] = updated
-    fields = {"native_retry_advised": True, "native_retry_delay_ms": delay * 1000}
-    if upstream_delay is not None:
-        fields["upstream_retry_delay_ms"] = upstream_delay * 1000
     try:
-        record(**fields)
+        record(native_retry_advised=True, native_retry_delay_ms=delay * 1000,
+               configured_retry_delay_ms=seconds * 1000,
+               upstream_retry_delay_ms=upstream_delay * 1000 if upstream_delay is not None else None)
     except Exception:
         # Capture/diagnostic failures must not interrupt the forwarded response.
         pass
