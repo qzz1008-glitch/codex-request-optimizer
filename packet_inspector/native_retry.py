@@ -18,16 +18,16 @@ MAX_DELAY_SECONDS = 99
 
 
 def header_delay(headers):
-    """Honor both numeric and HTTP-date advice, without persisting header values."""
+    """Parse numeric or HTTP-date advice, returning None if none is valid."""
     if not hasattr(headers, "items"):
-        return 0
+        return None
     values = [v for k, v in headers.items() if k.lower() == "retry-after"]
-    delay = 0
+    delay = None
     for value in values:
         try:
             seconds = float(value)
             if math.isfinite(seconds) and seconds >= 0:
-                delay = max(delay, math.ceil(seconds))
+                delay = max(delay or 0, math.ceil(seconds))
                 continue
         except (ValueError, TypeError, OverflowError):
             pass
@@ -35,7 +35,7 @@ def header_delay(headers):
             target = parsedate_to_datetime(value)
             if target.tzinfo is None:
                 target = target.replace(tzinfo=timezone.utc)
-            delay = max(delay, math.ceil((target - datetime.now(timezone.utc)).total_seconds()))
+            delay = max(delay or 0, math.ceil((target - datetime.now(timezone.utc)).total_seconds()))
         except (ValueError, TypeError, OverflowError):
             pass
     return delay
@@ -52,12 +52,17 @@ def advise(payload, seconds, headers, record):
     current = error.get("headers")
     if current is not None and not isinstance(current, dict):
         return False
-    delay = max(seconds, header_delay(headers), header_delay(current or {}))
+    upstream_delays = (header_delay(headers), header_delay(current))
+    upstream_delay = max((value for value in upstream_delays if value is not None), default=None)
+    delay = max(seconds, upstream_delay or 0)
     updated = {k: v for k, v in (current or {}).items() if k.lower() != "retry-after"}
     updated["Retry-After"] = str(delay)
     error["headers"] = updated
+    fields = {"native_retry_advised": True, "native_retry_delay_ms": delay * 1000}
+    if upstream_delay is not None:
+        fields["upstream_retry_delay_ms"] = upstream_delay * 1000
     try:
-        record(native_retry_advised=True, native_retry_delay_ms=delay * 1000)
+        record(**fields)
     except Exception:
         # Capture/diagnostic failures must not interrupt the forwarded response.
         pass

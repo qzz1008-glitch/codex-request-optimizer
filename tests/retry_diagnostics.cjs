@@ -88,6 +88,7 @@ assert.deepEqual(uniqueImageRows(repeatedImages),['first','new-image'],'Loading 
 const waitingPacket={id:'pending',state:'captured',status:null};
 for(const fields of [{image_isolation_applied:true},{image_paths:['C:\\image.png']},
   {upstream_usage:{input_tokens:123},reported_usage:{input_tokens:500000}},
+  {upstream_retry_delay_ms:355000},
   {inline_image_bytes:123},{transport_input_bytes:1000},{transport_wire_bytes:500},
   {overflow_cache_hit:true,relay_wire_bytes:1000},{image_upload_before_bytes:1200000},{image_upload_images:[{width:1600,height:900}]}])
   assert.notEqual(context.packetDetailVersion({...waitingPacket,...fields}),context.packetDetailVersion(waitingPacket),
@@ -156,6 +157,10 @@ context.renderHeaders({source:'live',native_retry_advised:true,capacity_retry_co
   native_retry_delay_ms:30000,capacity_retry_diagnostic:{max_retries:15,scheduled_retries:1}});
 assert.equal(headings()[2].value,'✓');
 assert.deepEqual(fields(details('retry')),{'重试次数':'—'},'An advice, delay or configured limit cannot stand in for actual retries');
+context.renderHeaders({native_retry_advised:true,native_retry_delay_ms:355000,upstream_retry_delay_ms:355000});
+assert.deepEqual(fields(details('retry')),{'重试次数':'—','上游要求等待':'355 秒'});
+context.renderHeaders({native_retry_advised:true,native_retry_delay_ms:30000,upstream_retry_delay_ms:0});
+assert.deepEqual(fields(details('retry')),{'重试次数':'—','上游要求等待':'0 秒'},'Use the upstream delay even when the effective delay is longer');
 context.renderHeaders({});
 assert.deepEqual(Array.from(headings(),row=>row.value),labels.map(()=>'—'));
 assert(rows().every(row=>row.children.length===1),'Untriggered protections must have no detail fields');

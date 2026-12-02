@@ -78,7 +78,7 @@ def retry_bad_request(response, open_retry, *, max_retries, started, enabled,
                 notify(on_event, "bad_request_retry_finished", retry=retries, status=response.status)
             return response
         notify(on_event, "bad_request_detected", retry=retries, status=400)
-        delay = max(RETRY_DELAY_SECONDS, header_delay(response.headers))
+        delay = max(RETRY_DELAY_SECONDS, header_delay(response.headers) or 0)
         reason = ("disabled" if not enabled() else "retry_limit" if retries >= max_retries
                   else "time_budget" if clock() + delay >= deadline else "")
         if reason:

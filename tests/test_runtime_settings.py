@@ -357,18 +357,24 @@ class RuntimeSettingsTests(unittest.TestCase):
     def test_native_retry_advice_uses_live_wait_setting_and_never_replays(self):
         self.api("/api/settings", {"capacity_retry_enabled": True, "capacity_retry_delay_seconds": 7})
         prefix = CREATED + frame("response.output_text.delta", delta="already delivered")
-        for delay in (7, 2):
+        for delay, upstream_delay in ((7, None), (2, None), (30, 355)):
             self.api("/api/settings", {"capacity_retry_delay_seconds": delay})
-            with patch.object(self.server.local_opener, "open", return_value=Response(prefix + FAILED)) as opened:
+            headers = {"Retry-After": str(upstream_delay)} if upstream_delay is not None else {}
+            upstream = Response(prefix + FAILED, extra=headers)
+            with patch.object(self.server.local_opener, "open", return_value=upstream) as opened:
                 status, data = self.relay(b"{}")
             self.assertEqual(status, 200)
             self.assertTrue(data.startswith(prefix))
-            self.assertIn(f'"Retry-After":"{delay}"'.encode(), data[len(prefix):])
+            self.assertIn(f'"Retry-After":"{max(delay, upstream_delay or 0)}"'.encode(), data[len(prefix):])
             self.assertEqual(opened.call_count, 1)
             meta, _ = self.latest()
             self.assertTrue(meta["native_retry_advised"])
             self.assertEqual(meta["capacity_retry_count"], 0)
             self.assertEqual(meta["capacity_retry_diagnostic"]["attempt_count"], 1)
+            status, detail = self.api("/api/packets/" + meta["id"])
+            self.assertEqual(status, 200)
+            self.assertEqual(detail.get("upstream_retry_delay_ms"),
+                             upstream_delay * 1000 if upstream_delay is not None else None)
 
     def test_invalid_wait_setting_does_not_partially_save(self):
         before = dict(self.server.settings)

@@ -1032,6 +1032,7 @@ const uiI18n = (() => {
     "异常重试":"Retry request errors",
     "仅重试通用 Bad Request；字段或参数错误保持原样":"Retry only generic Bad Request errors; field and parameter errors pass through unchanged",
     "重试次数":"Retry count",
+    "上游要求等待":"Upstream retry wait",
     "次":"times",
     "保存运行设置":"Save runtime settings",
     "运行设置已保存。":"Runtime settings saved.",

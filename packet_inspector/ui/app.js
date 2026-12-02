@@ -2997,7 +2997,7 @@ function packetDetailVersion(p) {
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
     p.transport_input_bytes,p.transport_wire_bytes,p.inline_image_bytes,p.image_isolation_decoded_before,p.image_isolation_decoded_after,
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
-    p.native_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
+    p.native_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
     p.upstream_usage,p.reported_usage,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
     p.relay_wire_bytes,p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
@@ -3161,7 +3161,11 @@ function requestProtectionPanel(m) {
     fact(overflow,t("处理后大小"),size(after));
   }
   const retryCount=autoRetryCount(m),retry=item("retry","retry");
-  if(retry)fact(retry,t("重试次数"),retryCount>0?nf.format(retryCount):"—");
+  if(retry) {
+    fact(retry,t("重试次数"),retryCount>0?nf.format(retryCount):"—");
+    const wait=m.upstream_retry_delay_ms;
+    if(Number.isSafeInteger(wait)&&wait>=0)fact(retry,t("上游要求等待"),nf.format(wait/1000)+" "+t("秒"));
+  }
   const optimization=item("optimization","optimization");
   if(optimization) {
     const body=requestBodyView&&requestBodyView.id===m.id?requestBodyView.body:null,paths=requestImagePaths(m,body);

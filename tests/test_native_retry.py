@@ -81,12 +81,25 @@ class NativeRetryTests(unittest.TestCase):
     def test_longer_upstream_advice_is_preserved_including_http_dates(self):
         body = frame("response.failed", response={"error":{"code":"server_is_overloaded",
                      "headers":{"retry-after":"12", "X-Upstream":"preserved"}}})
-        result, _ = self.stream(body, delay=3, extra={"Retry-After":"20"})
+        result, records = self.stream(body, delay=3, extra={"Retry-After":"20"})
         value = json.loads(result.strip().removeprefix(b"data: "))
         self.assertEqual(value["response"]["error"]["headers"], {"Retry-After":"20", "X-Upstream":"preserved"})
-        result, _ = self.stream(FAILED, extra={"Retry-After":formatdate(time.time()+120, usegmt=True)})
+        self.assertEqual(records[0]["upstream_retry_delay_ms"], 20000)
+        result, records = self.stream(FAILED, extra={"Retry-After":formatdate(time.time()+120, usegmt=True)})
         value = json.loads(result.strip().removeprefix(b"data: "))
-        self.assertGreaterEqual(int(value["response"]["error"]["headers"]["Retry-After"]), 119)
+        seconds = int(value["response"]["error"]["headers"]["Retry-After"])
+        self.assertGreaterEqual(seconds, 119)
+        self.assertEqual(records[0]["upstream_retry_delay_ms"], seconds * 1000)
+
+    def test_short_or_zero_upstream_advice_is_recorded_separately(self):
+        for seconds in (3, 0):
+            with self.subTest(seconds=seconds):
+                body = frame("response.failed", response={"error": {"code": "server_is_overloaded",
+                             "headers": {"Retry-After": str(seconds)}}})
+                result, records = self.stream(body)
+                self.assertIn(b'"Retry-After":"7"', result)
+                self.assertEqual(records[0]["native_retry_delay_ms"], 7000)
+                self.assertEqual(records[0]["upstream_retry_delay_ms"], seconds * 1000)
 
     def test_disabled_unknown_noncapacity_or_encoded_content_is_unchanged(self):
         cases = [frame("response.output_text.delta", delta="Selected model is at capacity. Please try a different model."),
@@ -102,7 +115,7 @@ class NativeRetryTests(unittest.TestCase):
         for status in (429, 500, 502, 503, 504):
             records = []
             response = Response(original, status=status, content_type="application/json",
-                                extra={"Content-Length":str(len(original)), "ETag":"stale"})
+                                extra={"Content-Length":str(len(original)), "ETag":"stale", "Retry-After":"3"})
             prepared = prepare_http_error(response, lambda: (True, 9), lambda **v: records.append(v))
             result = prepared.read()
             self.assertEqual(prepared.headers["Retry-After"], "9")
@@ -110,6 +123,7 @@ class NativeRetryTests(unittest.TestCase):
             self.assertEqual(int(prepared.headers["Content-Length"]), len(result))
             self.assertNotIn("ETag", prepared.headers)
             self.assertTrue(records[0]["native_retry_advised"])
+            self.assertEqual(records[0]["upstream_retry_delay_ms"], 3000)
             prepared.close()
             self.assertTrue(response.closed)
 
