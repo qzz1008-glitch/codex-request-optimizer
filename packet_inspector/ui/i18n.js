@@ -707,6 +707,8 @@ const uiI18n = (() => {
     "查看图片":"View image",
     "快速预览":"Quick preview",
     "关闭图片预览":"Close image preview",
+    "图片预览区":"Image preview area",
+    "滚轮或加减键缩放，按住左键拖动或用方向键移动，双击或按 0 恢复适应窗口。":"Scroll or press plus or minus to zoom. Drag or use the arrow keys to pan. Double-click or press 0 to fit the image.",
     "正在加载图片…":"Loading image…",
     "无法预览图片，请检查文件是否仍可访问。":"Unable to preview this image. Check that the file is still accessible.",
     "更新应用后可快速预览远端图片。":"Update the app to preview remote images.",

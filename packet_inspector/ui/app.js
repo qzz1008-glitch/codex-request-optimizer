@@ -3828,44 +3828,129 @@ function imagePathGroups(paths) {
   return [...groups.values()];
 }
 const imagePathOpening=new Set();
-function clearImagePreview() {
-  const image=$("image-preview-stage").querySelector("img");
-  if(image) {
-    image.removeAttribute("src");
-    image.remove();
-  }
-}
-function openImagePreview(packetId,path) {
-  const dialog=$("image-preview-dialog"),stage=$("image-preview-stage"),status=$("image-preview-status");
-  const filename=path.split(/[\\/]/).at(-1),title=$("image-preview-title");
-  title.textContent=filename;title.title=filename;
-  status.hidden=false;status.textContent=t("正在加载图片…");
-  clearImagePreview();
-  const image=el("img");image.alt=filename;image.hidden=true;
-  function showResult(message) {
-    if(!dialog.open||image.parentNode!==stage)return;
-    status.hidden=!message;status.textContent=message;
-    image.hidden=!!message;
-  }
-  image.onload=()=>showResult("");
-  image.onerror=()=>showResult(t("无法预览图片，请检查文件是否仍可访问。"));
-  stage.append(image);
-  if(!dialog.open)dialog.showModal();
-  image.src="/api/packets/"+packetId+"/image-preview?"+new URLSearchParams({path});
-}
 function bindImagePreview(dialog) {
-  dialog.addEventListener("close",()=>{if(!dialog.open)clearImagePreview();});
-  if("closedBy" in dialog)return;
-  const outside=event=>{
-    const bounds=dialog.getBoundingClientRect();
-    return event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom;
-  };
-  let pressedOutside=false;
-  dialog.addEventListener("pointerdown",event=>{pressedOutside=outside(event);});
-  dialog.addEventListener("pointerup",event=>{
-    if(pressedOutside&&outside(event))dialog.close();
-    pressedOutside=false;
+  const stage=$("image-preview-stage"),status=$("image-preview-status"),title=$("image-preview-title");
+  const maxZoom=8,panKeys={ArrowLeft:[48,0],ArrowRight:[-48,0],ArrowUp:[0,48],ArrowDown:[0,-48]};
+  let image=null,viewport=null,drag=null,zoom=1,panX=0,panY=0;
+
+  function moveTo(x,y) {
+    const limitX=Math.max(0,(viewport.imageWidth*zoom-viewport.width)/2);
+    const limitY=Math.max(0,(viewport.imageHeight*zoom-viewport.height)/2);
+    panX=Math.min(limitX,Math.max(-limitX,x));
+    panY=Math.min(limitY,Math.max(-limitY,y));
+    image.style.transform="translate("+panX+"px, "+panY+"px) scale("+zoom+")";
+    stage.toggleAttribute("data-pannable",limitX>0||limitY>0);
+  }
+  function zoomAt(value,x=0,y=0) {
+    const next=Math.min(maxZoom,Math.max(1,value));
+    if(next===zoom)return;
+    const ratio=next/zoom;
+    zoom=next;
+    moveTo(x+(panX-x)*ratio,y+(panY-y)*ratio);
+  }
+  function measureViewport() {
+    if(!dialog.open||!image||image.hidden)return;
+    const {width,height}=stage.getBoundingClientRect();
+    if(!width||!height)return;
+    const fitted=image.getBoundingClientRect();
+    viewport={width,height,imageWidth:fitted.width/zoom,imageHeight:fitted.height/zoom};
+    moveTo(panX,panY);
+  }
+  function stopDrag() {
+    if(!drag)return;
+    const id=drag.id;
+    drag=null;
+    stage.removeAttribute("data-dragging");
+    if(stage.hasPointerCapture(id))stage.releasePointerCapture(id);
+  }
+  function clear() {
+    stopDrag();
+    if(image) {
+      image.onload=image.onerror=null;
+      image.removeAttribute("src");
+      image.remove();
+    }
+    image=viewport=null;
+    zoom=1;panX=panY=0;
+    stage.tabIndex=-1;
+    stage.removeAttribute("data-pannable");
+  }
+
+  new ResizeObserver(measureViewport).observe(stage);
+  stage.addEventListener("wheel",event=>{
+    if(!viewport)return;
+    const mode=event.deltaMode;
+    const delta=event.deltaY*(mode===1?16:mode===2?viewport.height:1);
+    if(!delta)return;
+    event.preventDefault();
+    const {left,top,width,height}=stage.getBoundingClientRect();
+    zoomAt(zoom*Math.exp(-Math.min(240,Math.max(-240,delta))/500),
+      event.clientX-left-width/2,event.clientY-top-height/2);
+  },{passive:false});
+  stage.addEventListener("pointerdown",event=>{
+    if(!viewport||drag||event.button!==0||!event.isPrimary)return;
+    stage.focus({preventScroll:true});
+    if(!stage.hasAttribute("data-pannable"))return;
+    stage.setPointerCapture(event.pointerId);
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY};
+    stage.setAttribute("data-dragging","");
   });
+  stage.addEventListener("pointermove",event=>{
+    if(drag?.id!==event.pointerId)return;
+    moveTo(panX+event.clientX-drag.x,panY+event.clientY-drag.y);
+    drag.x=event.clientX;drag.y=event.clientY;
+  });
+  stage.addEventListener("lostpointercapture",event=>{
+    if(drag?.id===event.pointerId)stopDrag();
+  });
+  stage.addEventListener("dblclick",()=>{if(viewport)zoomAt(1);});
+  stage.addEventListener("keydown",event=>{
+    if(!viewport||event.ctrlKey||event.altKey||event.metaKey)return;
+    if(event.key==="+"||event.key==="=")zoomAt(zoom*1.25);
+    else if(event.key==="-")zoomAt(zoom/1.25);
+    else if(event.key==="0")zoomAt(1);
+    else if(Object.hasOwn(panKeys,event.key)) {
+      const [dx,dy]=panKeys[event.key];
+      moveTo(panX+dx,panY+dy);
+    } else return;
+    event.preventDefault();
+  });
+  dialog.addEventListener("close",()=>{if(!dialog.open)clear();});
+  if(!("closedBy" in dialog)) {
+    const outside=event=>{
+      const bounds=dialog.getBoundingClientRect();
+      return event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom;
+    };
+    let pressedOutside=false;
+    dialog.addEventListener("pointerdown",event=>{pressedOutside=outside(event);});
+    dialog.addEventListener("pointerup",event=>{
+      if(pressedOutside&&outside(event))dialog.close();
+      pressedOutside=false;
+    });
+  }
+
+  return (packetId,path)=>{
+    clear();
+    const filename=path.split(/[\\/]/).at(-1);
+    title.textContent=filename;title.title=filename;
+    status.hidden=false;status.textContent=t("正在加载图片…");
+    const next=el("img");next.alt=filename;next.hidden=true;next.draggable=false;
+    function showResult(message) {
+      if(!dialog.open||image!==next)return;
+      status.hidden=!message;status.textContent=message;
+      next.hidden=!!message;
+      if(!message) {
+        stage.tabIndex=0;
+        measureViewport();
+      }
+    }
+    next.onload=()=>showResult("");
+    next.onerror=()=>showResult(t("无法预览图片，请检查文件是否仍可访问。"));
+    image=next;
+    stage.append(next);
+    if(!dialog.open)dialog.showModal();
+    next.src="/api/packets/"+packetId+"/image-preview?"+new URLSearchParams({path});
+  };
 }
 function imagePathAction(kind,path,{packetId,remote}={}) {
   const directory=kind==="directory",reveal=kind==="reveal";
@@ -3992,7 +4077,7 @@ function closeSettings() {
   closeZstdLevelPicker(false);
   $("settings-dialog").close();return discardSettingsDraft();
 }
-bindImagePreview($("image-preview-dialog"));
+const openImagePreview=bindImagePreview($("image-preview-dialog"));
 action("settings-close",closeSettings);action("settings-restore",restoreSettings);
 action("proxy-test",testProxySettings);
 $("sharing-tab-enabled").addEventListener("change",renderSharingTabHint);

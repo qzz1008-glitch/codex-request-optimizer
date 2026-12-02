@@ -546,9 +546,10 @@
       <h2 id="image-preview-title"></h2>
       <form method="dialog"><button type="submit" aria-label="关闭图片预览" autofocus>✕</button></form>
     </div>
-    <div id="image-preview-stage">
+    <div id="image-preview-stage" role="region" aria-label="图片预览区" aria-describedby="image-preview-gestures" tabindex="-1">
       <p id="image-preview-status" role="status"></p>
     </div>
+    <p id="image-preview-gestures" class="sr-only">滚轮或加减键缩放，按住左键拖动或用方向键移动，双击或按 0 恢复适应窗口。</p>
   </dialog>
   <dialog id="updates-notes-dialog" aria-labelledby="updates-notes-title">
     <div class="dialog-heading">
