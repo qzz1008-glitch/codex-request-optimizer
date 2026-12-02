@@ -3174,12 +3174,7 @@ function requestProtectionPanel(m) {
     fact(overflow,t("处理后大小"),size(after));
   }
   const retry=item("retry","retry");
-  if(retry) {
-    const nativeTriggers=m.native_retry_advised===true?1:0;
-    const triggerCount=autoRetryCount(m)+nativeTriggers;
-    fact(retry,t("触发次数"),nf.format(triggerCount));
-    renderRetryTime(retry,m);
-  }
+  if(retry)renderRetryTime(retry,m);
   const optimization=item("optimization","optimization");
   if(optimization) {
     const body=requestBodyView&&requestBodyView.id===m.id?requestBodyView.body:null,paths=requestImagePaths(m,body);
