@@ -144,7 +144,7 @@ assert.equal(context.renderProtectionMarkers(context.packetProtection({image_upl
 context.renderHeaders(packet({outcome:'capacity_error',capacity_error_seen:true,stop_reason:'retry_limit'},3));
 assert.deepEqual(Array.from(headings(),row=>row.label),labels);
 assert.equal(headings()[2].value,'✓');
-assert.deepEqual(fields(details('retry')),{'重试次数':'3'});
+assert.deepEqual(fields(details('retry')),{'触发次数':'3'});
 context.renderHeaders(packet({journal_available:false}));
 assert.equal(headings()[2].value,'—');
 assert.equal(details('retry'),undefined);
@@ -152,27 +152,31 @@ context.renderHeaders(packet({outcome:'cancelled',scheduled_retries:1}));
 assert.equal(headings()[2].value,'—');
 context.renderHeaders({capacity_retry_count:1});
 assert.equal(headings()[2].value,'✓');
-assert.deepEqual(fields(details('retry')),{'重试次数':'1'});
+assert.deepEqual(fields(details('retry')),{'触发次数':'1'});
+context.renderHeaders({native_retry_advised:true});
+assert.deepEqual(fields(details('retry')),{'触发次数':'1'},'Native retry advice is one trigger for the captured request');
 context.renderHeaders({source:'live',native_retry_advised:true,capacity_retry_count:0,
   native_retry_delay_ms:355000,capacity_retry_diagnostic:{max_retries:15,scheduled_retries:1}});
 assert.equal(headings()[2].value,'✓');
 const retryValue=()=>details('retry').children.at(-1).lastChild;
-assert.deepEqual(fields(details('retry')),{'重试时间':'355 秒'},'A retry wait does not record a retry count');
+assert.deepEqual(fields(details('retry')),{'触发次数':'1','重试时间':'355 秒'});
 assert.equal(retryValue().title,'未记录 · 本地设置\n未记录 · 上游要求（Retry-After）','A legacy delay cannot stand in for either input');
 const retryMeta={native_retry_advised:true,native_retry_delay_ms:355000,configured_retry_delay_ms:30000,upstream_retry_delay_ms:355000};
 context.renderHeaders(retryMeta);
-assert.deepEqual(fields(details('retry')),{'重试时间':'355 秒'});
+assert.deepEqual(fields(details('retry')),{'触发次数':'1','重试时间':'355 秒'});
 assert.equal(retryValue().title,'max(30, 355)\n30 秒 · 本地设置\n355 秒 · 上游要求（Retry-After）');
+context.renderHeaders({...retryMeta,bad_request_retry_count:2});
+assert.deepEqual(fields(details('retry')),{'触发次数':'3','重试时间':'355 秒'});
 for(const upstream of [0,10000,null]) {
   context.renderHeaders({...retryMeta,native_retry_delay_ms:30000,upstream_retry_delay_ms:upstream});
-  assert.deepEqual(fields(details('retry')),{'重试时间':'30 秒'});
+  assert.deepEqual(fields(details('retry')),{'触发次数':'1','重试时间':'30 秒'});
   const hint=upstream===null?'30 秒 · 本地设置\n未提供有效值 · 上游要求（Retry-After）':
     `max(30, ${upstream/1000})\n30 秒 · 本地设置\n${upstream/1000} 秒 · 上游要求（Retry-After）`;
   assert.equal(retryValue().title,hint);
 }
 english=true;
 context.renderHeaders(retryMeta);
-assert.deepEqual(fields(details('retry')),{'Retry wait':'355 s'});
+assert.deepEqual(fields(details('retry')),{'Trigger count':'1','Retry wait':'355 s'});
 assert.equal(retryValue().title,'max(30, 355)\n30 s · Local setting\n355 s · Upstream Retry-After');
 english=false;
 context.renderHeaders({});
@@ -361,7 +365,7 @@ assert.equal(protectionFacts()['Size prediction'],'—');
 context.renderHeaders(packet({outcome:'capacity_error',capacity_error_seen:true,stop_reason:'retry_limit'},3));
 assert.deepEqual(Array.from(headings(),row=>row.label),['Size prediction','Over-limit compaction','Capacity retry','Image analysis optimization']);
 assert.equal(headings()[2].value,'✓');
-assert.deepEqual(fields(details('retry')),{'Retry count':'3'});
+assert.deepEqual(fields(details('retry')),{'Trigger count':'3'});
 (async()=>{
   english=false;
   context.renderHeaders({source:'live',image_isolation_applied:true,image_paths:[image]});

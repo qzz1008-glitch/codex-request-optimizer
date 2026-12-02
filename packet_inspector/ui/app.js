@@ -3175,8 +3175,9 @@ function requestProtectionPanel(m) {
   }
   const retry=item("retry","retry");
   if(retry) {
-    const retryCount=autoRetryCount(m);
-    if(retryCount>0)fact(retry,t("重试次数"),nf.format(retryCount));
+    const nativeTriggers=m.native_retry_advised===true?1:0;
+    const triggerCount=autoRetryCount(m)+nativeTriggers;
+    fact(retry,t("触发次数"),nf.format(triggerCount));
     renderRetryTime(retry,m);
   }
   const optimization=item("optimization","optimization");
