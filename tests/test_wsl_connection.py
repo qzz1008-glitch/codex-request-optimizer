@@ -101,6 +101,7 @@ class WslConnectionTests(unittest.TestCase):
             mode[0] = "native"
             self.assertTrue(wsl.refresh_images())
             self.assertIsNone(wsl.image_target(identity))
+            self.assertIsNotNone(wsl.image_target(identity, preview=True))
             data = tomllib.loads(backend.config_path.read_text(encoding="utf8"))
             self.assertNotIn("view_image", data["features"])
             self.assertNotIn("isolated_vision", data["mcp_servers"])

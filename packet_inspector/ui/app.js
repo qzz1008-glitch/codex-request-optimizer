@@ -3069,7 +3069,7 @@ function requestBasicsPanel(m) {
       const value=fact(facts,t("图片路径"),paths.length?"":"—").lastChild;
       if(paths.length) {
         value.classList.add("image-path-value");
-        value.append(renderImagePaths(paths,{remote:!!(m.ssh_connection_key||m.wsl_connection_key)}));
+        value.append(renderImagePaths(paths,{remote:!!(m.ssh_connection_key||m.wsl_connection_key),packetId:m.id}));
       }
     }
   }
@@ -3181,7 +3181,9 @@ function requestProtectionPanel(m) {
   const optimization=item("optimization","optimization");
   if(optimization) {
     const body=requestBodyView&&requestBodyView.id===m.id?requestBodyView.body:null,paths=requestImagePaths(m,body);
-    if(paths.length)optimization.append(renderImagePaths(paths,{showDirectoryRow:false,remote:!!(m.ssh_connection_key||m.wsl_connection_key)}));
+    if(paths.length)optimization.append(renderImagePaths(paths,{
+      showDirectoryRow:false,remote:!!(m.ssh_connection_key||m.wsl_connection_key),packetId:m.id
+    }));
     else fact(optimization,t("图片路径"),"—");
   }
   return steps;
@@ -3826,37 +3828,86 @@ function imagePathGroups(paths) {
   return [...groups.values()];
 }
 const imagePathOpening=new Set();
-function imagePathAction(kind,path) {
-  const directory=kind==="directory",reveal=kind==="reveal",label=t(directory?"打开路径":reveal?"在文件夹中显示":"查看图片"),capability=directory?"open_directory_supported":reveal?"reveal_image_supported":"open_image_supported";
+function clearImagePreview() {
+  const image=$("image-preview-stage").querySelector("img");
+  if(image) {
+    image.removeAttribute("src");
+    image.remove();
+  }
+}
+function openImagePreview(packetId,path) {
+  const dialog=$("image-preview-dialog"),stage=$("image-preview-stage"),status=$("image-preview-status");
+  const filename=path.split(/[\\/]/).at(-1),title=$("image-preview-title");
+  title.textContent=filename;title.title=filename;
+  status.hidden=false;status.textContent=t("正在加载图片…");
+  clearImagePreview();
+  const image=el("img");image.alt=filename;image.hidden=true;
+  function showResult(message) {
+    if(!dialog.open||image.parentNode!==stage)return;
+    status.hidden=!message;status.textContent=message;
+    image.hidden=!!message;
+  }
+  image.onload=()=>showResult("");
+  image.onerror=()=>showResult(t("无法预览图片，请检查文件是否仍可访问。"));
+  stage.append(image);
+  if(!dialog.open)dialog.showModal();
+  image.src="/api/packets/"+packetId+"/image-preview?"+new URLSearchParams({path});
+}
+function bindImagePreview(dialog) {
+  dialog.addEventListener("close",()=>{if(!dialog.open)clearImagePreview();});
+  if("closedBy" in dialog)return;
+  const outside=event=>{
+    const bounds=dialog.getBoundingClientRect();
+    return event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom;
+  };
+  let pressedOutside=false;
+  dialog.addEventListener("pointerdown",event=>{pressedOutside=outside(event);});
+  dialog.addEventListener("pointerup",event=>{
+    if(pressedOutside&&outside(event))dialog.close();
+    pressedOutside=false;
+  });
+}
+function imagePathAction(kind,path,{packetId,remote}={}) {
+  const directory=kind==="directory",reveal=kind==="reveal";
+  const preview=kind==="image"&&!!state.status?.image_preview_supported&&/^[a-f0-9]{32}$/.test(packetId??"");
+  const label=t(directory?"打开路径":reveal?"在文件夹中显示":preview||remote?"快速预览":"查看图片");
+  const capability=directory?"open_directory_supported":reveal?"reveal_image_supported":"open_image_supported";
+  const available=()=>preview||!remote&&!!state.status?.[capability];
+  const route=directory?"/api/open-directory":reveal?"/api/reveal-image":"/api/open-image";
   const key=kind+":"+path,button=el("button","image-path-action");
   button.type="button";button.title=label;button.setAttribute("aria-label",label);button.dataset.renderKey="image-action:"+key;
   if(reveal&&state.status&&!state.status.reveal_image_supported)button.title=t("更新桌面程序后可在文件夹中选中图片。");
-  button.disabled=!state.status?.[capability]||imagePathOpening.has(key);
+  if(remote&&!preview)button.title=t("更新应用后可快速预览远端图片。");
+  if(preview) {
+    button.setAttribute("aria-haspopup","dialog");
+    button.setAttribute("aria-controls","image-preview-dialog");
+  }
+  button.disabled=!available()||imagePathOpening.has(key);
   button.setAttribute("aria-busy",String(imagePathOpening.has(key)));
   const icon=document.createElementNS("http://www.w3.org/2000/svg","svg"),shape=document.createElementNS(icon.namespaceURI,"path");
   icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");icon.setAttribute("focusable","false");
   shape.setAttribute("d",directory||reveal?"M3 20h18V7h-9l-2-3H3z":"M3 3h18v18H3zM3 16l5-5 5 5 3-3 5 5M16 8h.01");icon.append(shape);button.append(icon);
   button.onclick=async event=>{
-    if(!state.status?.[capability]||imagePathOpening.has(key))return;
+    if(!available()||imagePathOpening.has(key))return;
+    if(preview) {openImagePreview(packetId,path);return;}
     const target=event.currentTarget;imagePathOpening.add(key);target.disabled=true;target.setAttribute("aria-busy","true");
-    try {await api(directory?"/api/open-directory":reveal?"/api/reveal-image":"/api/open-image",{path});}
+    try {await api(route,{path});}
     catch(error) {fail(error);}
     finally {imagePathOpening.delete(key);target.disabled=!state.status?.[capability];target.setAttribute("aria-busy","false");}
   };
   return button;
 }
-function renderImagePaths(paths,{showDirectoryRow=true,remote=false}={}) {
+function renderImagePaths(paths,{showDirectoryRow=true,remote=false,packetId}={}) {
   const images=el("div","image-paths");
   const singlePath=showDirectoryRow&&paths.length===1;
   for(const group of imagePathGroups(paths)) {
     const section=el("section","image-path-group");section.dataset.renderKey="image-folder:"+group.directory;
-    const opensLocally=!remote||!group.directory.startsWith("/");
     if(showDirectoryRow&&!singlePath) {
       section.setAttribute("aria-label",t("图片目录")+"："+group.directory);
       const directory=el("code","image-path-directory",group.directory);directory.title=group.directory;
       const heading=el("div","image-path-directory-row");
       heading.append(directory);
-      if(opensLocally)heading.append(imagePathAction("directory",group.directory));
+      if(!remote)heading.append(imagePathAction("directory",group.directory));
       section.append(heading);
     }
     const list=el("ul","image-path-list");
@@ -3865,10 +3916,9 @@ function renderImagePaths(paths,{showDirectoryRow=true,remote=false}={}) {
       item.dataset.renderKey="image:"+path;
       filename.title=path;
       item.append(filename);
-      if(opensLocally) {
-        if(singlePath)item.append(imagePathAction("directory",group.directory));
-        item.append(imagePathAction("image",path),imagePathAction("reveal",path));
-      }
+      if(!remote&&singlePath)item.append(imagePathAction("directory",group.directory));
+      if(!remote||packetId)item.append(imagePathAction("image",path,{packetId,remote}));
+      if(!remote)item.append(imagePathAction("reveal",path));
       list.append(item);
     }
     section.append(list);images.append(section);
@@ -3942,6 +3992,7 @@ function closeSettings() {
   closeZstdLevelPicker(false);
   $("settings-dialog").close();return discardSettingsDraft();
 }
+bindImagePreview($("image-preview-dialog"));
 action("settings-close",closeSettings);action("settings-restore",restoreSettings);
 action("proxy-test",testProxySettings);
 $("sharing-tab-enabled").addEventListener("change",renderSharingTabHint);

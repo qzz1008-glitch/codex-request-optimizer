@@ -15,6 +15,7 @@ import threading
 import time
 from urllib.parse import quote
 
+from .linux_image_control import LINUX_IMAGE_PREVIEW_REPLY_MAX
 from .native_state import WSL_HOST_ID, managed_remote_connections, read_global_state, remote_address
 from .network_diagnostics import safe_text
 from .remote_control import SCRIPT, RESULT_PREFIX
@@ -171,7 +172,8 @@ class SshControl:
         if result.returncode:
             detail = safe_text(result.stderr[-2000:].decode("utf-8", errors="replace"), (), 1000)
             raise ValueError("SSH 执行失败：" + (detail or str(result.returncode)))
-        if len(result.stdout) > 1024 * 1024:
+        output_limit = LINUX_IMAGE_PREVIEW_REPLY_MAX if action == "tunnel_image_preview" else 1024 * 1024
+        if len(result.stdout) > output_limit:
             raise ValueError("服务器返回内容过大，未确认接入状态。")
         lines = result.stdout.decode("utf-8", errors="replace").splitlines()
         try:

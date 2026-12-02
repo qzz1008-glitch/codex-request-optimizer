@@ -17,7 +17,7 @@ from .analyzer import JsonBytes, decode_body, encode
 from .image_config import TOOL_SERVER, remove_legacy_image_setting
 from .image_isolation import ImageIsolationFailure, decode_inline_image
 from .image_names import MAX_STORAGE_DIRECTORY_BYTES, check_image_path_length
-from .linux_image_control import LINUX_IMAGE_DATA_DIR, LINUX_IMAGE_NAME, LINUX_IMAGE_PATTERN
+from .linux_image_control import LINUX_IMAGE_DATA_DIR, LINUX_IMAGE_MAX, LINUX_IMAGE_NAME, LINUX_IMAGE_PATTERN
 from .providers import _get, _put
 from .request_context import IMAGE_PATH_ATTRIBUTE
 
@@ -60,6 +60,12 @@ class LinuxImageTarget:
     def store(self, entries, referenced):
         return self.send("image_store", data_dir=str(PurePosixPath(self.directory).parent),
                          entries=entries, referenced=referenced)
+
+    def preview(self, path):
+        data = self.send("image_preview", path=path).get("data")
+        if not isinstance(data, str) or not 0 < len(data) <= (LINUX_IMAGE_MAX + 2) // 3 * 4:
+            raise ValueError("无法读取远端图片。")
+        return base64.b64decode(data, validate=True)
 
 
 def probe_image_directory(send, data_dir):

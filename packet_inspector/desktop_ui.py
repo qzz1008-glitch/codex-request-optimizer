@@ -214,13 +214,15 @@ class UIHandler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
-    def _headers(self, status, kind, length=None):
+    def _headers(self, status, kind, length=None, *, same_origin=False):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         if length is not None:
             self.send_header("Content-Length", str(length))
         self.send_header("Connection", "close")
         self.send_header("Cache-Control", "no-store")
+        if same_origin:
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -533,6 +535,10 @@ class UIHandler(BaseHTTPRequestHandler):
             self._reject_json(400, {"error": "invalid_ui_path"})
             return
         path = target.path
+        image_preview = bool(re.fullmatch(r"/api/packets/[0-9a-f]{32}/image-preview", path))
+        if image_preview and self.headers.get("Sec-Fetch-Site") not in {None, "same-origin", "none"}:
+            self._reject_json(403, {"error": "local_origin_required"})
+            return
         if path == "/api/desktop-startup" and self.command == "GET":
             self._json(200, {"ready": self.server.relay_ready.wait(15)})
             return
@@ -651,7 +657,7 @@ class UIHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._json(400, {"error": "invalid_ui_request_body"})
                 return
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.relay_port, timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.relay_port, timeout=35 if image_preview else 30)
         sent = False
         try:
             headers = {"Origin": f"http://127.0.0.1:{self.server.relay_port}"}
@@ -686,7 +692,8 @@ class UIHandler(BaseHTTPRequestHandler):
                 self._json(200, status)
             else:
                 length = response.getheader("Content-Length")
-                self._headers(response.status, kind, int(length) if length is not None else None)
+                self._headers(response.status, kind, int(length) if length is not None else None,
+                              same_origin=image_preview)
                 sent = True
                 while chunk := response.read(65536):
                     self.wfile.write(chunk)

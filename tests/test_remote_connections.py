@@ -939,6 +939,7 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         self.assertEqual(image_calls, ["tunnel_image_probe"])
         key = connected["account_key"]
         self.assertIsNone(self.relays.image_target(key))
+        self.assertIsNotNone(self.relays.image_target(key, preview=True))
         settings[0] = "optimized"
         result = self.relays(self.host, "images")
         self.assertTrue(result["reload_required"])
@@ -948,6 +949,7 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         self.assertIn("isolated_vision", current["mcp_servers"])
         self.assertEqual(self.relays(self.host, "restore")["state"], "disconnected")
         self.assertIsNone(self.relays.image_target(key))
+        self.assertIsNone(self.relays.image_target(key, preview=True))
         self.assert_restored_provider(self.config, self.original)
 
     def test_optimizer_resume_updates_ssh_image_tool_and_keeps_reconnect_manual(self):

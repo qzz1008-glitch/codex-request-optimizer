@@ -288,11 +288,13 @@ function imagePathField(label='图片路径'){
 }
 assert.deepEqual(descendants(imagePathField()).filter(child=>child.tag==='code').map(child=>child.text),[image]);
 const remoteImage='/tmp/synthetic-image-request/target-preview.png';
+const previewPacketId='a'.repeat(32);
+context.state.status.image_preview_supported=true;
 english=true;
-context.renderHeaders({source:'live',request_kind:'image_analysis',ssh_connection_key:'server',image_paths:[remoteImage]});
+context.renderHeaders({id:previewPacketId,source:'live',request_kind:'image_analysis',ssh_connection_key:'server',image_paths:[remoteImage]});
 const remoteField=imagePathField('Image paths');
 assert.deepEqual(descendants(remoteField).filter(child=>child.tag==='code').map(child=>child.text),[remoteImage]);
-assert.equal(descendants(remoteField).filter(child=>child.tag==='button').length,0);
+assert.deepEqual(descendants(remoteField).filter(child=>child.tag==='button').map(child=>child.title),['Quick preview']);
 english=false;
 context.renderHeaders({source:'live',request_kind:'image_analysis'});
 assert.equal(imagePathField().text,'—');
@@ -366,5 +368,11 @@ assert.deepEqual(fields(details('retry')),{'Retry count':'3'});
   const actions=descendants(details('optimization')).filter(child=>child.tag==='button');
   for(const action of actions)await action.onclick({currentTarget:action});
   assert.deepEqual(opened,[['/api/open-image',image],['/api/reveal-image',image]]);
+  context.renderHeaders({id:previewPacketId,source:'live',image_isolation_applied:true,ssh_connection_key:'server',image_paths:[remoteImage]});
+  const [preview,...extra]=descendants(details('optimization')).filter(child=>child.tag==='button');
+  assert.equal(preview.title,'快速预览');assert.equal(extra.length,0);
+  const previews=[];context.openImagePreview=(id,path)=>previews.push([id,path]);
+  await preview.onclick({currentTarget:preview});
+  assert.deepEqual(previews,[[previewPacketId,remoteImage]]);
   console.log('Image markers, request size and compression fields, protection indicators, file actions, refresh and English labels passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

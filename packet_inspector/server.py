@@ -46,7 +46,7 @@ from .transport import (AUTO_IMAGE_ZSTD_LEVEL, AUTO_ZSTD_HIGH_LEVEL, DEFAULT_IMA
 from .request_types import is_json_image_request
 from .image_upload import optimize_image_request
 from .compression_policy import CompressionPolicy, INITIAL_HIGH_BYTES, is_main_request
-from .request_context import request_session_context, temporary_request_kind, trend_packet_metadata
+from .request_context import request_image_paths, request_session_context, temporary_request_kind, trend_packet_metadata
 from .installation import manage_installation
 from .startup import configure_startup, startup_supported
 from .native_retry import (DEFAULT_RETRIES, MAX_RETRIES, DEFAULT_DELAY_SECONDS, MAX_DELAY_SECONDS,
@@ -65,6 +65,7 @@ from .usage_trigger import (raw_chunks, request_size as usage_trigger_size,
 from .overflow import CheckpointStream, OverflowCompactor, OverflowFailure, encode_changed_info
 from .image_config import IMAGE_MODES, LEGACY_IMAGE_WORKER_HEADER, ImageToolConfig, image_mode
 from .image_isolation import ImageIsolation, ImageIsolationFailure, check_image_directory, resolve_image_directory, is_analysis_request
+from .image_preview import image_content_type, read_local_image, recorded_image_path
 from .image_names import MAX_STORAGE_DIRECTORY_BYTES
 from .linux_images import LinuxImageTransfer, SETTINGS_BYTES, linux_data_directories
 from .sharing import Sharing, SharingError, forwarding_headers, allowed_request as sharing_request_allowed
@@ -176,6 +177,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.link = ConfigLink(Path(config_path), self.data_dir / "codex-link.json")
         self.restart_notices = RestartNotices(self.data_dir, config_path)
         self.guard = threading.RLock()
+        self.image_preview_slots = threading.BoundedSemaphore(2)
         settings_exist = self.settings_path.exists()
         saved = json.loads(self.settings_path.read_text(encoding="utf8")) if settings_exist else {}
         self.settings = {"relay_token": secrets.token_urlsafe(32),
@@ -796,6 +798,7 @@ class InspectorServer(ThreadingHTTPServer):
                 "image_analysis_mode": self.settings["image_analysis_mode"],
                 "image_analysis_modes": list(self.image_config.available_modes()),
                 "image_isolation_supported": True, "image_tool": self.image_config.status(),
+                "image_preview_supported": True,
                 "image_save_dir": str(self.image_isolation.directory),
                 "image_save_dir_default": str(self.default_image_save_dir), "image_save_dir_supported": True,
                 "budget_bytes": self.settings["budget_bytes"], "upstream": self.settings["upstream"],
@@ -986,6 +989,47 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": clean_text(str(exc))[:250]})
         except Exception as exc:
             self._json(500, {"error": type(exc).__name__})
+
+    def _image_preview(self, packet_id, value):
+        if (self.client_address[0] not in {"127.0.0.1", "::1"}
+                or self.headers.get("Sec-Fetch-Site") not in {None, "same-origin", "none"}):
+            self._json(403, {"error": "local_origin_required"})
+            return
+        if not re.fullmatch(r"[0-9a-f]{32}", packet_id):
+            raise KeyError(packet_id)
+        meta, _ = self.server.store.get(packet_id)
+        image_path = recorded_image_path(meta, value)
+        # Older image analysis records can retain the source in their browsing copy.
+        if not image_path and "image_analysis" in (meta.get("session_kind"), meta.get("request_kind")):
+            _, content = self.server.store.get(packet_id, content=True)
+            if content:
+                meta["image_paths"] = request_image_paths(content.get("body"))
+                image_path = recorded_image_path(meta, value)
+        if not image_path:
+            raise KeyError("image_not_recorded")
+        if not self.server.image_preview_slots.acquire(blocking=False):
+            self._json(503, {"error": "图片预览繁忙，请稍后重试。"})
+            return
+        try:
+            ssh, wsl = meta.get("ssh_connection_key"), meta.get("wsl_connection_key")
+            if ssh or wsl:
+                target = None
+                if ssh and self.server.remote_relays:
+                    target = self.server.remote_relays.image_target(ssh, preview=True)
+                elif wsl and not ssh:
+                    target = self.server.wsl.image_target(wsl, preview=True)
+                if target is None:
+                    raise ValueError("对应的远端图片连接不可用。")
+                data = target.preview(image_path)
+            else:
+                data = read_local_image(image_path)
+            kind = image_content_type(data)
+            try:
+                self._bytes(200, data, kind, {"Cross-Origin-Resource-Policy": "same-origin"})
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                pass
+        finally:
+            self.server.image_preview_slots.release()
 
     def _api(self, path):
         query = parse_qs(urlsplit(self.path).query)
@@ -1393,6 +1437,9 @@ class Handler(BaseHTTPRequestHandler):
             parts = path.split("/")
             packet_id = parts[3]
             action = parts[4] if len(parts) > 4 else ""
+            if action == "image-preview" and len(parts) == 5:
+                self._image_preview(packet_id, one("path"))
+                return
             if action == "diff":
                 self._json(200, self.server.store.compare(packet_id))
                 return

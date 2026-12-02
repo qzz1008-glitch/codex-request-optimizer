@@ -340,11 +340,13 @@ class RemoteRelays:
             raise ValueError(result["error"])
         return result
 
-    def image_target(self, key):
+    def image_target(self, key, *, preview=False):
         with self.guard:
             entry = self.image_targets.get(key)
             if entry and key in self.current_accounts.values():
-                return entry[2]
+                target = entry[2]
+                if preview or target.directory:
+                    return target
         return None
 
     def _images(self, host, key, record, files, account, active, action):
@@ -363,7 +365,7 @@ class RemoteRelays:
             return self._call(host, operation, **account, **options)
 
         status = {"data_dir": data_dir, "directory": "", "error": ""}
-        target = None
+        staging_directory = ""
         if active:
             try:
                 status["directory"] = probe_image_directory(send, data_dir)
@@ -390,14 +392,14 @@ class RemoteRelays:
                     record.pop("image_pending", None)
                     self._save(key, record)
                 if mode == "optimized":
-                    target = LinuxImageTarget(status["directory"], send)
+                    staging_directory = status["directory"]
                 elif uninstall:
                     send("image_uninstall")
         except (OSError, ValueError) as exc:
             status["error"] = safe_text(str(exc), limit=240)
         with self.guard:
             if active:
-                self.image_targets[key] = (desired, status, target)
+                self.image_targets[key] = (desired, status, LinuxImageTarget(staging_directory, send))
             else:
                 self.image_targets.pop(key, None)
         return status

@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from .background_session_labels import BackgroundSessionLabels
 from .config_link import ConfigLink, PROVIDER
 from .connection_plan import ConfigEdit, ConfigSnapshot, ConfigurationBatch
+from .linux_image_control import LINUX_IMAGE_PREVIEW_REPLY_MAX
 from .linux_images import LinuxImageTarget, linux_image_edits, probe_image_directory
 from .native_state import LABEL_READER
 from .providers import ProviderManager
@@ -131,7 +132,7 @@ class LocalWsl:
     def __init__(self):
         self.executable = shutil.which("wsl.exe") if os.name == "nt" else None
 
-    def run(self, arguments, *, data=None, timeout=5):
+    def run(self, arguments, *, data=None, timeout=5, output_limit=4 * 1024 * 1024):
         if not self.executable:
             raise WslError("wsl_unavailable")
         try:
@@ -144,7 +145,7 @@ class LocalWsl:
         if result.returncode:
             raise WslError("wsl_command_failed", exit_code=result.returncode,
                            detail=decode_output(result.stderr[-3000:]))
-        if len(result.stdout) > 4 * 1024 * 1024:
+        if len(result.stdout) > output_limit:
             raise WslError("wsl_output_too_large")
         return decode_output(result.stdout)
 
@@ -212,8 +213,9 @@ class LocalWsl:
         validate_target(distribution, home)
         request = {"home": home, "action": action, **options}
         script = "REQUEST = " + repr(request) + "\n" + IMAGE_SCRIPT
+        limit = {"output_limit": LINUX_IMAGE_PREVIEW_REPLY_MAX} if action == "image_preview" else {}
         text = self.run(["-d", distribution, "--exec", "sh", "-lc", "cd / && exec python3 -I -S -"],
-                        data=script.encode("utf-8"), timeout=30)
+                        data=script.encode("utf-8"), timeout=30, **limit)
         lines = [line.removeprefix("CPI_IMAGES=") for line in text.splitlines() if line.startswith("CPI_IMAGES=")]
         if len(lines) != 1:
             raise WslError("image_operation_unconfirmed")
@@ -259,8 +261,9 @@ class WslConnection:
         self.image_settings = image_settings
         self.image_targets = {}
 
-    def image_target(self, key):
-        return self.image_targets.get(key)
+    def image_target(self, key, *, preview=False):
+        target = self.image_targets.get(key)
+        return target if target and (preview or target.directory) else None
 
     def _images(self, directory, target, link, active):
         if self.image_settings is None:
@@ -279,7 +282,7 @@ class WslConnection:
             except (OSError, ValueError) as exc:
                 status["error"] = safe_text(getattr(exc, "detail", "") or str(exc), limit=240)
         changed = False
-        ready = None
+        staging_directory = ""
         try:
             if mode != "optimized" or status["directory"]:
                 saved = json.loads(previous_path.read_text(encoding="utf-8")) if previous_path.exists() else {}
@@ -293,13 +296,13 @@ class WslConnection:
                 if changed or fields != previous or "pending" in saved:
                     atomic_json(previous_path, {"fields": fields})
                 if mode == "optimized":
-                    ready = LinuxImageTarget(status["directory"], send)
+                    staging_directory = status["directory"]
                 elif uninstall:
                     send("image_uninstall")
         except (OSError, ValueError) as exc:
             status["error"] = safe_text(getattr(exc, "detail", "") or str(exc), limit=240)
-        if ready:
-            self.image_targets[key] = ready
+        if active:
+            self.image_targets[key] = LinuxImageTarget(staging_directory, send)
         else:
             self.image_targets.pop(key, None)
         return status, changed

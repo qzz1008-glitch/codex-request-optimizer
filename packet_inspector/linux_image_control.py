@@ -22,6 +22,7 @@ LINUX_IMAGE_NAME = re.compile(LINUX_IMAGE_PATTERN)
 LINUX_IMAGE_ID = re.compile(r"([a-f0-9]{64})(\.(?:png|jpg|webp|gif))")
 LINUX_IMAGE_TTL = 7 * 24 * 3600
 LINUX_IMAGE_MAX = 50 * 1024 * 1024
+LINUX_IMAGE_PREVIEW_REPLY_MAX = (LINUX_IMAGE_MAX + 2) // 3 * 4 + 65536
 LINUX_TOOL_OWNER = "codex-packet-inspector/linux-image-tool"
 
 
@@ -192,8 +193,29 @@ def linux_image_runtime(home, mode, source):
     return {"registration": registration, "files_changed": files_changed}
 
 
+def linux_read_image(value):
+    if (not isinstance(value, str) or not value.startswith("/") or value.startswith("//")
+            or len(value) > 4096 or "\\" in value or ".." in value.split("/")
+            or any(ord(char) < 32 for char in value)
+            or not re.search(r"\.(?:png|jpe?g|webp|gif|bmp|avif)$", value, re.I)):
+        raise ValueError("请选择有效的远端图片路径。")
+    try:
+        with os.fdopen(os.open(value, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= LINUX_IMAGE_MAX:
+                raise ValueError("图片为空或超过预览限制。")
+            data = source.read(LINUX_IMAGE_MAX + 1)
+    except OSError:
+        raise ValueError("远端图片不可访问或已清理。") from None
+    if not 0 < len(data) <= LINUX_IMAGE_MAX:
+        raise ValueError("图片为空或超过预览限制。")
+    return {"data": base64.b64encode(data).decode("ascii")}
+
+
 def linux_image_control(home, options):
     action = options["action"].removeprefix("tunnel_")
+    if action == "image_preview":
+        return linux_read_image(options.get("path"))
     if action == "image_tool":
         return linux_image_runtime(home, options["mode"], options.get("source", ""))
     if action == "image_uninstall":

@@ -541,6 +541,15 @@
       <button id="settings-save" class="primary" type="button" aria-busy="false" disabled><span class="settings-save-spinner" aria-hidden="true"></span><span id="settings-save-label">保存</span></button>
     </div>
   </dialog>
+  <dialog id="image-preview-dialog" closedby="any" aria-labelledby="image-preview-title">
+    <div class="dialog-heading">
+      <h2 id="image-preview-title"></h2>
+      <form method="dialog"><button type="submit" aria-label="关闭图片预览" autofocus>✕</button></form>
+    </div>
+    <div id="image-preview-stage">
+      <p id="image-preview-status" role="status"></p>
+    </div>
+  </dialog>
   <dialog id="updates-notes-dialog" aria-labelledby="updates-notes-title">
     <div class="dialog-heading">
       <h2 id="updates-notes-title">更新内容</h2>
