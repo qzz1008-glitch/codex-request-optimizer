@@ -79,14 +79,14 @@
 
 /* Reserve the scrollbar lane even when filtering leaves too few rows to scroll. */
 .packet-list{overflow-x:auto;overflow-y:scroll;scrollbar-gutter:stable}
-.packet-list::-webkit-scrollbar,.session-list::-webkit-scrollbar,.detail-content::-webkit-scrollbar,.json-content::-webkit-scrollbar{width:10px;height:10px}
-.packet-list::-webkit-scrollbar-track,.session-list::-webkit-scrollbar-track,.detail-content::-webkit-scrollbar-track,.json-content::-webkit-scrollbar-track{background:transparent}
-.packet-list::-webkit-scrollbar-thumb,.session-list::-webkit-scrollbar-thumb,.detail-content::-webkit-scrollbar-thumb,.json-content::-webkit-scrollbar-thumb{background:var(--scroll-thumb,#bac4d2);border:3px solid transparent;border-radius:999px;background-clip:padding-box}
-.packet-list::-webkit-scrollbar-thumb:hover,.detail-content::-webkit-scrollbar-thumb:hover,.json-content::-webkit-scrollbar-thumb:hover{background-color:var(--scroll-thumb-hover,#8d9db2)}
-.packet-list::-webkit-scrollbar-button,.session-list::-webkit-scrollbar-button,.detail-content::-webkit-scrollbar-button,.json-content::-webkit-scrollbar-button{display:none;width:0;height:0}
-.packet-list::-webkit-scrollbar-corner,.session-list::-webkit-scrollbar-corner,.detail-content::-webkit-scrollbar-corner,.json-content::-webkit-scrollbar-corner{background:transparent}
+:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar{width:10px;height:10px}
+:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar-track{background:transparent}
+:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar-thumb{background:var(--scroll-thumb,#bac4d2);border:3px solid transparent;border-radius:999px;background-clip:padding-box}
+:is(.packet-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar-thumb:hover{background-color:var(--scroll-thumb-hover,#8d9db2)}
+:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar-button{display:none;width:0;height:0}
+:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar-corner{background:transparent}
 @supports not selector(::-webkit-scrollbar){
-  .packet-list,.session-list,.detail-content,.json-content{scrollbar-width:thin;scrollbar-color:var(--scroll-thumb,#bac4d2) transparent}
+  .packet-list,.session-list,.detail-content,.json-content,.request-event-detail{scrollbar-width:thin;scrollbar-color:var(--scroll-thumb,#bac4d2) transparent}
 }
 
 /* Keep timestamps on one line and center request table columns. */
@@ -681,8 +681,25 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
   border:1px solid var(--line);
   border-radius:6px;
 }
-.request-tool-detail-label:not(:first-child){margin-block-start:4px}
-.request-event-preview,.request-event-detail{font-family:Consolas,"Cascadia Mono",monospace}
+.request-tool-detail-heading{display:flex;align-items:baseline;gap:8px}
+.request-tool-detail-heading:not(:first-child){
+  margin-block-start:4px;
+  padding-block-start:4px;
+  border-block-start:1px solid var(--line);
+}
+.request-tool-detail-heading:has(>.request-tool-detail-meta)>.request-tool-detail-label{flex:none}
+.request-tool-detail-meta{
+  display:flex;
+  align-items:baseline;
+  gap:6px;
+  min-inline-size:0;
+  margin-inline-start:auto;
+  color:var(--ink-secondary,#45546a);
+  white-space:nowrap;
+}
+.request-tool-detail-status{overflow:hidden;text-overflow:ellipsis}
+.request-tool-detail-meta>span:last-child{flex:none}
+.request-event-preview,.request-event-detail,.request-tool-detail-meta{font-family:Consolas,"Cascadia Mono",monospace}
 .request-event-detail{
   margin:0;
   line-height:1.55;

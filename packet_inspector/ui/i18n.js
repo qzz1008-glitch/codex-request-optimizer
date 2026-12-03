@@ -1079,6 +1079,7 @@ const uiI18n = (() => {
     "工具调用":"Tool call",
     "调用输入":"Call input",
     "工具返回":"Tool result",
+    "脚本完成":"Script completed",
     "网页搜索":"Web search",
     "文件搜索":"File search",
     "电脑操作":"Computer use",

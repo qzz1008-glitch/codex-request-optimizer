@@ -3422,7 +3422,11 @@ function requestTextMessages(body,sourceSizes) {
     const callId=item.call_id||item.id;
     if(output) {
       const call=calls.get(callId);
-      if(call)call.parts.push({label:t("工具返回"),size,text:requestToolDetailText(item.output??item.tools)});
+      if(!call)continue;
+      const text=requestToolDetailText(item.output??item.tools);
+      const execution=call.type==="custom_tool_call"&&call.name==="exec"&&type==="custom_tool_call_output"
+        ?requestExecResult(text):null;
+      call.parts.push({label:t("工具返回"),size,text,execution});
       continue;
     }
     const toolLabel=requestToolLabels[callType];
@@ -3430,7 +3434,7 @@ function requestTextMessages(body,sourceSizes) {
     const payload=item.arguments??item.input??item.action??item.queries??item.revised_prompt;
     const text=requestToolDetailText(payload);
     const parts=text?[{label:requestEntryLabel({label:t("调用输入"),name}),text}]:[];
-    const call={kind:"tool-call",label:t("工具调用"),name,size,preview:requestToolPreview(payload,text)||name,parts};
+    const call={kind:"tool-call",type,label:t("工具调用"),name,size,preview:requestToolPreview(payload,text)||name,parts};
     messages.push(call);
     if(typeof callId==="string"&&callId)calls.set(callId,call);
   }
@@ -3459,6 +3463,10 @@ function requestToolDetailText(value) {
   if(Array.isArray(value)&&value.every(part=>["input_text","output_text","text"].includes(part?.type)))
     return requestContentText(value);
   return JSON.stringify(value,null,2);
+}
+function requestExecResult(text) {
+  const heading=/^Script completed\r?\nWall time ([0-9]+(?:\.[0-9]+)?) seconds?\r?\nOutput:(?:\r?\n|$)/u.exec(text);
+  return heading?{seconds:heading[1],body:text.slice(heading[0].length)}:null;
 }
 function requestToolPreview(payload,text) {
   let value=payload;
@@ -3514,15 +3522,25 @@ function renderRequestTextEntry(entry) {
   event.append(heading);
   if(expandable) {
     const panel=el("div","request-tool-details");
-    let lastLabel="";
+    let previous=null;
     for(const part of entry.parts) {
-      if(part.label!==lastLabel)panel.append(el("strong","request-tool-detail-label",part.label));
-      if(part.text) {
+      if(part.label!==previous?.label||part.execution||previous?.execution) {
+        const header=el("div","request-tool-detail-heading");
+        header.append(el("strong","request-tool-detail-label",part.label));
+        if(part.execution) {
+          const metadata=el("span","request-tool-detail-meta");
+          metadata.append(el("span","request-tool-detail-status",t("脚本完成")),el("span","",part.execution.seconds+" s"));
+          header.append(metadata);
+        }
+        panel.append(header);
+      }
+      const text=part.execution?.body??part.text;
+      if(text) {
         const detail=el("pre","request-event-detail");
-        detail.append(el("code","",part.text));
+        detail.append(el("code","",text));
         panel.append(detail);
       }
-      lastLabel=part.label;
+      previous=part;
     }
     event.append(panel);
   }

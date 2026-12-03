@@ -26,6 +26,9 @@ function $(id) {
 const id = 'request-1';
 const execCommand = 'Get-ChildItem -LiteralPath "examples"\nGet-Date';
 const execInput = JSON.stringify({ cmd: execCommand, workdir: 'examples' });
+const execOutput = 'dir listing\r\nSecond line';
+const execResult = 'Script completed\r\nWall time 0.6 seconds\r\nOutput:\r\n' + execOutput;
+const otherToolResult = 'Script completed\nWall time 1 second\nOutput:\nSample shell result';
 const view = {
   body: { input: [
     { type: 'message', role: 'user', content: 'Check the build' },
@@ -33,7 +36,7 @@ const view = {
     { type: 'reasoning', summary: [{ type: 'summary_text', text: 'Read the failure' }], encrypted_content: 'opaque-reasoning' },
     { type: 'custom_tool_call', call_id: 'second', name: 'exec', input: 'ls' },
     { type: 'function_call_output', call_id: 'first', output: [{ type: 'input_text', text: 'Result needle' }] },
-    { type: 'custom_tool_call_output', call_id: 'second', output: 'dir listing' },
+    { type: 'custom_tool_call_output', call_id: 'second', output: [{ type: 'input_text', text: execResult }] },
     { type: 'agent_message', author: 'Main', recipient: 'Worker', content: [{ type: 'input_text', text: 'Review the error' }] },
     { type: 'function_call_output', namespace: 'agent', name: 'spawn_agent', id: 'fco_new', output: 'Agent assigned',
       internal_chat_message_metadata_passthrough: {} },
@@ -43,7 +46,7 @@ const view = {
     { type: 'tool_search_output', call_id: 'search', tools: [{ name: 'inspect_build' }] },
     { type: 'function_call', call_id: 'shell', name: 'exec_command', arguments: execInput },
     { type: 'function_call_output', call_id: 'missing', name: 'exec_command', output: 'Orphan tool result' },
-    { type: 'function_call_output', call_id: 'shell', output: 'Sample shell result' },
+    { type: 'function_call_output', call_id: 'shell', output: otherToolResult },
     { type: 'compaction_trigger' },
     { type: 'compaction', encrypted_content: 'opaque-compaction' },
     { type: 'reasoning', encrypted_content: 'opaque-without-summary', summary: [] },
@@ -98,12 +101,20 @@ vm.runInContext(source.slice(first, last), context);
   assert.equal(rows[1].open, false);
   assert.equal(rows[2].firstChild.children[1].textContent, 'ls');
   assert.equal(rows[7].firstChild.children[1].textContent, execCommand);
-  assert.deepEqual(rows[1].children[1].children.filter(node => node.tagName === 'STRONG').map(node => node.textContent),
+  assert.deepEqual(rows[1].children[1].children.filter(node => node.className === 'request-tool-detail-heading')
+    .map(node => node.firstChild.textContent),
     ['调用输入 · read_log', '工具返回']);
   assert.deepEqual(rows[1].children[1].children.filter(node => node.tagName === 'PRE').map(node => node.firstChild.textContent),
     ['{"line":10}', 'Result needle', 'Later tool output']);
   assert.deepEqual(rows[7].children[1].children.filter(node => node.tagName === 'PRE').map(node => node.firstChild.textContent),
-    [execInput, 'Sample shell result']);
+    [execInput, otherToolResult]);
+  const execPanel = rows[2].children[1];
+  const resultHeading = execPanel.children[2];
+  assert.equal(resultHeading.firstChild.textContent, '工具返回');
+  assert.deepEqual(resultHeading.children[1].children.map(node => node.textContent), ['脚本完成', '0.6 s']);
+  assert.equal(execPanel.children[3].firstChild.textContent, execOutput);
+  assert.equal(context.requestExecResult('Script completed\nWall time 1 second\nOutput:').body, '');
+  assert.equal(context.requestExecResult('Script completed\nWall time 0.6 seconds\nDifferent format'), null);
   const headings = rows.filter(row => row.dataset.kind)
     .flatMap(row => row.firstChild.children.map(child => child.textContent));
   assert.doesNotMatch(headings.join('\n'), /\b\d+ B\b/, 'Chat headings omit byte sizes');
@@ -119,6 +130,7 @@ vm.runInContext(source.slice(first, last), context);
 
   const text = context.requestBodyView.output.text;
   assert.match(text, /工具调用 · read_log · 310 B\n调用输入 · read_log\n\{"line":10\}\n工具返回 · 900 B\nResult needle\n工具返回\nLater tool output/);
+  assert(text.includes(execResult), 'Text export keeps the original tool result');
   assert.doesNotMatch(text, /opaque-|hidden_catalog|hidden instruction|Read the failure|压缩状态|Orphan tool result/);
   $('tree-query').value = '';
   await context.switchRequestBodyTextMode(false);
