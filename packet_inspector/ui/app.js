@@ -3506,8 +3506,6 @@ function renderRequestTextEntry(entry) {
   const heading=el(expandable?"summary":"div","request-event-heading");
   heading.append(el("strong","request-event-label",entry.label));
   if(entry.name)heading.append(el("span","request-event-name",entry.name));
-  const size=requestEntrySize(entry);
-  if(size)heading.append(el("span","request-event-size",size));
   event.append(heading);
   if(expandable) {
     const detail=el(entry.kind==="reasoning"?"p":"pre","request-event-detail");

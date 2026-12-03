@@ -675,7 +675,6 @@ summary.request-event-heading:dir(rtl)::before{transform:rotate(135deg)}
 summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .request-event-label{color:var(--request-event-accent)}
 .request-event-name{min-inline-size:0}
-.request-event-size{margin-inline-start:auto;color:var(--ink-secondary,#45546a);font-variant-numeric:tabular-nums;white-space:nowrap}
 .request-event-detail{
   margin:0;
   padding:6px 8px;

@@ -94,6 +94,9 @@ vm.runInContext(source.slice(first, last), context);
   assert.equal(rows[2].children[1].textContent, 'Read the failure');
   assert.equal(rows[4].open, false);
   assert.equal(rows[14].tagName, 'DIV', 'A reasoning item with no summary has no disclosure');
+  const headings = rows.filter(row => row.dataset.kind)
+    .flatMap(row => row.firstChild.children.map(child => child.textContent));
+  assert.doesNotMatch(headings.join('\n'), /\b\d+ B\b/, 'Chat headings omit byte sizes');
 
   $('tree-query').value = 'result needle';
   await context.searchBody('result needle');
