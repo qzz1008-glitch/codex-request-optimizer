@@ -3384,31 +3384,138 @@ function jsonValueNode(value,key=null,comma=false,root=false,path="",nodes=new M
   else node.addEventListener("toggle",expand);
   return node;
 }
-function requestTextMessages(body) {
+function requestTextMessages(body,sourceSizes) {
   const input=body?.input??body?.messages;
   const items=typeof input==="string"?[{role:"user",content:input}]:input;
   if(!Array.isArray(items))return [];
-  // Codex can send workspace context and image markers as standalone user text parts.
-  const nativeUserContext=/^(?:# AGENTS\.md instructions[^\r\n]*\s+<INSTRUCTIONS>[\s\S]*<\/INSTRUCTIONS>|<environment_context>[\s\S]*<\/environment_context>|<image(?: name=[^<>\r\n]+)? path="[^"\r\n]+">(?:\s*<\/image>)?|<\/image>)$/u;
-  const messages=[];
+  const inputPath=body?.input!=null?"/input":"/messages";
+  const calls=new Map();
   for(const item of items) {
-    const role=item?.role;
-    if((role!=="user"&&role!=="assistant")||(item.type!=null&&item.type!=="message"))continue;
-    const content=item.content,parts=Array.isArray(content)?content.map(part=>{
-      if(role==="assistant"&&part?.type==="refusal")return part.refusal;
-      if(["input_text","output_text","text"].includes(part?.type))return part.text;
-    }):[content];
-    const text=parts.filter(part=>{
-      if(typeof part!=="string")return false;
-      const trimmed=part.trim();
-      return trimmed!==""&&(role!=="user"||!nativeUserContext.test(trimmed));
-    }).join("\n");
-    if(text) {
-      const created=item.internal_chat_message_metadata_passthrough?.create_time;
-      messages.push({role,text,created:Number.isFinite(created)&&created>0?created:null});
+    if(typeof item?.type!=="string"||!Object.hasOwn(requestToolLabels,item.type))continue;
+    const id=item?.call_id??item?.id;
+    const label=requestToolLabels[item.type];
+    const name=typeof item.name==="string"&&item.name?item.name:label?t(label):"";
+    if(name&&typeof id==="string")calls.set(id,name);
+  }
+  const messages=[];
+  for(const [index,item] of items.entries()) {
+    if(!item||typeof item!=="object")continue;
+    const type=item.type??"message", path=`${inputPath}/${index}`;
+    if(typeof type!=="string")continue;
+    const created=item.internal_chat_message_metadata_passthrough?.create_time;
+    const time=Number.isFinite(created)&&created>0?created:null;
+    const size=sourceSizes?.[path];
+    if(type==="message") {
+      const role=item.role;
+      if(role!=="user"&&role!=="assistant")continue;
+      const text=requestContentText(item.content,role);
+      if(text)messages.push({role,label:role,text,created:time});
+      continue;
     }
+    const notice=requestAgentNotice(item);
+    if(type==="agent_message"||notice) {
+      const route=[item.author,item.recipient].filter(value=>typeof value==="string"&&value).join(" → ");
+      messages.push({role:"agent",label:t(notice?"Agent 通知":"Agent 消息"),name:route||notice?.name,
+        text:notice?.text??requestContentText(item.content),created:time});
+      continue;
+    }
+    if(type==="reasoning") {
+      const ciphertext=typeof item.encrypted_content==="string"&&item.encrypted_content.length>0;
+      messages.push({kind:"reasoning",label:t(ciphertext?"推理（含密文）":"推理"),
+        size:ciphertext?retainedReasoningItemBytes(item,path,sourceSizes,size):null,text:requestContentText(item.summary)});
+      continue;
+    }
+    if(type==="compaction_trigger"||type==="compaction"||type==="context_compaction") {
+      const trigger=type==="compaction_trigger";
+      messages.push({kind:"compaction",label:t(trigger?"触发压缩":"压缩状态"),size:trigger?null:size,text:""});
+      continue;
+    }
+    const output=type.endsWith("_output");
+    const callType=type==="tool_search_output"?"tool_search_call":output?type.slice(0,-7):type;
+    if(!Object.hasOwn(requestToolLabels,callType))continue;
+    const toolLabel=requestToolLabels[callType];
+    const name=typeof item.name==="string"&&item.name?item.name:
+      (output?calls.get(item.call_id):null)||(toolLabel?t(toolLabel):"");
+    const payload=output?item.output??item.tools:item.arguments??item.input??item.action??item.revised_prompt;
+    messages.push({kind:output?"tool-output":"tool-call",label:t(output?"工具返回":"工具调用"),
+      name,size,text:requestToolDetailText(payload)});
   }
   return messages;
+}
+const requestToolLabels=Object.freeze({
+  function_call:"",custom_tool_call:"",tool_search_call:"工具搜索",web_search_call:"网页搜索",
+  file_search_call:"文件搜索",computer_call:"电脑操作",local_shell_call:"终端执行",image_generation_call:"图片生成"
+});
+function requestContentText(content,role) {
+  // Codex can send workspace context and image markers as standalone user text parts.
+  const nativeUserContext=/^(?:# AGENTS\.md instructions[^\r\n]*\s+<INSTRUCTIONS>[\s\S]*<\/INSTRUCTIONS>|<environment_context>[\s\S]*<\/environment_context>|<image(?: name=[^<>\r\n]+)? path="[^"\r\n]+">(?:\s*<\/image>)?|<\/image>)$/u;
+  const parts=Array.isArray(content)?content.map(part=>{
+    if(role==="assistant"&&part?.type==="refusal")return part.refusal;
+    if(["input_text","output_text","text","summary_text"].includes(part?.type))return part.text;
+  }):[content];
+  return parts.filter(part=>{
+    if(typeof part!=="string")return false;
+    const trimmed=part.trim();
+    return trimmed!==""&&(role!=="user"||!nativeUserContext.test(trimmed));
+  }).join("\n");
+}
+function requestToolDetailText(value) {
+  if(value==null)return "";
+  if(typeof value==="string")return value.trim()?value:"";
+  if(Array.isArray(value)&&value.every(part=>["input_text","output_text","text"].includes(part?.type)))
+    return requestContentText(value);
+  return JSON.stringify(value,null,2);
+}
+function requestAgentNotice(item) {
+  if(item.type!=="function_call_output"||item.call_id!=null||typeof item.id!=="string"||!item.id)return null;
+  const metadata=item.internal_chat_message_metadata_passthrough;
+  if(item.namespace==="agent"&&typeof item.name==="string"&&item.name&&Object.hasOwn(item,"output")&&
+      metadata&&typeof metadata==="object"&&!Array.isArray(metadata)) {
+    return {name:item.name,text:requestToolDetailText(item.output)};
+  }
+  if(!item.id.startsWith("fco_")||item.id.length<=4||Object.hasOwn(item,"call_id")||typeof item.output!=="string")return null;
+  const notice=/^<codex_delegation>\s*<source_thread_id>([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})<\/source_thread_id>\s*<input>([\s\S]*)<\/input>\s*<\/codex_delegation>$/u.exec(item.output.trim());
+  return notice?{name:notice[1],text:notice[2]}:null;
+}
+function requestEntryLabel(entry) {
+  return entry.name?`${entry.label} · ${entry.name}`:entry.label;
+}
+function requestEntrySize(entry) {
+  return Number.isSafeInteger(entry.size)&&entry.size>=0?bytes(entry.size):"";
+}
+function renderRequestTextEntry(entry) {
+  const label=requestEntryLabel(entry);
+  if(entry.role) {
+    const message=el("div","request-message");
+    message.dataset.role=entry.role;
+    const meta=el("div","request-message-meta");
+    const date=entry.created===null?null:new Date(entry.created*1000),hasTime=date&&Number.isFinite(date.getTime());
+    const time=hasTime
+      ?el("time","request-message-time",dateFormat.format(date)+" "+clockFormat.format(date))
+      :el("span","request-message-time","—");
+    if(hasTime)time.setAttribute("datetime",date.toISOString());
+    time.title=hasTime?timestampFormat.format(date):t("未记录消息时间");
+    meta.append(el("strong","request-message-author",label),time);
+    message.append(meta);
+    if(entry.text)message.append(el("p","request-message-text",entry.text));
+    return message;
+  }
+  const expandable=Boolean(entry.text);
+  const event=el(expandable?"details":"div","request-event");
+  event.dataset.kind=entry.kind;
+  const heading=el(expandable?"summary":"div","request-event-heading");
+  heading.append(el("strong","request-event-label",entry.label));
+  if(entry.name)heading.append(el("span","request-event-name",entry.name));
+  const size=requestEntrySize(entry);
+  if(size)heading.append(el("span","request-event-size",size));
+  event.append(heading);
+  if(expandable) {
+    const detail=el(entry.kind==="reasoning"?"p":"pre","request-event-detail");
+    if(entry.kind==="reasoning")detail.textContent=entry.text;
+    else detail.append(el("code","",entry.text));
+    event.append(detail);
+  }
+  return event;
 }
 function scrollRequestTextOnFirstShow() {
   const view=requestBodyView;
@@ -3424,23 +3531,10 @@ function setRequestBodyTextMode(enabled) {
   const view=requestBodyView,root=$("request-body-text"),available=view?.id===state.selected;
   const showText=enabled&&available;
   if(showText&&!view.messages) {
-    view.messages=requestTextMessages(view.body);
+    view.messages=requestTextMessages(view.body,view.sourceSizes);
     const fragment=document.createDocumentFragment();
-    for(const {role,text,created} of view.messages) {
-      const message=el("div","request-message");
-      message.setAttribute("data-role",role);
-      const meta=el("div","request-message-meta");
-      const date=created===null?null:new Date(created*1000),hasTime=date&&Number.isFinite(date.getTime());
-      const time=hasTime
-        ?el("time","request-message-time",dateFormat.format(date)+" "+clockFormat.format(date))
-        :el("span","request-message-time","—");
-      if(hasTime)time.setAttribute("datetime",date.toISOString());
-      time.title=hasTime?timestampFormat.format(date):t("未记录消息时间");
-      meta.append(el("strong","request-message-author",role),time);
-      message.append(meta,el("p","request-message-text",text));
-      fragment.append(message);
-    }
-    if(!fragment.firstChild)fragment.append(el("p","muted",t("没有可显示的对话文本。")));
+    for(const entry of view.messages)fragment.append(renderRequestTextEntry(entry));
+    if(!fragment.firstChild)fragment.append(el("p","muted",t("没有可显示的消息或活动。")));
     root.replaceChildren(fragment);
   }
   const jsonMode=$("request-body-json-mode"),chatMode=$("request-body-chat-mode");
@@ -3462,7 +3556,10 @@ function setRequestBodyActions(view,showText) {
   const extension=showText?"txt":"json";
   if(view.output?.extension===extension)return;
   const text=showText
-    ?view.messages.map(({role,text})=>role+"\n"+text+"\n").join("\n")
+    ?view.messages.map(entry=>{
+      const heading=[requestEntryLabel(entry),requestEntrySize(entry)].filter(Boolean).join(" · ");
+      return entry.text?heading+"\n"+entry.text+"\n":heading+"\n";
+    }).join("\n")
     :requestJsonText(view.body);
   view.output={extension,text};
   clearRequestBodyExport();
@@ -3528,11 +3625,11 @@ async function ensureJsonView(id,sequence) {
   if(state.detail?.id===id&&state.detail.details_evicted)throw new Error("请求详情已回收，仅保留基本信息。");
   if(requestBodyView?.id===id&&requestBodyView.language===uiI18n.language)return requestBodyView;
   const root=$("json-tree");root.textContent=t("加载中…");requestBodyView=null;clearJsonFocus();clearJsonActions();
-  const {body,reasoningEncryptedBytes}=await requestBodyData(id);
+  const {body,sourceSizes,reasoningEncryptedBytes}=await requestBodyData(id);
   if(state.selected!==id||sequence!==requestBodySequence)return null;
   const nodes=new Map(),node=jsonValueNode(body,null,false,true,"",nodes);
   root.replaceChildren(node);root.scrollTop=0;root.scrollLeft=0;
-  requestBodyView={id,body,nodes,root:node,language:uiI18n.language,reasoningEncryptedBytes};
+  requestBodyView={id,body,sourceSizes,nodes,root:node,language:uiI18n.language,reasoningEncryptedBytes};
   if(state.detail?.id===id) {
     if(reasoningEncryptedBytes!==null&&state.detail.reasoning_encrypted_bytes==null)renderOverview(state.detail);
     renderHeaders(state.detail);
@@ -3611,10 +3708,11 @@ async function submitTreeQuery() {
 }
 function requestTextSearchHits(messages,query) {
   const needle=query.toLowerCase(),hits=[];
-  for(const [index,{role,text}] of messages.entries()) {
+  for(const [index,entry] of messages.entries()) {
+    const label=requestEntryLabel(entry),text=entry.text;
     const offset=text.toLowerCase().indexOf(needle);
-    if(offset<0)continue;
-    hits.push({index,label:role+" · "+(index+1),preview:text.slice(Math.max(0,offset-45),offset+150)});
+    if(offset<0&&(entry.role==="user"||entry.role==="assistant"||!label.toLowerCase().includes(needle)))continue;
+    hits.push({index,label:label+" · "+(index+1),preview:text.slice(Math.max(0,offset-45),Math.max(0,offset)+150)});
     if(hits.length===60)break;
   }
   return hits;
@@ -3629,7 +3727,13 @@ async function searchBody(query) {
     if(!view||state.selected!==id||sequence!==requestBodySequence||$("tree-query").value.trim()!==query)return;
     const results=textMode?requestTextSearchHits(view.messages,query):jsonHits;
     const textRoot=$("request-body-text");
-    const jump=hit=>textMode?focusRequestBodyLine(textRoot,textRoot.children[hit.index]):loadTree(hit.path);
+    const jump=hit=>{
+      if(!textMode)return loadTree(hit.path);
+      const line=textRoot.children[hit.index];
+      if(!line)return;
+      if(line.tagName==="DETAILS")line.open=true;
+      focusRequestBodyLine(textRoot,line);
+    };
     root.replaceChildren(el("small","muted",t("找到 ")+results.length+t(" 项（最多 60 项）")));
     for(const hit of results) {
       const n=el("div","search-hit");
