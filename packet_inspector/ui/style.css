@@ -638,7 +638,10 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   font-size:.87em;
   overflow-wrap:anywhere;
 }
-.request-event[data-kind="tool-call"]{margin-inline-end:8px}
+.request-event[data-kind="tool-call"]{
+  margin-inline-end:8px;
+  color:var(--ink-secondary,#627087);
+}
 .request-event[data-kind="compaction"]{
   --request-event-accent:var(--warn);
   font-size:.92em;
@@ -652,7 +655,6 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   align-items:center;
   gap:6px;
   padding-block:2px;
-  color:var(--ink-secondary,#627087);
 }
 .request-event[data-kind="tool-call"]>.request-event-heading::before{
   content:"";
@@ -696,7 +698,6 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
   gap:6px;
   min-inline-size:0;
   margin-inline-start:auto;
-  color:var(--ink-secondary,#45546a);
   white-space:nowrap;
 }
 .request-tool-detail-status{overflow:hidden;text-overflow:ellipsis}
