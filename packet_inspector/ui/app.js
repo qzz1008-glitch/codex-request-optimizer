@@ -3405,15 +3405,10 @@ function requestTextMessages(body,sourceSizes) {
       if(text)messages.push({role,label:role,text,created:time});
       continue;
     }
-    const notice=requestAgentNotice(item);
-    if(type==="agent_message"||notice) {
+    if(type==="agent_message") {
       const route=[item.author,item.recipient].filter(value=>typeof value==="string"&&value).join(" → ");
-      messages.push({role:"agent",label:t(notice?"Agent 通知":"Agent 消息"),name:route||notice?.name,
-        text:notice?.text??requestContentText(item.content),created:time});
-      continue;
-    }
-    if(type==="compaction_trigger") {
-      messages.push({kind:"compaction",label:t("触发压缩"),text:""});
+      messages.push({role:"agent",label:t("Agent 消息"),name:route,
+        text:requestContentText(item.content),created:time});
       continue;
     }
     const output=type.endsWith("_output");
@@ -3422,7 +3417,7 @@ function requestTextMessages(body,sourceSizes) {
     const callId=item.call_id||item.id;
     if(output) {
       const call=calls.get(callId);
-      if(!call)continue;
+      if(!call||isRequestAgentNotice(item))continue;
       const result=item.output??item.tools;
       const text=requestToolDetailText(result);
       const execution=call.type==="custom_tool_call"&&call.name==="exec"&&type==="custom_tool_call_output"
@@ -3488,16 +3483,15 @@ function requestToolPreview(payload,text) {
   }
   return text.trim();
 }
-function requestAgentNotice(item) {
-  if(item.type!=="function_call_output"||item.call_id!=null||typeof item.id!=="string"||!item.id)return null;
+function isRequestAgentNotice(item) {
+  if(item.type!=="function_call_output"||item.call_id!=null||typeof item.id!=="string"||!item.id)return false;
   const metadata=item.internal_chat_message_metadata_passthrough;
   if(item.namespace==="agent"&&typeof item.name==="string"&&item.name&&Object.hasOwn(item,"output")&&
       metadata&&typeof metadata==="object"&&!Array.isArray(metadata)) {
-    return {name:item.name,text:requestToolDetailText(item.output)};
+    return true;
   }
-  if(!item.id.startsWith("fco_")||item.id.length<=4||Object.hasOwn(item,"call_id")||typeof item.output!=="string")return null;
-  const notice=/^<codex_delegation>\s*<source_thread_id>([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})<\/source_thread_id>\s*<input>([\s\S]*)<\/input>\s*<\/codex_delegation>$/u.exec(item.output.trim());
-  return notice?{name:notice[1],text:notice[2]}:null;
+  if(!item.id.startsWith("fco_")||item.id.length<=4||Object.hasOwn(item,"call_id")||typeof item.output!=="string")return false;
+  return /^<codex_delegation>\s*<source_thread_id>[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}<\/source_thread_id>\s*<input>[\s\S]*<\/input>\s*<\/codex_delegation>$/u.test(item.output.trim());
 }
 function requestEntryLabel(entry) {
   return entry.name?`${entry.label} · ${entry.name}`:entry.label;
@@ -3525,9 +3519,7 @@ function renderRequestTextEntry(entry) {
   const event=el(expandable?"details":"div","request-event");
   event.dataset.kind=entry.kind;
   const heading=el(expandable?"summary":"div","request-event-heading");
-  heading.append(entry.kind==="tool-call"
-    ?el("span","request-event-preview",entry.preview||entry.type)
-    :el("strong","request-event-label",entry.label));
+  heading.append(el("span","request-event-preview",entry.preview||entry.type));
   event.append(heading);
   if(expandable) {
     const panel=el("div","request-tool-details");

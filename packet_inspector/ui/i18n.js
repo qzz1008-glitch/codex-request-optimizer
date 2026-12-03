@@ -1085,8 +1085,6 @@ const uiI18n = (() => {
     "电脑操作":"Computer use",
     "终端执行":"Shell command",
     "Agent 消息":"Agent message",
-    "Agent 通知":"Agent notice",
-    "触发压缩":"Compaction requested",
     "未记录消息时间":"Message time unavailable",
     "用户":"User",
     "复制 JSON":"Copy JSON",

@@ -634,7 +634,6 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
 .request-body-text>.request-message.json-focused{background:transparent;box-shadow:none}
 .request-message.json-focused>.request-message-text{border-color:var(--accent)}
 .request-event{
-  --request-event-accent:var(--accent);
   font-size:.87em;
   overflow-wrap:anywhere;
 }
@@ -642,19 +641,11 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   margin-inline-end:8px;
   color:var(--ink-secondary,#627087);
 }
-.request-event[data-kind="compaction"]{
-  --request-event-accent:var(--warn);
-  font-size:.92em;
-}
 .request-event-heading{
   display:flex;
-  align-items:baseline;
-  padding:4px 8px;
-}
-.request-event[data-kind="tool-call"]>.request-event-heading{
   align-items:center;
   gap:6px;
-  padding-block:2px;
+  padding:2px 8px;
 }
 .request-event[data-kind="tool-call"]>.request-event-heading::before{
   content:"";
@@ -668,7 +659,6 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
 summary.request-event-heading{list-style:none;cursor:pointer}
 summary.request-event-heading::-webkit-details-marker{display:none}
 summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.request-event-label{flex:none;color:var(--request-event-accent)}
 .request-event-preview{
   min-inline-size:0;
   overflow:hidden;
