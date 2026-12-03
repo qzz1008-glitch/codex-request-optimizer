@@ -3525,8 +3525,9 @@ function renderRequestTextEntry(entry) {
   const event=el(expandable?"details":"div","request-event");
   event.dataset.kind=entry.kind;
   const heading=el(expandable?"summary":"div","request-event-heading");
-  heading.append(el("strong","request-event-label",entry.label));
-  if(entry.preview)heading.append(el("span","request-event-preview",entry.preview));
+  heading.append(entry.kind==="tool-call"
+    ?el("span","request-event-preview",entry.preview||entry.type)
+    :el("strong","request-event-label",entry.label));
   event.append(heading);
   if(expandable) {
     const panel=el("div","request-tool-details");

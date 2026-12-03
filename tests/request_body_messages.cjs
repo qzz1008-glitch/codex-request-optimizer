@@ -101,8 +101,9 @@ vm.runInContext(source.slice(first, last), context);
   assert.equal(context.retainedReasoningItemBytes(view.body.input[2], '/input/2', view.source_sizes, 220), 140);
   assert.equal(rows[1].firstChild.tagName, 'SUMMARY');
   assert.equal(rows[1].open, false);
-  assert.equal(rows[2].firstChild.children[1].textContent, 'ls');
-  assert.equal(rows[7].firstChild.children[1].textContent, execCommand);
+  assert.deepEqual(rows[2].firstChild.children.map(node => node.textContent), ['ls']);
+  assert.deepEqual(rows[7].firstChild.children.map(node => node.textContent), [execCommand]);
+  assert.equal(rows[8].firstChild.firstChild.textContent, '触发压缩');
   assert.deepEqual(rows[1].children[1].children.filter(node => node.className === 'request-tool-detail-heading')
     .map(node => node.firstChild.textContent),
     ['调用输入 · read_log', '工具返回']);
@@ -155,6 +156,7 @@ vm.runInContext(source.slice(first, last), context);
   assert.equal(localShell.preview, 'pwsh -NoProfile Get-Date');
   assert.equal(localShell.parts[1].text, 'Local result');
   assert.equal(withoutInput.preview, 'readiness');
+  assert.equal(context.renderRequestTextEntry(withoutInput).firstChild.firstChild.textContent, 'readiness');
   assert.equal(withoutInput.parts[0].text, 'Ready');
   context.state.detail.details_evicted = true;
   await context.loadTree('');
