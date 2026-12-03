@@ -42,6 +42,7 @@ const view = {
     { type: 'compaction_trigger' },
     { type: 'compaction', encrypted_content: 'opaque-compaction' },
     { type: 'reasoning', encrypted_content: 'opaque-without-summary', summary: [] },
+    { type: 'context_compaction', encrypted_content: 'opaque-context-compaction' },
     { type: 'additional_tools', tools: [{ name: 'hidden_catalog' }] },
     { type: 'configuration_update', reasoning: { effort: 'high' } },
     { type: 'message', role: 'developer', content: 'hidden instruction' },
@@ -78,40 +79,38 @@ vm.runInContext(source.slice(first, last), context);
   const messages = context.requestBodyView.messages;
   const rows = $('request-body-text').children;
   assert.deepEqual(rows.map(row => row.dataset.role ?? row.dataset.kind), [
-    'user', 'tool-call', 'reasoning', 'tool-call', 'tool-output', 'tool-output', 'agent', 'agent', 'agent',
-    'tool-output', 'tool-call', 'tool-output', 'compaction', 'compaction', 'reasoning', 'assistant'
+    'user', 'tool-call', 'tool-call', 'tool-output', 'tool-output', 'agent', 'agent', 'agent',
+    'tool-output', 'tool-call', 'tool-output', 'compaction', 'assistant'
   ]);
-  assert.equal(messages[4].name, 'read_log');
-  assert.equal(messages[5].name, 'exec');
-  assert.equal(messages[11].name, '工具搜索');
-  assert.equal(messages[6].name, 'Main → Worker');
-  assert.equal(messages[8].text, 'Legacy assignment');
-  assert.equal(messages[12].label, '触发压缩');
-  assert.equal(messages[13].label, '压缩状态');
-  assert.equal(messages[2].size, 140, 'Use the captured ciphertext size and exclude JSON quotes');
+  assert.equal(messages[3].name, 'read_log');
+  assert.equal(messages[4].name, 'exec');
+  assert.equal(messages[10].name, '工具搜索');
+  assert.equal(messages[5].name, 'Main → Worker');
+  assert.equal(messages[7].text, 'Legacy assignment');
+  assert.equal(messages[11].label, '触发压缩');
+  assert.equal(context.retainedReasoningItemBytes(view.body.input[2], '/input/2', view.source_sizes, 220), 140);
   assert.equal(rows[1].firstChild.tagName, 'SUMMARY');
   assert.equal(rows[1].children[1].firstChild.tagName, 'CODE');
-  assert.equal(rows[2].children[1].textContent, 'Read the failure');
-  assert.equal(rows[4].open, false);
-  assert.equal(rows[14].tagName, 'DIV', 'A reasoning item with no summary has no disclosure');
+  assert.equal(rows[3].open, false);
   const headings = rows.filter(row => row.dataset.kind)
     .flatMap(row => row.firstChild.children.map(child => child.textContent));
   assert.doesNotMatch(headings.join('\n'), /\b\d+ B\b/, 'Chat headings omit byte sizes');
 
   $('tree-query').value = 'result needle';
   await context.searchBody('result needle');
-  assert.equal(rows[4].open, true);
-  assert(rows[4].classList.contains('json-focused'));
-  assert.deepEqual(Array.from(context.requestTextSearchHits(messages, 'read_log'), hit => hit.index), [1, 4, 9]);
+  assert.equal(rows[3].open, true);
+  assert(rows[3].classList.contains('json-focused'));
+  assert.deepEqual(Array.from(context.requestTextSearchHits(messages, 'read_log'), hit => hit.index), [1, 3, 8]);
+  assert.equal(context.requestTextSearchHits(messages, 'Read the failure').length, 0);
 
   const text = context.requestBodyView.output.text;
   assert.match(text, /工具返回 · read_log · 900 B\nResult needle/);
-  assert.doesNotMatch(text, /opaque-|hidden_catalog|hidden instruction/);
+  assert.doesNotMatch(text, /opaque-|hidden_catalog|hidden instruction|Read the failure|压缩状态/);
   $('tree-query').value = '';
   await context.switchRequestBodyTextMode(false);
   assert.deepEqual(JSON.parse(context.requestBodyView.output.text), view.body);
   await context.switchRequestBodyTextMode(true);
-  assert.equal($('request-body-text').children[4], rows[4], 'Switching modes preserves the expanded row');
+  assert.equal($('request-body-text').children[3], rows[3], 'Switching modes preserves the expanded row');
 
   assert.equal(context.requestTextMessages({ input: 'legacy text' })[0].text, 'legacy text');
   assert.equal(context.requestTextMessages({ messages: [{ role: 'assistant', content: 'legacy message' }] })[0].text, 'legacy message');

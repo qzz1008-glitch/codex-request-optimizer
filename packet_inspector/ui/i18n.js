@@ -1082,7 +1082,6 @@ const uiI18n = (() => {
     "文件搜索":"File search",
     "电脑操作":"Computer use",
     "终端执行":"Shell command",
-    "推理":"Reasoning",
     "Agent 消息":"Agent message",
     "Agent 通知":"Agent notice",
     "触发压缩":"Compaction requested",

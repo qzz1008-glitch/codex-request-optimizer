@@ -14,7 +14,6 @@
   --warn:#f4c477;
   --danger:#ffaaa5;
   --green:#86dab2;
-  --request-reasoning:#d0b5ff;
   --surface-subtle:#171e28;
   --surface-field:#161e29;
   --surface-raised:#242e3c;
@@ -635,21 +634,13 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
 .request-message.json-focused>.request-message-text{border-color:var(--accent)}
 .request-event{
   --request-event-accent:var(--accent);
-  border:1px solid var(--line);
-  border-inline-start:3px solid var(--request-event-accent);
-  border-radius:5px;
-  background:var(--bg);
-  font-size:.92em;
+  font-size:.87em;
   overflow-wrap:anywhere;
 }
 .request-event[data-kind="tool-output"]{--request-event-accent:var(--green)}
-.request-event[data-kind="reasoning"]{--request-event-accent:var(--request-reasoning,#6a4191)}
 .request-event[data-kind="compaction"]{
   --request-event-accent:var(--warn);
-  border:0;
-  border-block-end:1px dashed var(--line-control,#7d899a);
-  border-radius:0;
-  background:transparent;
+  font-size:.92em;
 }
 .request-event-heading{
   display:flex;
@@ -678,13 +669,13 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
 .request-event-detail{
   margin:0;
   padding:6px 8px;
-  border-block-start:1px solid var(--line);
+  font-family:Consolas,"Cascadia Mono",monospace;
   line-height:1.55;
   white-space:pre-wrap;
   overflow-wrap:anywhere;
 }
-pre.request-event-detail{font-family:Consolas,"Cascadia Mono",monospace}
-.request-event.json-focused{outline:1px solid var(--accent);outline-offset:-1px}
+.request-event.json-focused{background:transparent;box-shadow:none}
+.request-event.json-focused>.request-event-heading>*{text-decoration:underline}
 .json-actions:not([hidden]){
   position:absolute;
   z-index:1;

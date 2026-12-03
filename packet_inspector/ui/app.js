@@ -3419,15 +3419,8 @@ function requestTextMessages(body,sourceSizes) {
         text:notice?.text??requestContentText(item.content),created:time});
       continue;
     }
-    if(type==="reasoning") {
-      const ciphertext=typeof item.encrypted_content==="string"&&item.encrypted_content.length>0;
-      messages.push({kind:"reasoning",label:t(ciphertext?"推理（含密文）":"推理"),
-        size:ciphertext?retainedReasoningItemBytes(item,path,sourceSizes,size):null,text:requestContentText(item.summary)});
-      continue;
-    }
-    if(type==="compaction_trigger"||type==="compaction"||type==="context_compaction") {
-      const trigger=type==="compaction_trigger";
-      messages.push({kind:"compaction",label:t(trigger?"触发压缩":"压缩状态"),size:trigger?null:size,text:""});
+    if(type==="compaction_trigger") {
+      messages.push({kind:"compaction",label:t("触发压缩"),text:""});
       continue;
     }
     const output=type.endsWith("_output");
@@ -3451,7 +3444,7 @@ function requestContentText(content,role) {
   const nativeUserContext=/^(?:# AGENTS\.md instructions[^\r\n]*\s+<INSTRUCTIONS>[\s\S]*<\/INSTRUCTIONS>|<environment_context>[\s\S]*<\/environment_context>|<image(?: name=[^<>\r\n]+)? path="[^"\r\n]+">(?:\s*<\/image>)?|<\/image>)$/u;
   const parts=Array.isArray(content)?content.map(part=>{
     if(role==="assistant"&&part?.type==="refusal")return part.refusal;
-    if(["input_text","output_text","text","summary_text"].includes(part?.type))return part.text;
+    if(["input_text","output_text","text"].includes(part?.type))return part.text;
   }):[content];
   return parts.filter(part=>{
     if(typeof part!=="string")return false;
@@ -3508,9 +3501,8 @@ function renderRequestTextEntry(entry) {
   if(entry.name)heading.append(el("span","request-event-name",entry.name));
   event.append(heading);
   if(expandable) {
-    const detail=el(entry.kind==="reasoning"?"p":"pre","request-event-detail");
-    if(entry.kind==="reasoning")detail.textContent=entry.text;
-    else detail.append(el("code","",entry.text));
+    const detail=el("pre","request-event-detail");
+    detail.append(el("code","",entry.text));
     event.append(detail);
   }
   return event;
