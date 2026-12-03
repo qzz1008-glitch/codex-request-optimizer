@@ -3423,9 +3423,10 @@ function requestTextMessages(body,sourceSizes) {
     if(output) {
       const call=calls.get(callId);
       if(!call)continue;
-      const text=requestToolDetailText(item.output??item.tools);
+      const result=item.output??item.tools;
+      const text=requestToolDetailText(result);
       const execution=call.type==="custom_tool_call"&&call.name==="exec"&&type==="custom_tool_call_output"
-        ?requestExecResult(text):null;
+        ?requestExecResult(text,result):null;
       call.parts.push({label:t("工具返回"),size,text,execution});
       continue;
     }
@@ -3464,9 +3465,16 @@ function requestToolDetailText(value) {
     return requestContentText(value);
   return JSON.stringify(value,null,2);
 }
-function requestExecResult(text) {
+function requestExecResult(text,output) {
   const heading=/^Script completed\r?\nWall time ([0-9]+(?:\.[0-9]+)?) seconds?\r?\nOutput:(?:\r?\n|$)/u.exec(text);
-  return heading?{seconds:heading[1],body:text.slice(heading[0].length)}:null;
+  if(!heading)return null;
+  let body=text.slice(heading[0].length);
+  if(Array.isArray(output)&&body.startsWith("\n")) {
+    const firstPart=output.find(part=>typeof part?.text==="string"&&part.text.trim());
+    // A separate header block already ends with a newline before the text blocks are joined.
+    if(firstPart?.text===heading[0])body=body.slice(1);
+  }
+  return {seconds:heading[1],body};
 }
 function requestToolPreview(payload,text) {
   let value=payload;
