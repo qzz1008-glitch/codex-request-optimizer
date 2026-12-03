@@ -648,7 +648,21 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   align-items:baseline;
   padding:4px 8px;
 }
-.request-event[data-kind="tool-call"]>.request-event-heading{padding-block:2px}
+.request-event[data-kind="tool-call"]>.request-event-heading{
+  align-items:center;
+  gap:6px;
+  padding-block:2px;
+  color:var(--ink-secondary,#627087);
+}
+.request-event[data-kind="tool-call"]>.request-event-heading::before{
+  content:"";
+  flex:none;
+  inline-size:4px;
+  block-size:4px;
+  border-radius:50%;
+  background:currentColor;
+  opacity:.55;
+}
 summary.request-event-heading{list-style:none;cursor:pointer}
 summary.request-event-heading::-webkit-details-marker{display:none}
 summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
