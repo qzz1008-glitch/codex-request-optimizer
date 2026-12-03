@@ -703,10 +703,11 @@ pre.request-event-detail{font-family:Consolas,"Cascadia Mono",monospace}
   border:1px solid var(--line);
   border-radius:5px;
   background:var(--panel);
+  background:color-mix(in srgb,var(--panel) 50%,transparent);
   color:var(--accent);
 }
 .json-action svg{inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-.json-action:hover{background:var(--soft)}
+.json-action:is(:hover,:focus-visible){background:var(--soft)}
 .json-action[aria-disabled="true"]{opacity:.5;cursor:default}
 .json-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #json-copy:has(+ [data-copy-feedback="success"]){color:var(--green)}
