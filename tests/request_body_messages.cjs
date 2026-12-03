@@ -24,6 +24,8 @@ function $(id) {
 }
 
 const id = 'request-1';
+const execCommand = 'Get-ChildItem -LiteralPath "examples"\nGet-Date';
+const execInput = JSON.stringify({ cmd: execCommand, workdir: 'examples' });
 const view = {
   body: { input: [
     { type: 'message', role: 'user', content: 'Check the build' },
@@ -39,6 +41,9 @@ const view = {
     { type: 'function_call_output', namespace: 'agent', id: 'also-an-output', call_id: 'first', name: 'read_log', output: 'Later tool output' },
     { type: 'tool_search_call', id: 'search', arguments: { query: 'build' } },
     { type: 'tool_search_output', call_id: 'search', tools: [{ name: 'inspect_build' }] },
+    { type: 'function_call', call_id: 'shell', name: 'exec_command', arguments: execInput },
+    { type: 'function_call_output', call_id: 'missing', name: 'exec_command', output: 'Orphan tool result' },
+    { type: 'function_call_output', call_id: 'shell', output: 'Sample shell result' },
     { type: 'compaction_trigger' },
     { type: 'compaction', encrypted_content: 'opaque-compaction' },
     { type: 'reasoning', encrypted_content: 'opaque-without-summary', summary: [] },
@@ -48,7 +53,7 @@ const view = {
     { type: 'message', role: 'developer', content: 'hidden instruction' },
     { type: 'message', role: 'assistant', content: 'Build checked' }
   ] },
-  source_sizes: { '/input/1': 310, '/input/2': 220, '/input/2/encrypted_content': 142, '/input/4': 900, '/input/13': 800 }
+  source_sizes: { '/input/1': 310, '/input/2': 220, '/input/2/encrypted_content': 142, '/input/4': 900 }
 };
 
 const context = {
@@ -79,41 +84,60 @@ vm.runInContext(source.slice(first, last), context);
   const messages = context.requestBodyView.messages;
   const rows = $('request-body-text').children;
   assert.deepEqual(rows.map(row => row.dataset.role ?? row.dataset.kind), [
-    'user', 'tool-call', 'tool-call', 'tool-output', 'tool-output', 'agent', 'agent', 'agent',
-    'tool-output', 'tool-call', 'tool-output', 'compaction', 'assistant'
+    'user', 'tool-call', 'tool-call', 'agent', 'agent', 'agent', 'tool-call', 'tool-call', 'compaction', 'assistant'
   ]);
-  assert.equal(messages[3].name, 'read_log');
-  assert.equal(messages[4].name, 'exec');
-  assert.equal(messages[10].name, '工具搜索');
-  assert.equal(messages[5].name, 'Main → Worker');
-  assert.equal(messages[7].text, 'Legacy assignment');
-  assert.equal(messages[11].label, '触发压缩');
+  assert.equal(messages[1].name, 'read_log');
+  assert.equal(messages[2].name, 'exec');
+  assert.equal(messages[3].name, 'Main → Worker');
+  assert.equal(messages[5].text, 'Legacy assignment');
+  assert.equal(messages[6].name, '工具搜索');
+  assert.equal(messages[6].parts[1].text, '[\n  {\n    "name": "inspect_build"\n  }\n]');
+  assert.equal(messages[8].label, '触发压缩');
   assert.equal(context.retainedReasoningItemBytes(view.body.input[2], '/input/2', view.source_sizes, 220), 140);
   assert.equal(rows[1].firstChild.tagName, 'SUMMARY');
-  assert.equal(rows[1].children[1].firstChild.tagName, 'CODE');
-  assert.equal(rows[3].open, false);
+  assert.equal(rows[1].open, false);
+  assert.equal(rows[2].firstChild.children[1].textContent, 'ls');
+  assert.equal(rows[7].firstChild.children[1].textContent, execCommand);
+  assert.deepEqual(rows[1].children[1].children.filter(node => node.tagName === 'STRONG').map(node => node.textContent),
+    ['调用输入 · read_log', '工具返回']);
+  assert.deepEqual(rows[1].children[1].children.filter(node => node.tagName === 'PRE').map(node => node.firstChild.textContent),
+    ['{"line":10}', 'Result needle', 'Later tool output']);
+  assert.deepEqual(rows[7].children[1].children.filter(node => node.tagName === 'PRE').map(node => node.firstChild.textContent),
+    [execInput, 'Sample shell result']);
   const headings = rows.filter(row => row.dataset.kind)
     .flatMap(row => row.firstChild.children.map(child => child.textContent));
   assert.doesNotMatch(headings.join('\n'), /\b\d+ B\b/, 'Chat headings omit byte sizes');
 
   $('tree-query').value = 'result needle';
   await context.searchBody('result needle');
-  assert.equal(rows[3].open, true);
-  assert(rows[3].classList.contains('json-focused'));
-  assert.deepEqual(Array.from(context.requestTextSearchHits(messages, 'read_log'), hit => hit.index), [1, 3, 8]);
+  assert.equal(rows[1].open, true);
+  assert(rows[1].classList.contains('json-focused'));
+  assert.deepEqual(Array.from(context.requestTextSearchHits(messages, 'read_log'), hit => hit.index), [1]);
+  assert.deepEqual(Array.from(context.requestTextSearchHits(messages, 'Later tool output'), hit => hit.index), [1]);
+  assert.deepEqual(Array.from(context.requestTextSearchHits(messages, '-LiteralPath "examples"'), hit => hit.index), [7]);
   assert.equal(context.requestTextSearchHits(messages, 'Read the failure').length, 0);
 
   const text = context.requestBodyView.output.text;
-  assert.match(text, /工具返回 · read_log · 900 B\nResult needle/);
-  assert.doesNotMatch(text, /opaque-|hidden_catalog|hidden instruction|Read the failure|压缩状态/);
+  assert.match(text, /工具调用 · read_log · 310 B\n调用输入 · read_log\n\{"line":10\}\n工具返回 · 900 B\nResult needle\n工具返回\nLater tool output/);
+  assert.doesNotMatch(text, /opaque-|hidden_catalog|hidden instruction|Read the failure|压缩状态|Orphan tool result/);
   $('tree-query').value = '';
   await context.switchRequestBodyTextMode(false);
   assert.deepEqual(JSON.parse(context.requestBodyView.output.text), view.body);
   await context.switchRequestBodyTextMode(true);
-  assert.equal($('request-body-text').children[3], rows[3], 'Switching modes preserves the expanded row');
+  assert.equal($('request-body-text').children[1], rows[1], 'Switching modes preserves the expanded row');
 
   assert.equal(context.requestTextMessages({ input: 'legacy text' })[0].text, 'legacy text');
   assert.equal(context.requestTextMessages({ messages: [{ role: 'assistant', content: 'legacy message' }] })[0].text, 'legacy message');
+  const [localShell, withoutInput] = context.requestTextMessages({ input: [
+    { type: 'local_shell_call', id: 'shell', action: { command: ['pwsh', '-NoProfile', 'Get-Date'] } },
+    { type: 'function_call', call_id: 'ready', name: 'readiness' },
+    { type: 'function_call_output', id: 'shell', output: 'Local result' },
+    { type: 'function_call_output', call_id: 'ready', output: 'Ready' }
+  ] });
+  assert.equal(localShell.preview, 'pwsh -NoProfile Get-Date');
+  assert.equal(localShell.parts[1].text, 'Local result');
+  assert.equal(withoutInput.preview, 'readiness');
+  assert.equal(withoutInput.parts[0].text, 'Ready');
   context.state.detail.details_evicted = true;
   await context.loadTree('');
   assert.equal(context.requestBodyView, null);

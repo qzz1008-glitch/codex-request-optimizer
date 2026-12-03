@@ -3390,13 +3390,6 @@ function requestTextMessages(body,sourceSizes) {
   if(!Array.isArray(items))return [];
   const inputPath=body?.input!=null?"/input":"/messages";
   const calls=new Map();
-  for(const item of items) {
-    if(typeof item?.type!=="string"||!Object.hasOwn(requestToolLabels,item.type))continue;
-    const id=item?.call_id??item?.id;
-    const label=requestToolLabels[item.type];
-    const name=typeof item.name==="string"&&item.name?item.name:label?t(label):"";
-    if(name&&typeof id==="string")calls.set(id,name);
-  }
   const messages=[];
   for(const [index,item] of items.entries()) {
     if(!item||typeof item!=="object")continue;
@@ -3426,12 +3419,20 @@ function requestTextMessages(body,sourceSizes) {
     const output=type.endsWith("_output");
     const callType=type==="tool_search_output"?"tool_search_call":output?type.slice(0,-7):type;
     if(!Object.hasOwn(requestToolLabels,callType))continue;
+    const callId=item.call_id||item.id;
+    if(output) {
+      const call=calls.get(callId);
+      if(call)call.parts.push({label:t("工具返回"),size,text:requestToolDetailText(item.output??item.tools)});
+      continue;
+    }
     const toolLabel=requestToolLabels[callType];
-    const name=typeof item.name==="string"&&item.name?item.name:
-      (output?calls.get(item.call_id):null)||(toolLabel?t(toolLabel):"");
-    const payload=output?item.output??item.tools:item.arguments??item.input??item.action??item.revised_prompt;
-    messages.push({kind:output?"tool-output":"tool-call",label:t(output?"工具返回":"工具调用"),
-      name,size,text:requestToolDetailText(payload)});
+    const name=typeof item.name==="string"&&item.name?item.name:toolLabel?t(toolLabel):"";
+    const payload=item.arguments??item.input??item.action??item.queries??item.revised_prompt;
+    const text=requestToolDetailText(payload);
+    const parts=text?[{label:requestEntryLabel({label:t("调用输入"),name}),text}]:[];
+    const call={kind:"tool-call",label:t("工具调用"),name,size,preview:requestToolPreview(payload,text)||name,parts};
+    messages.push(call);
+    if(typeof callId==="string"&&callId)calls.set(callId,call);
   }
   return messages;
 }
@@ -3459,6 +3460,18 @@ function requestToolDetailText(value) {
     return requestContentText(value);
   return JSON.stringify(value,null,2);
 }
+function requestToolPreview(payload,text) {
+  let value=payload;
+  if(typeof payload==="string"&&payload.trimStart().startsWith("{")) {
+    try {value=JSON.parse(payload);} catch { /* Plain tool input can also start with a brace. */ }
+  }
+  const command=value?.cmd??value?.command;
+  if(typeof command==="string"&&command.trim())return command.trim();
+  if(Array.isArray(command)&&command.every(argument=>typeof argument==="string")) {
+    return command.join(" ").trim()||text.trim();
+  }
+  return text.trim();
+}
 function requestAgentNotice(item) {
   if(item.type!=="function_call_output"||item.call_id!=null||typeof item.id!=="string"||!item.id)return null;
   const metadata=item.internal_chat_message_metadata_passthrough;
@@ -3477,7 +3490,6 @@ function requestEntrySize(entry) {
   return Number.isSafeInteger(entry.size)&&entry.size>=0?bytes(entry.size):"";
 }
 function renderRequestTextEntry(entry) {
-  const label=requestEntryLabel(entry);
   if(entry.role) {
     const message=el("div","request-message");
     message.dataset.role=entry.role;
@@ -3488,22 +3500,31 @@ function renderRequestTextEntry(entry) {
       :el("span","request-message-time","—");
     if(hasTime)time.setAttribute("datetime",date.toISOString());
     time.title=hasTime?timestampFormat.format(date):t("未记录消息时间");
-    meta.append(el("strong","request-message-author",label),time);
+    meta.append(el("strong","request-message-author",requestEntryLabel(entry)),time);
     message.append(meta);
     if(entry.text)message.append(el("p","request-message-text",entry.text));
     return message;
   }
-  const expandable=Boolean(entry.text);
+  const expandable=Boolean(entry.parts?.length);
   const event=el(expandable?"details":"div","request-event");
   event.dataset.kind=entry.kind;
   const heading=el(expandable?"summary":"div","request-event-heading");
   heading.append(el("strong","request-event-label",entry.label));
-  if(entry.name)heading.append(el("span","request-event-name",entry.name));
+  if(entry.preview)heading.append(el("span","request-event-preview",entry.preview));
   event.append(heading);
   if(expandable) {
-    const detail=el("pre","request-event-detail");
-    detail.append(el("code","",entry.text));
-    event.append(detail);
+    const panel=el("div","request-tool-details");
+    let lastLabel="";
+    for(const part of entry.parts) {
+      if(part.label!==lastLabel)panel.append(el("strong","request-tool-detail-label",part.label));
+      if(part.text) {
+        const detail=el("pre","request-event-detail");
+        detail.append(el("code","",part.text));
+        panel.append(detail);
+      }
+      lastLabel=part.label;
+    }
+    event.append(panel);
   }
   return event;
 }
@@ -3547,8 +3568,14 @@ function setRequestBodyActions(view,showText) {
   if(view.output?.extension===extension)return;
   const text=showText
     ?view.messages.map(entry=>{
-      const heading=[requestEntryLabel(entry),requestEntrySize(entry)].filter(Boolean).join(" · ");
-      return entry.text?heading+"\n"+entry.text+"\n":heading+"\n";
+      const lines=[[requestEntryLabel(entry),requestEntrySize(entry)].filter(Boolean).join(" · ")];
+      if(entry.parts) {
+        for(const part of entry.parts) {
+          lines.push([part.label,requestEntrySize(part)].filter(Boolean).join(" · "));
+          if(part.text)lines.push(part.text);
+        }
+      } else if(entry.text)lines.push(entry.text);
+      return lines.join("\n")+"\n";
     }).join("\n")
     :requestJsonText(view.body);
   view.output={extension,text};
@@ -3699,10 +3726,21 @@ async function submitTreeQuery() {
 function requestTextSearchHits(messages,query) {
   const needle=query.toLowerCase(),hits=[];
   for(const [index,entry] of messages.entries()) {
-    const label=requestEntryLabel(entry),text=entry.text;
-    const offset=text.toLowerCase().indexOf(needle);
-    if(offset<0&&(entry.role==="user"||entry.role==="assistant"||!label.toLowerCase().includes(needle)))continue;
-    hits.push({index,label:label+" · "+(index+1),preview:text.slice(Math.max(0,offset-45),Math.max(0,offset)+150)});
+    const label=requestEntryLabel(entry);
+    let preview=null;
+    for(const part of entry.parts??[entry]) {
+      const offset=part.text.toLowerCase().indexOf(needle);
+      if(offset<0&&(!entry.parts||!part.label.toLowerCase().includes(needle)))continue;
+      preview=part.text.slice(Math.max(0,offset-45),Math.max(0,offset)+150);
+      break;
+    }
+    if(preview===null) {
+      if(entry.role==="user"||entry.role==="assistant")continue;
+      const shown=entry.preview??entry.text??"";
+      if(!label.toLowerCase().includes(needle)&&!shown.toLowerCase().includes(needle))continue;
+      preview=shown.slice(0,150);
+    }
+    hits.push({index,label:label+" · "+(index+1),preview});
     if(hits.length===60)break;
   }
   return hits;
