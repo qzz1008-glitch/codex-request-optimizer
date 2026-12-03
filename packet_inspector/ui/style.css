@@ -604,6 +604,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
 }
 .request-body-text>*+*{margin-block-start:8px}
 .request-body-text>.request-event+.request-event{margin-block-start:4px}
+.request-body-text>[data-kind="tool-call"]+[data-kind="tool-call"]{margin-block-start:2px}
 .request-body-text>.request-message[data-role="user"]{margin-inline-start:auto;align-items:flex-end}
 .request-message-meta{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px;margin-block-end:3px;font-size:.9em}
 .request-message[data-role="user"]>.request-message-meta{justify-content:flex-end}
@@ -637,6 +638,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   font-size:.87em;
   overflow-wrap:anywhere;
 }
+.request-event[data-kind="tool-call"]{margin-inline-end:8px}
 .request-event[data-kind="compaction"]{
   --request-event-accent:var(--warn);
   font-size:.92em;
@@ -647,6 +649,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   gap:7px;
   padding:4px 8px;
 }
+.request-event[data-kind="tool-call"]>.request-event-heading{padding-block:3px}
 summary.request-event-heading{list-style:none;cursor:pointer}
 summary.request-event-heading::-webkit-details-marker{display:none}
 summary.request-event-heading::before{
