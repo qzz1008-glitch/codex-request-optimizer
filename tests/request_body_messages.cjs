@@ -31,19 +31,23 @@ const execOutputParts = ['dir listing\r\nSecond line', '  Another result'];
 const execOutput = execOutputParts.join('\n');
 const execResult = [execHeader, ...execOutputParts].map(text => ({ type: 'input_text', text }));
 const otherToolResult = 'Script completed\nWall time 1 second\nOutput:\nSample shell result';
+const startTime = Date.parse('2026-12-07T04:05:06Z') / 1000;
+const recordedTime = seconds => ({ internal_chat_message_metadata_passthrough: { create_time: startTime + seconds } });
+const utcFormat = options => new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', ...options });
 const view = {
   body: { input: [
     { type: 'message', role: 'user', content: 'Check the build' },
-    { type: 'function_call', call_id: 'first', name: 'read_log', arguments: '{"line":10}' },
+    { type: 'function_call', call_id: 'first', name: 'read_log', arguments: '{"line":10}', ...recordedTime(0) },
     { type: 'reasoning', summary: [{ type: 'summary_text', text: 'Read the failure' }], encrypted_content: 'opaque-reasoning' },
-    { type: 'custom_tool_call', call_id: 'second', name: 'exec', input: 'ls' },
-    { type: 'function_call_output', call_id: 'first', output: [{ type: 'input_text', text: 'Result needle' }] },
-    { type: 'custom_tool_call_output', call_id: 'second', output: execResult },
+    { type: 'custom_tool_call', call_id: 'second', name: 'exec', input: 'ls', ...recordedTime(1) },
+    { type: 'function_call_output', call_id: 'first', output: [{ type: 'input_text', text: 'Result needle' }], ...recordedTime(2) },
+    { type: 'custom_tool_call_output', call_id: 'second', output: execResult, ...recordedTime(3) },
     { type: 'agent_message', author: 'Main', recipient: 'Worker', content: [{ type: 'input_text', text: 'Review the error' }] },
     { type: 'function_call_output', namespace: 'agent', name: 'codex_apps_open_page', id: 'fco_new', output: '{"page_id":null}',
       internal_chat_message_metadata_passthrough: {} },
     { type: 'function_call_output', id: 'fco_old', output: '<codex_delegation><source_thread_id>12345678-1234-1234-1234-123456789abc</source_thread_id><input>Legacy assignment</input></codex_delegation>' },
-    { type: 'function_call_output', namespace: 'agent', id: 'also-an-output', call_id: 'first', name: 'read_log', output: 'Later tool output' },
+    { type: 'function_call_output', namespace: 'agent', id: 'also-an-output', call_id: 'first', name: 'read_log',
+      output: 'Later tool output', ...recordedTime(4) },
     { type: 'tool_search_call', id: 'search', arguments: { query: 'build' } },
     { type: 'tool_search_output', call_id: 'search', tools: [{ name: 'inspect_build' }] },
     { type: 'function_call', call_id: 'shell', name: 'exec_command', arguments: execInput },
@@ -66,6 +70,9 @@ const context = {
   requestBodyView: null, requestBodyCache: null, requestBodySequence: 0, requestBodyTextMode: true,
   requestBodyExportUrl: '', requestBodyHighlight: null, treeQueryTimer: null,
   t: label => label, bytes: value => `${value} B`, uiI18n: { language: 'zh' },
+  dateFormat: utcFormat({ month: '2-digit', day: '2-digit' }),
+  clockFormat: utcFormat({ hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }),
+  timestampFormat: utcFormat({ dateStyle: 'short', timeStyle: 'medium' }),
   el: element, document: { createDocumentFragment: () => element('fragment') },
   URL: { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, Blob, clearTimeout,
   api: async route => {
@@ -100,11 +107,16 @@ vm.runInContext(source.slice(first, last), context);
   assert.equal(context.retainedReasoningItemBytes(view.body.input[2], '/input/2', view.source_sizes, 220), 140);
   assert.equal(rows[1].firstChild.tagName, 'SUMMARY');
   assert.equal(rows[1].open, false);
-  assert.deepEqual(rows[2].firstChild.children.map(node => node.textContent), ['ls']);
-  assert.deepEqual(rows[5].firstChild.children.map(node => node.textContent), [execCommand]);
-  assert.deepEqual(rows[1].children[1].children.filter(node => node.className === 'request-tool-detail-heading')
-    .map(node => node.firstChild.textContent),
-    ['调用输入 · read_log', '工具返回']);
+  const callTime = rows[1].firstChild.children[1];
+  assert.equal(callTime.tagName, 'TIME');
+  assert.equal(callTime.attributes.datetime, '2026-12-07T04:05:06.000Z');
+  assert.equal(callTime.textContent, '12/07 04:05:06');
+  assert.deepEqual(rows[2].firstChild.children.map(node => node.textContent), ['ls', '12/07 04:05:07']);
+  assert.deepEqual(rows[5].firstChild.children.map(node => node.textContent), [execCommand, '—']);
+  const readLogHeadings = rows[1].children[1].children.filter(node => node.className === 'request-tool-detail-heading');
+  assert.deepEqual(readLogHeadings.map(node => node.firstChild.textContent), ['调用输入 · read_log', '工具返回', '工具返回']);
+  assert.deepEqual(readLogHeadings.slice(1).map(node => node.children[1].firstChild.attributes.datetime),
+    ['2026-12-07T04:05:08.000Z', '2026-12-07T04:05:10.000Z']);
   assert.deepEqual(rows[1].children[1].children.filter(node => node.tagName === 'PRE').map(node => node.firstChild.textContent),
     ['{"line":10}', 'Result needle', 'Later tool output']);
   assert.deepEqual(rows[5].children[1].children.filter(node => node.tagName === 'PRE').map(node => node.firstChild.textContent),
@@ -112,7 +124,7 @@ vm.runInContext(source.slice(first, last), context);
   const execPanel = rows[2].children[1];
   const resultHeading = execPanel.children[2];
   assert.equal(resultHeading.firstChild.textContent, '工具返回');
-  assert.deepEqual(resultHeading.children[1].children.map(node => node.textContent), ['脚本完成', '0.6 s']);
+  assert.deepEqual(resultHeading.children[1].children.map(node => node.textContent), ['脚本完成', '0.6 s', '12/07 04:05:09']);
   assert.equal(execPanel.children[3].firstChild.textContent, execOutput);
   const indentedBody = '\r\n  indented result';
   const indentedResult = [execHeader, indentedBody].map(text => ({ type: 'input_text', text }));

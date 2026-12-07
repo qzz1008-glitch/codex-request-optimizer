@@ -665,6 +665,11 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
   white-space:nowrap;
   text-overflow:ellipsis;
 }
+.request-event-heading>.request-message-time{
+  flex:none;
+  margin-inline-start:auto;
+  white-space:nowrap;
+}
 .request-tool-details{
   display:grid;
   grid-template-columns:minmax(0,1fr);
@@ -691,7 +696,7 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
   white-space:nowrap;
 }
 .request-tool-detail-status{overflow:hidden;text-overflow:ellipsis}
-.request-tool-detail-meta>span:last-child{flex:none}
+.request-tool-detail-meta>:not(.request-tool-detail-status){flex:none}
 .request-event-preview,.request-event-detail,.request-tool-detail-meta{font-family:Consolas,"Cascadia Mono",monospace}
 .request-event-detail{
   margin:0;
@@ -701,7 +706,7 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
   overflow-wrap:anywhere;
 }
 .request-event.json-focused{background:transparent;box-shadow:none}
-.request-event.json-focused>.request-event-heading>*{text-decoration:underline}
+.request-event.json-focused>.request-event-heading>.request-event-preview{text-decoration:underline}
 .json-actions:not([hidden]){
   position:absolute;
   z-index:1;

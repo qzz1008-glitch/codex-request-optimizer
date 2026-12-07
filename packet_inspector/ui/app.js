@@ -3422,7 +3422,7 @@ function requestTextMessages(body,sourceSizes) {
       const text=requestToolDetailText(result);
       const execution=call.type==="custom_tool_call"&&call.name==="exec"&&type==="custom_tool_call_output"
         ?requestExecResult(text,result):null;
-      call.parts.push({label:t("工具返回"),size,text,execution});
+      call.parts.push({label:t("工具返回"),size,text,execution,created:time});
       continue;
     }
     const toolLabel=requestToolLabels[callType];
@@ -3430,7 +3430,7 @@ function requestTextMessages(body,sourceSizes) {
     const payload=item.arguments??item.input??item.action??item.queries??item.revised_prompt;
     const text=requestToolDetailText(payload);
     const parts=text?[{label:requestEntryLabel({label:t("调用输入"),name}),text}]:[];
-    const call={kind:"tool-call",type,label:t("工具调用"),name,size,preview:requestToolPreview(payload,text)||name,parts};
+    const call={kind:"tool-call",type,label:t("工具调用"),name,size,preview:requestToolPreview(payload,text)||name,parts,created:time};
     messages.push(call);
     if(typeof callId==="string"&&callId)calls.set(callId,call);
   }
@@ -3499,18 +3499,21 @@ function requestEntryLabel(entry) {
 function requestEntrySize(entry) {
   return Number.isSafeInteger(entry.size)&&entry.size>=0?bytes(entry.size):"";
 }
+function renderRequestEntryTime(created) {
+  const date=created===null?null:new Date(created*1000),hasTime=date&&Number.isFinite(date.getTime());
+  const time=hasTime
+    ?el("time","request-message-time",dateFormat.format(date)+" "+clockFormat.format(date))
+    :el("span","request-message-time","—");
+  if(hasTime)time.setAttribute("datetime",date.toISOString());
+  time.title=hasTime?timestampFormat.format(date):t("未记录消息时间");
+  return time;
+}
 function renderRequestTextEntry(entry) {
   if(entry.role) {
     const message=el("div","request-message");
     message.dataset.role=entry.role;
     const meta=el("div","request-message-meta");
-    const date=entry.created===null?null:new Date(entry.created*1000),hasTime=date&&Number.isFinite(date.getTime());
-    const time=hasTime
-      ?el("time","request-message-time",dateFormat.format(date)+" "+clockFormat.format(date))
-      :el("span","request-message-time","—");
-    if(hasTime)time.setAttribute("datetime",date.toISOString());
-    time.title=hasTime?timestampFormat.format(date):t("未记录消息时间");
-    meta.append(el("strong","request-message-author",requestEntryLabel(entry)),time);
+    meta.append(el("strong","request-message-author",requestEntryLabel(entry)),renderRequestEntryTime(entry.created));
     message.append(meta);
     if(entry.text)message.append(el("p","request-message-text",entry.text));
     return message;
@@ -3519,18 +3522,19 @@ function renderRequestTextEntry(entry) {
   const event=el(expandable?"details":"div","request-event");
   event.dataset.kind=entry.kind;
   const heading=el(expandable?"summary":"div","request-event-heading");
-  heading.append(el("span","request-event-preview",entry.preview||entry.type));
+  heading.append(el("span","request-event-preview",entry.preview||entry.type),renderRequestEntryTime(entry.created));
   event.append(heading);
   if(expandable) {
     const panel=el("div","request-tool-details");
     let previous=null;
     for(const part of entry.parts) {
-      if(part.label!==previous?.label||part.execution||previous?.execution) {
+      if(part.label!==previous?.label||part.created!==previous?.created||part.execution||previous?.execution) {
         const header=el("div","request-tool-detail-heading");
         header.append(el("strong","request-tool-detail-label",part.label));
-        if(part.execution) {
+        if(part.execution||part.created!==undefined) {
           const metadata=el("span","request-tool-detail-meta");
-          metadata.append(el("span","request-tool-detail-status",t("脚本完成")),el("span","",part.execution.seconds+" s"));
+          if(part.execution)metadata.append(el("span","request-tool-detail-status",t("脚本完成")),el("span","",part.execution.seconds+" s"));
+          if(part.created!==undefined)metadata.append(renderRequestEntryTime(part.created));
           header.append(metadata);
         }
         panel.append(header);
