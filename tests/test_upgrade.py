@@ -248,7 +248,9 @@ class UpgradeTests(unittest.TestCase):
     def test_fresh_install_applies_protection_defaults_and_cold_upgrade_preserves_choices(self):
         pending = self.data / FIRST_RUN_PENDING
         settings_file = self.data / "settings.json"
-        protection = {"packet_size_protection_enabled": True, "capacity_retry_enabled": True,
+        codex_config = self.config.read_bytes()
+        protection = {"packet_size_protection_enabled": True, "auto_zstd_level_enabled": True,
+                      "auto_image_zstd_level_enabled": True, "capacity_retry_enabled": True,
                       "bad_request_retry_enabled": True}
         writes = []
 
@@ -269,6 +271,7 @@ class UpgradeTests(unittest.TestCase):
             self.assertTrue(pending.is_file())
             self.assertEqual(json.loads(settings_file.read_text(encoding="utf8")),
                              {**protection, "image_analysis_mode": "optimized"})
+            self.assertEqual(self.config.read_bytes(), codex_config)
 
             # A stopped installation still has saved settings, even without a live entry.
             choices = {**dict.fromkeys(protection, False), "image_analysis_mode": "native"}
@@ -295,7 +298,8 @@ class UpgradeTests(unittest.TestCase):
             result = self.engine.run()
         self.assertEqual(result["state"], "complete")
         self.assertTrue((self.data / FIRST_RUN_PENDING).exists())
-        self.assertEqual(writes, [{"packet_size_protection_enabled": True, "capacity_retry_enabled": True,
+        self.assertEqual(writes, [{"packet_size_protection_enabled": True, "auto_zstd_level_enabled": True,
+                                  "auto_image_zstd_level_enabled": True, "capacity_retry_enabled": True,
                                   "bad_request_retry_enabled": True}])
         journal = json.loads((self.data / "upgrade-result.json").read_text(encoding="utf8"))
         self.assertEqual(journal["first_install_settings_errors"], {"image_analysis_mode": "control HTTP 400"})

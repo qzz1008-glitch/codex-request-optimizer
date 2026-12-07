@@ -455,10 +455,13 @@ class Upgrade:
 
     def _apply_first_install_defaults(self):
         self._report("正在应用首次安装的请求保护设置…")
-        # Persist request protection independently of optional CLI provisioning.
+        # Automatic compression requires size protection. Apply them together,
+        # independently of optional image tool provisioning.
         defaults = {
             "request_protection": {
                 "packet_size_protection_enabled": True,
+                "auto_zstd_level_enabled": True,
+                "auto_image_zstd_level_enabled": True,
                 "capacity_retry_enabled": True,
                 "bad_request_retry_enabled": True,
             },

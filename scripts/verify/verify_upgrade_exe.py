@@ -73,7 +73,12 @@ def verify_fresh_install(release, directory):
         result = json.loads((data / "upgrade-result.json").read_text(encoding="utf8"))
         assert result["state"] == "complete" and result["entry_migrated"]
         assert local_json(port, "/health")["router_protocol"] == 1
-        verify_presentation(data, local_json(port, "/api/status"))
+        status = local_json(port, "/api/status")
+        assert status["auto_zstd_level_enabled"] is True
+        assert status["auto_image_zstd_level_enabled"] is True
+        context = local_json(port, "/api/context-settings")
+        assert context["context_tokens"] is None and context["compact_tokens"] is None
+        verify_presentation(data, status)
         canonical = data / "bin" / "CodexPacketInspector.exe"
         assert digest(canonical) == digest(release / "CodexPacketInspector.exe")
         print(json.dumps({"phase": "fresh_install_with_shared_application", "result": "ok"}), flush=True)
