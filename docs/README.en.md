@@ -14,7 +14,7 @@ A local request analysis and optimization tool for Codex on Windows x64 (64-bit)
 - **🖼️ Image optimization**: separate-session image analysis reduces image content in the main context. It works with local, WSL, and connected SSH Codex sessions. Turn it off to use native image analysis. Size protection can downscale oversized image requests, which may lose detail.
 - **🔁 Capacity retries**: let Codex wait and retry automatically when a model is at capacity. Set the retry count and delay.
 - **🔁 Request error retries**: the relay can retry a generic 400 containing only `Bad Request`. Set the limit from one to nine additional attempts, with a default of three on new installations. Field and parameter errors pass through unchanged.
-- **🔎 Analysis and trends**: inspect request sizes, token usage, and errors by session. Read conversations or browse redacted JSON, and see trends, request changes, and protection events.
+- **🔎 Analysis and trends** Inspect request sizes, token usage, and errors by session. Read conversations, expand tool calls, preview images, browse redacted JSON, and see trends and protection events.
 - **🤝 LAN sharing**: lend or borrow Codex quota and network exits independently. Manage credentials, expiry, reference spending limits, and weekly resets.
 - **🖥️ Device connections**: manage this computer, including WSL, and saved SSH servers. Route remote requests through the local optimizer over SSH, with separate connection controls for each server.
 
