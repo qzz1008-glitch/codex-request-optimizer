@@ -890,7 +890,7 @@ class RelayTests(unittest.TestCase):
 
     def test_wsl_relay_waits_for_image_upload_before_forwarding_and_preserves_image_on_failure(self):
         from packet_inspector.linux_images import LinuxImageTarget
-        from tests.test_linux_images import DIRECTORY, NAME, image_input
+        from tests.test_linux_images import DIRECTORY, IDENTITY, NAME, image_input
 
         source = encode({"input": [{"role": "user", "content": [image_input()]}]})
         routes = {"wsl": {"upstream": self.server.settings["upstream"], "wsl_connection_key": "fixture-account"}}
@@ -899,11 +899,11 @@ class RelayTests(unittest.TestCase):
 
         def upload(operation, **options):
             self.assertEqual(operation, "image_store")
-            self.assertEqual(list(options["entries"]), [NAME])
+            self.assertEqual(list(options["entries"]), [IDENTITY])
             entered.set()
             if not available.wait(HTTP_TIMEOUT):
                 raise ValueError("fixture upload timed out")
-            return {"directory": DIRECTORY, "confirmed": [NAME]}
+            return {"directory": DIRECTORY, "confirmed": {IDENTITY: NAME}}
 
         target = LinuxImageTarget(DIRECTORY, upload)
         with patch.dict(self.server.settings, {"provider_routes": routes, "image_isolation_enabled": True}), \
