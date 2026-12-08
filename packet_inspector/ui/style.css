@@ -1186,6 +1186,10 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #updates-notes-dialog:modal,#updates-notes-dialog::backdrop{overscroll-behavior:contain}
 #updates-notes-dialog::backdrop{overflow:hidden}
 #updates-notes-dialog .dialog-heading{align-items:center;gap:12px;margin-block-end:16px}
+#updates-notes-dialog .dialog-heading button{display:grid;place-items:center}
+#updates-notes-dialog .dialog-heading button>svg{
+  inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round
+}
 #updates-notes-title{margin:0;font-size:17px}
 #updates-notes-layout{display:grid;grid-template-columns:minmax(0,1fr);min-block-size:0}
 #updates-notes-layout:has(#updates-notes-navigation:not([hidden])){
