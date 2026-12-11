@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -19,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".local" / "buildde
 
 from packet_inspector.analyzer import JsonBytes, decode_body, encode
 from packet_inspector.overflow import (CheckpointStream, OverflowCompactor, OverflowFailure,
-                                       CHECKPOINT_PREFIX, CHECKPOINT_PROMPT, digest,
+                                       CHECKPOINT_PREFIX, CHECKPOINT_PROMPT, COMPACTION_TIMEOUT_SECONDS,
+                                       MAX_HISTORY_CHECKPOINTS, REPLACEMENT_FORMAT, digest,
                                        encode_changed, rebuild_prefix, safe_cuts, truncate_user_parts)
 from packet_inspector.server import InspectorServer
 from packet_inspector.transport import prepare_request
@@ -92,11 +94,26 @@ class OverflowTests(unittest.TestCase):
         body = make_body(self.items) if body is None else body
         original, encoding = prepare_request(body, headers, "POST", "/responses", mode)
         return (compactor or self.compactor).prepare(original, encoding, body, headers,
-            "/responses", upstream, mode, budget, compact or self.compact)
+            "/responses", upstream, mode, budget, lambda wire, coding, _: (compact or self.compact)(wire, coding))
 
     def rows(self):
         with closing(sqlite3.connect(self.compactor.path)) as db:
             return db.execute("SELECT key,scope,covered,fingerprint,output FROM mappings ORDER BY key").fetchall()
+
+    def checkpoints(self):
+        with closing(sqlite3.connect(self.compactor.path)) as db:
+            return db.execute("SELECT covered,output FROM overflow_checkpoints ORDER BY covered").fetchall()
+
+    def stop_at_deadline(self, raw, *, rounds):
+        def monotonic():
+            return COMPACTION_TIMEOUT_SECONDS if len(self.calls) >= rounds else 0.0
+
+        with patch("packet_inspector.overflow.time", SimpleNamespace(monotonic=monotonic, time=time.time)):
+            with self.assertRaises(OverflowFailure) as failure:
+                self.run_prepare(raw)
+        self.assertEqual(failure.exception.code, "overflow_compaction_limit")
+        self.assertEqual(failure.exception.status, 413)
+        self.assertEqual(len(self.calls), rounds)
 
     def test_under_budget_preserves_wire_and_creates_no_cache(self):
         raw = make_body([message(1, 30)])
@@ -236,13 +253,20 @@ class OverflowTests(unittest.TestCase):
         self.assertIn(output, self.calls[0]["input"])
         self.assertLessEqual(len(wire), self.budget)
 
-    def test_native_failure_never_commits_an_oversized_mapping(self):
-        raw = native_body([message(i) for i in range(100)])
-        with patch("packet_inspector.overflow.MAX_COMPACTIONS", 2), self.assertRaises(OverflowFailure) as failure:
-            self.run_prepare(raw)
-        self.assertEqual(failure.exception.code, "overflow_compaction_limit")
-        self.assertEqual(len(self.calls), 2)
-        self.assertFalse(self.compactor.path.exists())
+    def test_native_resumes_independent_fragments_without_repeating_covered_history(self):
+        history = [message(i) for i in range(32)]
+        raw = native_body(history)
+        self.stop_at_deadline(raw, rounds=2)
+        self.assertEqual(self.rows(), [])
+        covered, saved = self.checkpoints()[-1]
+        summary = checkpoint_text(json.loads(saved))
+        self.calls.clear()
+        wire, _, meta = self.run_prepare(raw, compactor=OverflowCompactor(self.root))
+        self.assertTrue(meta["overflow_cache_hit"])
+        self.assertEqual(self.calls[0]["input"][0], history[covered])
+        self.assertNotIn(CHECKPOINT_PREFIX, json.dumps(self.calls[0]))
+        self.assertIn(summary, checkpoint_text(json.loads(wire)["input"]))
+        self.assertLessEqual(len(wire), self.budget)
 
     def test_native_size_experience_is_small_bounded_and_does_not_reserve_15_percent(self):
         estimate, headroom = self.compactor._native_allowance("cold", 1_000_000)
@@ -327,15 +351,87 @@ class OverflowTests(unittest.TestCase):
         self.assertTrue(again["overflow_cache_hit"])
         self.assertEqual(again["overflow_compaction_calls"], 0)
 
+    def test_generation_resumes_shrinking_rounds_after_deadline_and_restart(self):
+        history = [message(i) for i in range(36)]
+        raw = make_body(history)
+        self.stop_at_deadline(raw, rounds=2)
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(len(self.checkpoints()), 2)
+        covered, saved = self.checkpoints()[-1]
+        self.calls.clear()
+        wire, _, meta = self.run_prepare(raw, compactor=OverflowCompactor(self.root))
+        self.assertTrue(meta["overflow_cache_hit"])
+        self.assertEqual(checkpoint_text(self.calls[0]["input"]), checkpoint_text(json.loads(saved)))
+        self.assertEqual(self.calls[0]["input"][1], history[covered])
+        self.assertGreater(meta["overflow_covered_items"], covered)
+        self.assertEqual(json.loads(wire)["input"][-1], history[-1])
+        self.assertLessEqual(len(wire), self.budget)
+
+    def test_changed_middle_reuses_the_deepest_verified_checkpoint(self):
+        history = [item for i in range(22) for item in (
+            {"type": "reasoning", "summary": [], "encrypted_content": hashlib.shake_256(str(i).encode()).hexdigest(275)},
+            message(i))]
+        self.run_prepare(make_body(history))
+        checkpoints = self.checkpoints()
+        self.assertGreaterEqual(len(checkpoints), 3)
+        covered, saved = checkpoints[-2]
+        original_summary = checkpoint_text(json.loads(checkpoints[-1][1]))
+        edited = {**history[covered], "encrypted_content": "revised-" + history[covered]["encrypted_content"]}
+        history[covered] = edited
+        self.calls.clear()
+        wire, _, meta = self.run_prepare(make_body(history), compactor=OverflowCompactor(self.root))
+        self.assertTrue(meta["overflow_cache_hit"])
+        self.assertFalse(meta["overflow_cache_reset"])
+        first = self.calls[0]["input"]
+        self.assertEqual(checkpoint_text(first), checkpoint_text(json.loads(saved)))
+        self.assertNotEqual(checkpoint_text(first), original_summary)
+        self.assertIn(edited, first)
+        self.assertLessEqual(len(wire), self.budget)
+
+    def test_more_than_eight_rounds_preserve_earliest_checkpoint_with_bounded_history(self):
+        history = [message(i) for i in range(64)]
+        wire, _, meta = self.run_prepare(make_body(history))
+        self.assertGreater(meta["overflow_compaction_calls"], 8)
+        self.assertLessEqual(len(wire), self.budget)
+        rows = self.checkpoints()
+        self.assertEqual(len(rows), MAX_HISTORY_CHECKPOINTS + 1)
+        earliest = len(self.calls[0]["input"]) - 1
+        self.assertEqual(rows[0][0], earliest)
+        self.assertEqual(rows[-1][0], meta["overflow_covered_items"])
+        history[earliest] = message("edited after first checkpoint")
+        self.calls.clear()
+        _, _, meta = self.run_prepare(make_body(history))
+        self.assertTrue(meta["overflow_cache_hit"])
+        self.assertEqual(checkpoint_text(self.calls[0]["input"]), checkpoint_text(json.loads(rows[0][1])))
+
+    def test_existing_fitting_mapping_survives_schema_upgrade(self):
+        key = digest(["https://example.invalid/v1", "/responses", "chat-one",
+                      {"authorization": self.headers["Authorization"]}])
+        scope = digest({"model": "test", "instructions": None, "tools": None,
+                        "replacement_format": REPLACEMENT_FORMAT})
+        covered = len(self.items) - 1
+        replacement = rebuild_prefix(self.items[:covered], "Prior release summary.")
+        with closing(sqlite3.connect(self.compactor.path)) as db, db:
+            db.execute("CREATE TABLE mappings (key TEXT PRIMARY KEY, scope TEXT NOT NULL, "
+                       "covered INTEGER NOT NULL, fingerprint TEXT NOT NULL, output BLOB NOT NULL, updated REAL NOT NULL)")
+            db.execute("INSERT INTO mappings VALUES(?,?,?,?,?,?)",
+                       (key, scope, covered, digest(self.items[:covered]), encode(replacement), time.time()))
+        wire, _, meta = self.run_prepare()
+        self.assertTrue(meta["overflow_cache_hit"])
+        self.assertFalse(self.calls)
+        self.assertEqual(json.loads(wire)["input"], replacement + self.items[covered:])
+
     def test_original_below_budget_clears_cache_and_keeps_body_identical(self):
-        self.run_prepare()
+        self.run_prepare(make_body([message(i) for i in range(30)]))
+        self.assertGreater(len(self.checkpoints()), 1)
         small = make_body([message("native-compaction", 60)])
         wire, _, meta = self.run_prepare(small)
         self.assertIs(wire, small)
         self.assertTrue(meta["overflow_cache_reset"])
         self.assertEqual(self.rows(), [])
+        self.assertEqual(self.checkpoints(), [])
 
-    def test_changed_history_discards_mapping_instead_of_applying_wrong_prefix(self):
+    def test_changed_history_with_no_valid_prefix_starts_from_original(self):
         self.run_prepare()
         changed = [message("changed")] + self.items[1:]
         _, _, meta = self.run_prepare(make_body(changed))
@@ -526,6 +622,39 @@ class OverflowTests(unittest.TestCase):
             self.run_prepare(bigger, compact=fail)
         self.assertEqual(self.rows(), saved)
 
+    def test_no_progress_preserves_the_previous_round_without_caching_the_expansion(self):
+        def compact(body, encoding):
+            summary = self.compact(body, encoding)
+            return summary if len(self.calls) == 1 else "Too large " * 10000
+
+        raw = make_body([message(i) for i in range(35)])
+        with self.assertRaises(OverflowFailure) as failure:
+            self.run_prepare(raw, compact=compact)
+        self.assertEqual(failure.exception.code, "overflow_compaction_no_progress")
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(len(self.checkpoints()), 1)
+        self.assertEqual(self.rows(), [])
+        self.calls.clear()
+        _, _, meta = self.run_prepare(raw)
+        self.assertTrue(meta["overflow_cache_hit"])
+        self.assertIn("Checkpoint #1:", checkpoint_text(self.calls[0]["input"]))
+
+    def test_global_cache_limits_and_expiry_include_history(self):
+        self.compactor = OverflowCompactor(self.root, max_entries=3, max_cache_bytes=1050)
+        self.run_prepare(make_body([message(i) for i in range(44)]))
+        self.assertGreater(len(self.checkpoints()), 3)
+        stats = self.compactor.maintenance(force=True)
+        self.assertLessEqual(stats["entries"], 3)
+        self.assertLessEqual(stats["bytes"], 1050)
+        self.assertEqual(stats["entries"], len(self.checkpoints()))
+        self.assertGreater(stats["entries"], 0)
+        with self.compactor._connect() as db:
+            db.execute("UPDATE mappings SET updated=0")
+            db.execute("UPDATE checkpoint_history SET updated=0")
+        stats = self.compactor.maintenance(force=True)
+        self.assertGreater(stats["expired"], 0)
+        self.assertEqual(self.checkpoints(), [])
+
     def test_existing_gzip_and_zstd_encodings_are_rebuilt_correctly(self):
         for encoding in ("gzip", "zstd"):
             with self.subTest(encoding=encoding):
@@ -548,7 +677,8 @@ class OverflowTests(unittest.TestCase):
 
     def test_same_chat_concurrent_requests_share_the_new_mapping(self):
         with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(lambda _: self.run_prepare(), range(2)))
+            results = list(pool.map(lambda compactor: self.run_prepare(compactor=compactor),
+                                    [self.compactor, OverflowCompactor(self.root)]))
         self.assertEqual(sum(bool(r[2]["overflow_cache_hit"]) for r in results), 1)
         self.assertEqual(len(self.rows()), 1)
 
@@ -574,6 +704,7 @@ class OverflowTests(unittest.TestCase):
         old_scope = digest({"model": "test", "instructions": None, "tools": None})
         with self.compactor._connect() as db:
             db.execute("UPDATE mappings SET scope=?", (old_scope,))
+            db.execute("UPDATE checkpoint_history SET scope=?", (old_scope,))
         _, _, meta = self.run_prepare()
         self.assertFalse(meta["overflow_cache_hit"])
         self.assertTrue(meta["overflow_cache_reset"])
@@ -702,7 +833,9 @@ class FakeModel(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        body = (b"data: {\"type\":\"response.created\"}\n\n" if self.server.fail and compact else complete())
+        fail_after = getattr(self.server, "fail_after", None)
+        fail = compact and (self.server.fail or (fail_after is not None and len(self.server.requests) > fail_after))
+        body = b"data: {\"type\":\"response.created\"}\n\n" if fail else complete()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", str(len(body)))
@@ -719,6 +852,7 @@ class OverflowRelayTests(unittest.TestCase):
         self.original_config = self.config.read_bytes()
         self.up = ThreadingHTTPServer(("127.0.0.1", 0), FakeModel)
         self.up.requests, self.up.fail = [], False
+        self.up.fail_after = None
         self.server = InspectorServer(("127.0.0.1", 0), root / "data", self.config,
                                       "http://127.0.0.1:" + str(self.up.server_port) + "/v1")
         self.server.settings.update(packet_size_protection_enabled=True, budget_bytes=4000, auto_detect_providers=False)
@@ -829,6 +963,30 @@ class OverflowRelayTests(unittest.TestCase):
         self.assertEqual(json.loads(body)["error"]["code"], "overflow_compaction_incomplete")
         self.assertTrue(self.up.requests)
         self.assertTrue(all(compact for _, compact, _ in self.up.requests))
+
+    def test_http_resumes_a_large_chat_with_a_100_kb_upload_limit(self):
+        budget = 100_000
+        self.server.settings.update(budget_bytes=budget, zstd_level=1, auto_detect_providers=True)
+        items = [message(i, 22_000) for i in range(112)]
+        self.up.fail_after = 3
+        status, body = self.post(items)
+        self.assertEqual(status, 502)
+        self.assertEqual(json.loads(body)["error"]["code"], "overflow_compaction_incomplete")
+        first_attempt = list(self.up.requests)
+        self.assertEqual(len(first_attempt), 4)
+        self.assertTrue(all(compact for _, compact, _ in first_attempt))
+        self.up.requests.clear()
+        self.up.fail_after = None
+        self.assertEqual(self.post(items), (200, complete()))
+        summaries, final = self.up.requests[:-1], self.up.requests[-1]
+        self.assertGreater(len(summaries), 8)
+        self.assertEqual(summaries[0][2]["input"], first_attempt[-1][2]["input"])
+        self.assertIn(CHECKPOINT_PREFIX, checkpoint_text(summaries[0][2]["input"]))
+        self.assertTrue(all(size <= budget for size, _, _ in first_attempt + self.up.requests))
+        self.assertTrue(all(compact for _, compact, _ in summaries))
+        self.assertFalse(final[1])
+        self.assertEqual(final[2]["input"][-1], items[-1])
+        self.assertEqual(self.config.read_bytes(), self.original_config)
 
     def test_lite_http_compaction_keeps_required_context_and_fits_budget(self):
         reasoning = {"effort": "max", "summary": "detailed", "context": "all_turns"}

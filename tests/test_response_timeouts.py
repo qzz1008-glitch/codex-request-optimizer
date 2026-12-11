@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from packet_inspector.http_io import UPSTREAM_READ_TIMEOUT_SECONDS
+from packet_inspector.overflow import OverflowFailure
 from packet_inspector.server import Handler, InspectorServer
 
 
@@ -117,6 +118,17 @@ class ResponseTimeoutTests(unittest.TestCase):
             handler.server = server
             with self.assertRaises(TimeoutError):
                 handler._checkpoint(server.settings["upstream"], "/responses", {}, b"{}", "identity")
+
+    def test_overflow_summary_deadline_applies_even_while_stream_is_active(self):
+        with self.relay() as server:
+            handler = Handler.__new__(Handler)
+            handler.server = server
+            started = time.monotonic()
+            with self.assertRaises(OverflowFailure) as failure:
+                handler._checkpoint(server.settings["upstream"], "/responses", {}, b"{}", "identity",
+                                    deadline=started + .35)
+            self.assertEqual(failure.exception.code, "overflow_compaction_limit")
+            self.assertLess(time.monotonic() - started, .8)
 
     def test_default_matches_codex_five_minute_idle_timeout(self):
         self.assertEqual(UPSTREAM_READ_TIMEOUT_SECONDS, 300)

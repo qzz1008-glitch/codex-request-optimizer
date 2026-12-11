@@ -44,7 +44,8 @@ REPLACEMENT_FORMAT = 2
 CALL_TYPES = {"function_call", "custom_tool_call", "computer_call", "local_shell_call", "tool_search_call"}
 OUTPUT_TYPES = {kind + "_output" for kind in CALL_TYPES}
 CATALOG_TYPES = {"additional_tools", "tool_definition"}
-MAX_COMPACTIONS = 8
+COMPACTION_TIMEOUT_SECONDS = 240
+MAX_HISTORY_CHECKPOINTS = 5
 MAX_SUMMARY_BYTES = 2 * 1024 * 1024
 
 
@@ -52,6 +53,13 @@ class OverflowFailure(Exception):
     def __init__(self, code, message, status=413):
         super().__init__(message)
         self.code, self.message, self.status = code, message, status
+
+
+def remaining_compaction_time(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise OverflowFailure("overflow_compaction_limit", "本次超限兜底达到处理时间上限。原请求未发送。")
+    return remaining
 
 
 def digest(value):
@@ -319,6 +327,12 @@ class OverflowCompactor:
                 scope.add(key)
                 self.active_keys[key] += 1
 
+    @staticmethod
+    def _delete_rows(db, rows):
+        for historical, table in ((0, "mappings"), (1, "checkpoint_history")):
+            db.executemany(f"DELETE FROM {table} WHERE rowid=?",
+                           [(slot,) for source, slot in rows if source == historical])
+
     def _prune(self, db):
         # Caller holds db_lock. Keep the activity lock through commit so a
         # newly-starting request cannot race eviction after registering its key.
@@ -327,21 +341,26 @@ class OverflowCompactor:
             if len(keys) > 800:  # Stay below conservative SQLite parameter limits.
                 self.next_cleanup = 0.0
                 return
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
             exclude = " AND key NOT IN (" + ",".join("?" for _ in keys) + ")" if keys else ""
-            expired = db.execute("SELECT key FROM mappings WHERE updated<?" + exclude +
-                                 " ORDER BY updated,key LIMIT 256", (time.time() - self.ttl_seconds, *keys)).fetchall()
-            db.executemany("DELETE FROM mappings WHERE key=?", expired)
-            count, total = db.execute("SELECT count(*),coalesce(sum(length(output)),0) FROM mappings").fetchone()
-            evicted = 0
-            while (count > self.max_entries or total > self.max_cache_bytes) and evicted < 256:
-                row = db.execute("SELECT key,length(output) FROM mappings WHERE 1" + exclude +
-                                 " ORDER BY updated,key LIMIT 1", keys).fetchone()
-                if row is None:
-                    break  # Active mappings may exceed the cap until requests finish.
-                db.execute("DELETE FROM mappings WHERE key=?", (row[0],))
-                count, total, evicted = count - 1, total - row[1], evicted + 1
+            expired = db.execute("SELECT historical,slot FROM overflow_checkpoints WHERE updated<?" + exclude +
+                                 " ORDER BY updated,key,historical,slot LIMIT 256",
+                                 (time.time() - self.ttl_seconds, *keys)).fetchall()
+            self._delete_rows(db, expired)
+            count, total = db.execute("SELECT count(*),coalesce(sum(length(output)),0) FROM overflow_checkpoints").fetchone()
+            evicted = []
+            if count > self.max_entries or total > self.max_cache_bytes:
+                oldest = db.execute("SELECT historical,slot,length(output) FROM overflow_checkpoints WHERE 1" + exclude +
+                                    " ORDER BY updated,key,historical,slot LIMIT 256", keys)
+                for historical, slot, size in oldest:
+                    evicted.append((historical, slot))
+                    count, total = count - 1, total - size
+                    if count <= self.max_entries and total <= self.max_cache_bytes:
+                        break
+                self._delete_rows(db, evicted)
             db.commit()
-            self.last_cleanup = {"expired": len(expired), "evicted": evicted, "entries": count, "bytes": total}
+            self.last_cleanup = {"expired": len(expired), "evicted": len(evicted), "entries": count, "bytes": total}
             self.next_cleanup = time.monotonic() + (5 if len(expired) == 256 or count > self.max_entries or
                                                     total > self.max_cache_bytes else self.cleanup_interval)
             if expired or evicted:
@@ -372,45 +391,93 @@ class OverflowCompactor:
                 db.execute("CREATE TABLE IF NOT EXISTS mappings (key TEXT PRIMARY KEY, scope TEXT NOT NULL, "
                            "covered INTEGER NOT NULL, fingerprint TEXT NOT NULL, output BLOB NOT NULL, updated REAL NOT NULL)")
                 db.execute("CREATE INDEX IF NOT EXISTS mappings_updated ON mappings(updated,key)")
+                db.execute("CREATE TABLE IF NOT EXISTS checkpoint_history (key TEXT NOT NULL, scope TEXT NOT NULL, "
+                           "covered INTEGER NOT NULL, fingerprint TEXT NOT NULL, output BLOB NOT NULL, updated REAL NOT NULL, "
+                           "PRIMARY KEY (key,scope,covered,fingerprint))")
+                db.execute("CREATE INDEX IF NOT EXISTS checkpoint_history_updated ON checkpoint_history(updated,key)")
+                db.execute("CREATE VIEW IF NOT EXISTS overflow_checkpoints AS "
+                           "SELECT 0 AS historical,rowid AS slot,key,scope,covered,fingerprint,output,updated FROM mappings "
+                           "UNION ALL SELECT 1,rowid,key,scope,covered,fingerprint,output,updated FROM checkpoint_history")
                 yield db
         finally:
             db.close()
 
-    def _read(self, key):
+    def _read(self, key, scope, items):
         if not self.path.exists():
-            return None
+            return None, False
         with self.db_lock, self._connect() as db:
-            row = db.execute("SELECT scope,covered,fingerprint,output,updated FROM mappings WHERE key=?", (key,)).fetchone()
-            if row and row[4] < time.time() - self.ttl_seconds:
-                db.execute("DELETE FROM mappings WHERE key=?", (key,))
+            now = time.time()
+            active_since = now - self.ttl_seconds
+            entries = db.execute("SELECT historical,scope,covered,fingerprint,updated FROM overflow_checkpoints "
+                                 "WHERE key=? ORDER BY covered DESC, historical, updated DESC", (key,)).fetchall()
+            rows = [entry for entry in entries if entry[-1] >= active_since]
+            if len(rows) < len(entries):
+                for table in ("mappings", "checkpoint_history"):
+                    db.execute(f"DELETE FROM {table} WHERE key=? AND updated<?", (key, active_since))
                 self.reclaimer.request()
                 self.next_cleanup = 0.0
-                return None
-            if row:
-                db.execute("UPDATE mappings SET updated=? WHERE key=?", (time.time(), key))
-        if not row:
-            return None
-        try:
-            output = json.loads(row[3])
-            if row[1] <= 0 or not isinstance(output, list) or not output or not all(isinstance(i, dict) for i in output):
-                raise ValueError("invalid mapping")
-            return {"scope": row[0], "covered": row[1], "fingerprint": row[2], "output": output}
-        except (ValueError, TypeError):
-            self._clear(key)
-            return None
+            marker = CHECKPOINT_PREFIX + "\n"
+            cuts = None
+            for historical, saved_scope, covered, fingerprint, _ in rows:
+                if saved_scope != scope or not 0 < covered < len(items):
+                    continue
+                if cuts is None:
+                    cuts = set(safe_cuts(items))
+                if covered not in cuts or digest(items[:covered]) != fingerprint:
+                    continue
+                table = "checkpoint_history" if historical else "mappings"
+                identity = (key, scope, covered, fingerprint)
+                row = db.execute(f"SELECT output FROM {table} WHERE key=? AND scope=? AND covered=? AND fingerprint=? "
+                                 "AND updated>=?", (*identity, active_since)).fetchone()
+                if row is None:
+                    continue
+                try:
+                    output = json.loads(row[0])
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(output, list) or not output or not all(isinstance(i, dict) for i in output):
+                    continue
+                parts = user_text_parts(output[-1])
+                summary = "".join(part["text"] for part in parts) if parts is not None else ""
+                if not summary.startswith(marker):
+                    continue
+                db.execute(f"UPDATE {table} SET updated=? WHERE key=? AND scope=? AND covered=? AND fingerprint=?",
+                           (now, *identity))
+                return (covered, output, summary[len(marker):]), True
+            return None, bool(rows)
 
     def _clear(self, key):
-        if self.path.exists():
-            with self.db_lock, self._connect() as db:
-                removed = db.execute("DELETE FROM mappings WHERE key=?", (key,)).rowcount
-                if removed:
-                    self.reclaimer.request()
-                    self.next_cleanup = 0.0
-
-    def _save(self, key, scope, covered, items, output):
+        if not self.path.exists():
+            return False
         with self.db_lock, self._connect() as db:
-            db.execute("INSERT OR REPLACE INTO mappings VALUES(?,?,?,?,?,?)",
-                       (key, scope, covered, digest(items[:covered]), encode(output), time.time()))
+            removed = db.execute("DELETE FROM mappings WHERE key=?", (key,)).rowcount
+            removed += db.execute("DELETE FROM checkpoint_history WHERE key=?", (key,)).rowcount
+            if removed:
+                self.reclaimer.request()
+                self.next_cleanup = 0.0
+            return bool(removed)
+
+    def _save(self, key, scope, covered, items, output, *, fits):
+        now = time.time()
+        identity = (key, scope, covered, digest(items[:covered]))
+        row = (*identity, encode(output), now)
+        with self.db_lock, self._connect() as db:
+            if fits:
+                # Preserve the latest fitting mapping for workers from older releases.
+                db.execute("INSERT OR IGNORE INTO checkpoint_history "
+                           "SELECT key,scope,covered,fingerprint,output,updated FROM mappings WHERE key=?", (key,))
+                db.execute("INSERT OR REPLACE INTO mappings VALUES(?,?,?,?,?,?)", row)
+                db.execute("DELETE FROM checkpoint_history WHERE key=? AND scope=? AND covered=? AND fingerprint=?",
+                           identity)
+            else:
+                db.execute("INSERT OR REPLACE INTO checkpoint_history VALUES(?,?,?,?,?,?)", row)
+            db.execute("DELETE FROM checkpoint_history WHERE key=? AND updated<?", (key, now - self.ttl_seconds))
+            # Retain the shortest prefix for earlier edits, plus recent checkpoints.
+            db.execute("DELETE FROM checkpoint_history WHERE rowid IN ("
+                       "SELECT rowid FROM checkpoint_history WHERE key=? AND rowid != ("
+                       "SELECT rowid FROM checkpoint_history WHERE key=? ORDER BY covered,updated DESC,rowid DESC LIMIT 1) "
+                       "ORDER BY updated DESC,rowid DESC LIMIT -1 OFFSET ?)",
+                       (key, key, MAX_HISTORY_CHECKPOINTS - 1))
             self._prune(db)
             self.reclaimer.request()
 
@@ -426,10 +493,10 @@ class OverflowCompactor:
 
     def _prepare(self, original, original_encoding, body, headers, path, upstream,
                  compression, budget, compact, scope, zstd_level, auto_zstd_level):
-        """Return wire bytes/encoding/metrics; compact is an injected HTTP adapter.
+        """Return wire bytes/encoding/metrics; compact accepts the shared deadline.
 
         The original turn has NOT been sent. No inference retries occur here.
-        A mapping is committed only after all compactions fit the final budget.
+        A shrinking checkpoint is reusable even if the current turn cannot fit.
         """
         metrics = {"overflow_original_wire_bytes": len(original), "overflow_compaction_calls": 0,
                    "overflow_cache_hit": False, "overflow_cache_reset": False}
@@ -452,9 +519,7 @@ class OverflowCompactor:
         lock = self.locks[int(key[:8], 16) % len(self.locks)]
         with lock, file_lock(self.path.parent / "overflow-locks" / (str(int(key[:8], 16) % len(self.locks)) + ".lock")):
             if len(original) <= budget:
-                existed = self._read(key) is not None
-                self._clear(key)
-                metrics["overflow_cache_reset"] = existed
+                metrics["overflow_cache_reset"] = self._clear(key)
                 return original, original_encoding, metrics
             if not isinstance(value, dict) or not isinstance(value.get("input"), list) or not value["input"] or not all(isinstance(i, dict) for i in value["input"]):
                 raise OverflowFailure("overflow_unsupported_input", "超限兜底仅支持 Responses 的完整 input 数组。")
@@ -464,27 +529,18 @@ class OverflowCompactor:
             native = classify_request(value, headers, path)["is_compaction"]
             scope = digest({"model": value.get("model"), "instructions": value.get("instructions"),
                             "tools": value.get("tools"), "replacement_format": REPLACEMENT_FORMAT})
-            mapping = self._read(key)
+            started = time.monotonic()
+            deadline = started + COMPACTION_TIMEOUT_SECONDS
+            mapping, has_mapping = self._read(key, scope, items)
             covered, replacement = 0, []
-            if mapping:
-                count = mapping["covered"]
-                if (mapping["scope"] == scope and count <= len(items)
-                        and digest(items[:count]) == mapping["fingerprint"] and count in safe_cuts(items)):
-                    covered, replacement = count, mapping["output"]
-                    metrics["overflow_cache_hit"] = True
-                else:
-                    self._clear(key)
-                    metrics["overflow_cache_reset"] = True
             summaries = []
-            if native and replacement:
-                parts = user_text_parts(replacement[-1])
-                text = "".join(part["text"] for part in parts) if parts is not None else ""
-                if text.startswith(CHECKPOINT_PREFIX + "\n"):
-                    summaries.append(text[len(CHECKPOINT_PREFIX) + 1:])
-                else:
-                    self._clear(key)
-                    covered, replacement = 0, []
-                    metrics.update(overflow_cache_hit=False, overflow_cache_reset=True)
+            if mapping:
+                covered, replacement, summary = mapping
+                if native:
+                    summaries.append(summary)
+                metrics["overflow_cache_hit"] = True
+            elif has_mapping:
+                metrics["overflow_cache_reset"] = True
             current = replacement + items[covered:]
             span = JsonBytes(decoded).spans["/input"]
 
@@ -535,12 +591,11 @@ class OverflowCompactor:
                 # Very large histories need several independent fragments before the final native request fits.
                 return smallest or largest
 
-            result, encoding = wire(current) if mapping and metrics["overflow_cache_hit"] else (original, original_encoding)
+            result, encoding = wire(current) if mapping else (original, original_encoding)
+            smallest_wire_bytes = len(result)
             calls = 0
-            started = time.monotonic()
             while len(result) > budget:
-                if calls >= MAX_COMPACTIONS or time.monotonic() - started > 240:
-                    raise OverflowFailure("overflow_compaction_limit", "本次超限兜底达到压缩次数或时间限制；原请求未发送。")
+                remaining_compaction_time(deadline)
                 if native:
                     plan = native_plan()
                 else:
@@ -561,7 +616,8 @@ class OverflowCompactor:
                 if plan is None:
                     raise OverflowFailure("overflow_compaction_too_large", "最小安全压缩请求仍超过上传限制；原请求未发送。")
                 cut, request_wire, request_encoding = plan[:3]
-                summary = compact(request_wire, request_encoding)
+                remaining_compaction_time(deadline)
+                summary = compact(request_wire, request_encoding, deadline)
                 if not isinstance(summary, str) or not summary.strip():
                     raise OverflowFailure("overflow_compaction_empty", "上游压缩摘要为空；原请求未发送。", 502)
                 if native:
@@ -581,11 +637,14 @@ class OverflowCompactor:
                 covered = next_covered
                 replacement = next_replacement
                 current, result, encoding = candidate, candidate_wire, candidate_encoding
+                if len(result) < smallest_wire_bytes:
+                    self._save(key, scope, covered, items, replacement, fits=len(result) <= budget)
+                    smallest_wire_bytes = len(result)
                 calls += 1
                 metrics["overflow_compaction_calls"] = calls
                 metrics["overflow_compaction_max_wire_bytes"] = max(metrics.get("overflow_compaction_max_wire_bytes", 0), len(request_wire))
             if calls:
-                self._save(key, scope, covered, items, replacement)
+                remaining_compaction_time(deadline)
             metrics.update(overflow_covered_items=covered, overflow_final_wire_bytes=len(result),
                            overflow_compaction_ms=round((time.monotonic() - started) * 1000, 1))
             return result, encoding, metrics

@@ -62,7 +62,8 @@ from .proxy_test import ProxyTester
 from .loopback_proxy import repair_loopback_proxy
 from .usage_trigger import (raw_chunks, request_size as usage_trigger_size,
                             trigger_threshold, DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES)
-from .overflow import CheckpointStream, OverflowCompactor, OverflowFailure, encode_changed_info
+from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, encode_changed_info,
+                       remaining_compaction_time)
 from .image_config import IMAGE_MODES, LEGACY_IMAGE_WORKER_HEADER, ImageToolConfig, image_mode
 from .image_isolation import ImageIsolation, ImageIsolationFailure, check_image_directory, resolve_image_directory, is_analysis_request
 from .image_preview import image_content_type, read_local_image, recorded_image_path
@@ -1504,7 +1505,8 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.guard:
                 self.server.active_requests -= 1
 
-    def _checkpoint(self, upstream, suffix, headers, body, encoding, *, packet_id=None, session_id=None, opener=None):
+    def _checkpoint(self, upstream, suffix, headers, body, encoding, *, packet_id=None, session_id=None,
+                    opener=None, deadline=None):
         remove = {"content-encoding", "accept", "accept-encoding", "content-md5", "digest",
                   "x-request-id", "x-codex-turn-metadata"}
         compact_headers = {k: v for k, v in headers.items() if k.lower() not in remove}
@@ -1516,27 +1518,51 @@ class Handler(BaseHTTPRequestHandler):
             packet_id=packet_id, session_id=session_id, kind="relay_compaction", outgoing_encoding=encoding, opener=opener)
         try:
             with trace.active():
-                return self._checkpoint_request(upstream, suffix, compact_headers, body, trace, opener=opener)
+                return self._checkpoint_request(upstream, suffix, compact_headers, body, trace,
+                                                opener=opener, deadline=deadline)
         except Exception as exc:
             trace.finish(exc)
+            if deadline is not None and isinstance(getattr(exc, "reason", exc), TimeoutError):
+                remaining_compaction_time(deadline)
             raise
         finally:
             trace.finish()
 
-    def _checkpoint_request(self, upstream, suffix, compact_headers, body, network_trace, *, opener=None):
+    def _checkpoint_request(self, upstream, suffix, compact_headers, body, network_trace, *, opener, deadline):
         # This is a separate, tool-free summary call. The original turn has not
         # been uploaded. Never follow redirects or retry either request.
-        local = urlsplit(upstream).hostname in {"localhost", "127.0.0.1", "::1"}
-        opener = opener or (self.server.local_opener if local else self.server.egress.outgoing(own_request=True))
+        def read_timeout():
+            if deadline is None:
+                return UPSTREAM_READ_TIMEOUT_SECONDS
+            return min(UPSTREAM_READ_TIMEOUT_SECONDS, remaining_compaction_time(deadline))
+
+        def chunks(response, limit=None):
+            read = getattr(response, "read1", response.read)
+            set_timeout = getattr(response, "inspector_set_read_timeout", None)
+            is_closed = getattr(response, "isclosed", None)
+            while limit is None or limit > 0:
+                if is_closed is not None and is_closed():
+                    return
+                if deadline is not None:
+                    timeout = read_timeout()
+                    if set_timeout is not None:
+                        set_timeout(timeout)
+                chunk = read(65536 if limit is None else min(65536, limit))
+                if not chunk:
+                    return
+                network_trace.feed(chunk)
+                yield chunk
+                if limit is not None:
+                    limit -= len(chunk)
+
         try:
             response = opener.open(Request(upstream + suffix, data=body, headers=compact_headers, method="POST"),
-                                   timeout=UPSTREAM_READ_TIMEOUT_SECONDS)
+                                   timeout=read_timeout())
         except HTTPError as exc:
             network_trace.response(exc)
             detail = ""
             try:
-                error_bytes = exc.read(128 * 1024)
-                network_trace.feed(error_bytes)
+                error_bytes = b"".join(chunks(exc, limit=128 * 1024))
                 error = json.loads(error_bytes)
                 if isinstance(error, dict):
                     error = error.get("error", error)
@@ -1553,13 +1579,10 @@ class Handler(BaseHTTPRequestHandler):
             network_trace.response(response)
             if response.status != 200:
                 raise OverflowFailure("overflow_compaction_upstream_error", "上游没有接受压缩请求；原请求未发送。", 502)
-            reader = getattr(response, "read1", response.read)
-            while parser.completed is None:
-                chunk = reader(65536)
-                if not chunk:
-                    break
-                network_trace.feed(chunk)
+            for chunk in chunks(response):
                 parser.feed(chunk)
+                if parser.completed is not None:
+                    break
         return parser.finish()
 
     def _relay_request(self, prefix, scope):
@@ -1819,9 +1842,9 @@ class Handler(BaseHTTPRequestHandler):
             if protection_enabled and not image_worker and writes_responses and response_path.endswith("/responses"):
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
-                    lambda compact_body, encoding: self._checkpoint(upstream, suffix, headers, compact_body, encoding,
+                    lambda compact_body, encoding, deadline: self._checkpoint(upstream, suffix, headers, compact_body, encoding,
                         packet_id=packet_id, session_id=capture_meta.get("thread_id"),
-                        opener=request_opener),
+                        opener=request_opener, deadline=deadline),
                     request_scope=scope, zstd_level=zstd_level, auto_zstd_level=auto_zstd_level)
                 applied_zstd_level = overflow_meta.get("relay_zstd_level", applied_zstd_level)
                 update(**overflow_meta)

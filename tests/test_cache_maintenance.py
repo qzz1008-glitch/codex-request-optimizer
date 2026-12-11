@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from packet_inspector.analyzer import encode
 from packet_inspector.maintenance import SQLiteReclaimer
-from packet_inspector.overflow import OverflowCompactor
+from packet_inspector.overflow import OverflowCompactor, rebuild_prefix
 from packet_inspector.server import InspectorServer
 from tests.test_overflow_compaction import complete, make_body, message
 
@@ -25,9 +25,10 @@ class CacheMaintenanceTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.cache = OverflowCompactor(self.root)
+        self.history = [message(1), message(2)]
 
     def save(self, key, text="summary", cache=None):
-        (cache or self.cache)._save(key, "scope", 1, [message(1)], [{"role": "user", "content": text}])
+        (cache or self.cache)._save(key, "scope", 1, self.history, rebuild_prefix([], text), fits=True)
 
     def keys(self, cache=None):
         with closing(sqlite3.connect((cache or self.cache).path)) as db:
@@ -44,7 +45,7 @@ class CacheMaintenanceTests(unittest.TestCase):
     def test_expired_mapping_is_not_reused_before_background_sweep(self):
         self.save("old")
         self.age("old", 8 * 86400)
-        self.assertIsNone(self.cache._read("old"))
+        self.assertEqual(self.cache._read("old", "scope", self.history), (None, False))
         self.assertFalse(self.keys())
 
     def test_last_use_refreshes_expiration_without_changing_mapping(self):
@@ -54,8 +55,8 @@ class CacheMaintenanceTests(unittest.TestCase):
             # Put the old timestamp inside this clock's retention window.
             with self.cache._connect() as db:
                 db.execute("UPDATE mappings SET updated=?", (2_000_000_000 - 6 * 86400,))
-            value = self.cache._read("used")
-            self.assertEqual(value["output"][0]["content"], "summary")
+            value, _ = self.cache._read("used", "scope", self.history)
+            self.assertEqual(value[2], "summary")
         with closing(sqlite3.connect(self.cache.path)) as db:
             self.assertEqual(db.execute("SELECT updated FROM mappings").fetchone()[0], 2_000_000_000)
 
@@ -73,16 +74,16 @@ class CacheMaintenanceTests(unittest.TestCase):
         for index, key in enumerate(("one", "two")):
             self.save(key, cache=cache)
             self.age(key, 10 - index, cache)
-        cache._read("one")
+        cache._read("one", "scope", self.history)
         self.save("three", cache=cache)
         self.assertEqual(self.keys(cache), {"one", "three"})
 
     def test_byte_cap_prunes_old_entries(self):
-        cache = OverflowCompactor(self.root, max_cache_bytes=600)
+        cache = OverflowCompactor(self.root, max_cache_bytes=900)
         self.save("one", "a" * 400, cache)
         self.save("two", "b" * 400, cache)
         self.assertEqual(self.keys(cache), {"two"})
-        self.assertLessEqual(cache.cache_status()["bytes"], 600)
+        self.assertLessEqual(cache.cache_status()["bytes"], 900)
 
     def test_active_mappings_survive_expiry_and_capacity_pressure(self):
         cache = OverflowCompactor(self.root, max_entries=1)
@@ -341,7 +342,7 @@ class CleanupRelayTests(unittest.TestCase):
             server = InspectorServer(("127.0.0.1", 0), root / "data", config, "http://127.0.0.1:1")
             try:
                 server.save_settings({**server.settings, "packet_size_protection_enabled": False})
-                server.overflow._save("expired", "scope", 1, [message(1)], [{"role": "user", "content": "old"}])
+                server.overflow._save("expired", "scope", 1, [message(1)], rebuild_prefix([], "old"), fits=True)
                 with server.overflow._connect() as db:
                     db.execute("UPDATE mappings SET updated=?", (time.time() - 8 * 86400,))
                 server.overflow.next_cleanup = 0.0
