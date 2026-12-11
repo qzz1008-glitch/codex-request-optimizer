@@ -19,9 +19,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".local" / "builddeps"))
 
 from packet_inspector.analyzer import JsonBytes, decode_body, encode
-from packet_inspector.overflow import (CheckpointStream, OverflowCompactor, OverflowFailure,
+from packet_inspector.overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress,
                                        CHECKPOINT_PREFIX, CHECKPOINT_PROMPT, COMPACTION_TIMEOUT_SECONDS,
-                                       MAX_HISTORY_CHECKPOINTS, REPLACEMENT_FORMAT, digest,
+                                       MAX_DIAGNOSTIC_ROUNDS, MAX_HISTORY_CHECKPOINTS, REPLACEMENT_FORMAT, digest,
                                        encode_changed, rebuild_prefix, safe_cuts, truncate_user_parts)
 from packet_inspector.server import InspectorServer
 from packet_inspector.transport import prepare_request
@@ -88,13 +88,15 @@ class OverflowTests(unittest.TestCase):
         self.calls.append(value)
         return "Checkpoint #" + str(len(self.calls)) + ": preserve reference 7319."
 
-    def run_prepare(self, body=None, headers=None, budget=4000, mode="off", compactor=None, compact=None, upstream="https://example.invalid/v1"):
+    def run_prepare(self, body=None, headers=None, budget=4000, mode="off", compactor=None, compact=None,
+                    upstream="https://example.invalid/v1", progress=None):
         self.budget = budget
         headers = self.headers if headers is None else headers
         body = make_body(self.items) if body is None else body
         original, encoding = prepare_request(body, headers, "POST", "/responses", mode)
         return (compactor or self.compactor).prepare(original, encoding, body, headers,
-            "/responses", upstream, mode, budget, lambda wire, coding, _: (compact or self.compact)(wire, coding))
+            "/responses", upstream, mode, budget, lambda wire, coding, _: (compact or self.compact)(wire, coding),
+            progress=progress)
 
     def rows(self):
         with closing(sqlite3.connect(self.compactor.path)) as db:
@@ -109,11 +111,26 @@ class OverflowTests(unittest.TestCase):
             return COMPACTION_TIMEOUT_SECONDS if len(self.calls) >= rounds else 0.0
 
         with patch("packet_inspector.overflow.time", SimpleNamespace(monotonic=monotonic, time=time.time)):
+            progress = OverflowProgress(len(raw), "identity", 4000)
             with self.assertRaises(OverflowFailure) as failure:
-                self.run_prepare(raw)
+                self.run_prepare(raw, progress=progress)
+            diagnostic = progress.snapshot()
         self.assertEqual(failure.exception.code, "overflow_compaction_limit")
         self.assertEqual(failure.exception.status, 413)
         self.assertEqual(len(self.calls), rounds)
+        self.assertEqual(diagnostic["stage"], "time_budget")
+        self.assertEqual(diagnostic["elapsed_ms"], COMPACTION_TIMEOUT_SECONDS * 1000)
+        self.assertEqual(len(diagnostic["rounds"]), rounds)
+        self.assertEqual(diagnostic["resumable_covered_items"], self.checkpoints()[-1][0])
+        return diagnostic
+
+    def test_diagnostics_keep_only_the_most_recent_rounds(self):
+        progress = OverflowProgress(10_000, "identity", 4000)
+        for index in range(1, MAX_DIAGNOSTIC_ROUNDS + 4):
+            progress.rounds.append({"round": index})
+        diagnostic = progress.snapshot()
+        self.assertEqual(diagnostic["omitted_rounds"], 3)
+        self.assertEqual(diagnostic["rounds"], [{"round": i} for i in range(4, MAX_DIAGNOSTIC_ROUNDS + 4)])
 
     def test_under_budget_preserves_wire_and_creates_no_cache(self):
         raw = make_body([message(1, 30)])
@@ -256,7 +273,12 @@ class OverflowTests(unittest.TestCase):
     def test_native_resumes_independent_fragments_without_repeating_covered_history(self):
         history = [message(i) for i in range(32)]
         raw = native_body(history)
-        self.stop_at_deadline(raw, rounds=2)
+        diagnostic = self.stop_at_deadline(raw, rounds=2)
+        self.assertEqual(diagnostic["strategy"], "native_minimal_prefix")
+        first, second = diagnostic["rounds"]
+        self.assertGreater(second["covered_before"], 0)
+        self.assertEqual(second["covered_before"], first["planned_covered_items"])
+        self.assertFalse(second["includes_prior_summary"])
         self.assertEqual(self.rows(), [])
         covered, saved = self.checkpoints()[-1]
         summary = checkpoint_text(json.loads(saved))
@@ -379,9 +401,17 @@ class OverflowTests(unittest.TestCase):
         edited = {**history[covered], "encrypted_content": "revised-" + history[covered]["encrypted_content"]}
         history[covered] = edited
         self.calls.clear()
-        wire, _, meta = self.run_prepare(make_body(history), compactor=OverflowCompactor(self.root))
+        raw = make_body(history)
+        progress = OverflowProgress(len(raw), "identity", 4000)
+        wire, _, meta = self.run_prepare(raw, compactor=OverflowCompactor(self.root), progress=progress)
         self.assertTrue(meta["overflow_cache_hit"])
         self.assertFalse(meta["overflow_cache_reset"])
+        diagnostic = progress.snapshot()
+        self.assertEqual(diagnostic["resumed_covered_items"], covered)
+        self.assertEqual(
+            [(candidate["covered_items"], candidate["result"]) for candidate in diagnostic["cache_candidates"]],
+            [(checkpoints[-1][0], "prefix_mismatch"), (covered, "matched")])
+        self.assertEqual(diagnostic["rounds"][0]["covered_before"], covered)
         first = self.calls[0]["input"]
         self.assertEqual(checkpoint_text(first), checkpoint_text(json.loads(saved)))
         self.assertNotEqual(checkpoint_text(first), original_summary)
@@ -628,12 +658,21 @@ class OverflowTests(unittest.TestCase):
             return summary if len(self.calls) == 1 else "Too large " * 10000
 
         raw = make_body([message(i) for i in range(35)])
+        progress = OverflowProgress(len(raw), "identity", 4000)
         with self.assertRaises(OverflowFailure) as failure:
-            self.run_prepare(raw, compact=compact)
+            self.run_prepare(raw, compact=compact, progress=progress)
         self.assertEqual(failure.exception.code, "overflow_compaction_no_progress")
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(len(self.checkpoints()), 1)
         self.assertEqual(self.rows(), [])
+        diagnostic = progress.snapshot()
+        self.assertEqual(diagnostic["stage"], "reassemble")
+        shrinking, growing = diagnostic["rounds"]
+        self.assertEqual(diagnostic["resumable_covered_items"], shrinking["planned_covered_items"])
+        self.assertEqual(growing["covered_before"], shrinking["planned_covered_items"])
+        self.assertEqual(growing["wire_bytes_before"], shrinking["wire_bytes_after"])
+        self.assertGreater(growing["wire_bytes_after"], growing["wire_bytes_before"])
+        self.assertIsNone(growing["saved_as"])
         self.calls.clear()
         _, _, meta = self.run_prepare(raw)
         self.assertTrue(meta["overflow_cache_hit"])
@@ -824,6 +863,15 @@ class FakeModel(BaseHTTPRequestHandler):
         metadata = value.get("client_metadata", {})
         compact = "compaction" in metadata.get("x-codex-turn-metadata", "")
         self.server.requests.append((len(raw), compact, value))
+        kind = "compaction" if compact else "generation"
+        if getattr(self.server, "reject_request_kind", None) == kind:
+            body = encode({"error": {"message": "Upload rejected by test gateway", "code": "gateway_expectation_failed"}})
+            self.send_response(417)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if (self.headers.get("X-OpenAI-Internal-Codex-Responses-Lite")
                 and value.get("reasoning", {}).get("context") != "all_turns"):
             body = encode({"error": {"message": "Lite requires reasoning.context=all_turns",
@@ -877,6 +925,13 @@ class OverflowRelayTests(unittest.TestCase):
         status, body = response.status, response.read()
         client.close()
         return status, body
+
+    def diagnostics(self):
+        end = time.monotonic() + 2
+        while self.server.active_requests and time.monotonic() < end:
+            time.sleep(.01)
+        self.assertFalse(self.server.active_requests, "Relay diagnostics did not finish")
+        return self.server.network_diagnostics.export()["records"]
 
     def test_auto_levels_skip_small_rebuilt_summaries_and_keep_uploads_bounded(self):
         self.server.settings.update(auto_detect_providers=True, auto_zstd_level_enabled=True, zstd_level=9)
@@ -975,9 +1030,58 @@ class OverflowRelayTests(unittest.TestCase):
         first_attempt = list(self.up.requests)
         self.assertEqual(len(first_attempt), 4)
         self.assertTrue(all(compact for _, compact, _ in first_attempt))
+        local, upstream = self.diagnostics()
+        self.assertEqual(local["kind"], "local_request_error")
+        self.assertEqual(local["session_id"], "relay-test")
+        self.assertEqual(local["error_code"], "overflow_compaction_incomplete")
+        self.assertEqual(local["status"], 502)
+        self.assertFalse(local["request_sent"])
+        progress = local["overflow"]
+        self.assertEqual(progress["stage"], "request_summary")
+        self.assertEqual(progress["budget_bytes"], budget)
+        self.assertEqual(progress["input_items"], len(items))
+        self.assertGreater(progress["initial_wire_bytes"], budget)
+        self.assertEqual(progress["resumed_covered_items"], 0)
+        rounds = progress["rounds"]
+        self.assertFalse(rounds[0]["includes_prior_summary"])
+        self.assertEqual([attempt["summary_request_bytes"] for attempt in rounds],
+                         [size for size, _, _ in first_attempt])
+        for previous, attempt in zip(rounds, rounds[1:]):
+            self.assertEqual(previous["saved_as"], "progress")
+            self.assertLess(previous["wire_bytes_after"], previous["wire_bytes_before"])
+            self.assertLess(previous["rebuilt_input_items"], len(items))
+            self.assertTrue(attempt["includes_prior_summary"])
+            self.assertEqual(attempt["covered_before"], previous["planned_covered_items"])
+            self.assertGreater(attempt["planned_covered_items"], attempt["covered_before"])
+            self.assertEqual(attempt["wire_bytes_before"], previous["wire_bytes_after"])
+        failed_round = rounds[-1]
+        self.assertEqual(progress["resumable_covered_items"], failed_round["covered_before"])
+        self.assertEqual(failed_round["summary_http_status"], 200)
+        self.assertNotIn("wire_bytes_after", failed_round)
+        self.assertEqual(failed_round["upstream_diagnostic_id"], upstream["id"])
+        self.assertEqual(upstream["summary_round"], 4)
+        self.assertEqual(upstream["error_code"], "overflow_compaction_incomplete")
+        serialized = json.dumps(progress)
+        self.assertNotIn(items[0]["content"][0]["text"][:80], serialized)
+        self.assertNotIn("Checkpoint: preserve reference 7319.", serialized)
+
+        self.server.settings["capture_enabled"] = False
+        self.up.requests.clear()
+        self.up.fail_after = 0
+        self.assertEqual(self.post(items)[0], 502)
+        records = self.diagnostics()
+        resumed = records[0]
+        self.assertEqual(resumed["session_id"], "relay-test")
+        self.assertIsNone(resumed["packet_id"])
+        self.assertEqual(resumed["overflow"]["resumed_covered_items"], progress["resumable_covered_items"])
+        self.assertEqual(resumed["overflow"]["cache_candidates"][0]["result"], "matched")
+        self.assertTrue(resumed["overflow"]["rounds"][0]["includes_prior_summary"])
+        self.assertEqual(self.up.requests, [first_attempt[-1]])
+
         self.up.requests.clear()
         self.up.fail_after = None
         self.assertEqual(self.post(items), (200, complete()))
+        self.assertEqual(self.diagnostics(), records)
         summaries, final = self.up.requests[:-1], self.up.requests[-1]
         self.assertGreater(len(summaries), 8)
         self.assertEqual(summaries[0][2]["input"], first_attempt[-1][2]["input"])
@@ -987,6 +1091,43 @@ class OverflowRelayTests(unittest.TestCase):
         self.assertFalse(final[1])
         self.assertEqual(final[2]["input"][-1], items[-1])
         self.assertEqual(self.config.read_bytes(), self.original_config)
+
+    def test_http_417_during_compaction_is_linked_to_the_local_502(self):
+        self.up.reject_request_kind = "compaction"
+        status, body = self.post([message(i) for i in range(14)])
+        self.assertEqual(status, 502)
+        self.assertEqual(json.loads(body)["error"]["code"], "overflow_compaction_upstream_error")
+        local, upstream = self.diagnostics()
+        self.assertEqual(local["status"], 502)
+        self.assertFalse(local["request_sent"])
+        self.assertEqual(local["overflow"]["stage"], "request_summary")
+        failed_round, = local["overflow"]["rounds"]
+        self.assertEqual(failed_round["summary_http_status"], 417)
+        self.assertEqual(failed_round["upstream_diagnostic_id"], upstream["id"])
+        self.assertEqual(upstream["status"], 417)
+        self.assertIn("gateway_expectation_failed", upstream["error_body"]["text"])
+        self.assertTrue(all(compact for _, compact, _ in self.up.requests))
+
+    def test_http_417_after_compaction_records_upstream_status_and_final_upload(self):
+        self.up.reject_request_kind = "generation"
+        status, body = self.post([message(i) for i in range(14)])
+        self.assertEqual(status, 417)
+        self.assertEqual(json.loads(body)["error"]["code"], "gateway_expectation_failed")
+        diagnostic, = self.diagnostics()
+        self.assertEqual(diagnostic["kind"], "request_error")
+        self.assertEqual(diagnostic["request_kind"], "responses")
+        self.assertEqual(diagnostic["session_id"], "relay-test")
+        self.assertEqual(diagnostic["status"], 417)
+        self.assertTrue(diagnostic["downstream_headers_sent"])
+        self.assertIn("gateway_expectation_failed", diagnostic["error_body"]["text"])
+        wire_bytes, compact, _ = self.up.requests[-1]
+        self.assertFalse(compact)
+        progress = diagnostic["overflow"]
+        self.assertEqual(progress["stage"], "ready_to_forward")
+        self.assertEqual(progress["final_wire_bytes"], wire_bytes)
+        self.assertEqual(diagnostic["flow"]["uploaded_body_bytes"], wire_bytes)
+        self.assertLessEqual(wire_bytes, progress["budget_bytes"])
+        self.assertEqual(progress["rounds"][-1]["saved_as"], "fitting")
 
     def test_lite_http_compaction_keeps_required_context_and_fits_budget(self):
         reasoning = {"effort": "max", "summary": "detailed", "context": "all_turns"}

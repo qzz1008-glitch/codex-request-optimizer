@@ -62,7 +62,7 @@ from .proxy_test import ProxyTester
 from .loopback_proxy import repair_loopback_proxy
 from .usage_trigger import (raw_chunks, request_size as usage_trigger_size,
                             trigger_threshold, DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES)
-from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, encode_changed_info,
+from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
                        remaining_compaction_time)
 from .image_config import IMAGE_MODES, LEGACY_IMAGE_WORKER_HEADER, ImageToolConfig, image_mode
 from .image_isolation import ImageIsolation, ImageIsolationFailure, check_image_directory, resolve_image_directory, is_analysis_request
@@ -1506,7 +1506,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.active_requests -= 1
 
     def _checkpoint(self, upstream, suffix, headers, body, encoding, *, packet_id=None, session_id=None,
-                    opener=None, deadline=None):
+                    opener=None, deadline=None, round_progress=None):
         remove = {"content-encoding", "accept", "accept-encoding", "content-md5", "digest",
                   "x-request-id", "x-codex-turn-metadata"}
         compact_headers = {k: v for k, v in headers.items() if k.lower() not in remove}
@@ -1516,17 +1516,25 @@ class Handler(BaseHTTPRequestHandler):
             opener = self.server.local_opener if local else self.server.egress.outgoing(own_request=True)
         trace = self.server.network_diagnostics.request(upstream + suffix, "POST", compact_headers, body,
             packet_id=packet_id, session_id=session_id, kind="relay_compaction", outgoing_encoding=encoding, opener=opener)
+        if round_progress is not None:
+            trace.record["summary_round"] = round_progress["round"]
         try:
             with trace.active():
                 return self._checkpoint_request(upstream, suffix, compact_headers, body, trace,
                                                 opener=opener, deadline=deadline)
         except Exception as exc:
+            if isinstance(exc, OverflowFailure):
+                trace.record["error_code"] = exc.code
             trace.finish(exc)
+            if round_progress is not None:
+                round_progress["upstream_diagnostic_id"] = trace.record["id"]
             if deadline is not None and isinstance(getattr(exc, "reason", exc), TimeoutError):
                 remaining_compaction_time(deadline)
             raise
         finally:
             trace.finish()
+            if round_progress is not None and "status" in trace.record:
+                round_progress["summary_http_status"] = trace.record["status"]
 
     def _checkpoint_request(self, upstream, suffix, compact_headers, body, network_trace, *, opener, deadline):
         # This is a separate, tool-free summary call. The original turn has not
@@ -1722,6 +1730,7 @@ class Handler(BaseHTTPRequestHandler):
         # uses the selected outbound proxy. Redirects and inference retries are disabled.
         trigger_size = None
         applied_zstd_level = None
+        overflow_progress = None
         compression_scope = hashlib.sha256(upstream.encode()).hexdigest()
         auto_key, auto_decision = None, None
         try:
@@ -1840,12 +1849,14 @@ class Handler(BaseHTTPRequestHandler):
                     image_isolation.observe_request(body, dict(self.headers.items()))
                 update(image_isolation_worker=True)
             if protection_enabled and not image_worker and writes_responses and response_path.endswith("/responses"):
+                if len(outbound_body) > budget:
+                    overflow_progress = OverflowProgress(len(outbound_body), outbound_encoding, budget)
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     lambda compact_body, encoding, deadline: self._checkpoint(upstream, suffix, headers, compact_body, encoding,
-                        packet_id=packet_id, session_id=capture_meta.get("thread_id"),
-                        opener=request_opener, deadline=deadline),
-                    request_scope=scope, zstd_level=zstd_level, auto_zstd_level=auto_zstd_level)
+                        packet_id=packet_id, session_id=overflow_progress.session_id,
+                        opener=request_opener, deadline=deadline, round_progress=overflow_progress.rounds[-1]),
+                    request_scope=scope, zstd_level=zstd_level, auto_zstd_level=auto_zstd_level, progress=overflow_progress)
                 applied_zstd_level = overflow_meta.get("relay_zstd_level", applied_zstd_level)
                 update(**overflow_meta)
         except ImageIsolationFailure as exc:
@@ -1854,12 +1865,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json(exc.status, {"error": {"code": exc.code, "message": exc.message}})
             return
         except ImportError as exc:
-            self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, 503, packet_id)
+            self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, 503, packet_id,
+                error_code="zstd_unavailable", overflow_progress=overflow_progress)
             update(state="relay_error", relay_error="zstd_unavailable", status=503)
             self._json(503, {"error": {"code": "zstd_unavailable", "message": "缺少 zstd 依赖，请重新安装完整程序或关闭传输压缩。"}})
             return
         except OverflowFailure as exc:
-            self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, exc.status, packet_id)
+            self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, exc.status, packet_id,
+                error_code=exc.code, overflow_progress=overflow_progress)
             update(state="relay_error", relay_error=exc.code, status=exc.status,
                    overflow_original_wire_bytes=len(outbound_body),
                    duration_ms=round((time.monotonic() - started) * 1000, 1))
@@ -1867,7 +1880,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         except Exception as exc:
             update(state="relay_error", relay_error="overflow_" + type(exc).__name__, status=503)
-            self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, 503, packet_id)
+            self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, 503, packet_id,
+                error_code="overflow_preparation_failed", overflow_progress=overflow_progress)
             self._json(503, {"error": {"code": "overflow_preparation_failed", "message": "本地上传包准备失败；原请求未发送。"}})
             return
         if outbound_body is not body:
@@ -2030,6 +2044,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self.server.retry_journal._error(exc)
             network_trace.record.update(downstream_headers_sent=sent_headers, relay_state=relay_state)
+            network_trace.overflow_progress = overflow_progress
             network_trace.finish(network_error, phase=relay_phase)
             fields = {"relay_error": relay_error} if relay_error else {}
             if response_summary:

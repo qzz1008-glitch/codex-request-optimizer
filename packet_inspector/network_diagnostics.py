@@ -420,10 +420,14 @@ class NetworkDiagnostics:
     def request(self, upstream, method, headers, body, *, packet_id=None, session_id=None, kind="responses", opener=None, **sizes):
         return RequestTrace(self, upstream, method, headers, body, packet_id, session_id, kind, sizes, opener)
 
-    def local_error(self, upstream, method, headers, body, exc, status, packet_id=None):
+    def local_error(self, upstream, method, headers, body, exc, status, packet_id=None, *, error_code=None,
+                    overflow_progress=None):
         try:
             trace = self.request(upstream, method, headers, body, packet_id=packet_id)
             trace.record.update(kind="local_request_error", status=status, request_sent=False, phase="request_preparation")
+            if error_code is not None:
+                trace.record["error_code"] = error_code
+            trace.overflow_progress = overflow_progress
             trace.finish(exc)
         except Exception:
             self.errors += 1
@@ -449,7 +453,8 @@ class RequestTrace:
                 pass
         self.record = {"id": uuid.uuid4().hex, "created": time.time(), "kind": "request_error",
                        "process_id": os.getpid(),
-                       "connection_id": journal.connection_id, "packet_id": packet_id, "session_id": session_id,
+                       "connection_id": journal.connection_id, "packet_id": packet_id,
+                       "session_id": safe_text(session_id, self.secrets, 160) if session_id else session_id,
                        "request_kind": kind, "method": method, "upstream": safe_url(upstream),
                        "proxy_policy": "direct_for_loopback" if urlsplit(upstream).hostname in {"localhost", "127.0.0.1", "::1"} else "opener_proxies",
                        "flow": {"prepared_body_bytes": len(body), **sizes}, "timings_ms": {},
@@ -464,6 +469,7 @@ class RequestTrace:
         self.failed = False
         self.capture_http_body = False
         self.finished = False
+        self.overflow_progress = None
         self.captured = bytearray()
         self.response_bytes = 0
         self.forwarded_bytes = 0
@@ -550,6 +556,10 @@ class RequestTrace:
         if not (self.failed or exc):
             return
         try:
+            if self.overflow_progress is not None:
+                self.record["overflow"] = self.overflow_progress.snapshot()
+                if self.overflow_progress.session_id:
+                    self.record["session_id"] = safe_text(self.overflow_progress.session_id, self.secrets, 160)
             if exc:
                 self.record["exception"] = exception_detail(exc, self.secrets)
                 self.record["failure_phase"] = (phase if phase in {"upstream_read", "downstream_write"}

@@ -6,7 +6,7 @@ this adapter requests a text handoff without exposing executable tools.
 """
 from __future__ import annotations
 
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, deque
 from copy import deepcopy
 from contextlib import contextmanager
 import gzip
@@ -47,12 +47,32 @@ CATALOG_TYPES = {"additional_tools", "tool_definition"}
 COMPACTION_TIMEOUT_SECONDS = 240
 MAX_HISTORY_CHECKPOINTS = 5
 MAX_SUMMARY_BYTES = 2 * 1024 * 1024
+MAX_DIAGNOSTIC_ROUNDS = 32
 
 
 class OverflowFailure(Exception):
     def __init__(self, code, message, status=413):
         super().__init__(message)
         self.code, self.message, self.status = code, message, status
+
+
+class OverflowProgress:
+    """Bounded, metadata-only progress for the request's failure diagnostic."""
+
+    def __init__(self, wire_bytes, encoding, budget):
+        self.started = time.monotonic()
+        self.session_id = ""
+        self.fields = {"stage": "validate_input", "initial_wire_bytes": wire_bytes,
+                       "initial_encoding": encoding if encoding in {"identity", "gzip", "zstd", "deflate"} else "other",
+                       "budget_bytes": budget, "time_budget_ms": COMPACTION_TIMEOUT_SECONDS * 1000,
+                       "cache_candidates": [], "expired_checkpoints": 0, "resumed_covered_items": 0,
+                       "resumable_covered_items": 0}
+        self.rounds = deque(maxlen=MAX_DIAGNOSTIC_ROUNDS)
+
+    def snapshot(self):
+        total_rounds = self.rounds[-1]["round"] if self.rounds else 0
+        return {"elapsed_ms": round((time.monotonic() - self.started) * 1000, 1), **self.fields,
+                "rounds": list(self.rounds), "omitted_rounds": total_rounds - len(self.rounds)}
 
 
 def remaining_compaction_time(deadline):
@@ -402,7 +422,7 @@ class OverflowCompactor:
         finally:
             db.close()
 
-    def _read(self, key, scope, items):
+    def _read(self, key, scope, items, progress=None):
         if not self.path.exists():
             return None, False
         with self.db_lock, self._connect() as db:
@@ -411,6 +431,8 @@ class OverflowCompactor:
             entries = db.execute("SELECT historical,scope,covered,fingerprint,updated FROM overflow_checkpoints "
                                  "WHERE key=? ORDER BY covered DESC, historical, updated DESC", (key,)).fetchall()
             rows = [entry for entry in entries if entry[-1] >= active_since]
+            if progress is not None:
+                progress.fields["expired_checkpoints"] = len(entries) - len(rows)
             if len(rows) < len(entries):
                 for table in ("mappings", "checkpoint_history"):
                     db.execute(f"DELETE FROM {table} WHERE key=? AND updated<?", (key, active_since))
@@ -419,30 +441,45 @@ class OverflowCompactor:
             marker = CHECKPOINT_PREFIX + "\n"
             cuts = None
             for historical, saved_scope, covered, fingerprint, _ in rows:
-                if saved_scope != scope or not 0 < covered < len(items):
+                candidate = {"covered_items": covered, "source": "history" if historical else "last_fitting"}
+                if progress is not None:
+                    progress.fields["cache_candidates"].append(candidate)
+                if saved_scope != scope:
+                    candidate["result"] = "scope_mismatch"
+                    continue
+                if not 0 < covered < len(items):
+                    candidate["result"] = "outside_input"
                     continue
                 if cuts is None:
                     cuts = set(safe_cuts(items))
-                if covered not in cuts or digest(items[:covered]) != fingerprint:
+                if covered not in cuts:
+                    candidate["result"] = "unsafe_boundary"
+                    continue
+                if digest(items[:covered]) != fingerprint:
+                    candidate["result"] = "prefix_mismatch"
                     continue
                 table = "checkpoint_history" if historical else "mappings"
                 identity = (key, scope, covered, fingerprint)
                 row = db.execute(f"SELECT output FROM {table} WHERE key=? AND scope=? AND covered=? AND fingerprint=? "
                                  "AND updated>=?", (*identity, active_since)).fetchone()
                 if row is None:
+                    candidate["result"] = "unavailable"
                     continue
                 try:
                     output = json.loads(row[0])
                 except (ValueError, TypeError):
-                    continue
+                    output = None
                 if not isinstance(output, list) or not output or not all(isinstance(i, dict) for i in output):
+                    candidate["result"] = "invalid_output"
                     continue
                 parts = user_text_parts(output[-1])
                 summary = "".join(part["text"] for part in parts) if parts is not None else ""
                 if not summary.startswith(marker):
+                    candidate["result"] = "invalid_output"
                     continue
                 db.execute(f"UPDATE {table} SET updated=? WHERE key=? AND scope=? AND covered=? AND fingerprint=?",
                            (now, *identity))
+                candidate["result"] = "matched"
                 return (covered, output, summary[len(marker):]), True
             return None, bool(rows)
 
@@ -483,16 +520,16 @@ class OverflowCompactor:
 
     def prepare(self, original, original_encoding, body, headers, path, upstream,
                 compression, budget, compact, *, request_scope=None, zstd_level=DEFAULT_ZSTD_LEVEL,
-                auto_zstd_level=False):
+                auto_zstd_level=False, progress=None):
         if request_scope is None:
             with self.request_scope() as scope:
                 return self._prepare(original, original_encoding, body, headers, path, upstream,
-                                      compression, budget, compact, scope, zstd_level, auto_zstd_level)
+                                      compression, budget, compact, scope, zstd_level, auto_zstd_level, progress)
         return self._prepare(original, original_encoding, body, headers, path, upstream,
-                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level)
+                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level, progress)
 
     def _prepare(self, original, original_encoding, body, headers, path, upstream,
-                 compression, budget, compact, scope, zstd_level, auto_zstd_level):
+                 compression, budget, compact, scope, zstd_level, auto_zstd_level, progress):
         """Return wire bytes/encoding/metrics; compact accepts the shared deadline.
 
         The original turn has NOT been sent. No inference retries occur here.
@@ -512,6 +549,9 @@ class OverflowCompactor:
             if len(original) <= budget:
                 return original, original_encoding, metrics
             raise OverflowFailure("overflow_unknown_thread", "超限请求没有可识别的会话标识，未建立上下文替换。")
+        if progress is not None:
+            progress.session_id = thread
+            progress.fields["stage"] = "session_lock"
         lower = {k.lower(): v for k, v in headers.items()}
         auth_scope = {k: lower[k] for k in ("authorization", "chatgpt-account-id", "openai-organization", "openai-project", "x-api-key", "api-key") if k in lower}
         key = digest([upstream, path, thread, auth_scope])
@@ -521,17 +561,24 @@ class OverflowCompactor:
             if len(original) <= budget:
                 metrics["overflow_cache_reset"] = self._clear(key)
                 return original, original_encoding, metrics
+            if progress is None:
+                progress = OverflowProgress(len(original), original_encoding, budget)
+                progress.session_id = thread
+            detail = progress.fields
+            detail["stage"] = "validate_history"
             if not isinstance(value, dict) or not isinstance(value.get("input"), list) or not value["input"] or not all(isinstance(i, dict) for i in value["input"]):
                 raise OverflowFailure("overflow_unsupported_input", "超限兜底仅支持 Responses 的完整 input 数组。")
             if value.get("previous_response_id") or value.get("conversation"):
                 raise OverflowFailure("overflow_stateful_input", "超限兜底不改写服务端会话引用。")
             items = value["input"]
             native = classify_request(value, headers, path)["is_compaction"]
+            detail.update(input_items=len(items), strategy="native_minimal_prefix" if native else "generation_prefix",
+                          stage="checkpoint_lookup")
             scope = digest({"model": value.get("model"), "instructions": value.get("instructions"),
                             "tools": value.get("tools"), "replacement_format": REPLACEMENT_FORMAT})
             started = time.monotonic()
             deadline = started + COMPACTION_TIMEOUT_SECONDS
-            mapping, has_mapping = self._read(key, scope, items)
+            mapping, has_mapping = self._read(key, scope, items, progress)
             covered, replacement = 0, []
             summaries = []
             if mapping:
@@ -541,6 +588,7 @@ class OverflowCompactor:
                 metrics["overflow_cache_hit"] = True
             elif has_mapping:
                 metrics["overflow_cache_reset"] = True
+            detail.update(resumed_covered_items=covered, resumable_covered_items=covered, stage="reassemble")
             current = replacement + items[covered:]
             span = JsonBytes(decoded).spans["/input"]
 
@@ -553,17 +601,21 @@ class OverflowCompactor:
                 metrics["relay_zstd_level"] = prepared.zstd_level
                 return prepared.body, prepared.encoding
 
-            def checkpoint(prefix):
+            def checkpoint(prefix, attempt):
                 request_body = self._checkpoint_request(value, prefix, key)
-                return encode_changed(encode(request_body), headers, path, compression, zstd_level,
-                                      auto_zstd_level=auto_zstd_level, budget_bytes=budget)
+                body, encoding = encode_changed(encode(request_body), headers, path, compression, zstd_level,
+                                                auto_zstd_level=auto_zstd_level, budget_bytes=budget)
+                attempt["smallest_measured_summary_request_bytes"] = min(
+                    attempt.get("smallest_measured_summary_request_bytes", len(body)), len(body))
+                return body, encoding
 
             plan_scope = digest([scope, value.get("reasoning"), compression, zstd_level, auto_zstd_level])
 
-            def native_plan():
+            def native_plan(attempt):
                 # Each additional checkpoint sees fresh original history, never an earlier generated summary.
                 tail = items[covered:]
                 cuts = [c for c in safe_cuts(tail) if any(not protected(i) for i in tail[:c])]
+                attempt["safe_cut_count"] = len(cuts)
                 if not cuts:
                     raise OverflowFailure("overflow_no_safe_prefix", "没有可安全压缩的旧上下文；最新内容或工具定义可能过大。")
                 context = [item for item in items[:covered] if protected(item)]
@@ -574,7 +626,7 @@ class OverflowCompactor:
                 while lo <= hi:
                     mid = (lo + hi) // 2
                     cut = cuts[mid]
-                    request_wire, request_encoding = checkpoint(context + tail[:cut])
+                    request_wire, request_encoding = checkpoint(context + tail[:cut], attempt)
                     if len(request_wire) > budget:
                         hi = mid - 1
                         continue
@@ -592,14 +644,20 @@ class OverflowCompactor:
                 return smallest or largest
 
             result, encoding = wire(current) if mapping else (original, original_encoding)
+            detail["wire_bytes_after_cache_lookup"] = len(result)
             smallest_wire_bytes = len(result)
             calls = 0
             while len(result) > budget:
+                detail["stage"] = "time_budget"
                 remaining_compaction_time(deadline)
+                detail["stage"] = "plan_summary"
+                attempt = {"round": calls + 1, "covered_before": covered, "wire_bytes_before": len(result)}
+                progress.rounds.append(attempt)
                 if native:
-                    plan = native_plan()
+                    plan = native_plan(attempt)
                 else:
                     cuts = [c for c in safe_cuts(current) if c > len(replacement) and any(not protected(i) for i in current[:c])]
+                    attempt["safe_cut_count"] = len(cuts)
                     if not cuts:
                         raise OverflowFailure("overflow_no_safe_prefix", "没有可安全压缩的旧上下文；最新内容或工具定义可能过大。")
                     # Generation fallback still maximizes reusable coverage.
@@ -607,7 +665,7 @@ class OverflowCompactor:
                     while lo <= hi:
                         mid = (lo + hi) // 2
                         cut = cuts[mid]
-                        request_wire, request_encoding = checkpoint(current[:cut])
+                        request_wire, request_encoding = checkpoint(current[:cut], attempt)
                         if len(request_wire) <= budget:
                             plan = (cut, request_wire, request_encoding)
                             lo = mid + 1
@@ -616,20 +674,29 @@ class OverflowCompactor:
                 if plan is None:
                     raise OverflowFailure("overflow_compaction_too_large", "最小安全压缩请求仍超过上传限制；原请求未发送。")
                 cut, request_wire, request_encoding = plan[:3]
-                remaining_compaction_time(deadline)
-                summary = compact(request_wire, request_encoding, deadline)
+                next_covered = covered + cut if native else covered + cut - len(replacement)
+                attempt.update(planned_covered_items=next_covered, summary_request_bytes=len(request_wire),
+                               summary_request_encoding=request_encoding, includes_prior_summary=bool(replacement) and not native)
+                detail["stage"] = "time_budget"
+                attempt["remaining_ms_before_summary"] = round(remaining_compaction_time(deadline) * 1000, 1)
+                detail["stage"] = "request_summary"
+                summary_started = time.monotonic()
+                try:
+                    summary = compact(request_wire, request_encoding, deadline)
+                finally:
+                    attempt["summary_wait_ms"] = round((time.monotonic() - summary_started) * 1000, 1)
                 if not isinstance(summary, str) or not summary.strip():
                     raise OverflowFailure("overflow_compaction_empty", "上游压缩摘要为空；原请求未发送。", 502)
+                detail["stage"] = "reassemble"
                 if native:
                     summaries.append(summary)
-                    next_covered = covered + cut
                     next_replacement = rebuild_prefix(items[:next_covered], "\n\n".join(summaries))
                     candidate = next_replacement + items[next_covered:]
                 else:
-                    next_covered = covered + cut - len(replacement)
                     next_replacement = rebuild_prefix(current[:cut], summary)
                     candidate = next_replacement + current[cut:]
                 candidate_wire, candidate_encoding = wire(candidate)
+                attempt.update(wire_bytes_after=len(candidate_wire), rebuilt_input_items=len(candidate), saved_as=None)
                 if native:
                     self._remember_native_size(plan_scope, len(candidate_wire) - plan[3])
                 elif len(candidate_wire) >= len(result):
@@ -638,13 +705,20 @@ class OverflowCompactor:
                 replacement = next_replacement
                 current, result, encoding = candidate, candidate_wire, candidate_encoding
                 if len(result) < smallest_wire_bytes:
-                    self._save(key, scope, covered, items, replacement, fits=len(result) <= budget)
+                    detail["stage"] = "save_checkpoint"
+                    fits = len(result) <= budget
+                    self._save(key, scope, covered, items, replacement, fits=fits)
+                    attempt["saved_as"] = "fitting" if fits else "progress"
+                    detail["resumable_covered_items"] = covered
                     smallest_wire_bytes = len(result)
                 calls += 1
                 metrics["overflow_compaction_calls"] = calls
                 metrics["overflow_compaction_max_wire_bytes"] = max(metrics.get("overflow_compaction_max_wire_bytes", 0), len(request_wire))
             if calls:
+                detail["stage"] = "time_budget"
                 remaining_compaction_time(deadline)
+            detail.update(stage="ready_to_forward", final_wire_bytes=len(result), final_encoding=encoding,
+                          elapsed_ms=round((time.monotonic() - progress.started) * 1000, 1))
             metrics.update(overflow_covered_items=covered, overflow_final_wire_bytes=len(result),
                            overflow_compaction_ms=round((time.monotonic() - started) * 1000, 1))
             return result, encoding, metrics
