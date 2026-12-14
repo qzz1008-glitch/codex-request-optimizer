@@ -521,19 +521,30 @@ globalThis.InspectorRestartNotice = {
 
 const $ = (id) => document.getElementById(id);
 const logoMotion = matchMedia("(prefers-reduced-motion: no-preference)");
-let nextLogoFlowAt = 0;
-function playLogoFlow() {
+const logoSheen = $("header-logo-sheen"), logoBrand = logoSheen?.closest(".brand");
+let nextLogoFlowAt = 0, logoHoverTimer;
+function playLogoFlow(preview = false) {
   const now = performance.now();
-  if (now < nextLogoFlowAt || document.hidden || !logoMotion.matches) return;
-  const sheen = $("header-logo-sheen");
-  if (!sheen?.animate) return;
+  if ((!preview && now < nextLogoFlowAt) || document.hidden || !logoMotion.matches) return;
+  if (!logoSheen?.animate || logoSheen.getAnimations().length) return;
   nextLogoFlowAt = now + 20_000;
-  // The half-width light starts just outside the SVG and clears its far edge.
-  sheen.animate([{transform:"translateX(0%)"}, {transform:"translateX(150%)"}],
-    {duration:1800, easing:"cubic-bezier(.32,.08,.45,.96)"});
+  // Move the center of the half-width light from edge to edge, fading at the tips.
+  logoSheen.animate([
+    {transform:"translateX(25%)", opacity:0},
+    {offset:.2, opacity:1},
+    {offset:.8, opacity:1},
+    {transform:"translateX(125%)", opacity:0}
+  ], {duration:1800});
+}
+logoBrand?.addEventListener("pointerenter", event => {
+  if (event.buttons || event.pointerType === "touch" || !logoMotion.matches) return;
+  logoHoverTimer = setTimeout(() => playLogoFlow(true), 300);
+});
+for (const type of ["pointerleave", "pointerdown", "pointercancel"]) {
+  logoBrand?.addEventListener(type, () => clearTimeout(logoHoverTimer));
 }
 logoMotion.onchange = () => {
-  if (!logoMotion.matches) $("header-logo-sheen")?.getAnimations().forEach(animation => animation.cancel());
+  if (!logoMotion.matches) logoSheen?.getAnimations().forEach(animation => animation.cancel());
 };
 
 function renderWindowState(value) {

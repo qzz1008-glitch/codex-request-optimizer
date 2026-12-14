@@ -40,19 +40,26 @@ async function checkLogoMotion(page,status){
     const [pass]=el.getAnimations(),logo=el.ownerSVGElement.getBoundingClientRect();
     const duration=pass.effect.getTiming().duration;
     pass.pause();
-    const centers=[0,.45,.99].map(progress=>{
+    const frames=[.1,.5,.9].map(progress=>{
       pass.currentTime=duration*progress;
       const rect=el.getBoundingClientRect();
-      return (rect.left+rect.width/2-logo.left)/logo.width;
+      return {progress,center:(rect.left+rect.width/2-logo.left)/logo.width,opacity:Number(getComputedStyle(el).opacity)};
     });
     pass.finish();
-    return {duration,centers};
+    return {duration,frames};
   });
-  const [start,middle,end]=motion.centers;
-  assert.ok(start<0&&middle>0&&middle<1&&end>1&&motion.duration<2000,'One short pass crosses the mark');
+  const [start,middle,end]=motion.frames;
+  assert.ok(motion.duration===1800&&motion.frames.every(({center,progress})=>Math.abs(center-progress)<.01),
+    'The light spends its entire pass crossing the visible logo');
+  assert.ok(start.opacity<middle.opacity&&end.opacity<middle.opacity&&middle.opacity===1,'The light fades at both ends');
   await page.evaluate(()=>refreshStatus());
   assert.equal(await passes(),0,'Repeated traffic respects the cooldown');
+  await page.locator('.brand').hover();
+  await page.waitForFunction(()=>document.getElementById('header-logo-sheen').getAnimations().length===1);
+  await page.evaluate(()=>refreshStatus());
+  assert.equal(await passes(),1,'A deliberate hover previews one pass without overlapping traffic');
   await page.emulateMedia({reducedMotion:'reduce'});
+  await page.waitForFunction(()=>!document.getElementById('header-logo-sheen').getAnimations().length);
   await page.evaluate(()=>{nextLogoFlowAt=0;return refreshStatus();});
   assert.equal(await passes(),0,'Reduced motion keeps the mark static');
   delete status.relay_active_requests;
