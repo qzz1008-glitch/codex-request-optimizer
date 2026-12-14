@@ -126,10 +126,11 @@ const localControls=[
             topRadii:[surface.borderTopLeftRadius,surface.borderTopRightRadius]};
         });
         const dropdown=await panel.boundingBox();
-        assert.equal(frame.topBorder,'0px','The local row has no top border');
-        assert.deepEqual(frame.topRadii,['0px','0px'],'Both upper corners are square');
-        assert(await panel.evaluate(node=>Array.from(node.querySelectorAll('#connection-devices-list, .connection-device'))
-          .every(row=>getComputedStyle(row).borderTopWidth==='0px')),'Spacing separates the rows');
+        assert.equal(frame.topBorder,'1px','The dropdown encloses the local controls');
+        assert.deepEqual(frame.topRadii,['10px','10px'],'The top corners match the dropdown');
+        assert.equal(await panel.locator('#connection-devices-list').evaluate(node=>getComputedStyle(node).borderTopWidth),'1px',
+          'One divider separates the local controls from the servers');
+        assert.equal(await page.locator('#server-list-trigger').getAttribute('aria-expanded'),'true');
         assert(Math.abs(frame.left-dropdown.x)<1&&Math.abs(frame.width-dropdown.width)<1,'Both parts use the same left and right edges');
         assert(Math.abs(frame.bottom-dropdown.y)<1,'The dropdown starts flush with the local row');
         const [localActions,settings]=await Promise.all([localToggle.boundingBox(),page.locator('#settings-open').boundingBox()]);
@@ -170,7 +171,12 @@ const localControls=[
         assert.equal(await page.evaluate(()=>document.activeElement.id),'devices-confirm-cancel','The follow-up focuses the safe action');
         assert.deepEqual(await page.locator('#devices-confirm-targets strong').allTextContents(),[address]);
       };
-      assert.equal(await page.locator('#connection-devices-open').count(),0,'The extra dropdown triangle must be removed');
+      const trigger=page.locator('#server-list-trigger');
+      assert.equal(await trigger.isVisible(),true);
+      await trigger.click();
+      assert.equal(await reconnect.evaluate(btn=>document.activeElement===btn),true,'Explicit activation enters the server list');
+      await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
+      assert.equal(await trigger.getAttribute('aria-expanded'),'false');
       await controls.focus();await page.keyboard.press('Escape');
       for(const id of ['compression-disconnect','compression-connect']){
         await page.mouse.move(0,790);
@@ -390,6 +396,9 @@ const localControls=[
       });
       await reopenPanel();
       await page.waitForFunction(()=>document.querySelectorAll('.connection-device').length===2);
+      const alignedToggles=await page.locator('#request-compression,.connection-device-actions').evaluateAll(
+        nodes=>nodes.map(node=>Math.round(node.getBoundingClientRect().width)));
+      assert.equal(new Set(alignedToggles).size,1,'Server switches keep their width in both states and languages');
       const restartBadge=page.locator('#restart-notice-open');
       await restartBadge.evaluate(node=>{node.dataset.visible='true';node.dataset.state='pending';});
       const restartSurface=restartBadge.locator('.restart-notice-surface');
@@ -501,6 +510,7 @@ const localControls=[
       await localConnect.hover();
       await page.locator('.connection-device').waitFor({state:'detached'});
       assert.equal(await panel.isHidden(),true,'A local-only configuration has no hover panel');
+      assert.equal(await trigger.isHidden(),true,'No redundant server button without SSH targets');
       assert.equal(await localLabel.isHidden(),true,'A local-only configuration has no hover label');
       assert.deepEqual(await localConnect.evaluate(buttonColors),normalColors,'A local-only configuration has no hover color change');
       assert.equal(await localConnect.isEnabled(),true);

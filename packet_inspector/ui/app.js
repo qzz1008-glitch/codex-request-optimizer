@@ -4,7 +4,7 @@ globalThis.InspectorConnections = {
   create({request}) {
     const get=id=>document.getElementById(id), tr=value=>uiI18n.t(value);
     const panel=get("connection-panel"), controls=get("connection-controls");
-    const headerToggle=get("request-compression");
+    const headerToggle=get("request-compression"), servers=get("server-list-trigger");
     const localLabel=controls.querySelector(".connection-local-label");
     const restartBadge=get("restart-notice-open");
     const restartSurface = restartBadge.querySelector(".restart-notice-surface");
@@ -90,6 +90,8 @@ globalThis.InspectorConnections = {
       const value={root,label,state,buttons,actions,reconnect};nodes.set(row.id,value);return value;
     }
     function render() {
+      servers.hidden=!hasServers;
+      controls.tabIndex=hasServers?-1:0;
       for(const [id,value] of nodes)if(!rows.some(row=>row.id===id)){value.root.remove();nodes.delete(id);}
       for(const row of rows) {
         const value=rowNodes(row);text(value.label,row.name);
@@ -167,7 +169,7 @@ globalThis.InspectorConnections = {
         panel.style.paddingInlineEnd = `${Math.max(0, frameEndPadding + localEnd - remoteEnd - edgeInset)}px`;
       }
       const addressInset = address ? address.getBoundingClientRect().left - panel.getBoundingClientRect().left : 28;
-      const minWidth = addressInset + label.width + 8 + localToggle.width + frameEndPadding;
+      const minWidth = addressInset + label.width + 8 + trigger.width + frameEndPadding;
       const availableWidth = panelRight - viewToggle.getBoundingClientRect().right - 4;
       panel.style.setProperty("--connection-panel-min-width", `${minWidth}px`);
       panel.style.setProperty("--connection-panel-available-width", `${Math.max(minWidth, availableWidth)}px`);
@@ -275,6 +277,7 @@ globalThis.InspectorConnections = {
     }
     function setPanelMode(mode) {
       const expanded = mode !== null;
+      servers.setAttribute("aria-expanded",String(expanded));
       if (expanded === controls.hasAttribute("data-server-panel-open")) return;
       const animate = supportsRestartMorph && restartMotion.matches && restartBadge.dataset.visible === "true";
       const from = animate ? restartSurfaceFrame() : null;
@@ -428,6 +431,7 @@ globalThis.InspectorConnections = {
       if(isOpen()&&event.pointerType!=="touch"){hover=true;clearTimeout(closeTimer);}
     });
     restartBadge.addEventListener("pointerleave",()=>{if(isOpen())leave();});
+    servers.addEventListener("click",()=>show(true));
     controls.addEventListener("keydown",event=>{
       if(event.key==="ArrowDown"){event.preventDefault();show(true);}
     });
@@ -641,7 +645,7 @@ globalThis.InspectorRestartNotice = {
       await openSettings();render();
       card.focus();
     });
-    const localToggle = $("request-compression"), viewToggle = $("view-toggle");
+    const localToggle = $("connection-controls"), viewToggle = $("view-toggle");
     const badgeSizeObserver = new ResizeObserver(() => {
       const gap = parseFloat(getComputedStyle(badge.parentElement).columnGap) || 0;
       const available = localToggle.getBoundingClientRect().left - viewToggle.getBoundingClientRect().right - gap - 4;
@@ -657,6 +661,13 @@ globalThis.InspectorRestartNotice = {
 };
 
 const $ = (id) => document.getElementById(id);
+// Older desktop hosts can load the new UI before they expose the icon.
+const brandIcon=document.querySelector(".brand img");
+if(brandIcon){
+  const hideMissingBrand=()=>{brandIcon.parentElement.hidden=true;};
+  if(brandIcon.complete&&!brandIcon.naturalWidth)hideMissingBrand();
+  else brandIcon.addEventListener("error",hideMissingBrand,{once:true});
+}
 function renderWindowState(value) {
   const enabled=!!value?.enabled,maximized=!!value?.maximized;
   document.documentElement.classList.toggle("desktop-titlebar",enabled);
@@ -1926,8 +1937,6 @@ function renderConnectionActions() {
 function renderStatus(fill=false) {
   const s=state.status;if(!s)return;
   renderSharingNavigation(s);
-  $("desktop-build").hidden=!s.ui_live_reload;
-  $("ui-refresh").hidden=!s.ui_live_reload;
   renderConnectionActions();
   $("empty-connect").hidden=!!s.profile.active;
   renderStorageInfo();
@@ -4294,7 +4303,6 @@ $("zstd-level-dialog").addEventListener("click",event=>{
 });
 $("image-analysis-mode").addEventListener("change",()=>{fillImageAnalysisMode();});
 action("settings-save",saveSettings);
-action("ui-refresh",()=>{if(state.status?.ui_live_reload)location.reload();});
 action("updates-check",()=>performUpdate("check"));
 action("updates-install",()=>performUpdate("install"));
 action("updates-notes-open",openUpdateNotes);

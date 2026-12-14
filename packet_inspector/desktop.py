@@ -279,7 +279,7 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
         import webview
 
         webview.settings["ALLOW_DOWNLOADS"] = True
-        webview.settings["DRAG_REGION_SELECTOR"] = ".desktop-titlebar .app-header, .desktop-titlebar .brand, .desktop-titlebar .brand strong"
+        webview.settings["DRAG_REGION_SELECTOR"] = ".desktop-titlebar .app-header, .desktop-titlebar .brand"
         webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
         # Explicitly require Chromium. Do not fall back to an external browser or IE.
         title = "Codex 请求优化器 · 开发版" if profile.development else "Codex 请求优化器"

@@ -63,6 +63,13 @@ async function run(){
     for(const view of [page,tray])view.on('pageerror',error=>errors.push(error.message));
     await Promise.all([page.goto('http://appearance.test/'),tray.goto('http://appearance.test/tray.html')]);
     assert.equal(await scheme(page),'light','Existing installs remain light even on a dark OS');
+    assert.equal(await page.locator('.app-header :is(#ui-refresh,#desktop-build,.brand-wordmark)').count(),0);
+    assert.deepEqual(await page.locator('#view-toggle button span').allTextContents(),['记录','趋势','共享']);
+    assert.equal(await page.locator('.app-header').evaluate(header=>{
+      const views=header.querySelector('#view-toggle').getBoundingClientRect();
+      const actions=header.querySelector('.header-actions').getBoundingClientRect();
+      return views.left<header.clientWidth/4 && views.right<actions.left;
+    }),true,'View navigation and connection controls belong to opposite edges');
     const open=async()=>{
       await page.locator('#settings-open').click();
       await page.locator('#settings-dialog').waitFor({state:'visible'});

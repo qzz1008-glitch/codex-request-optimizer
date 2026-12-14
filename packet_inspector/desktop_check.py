@@ -31,7 +31,8 @@ def check_window(window, options, instance, ui):
     def state():
         return window.evaluate_js("""({
           ready: typeof state !== 'undefined' && !!state.status?.version && !document.body.dataset.desktopStartup,
-          refreshHidden: document.getElementById('ui-refresh')?.hidden,
+          minimalHeader: !document.querySelector('#ui-refresh, #desktop-build, .brand-wordmark'),
+          logoLoaded: document.querySelector('.brand img')?.naturalWidth > 0,
           developerSettings: !!document.getElementById('ui-development-settings'),
           reloadScript: !!document.querySelector('script[src="/__dev__/reload.js"]'),
           dialog: document.getElementById('settings-dialog')?.open
@@ -124,17 +125,15 @@ def check_window(window, options, instance, ui):
         report["taskbar_attention_suppression"] = True
         current = state()
         assert not current["developerSettings"], "runtime developer settings still exist"
-        assert current["refreshHidden"] is (not ui.live_reload)
+        assert current["minimalHeader"] and current["logoLoaded"]
         assert current["reloadScript"] is ui.live_reload
         window.evaluate_js("document.getElementById('settings-open').click(); true")
         wait_until(lambda: state()["dialog"], "settings did not open")
         window.evaluate_js("document.getElementById('settings-dialog').close(); true")
         reload("window.dispatchEvent(new KeyboardEvent('keydown', {key:'F5'}))", ui.live_reload)
         reload("window.dispatchEvent(new KeyboardEvent('keydown', {key:'r', ctrlKey:true}))", ui.live_reload)
-        report.update(settings_open=True, refresh_visibility=True, shortcut_behavior=True)
+        report.update(settings_open=True, minimal_header=True, shortcut_behavior=True)
         if ui.live_reload:
-            reload("document.getElementById('ui-refresh').click()")
-            report["refresh_button"] = True
             if options.desktop_check_ui:
                 css = ui.ui_dir / "style.css"
                 original = css.read_bytes()

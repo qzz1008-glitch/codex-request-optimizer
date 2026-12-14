@@ -216,7 +216,7 @@ async function run() {
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});statusData.restart_notice={revision:50,items:[{key:'connection',target:'chatgpt',scope:''}]};notice.ingest();},language);
     const [views,badge,connect,settings,controls]=await rects(page,['view-toggle','restart-notice-open','request-compression','settings-open','window-controls']);
     assert(views[0]+views[2]<=badge[0]&&badge[0]+badge[2]<=connect[0]&&connect[0]+connect[2]<=settings[0]&&settings[0]+settings[2]<=controls[0],
-      'header controls must fit beside the centered view switch: '+JSON.stringify({language,views,badge,connect,settings,controls}));
+      'header controls must fit beside the view switch: '+JSON.stringify({language,views,badge,connect,settings,controls}));
   }cases++;
   const pendingCases=[
     {name:'chatgpt-target',status:{restart_notice:{revision:1,items:[{key:'connection',target:'chatgpt',scope:''}]}},
