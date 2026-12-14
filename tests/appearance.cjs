@@ -23,6 +23,42 @@ function contrastRatio(first,second){
   return (Math.max(...levels)+.05)/(Math.min(...levels)+.05);
 }
 
+async function checkLogoMotion(page,status){
+  await page.bringToFront();
+  await page.waitForFunction(()=>state.status&&!state.polling);
+  const light=page.locator('#header-logo-sheen');
+  const passes=()=>light.evaluate(el=>el.getAnimations().length);
+  await light.evaluate(el=>{
+    for(const pass of el.getAnimations())pass.finish();
+    nextLogoFlowAt=0;
+  });
+  await page.evaluate(()=>refreshStatus());
+  assert.equal(await passes(),0,'Idle status polls leave the logo still');
+  status.relay_active_requests=1;
+  await page.evaluate(()=>refreshStatus());
+  const motion=await light.evaluate(el=>{
+    const [pass]=el.getAnimations(),logo=el.ownerSVGElement.getBoundingClientRect();
+    const duration=pass.effect.getTiming().duration;
+    pass.pause();
+    const centers=[0,.45,.99].map(progress=>{
+      pass.currentTime=duration*progress;
+      const rect=el.getBoundingClientRect();
+      return (rect.left+rect.width/2-logo.left)/logo.width;
+    });
+    pass.finish();
+    return {duration,centers};
+  });
+  const [start,middle,end]=motion.centers;
+  assert.ok(start<0&&middle>0&&middle<1&&end>1&&motion.duration<2000,'One short pass crosses the mark');
+  await page.evaluate(()=>refreshStatus());
+  assert.equal(await passes(),0,'Repeated traffic respects the cooldown');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.evaluate(()=>{nextLogoFlowAt=0;return refreshStatus();});
+  assert.equal(await passes(),0,'Reduced motion keeps the mark static');
+  delete status.relay_active_requests;
+  await page.emulateMedia({reducedMotion:'no-preference'});
+}
+
 async function checkViewMotion(page){
   await page.bringToFront();
   await page.locator('#view-sharing').waitFor({state:'visible'});
@@ -119,6 +155,7 @@ async function run(){
       const actions=header.querySelector('.header-actions').getBoundingClientRect();
       return Math.abs(views.left+views.width/2-innerWidth/2)<1 && views.right<actions.left;
     }),true,'The view switch stays at the window center');
+    await checkLogoMotion(page,status);
     await checkViewMotion(page);
     const open=async()=>{
       await page.locator('#settings-open').click();

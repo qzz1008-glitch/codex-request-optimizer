@@ -520,6 +520,22 @@ globalThis.InspectorRestartNotice = {
 };
 
 const $ = (id) => document.getElementById(id);
+const logoMotion = matchMedia("(prefers-reduced-motion: no-preference)");
+let nextLogoFlowAt = 0;
+function playLogoFlow() {
+  const now = performance.now();
+  if (now < nextLogoFlowAt || document.hidden || !logoMotion.matches) return;
+  const sheen = $("header-logo-sheen");
+  if (!sheen?.animate) return;
+  nextLogoFlowAt = now + 20_000;
+  // The half-width light starts just outside the SVG and clears its far edge.
+  sheen.animate([{transform:"translateX(0%)"}, {transform:"translateX(150%)"}],
+    {duration:1800, easing:"cubic-bezier(.32,.08,.45,.96)"});
+}
+logoMotion.onchange = () => {
+  if (!logoMotion.matches) $("header-logo-sheen")?.getAnimations().forEach(animation => animation.cancel());
+};
+
 function renderWindowState(value) {
   const enabled=!!value?.enabled,maximized=!!value?.maximized;
   document.documentElement.classList.toggle("desktop-titlebar",enabled);
@@ -914,6 +930,8 @@ async function refreshRecordScope(storage) {
     const summary = await api("/api/tray-status", undefined, AbortSignal.timeout(2500));
     const {recorded_sessions, first_recorded_at, last_recorded_at} = summary;
     if (!Number.isSafeInteger(recorded_sessions) || recorded_sessions < 0) return;
+    // Short requests can start and finish between status polls, even at the record limit.
+    if (recordScope && last_recorded_at > recordScope.last_recorded_at) playLogoFlow();
     recordScope = {revision, recorded_sessions, first_recorded_at, last_recorded_at};
     renderRecordScope();
   } catch {
@@ -1776,6 +1794,8 @@ async function refreshStatus(fill=false) {
     throw error;
   }
   if(settingsSaving||compressionSaving||exitSaving||serviceRestartSaving||revision!==settingsRevision||connectionRevision!==linkRevision||modeRevision!==compressionRevision||quittingRevision!==exitRevision||restartRevision!==serviceRestartRevision)return;
+  if (!state.status || (status.relay_active_requests ?? status.active_requests) > 0 ||
+      (state.status.storage?.count === 0 && status.storage?.count > 0)) playLogoFlow();
   state.status=status;
   if(!settingsEditing&&["zh","en"].includes(status.ui_language)&&uiI18n.language!==status.ui_language)
     await setInterfaceLanguage(status.ui_language);
