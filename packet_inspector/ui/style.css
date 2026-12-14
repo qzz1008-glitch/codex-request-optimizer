@@ -790,7 +790,7 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
 .settings-button svg{display:block;width:20px;height:20px}
 .settings-button.has-update::after{
   content:"";position:absolute;top:2px;right:2px;width:8px;height:8px;border-radius:50%;
-  background:#e43e45;box-shadow:0 0 0 1.5px var(--panel);pointer-events:none
+  background:var(--accent);box-shadow:0 0 0 1.5px var(--panel);pointer-events:none
 }
 input[type=checkbox][switch]{
   appearance:none;position:relative;display:inline-block;flex:none;
