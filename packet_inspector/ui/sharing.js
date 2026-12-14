@@ -211,12 +211,8 @@ globalThis.InspectorSharing=(()=>{
   function statusControl(row){
     const out=row.direction==="out",enabled=out?lending(row):isActive(row),d=data(row);
     const state=enabled&&expired(row)?"expired":out&&d.exhausted?"warn":enabled?"enabled":"disabled";
-    return `<button type="button" class="sharing-status-button" data-action="${out?"toggle":"use"}" data-id="${esc(row.id)}" data-state="${state}" aria-pressed="${enabled}" aria-label="${label("启用凭据")}" title="${label(enabled?"停用":"启用")}">
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <rect x="3" y="6" width="18" height="12" rx="6"/>
-        <circle cx="${enabled?15:9}" cy="12" r="2.6" fill="currentColor" stroke="none"/>
-      </svg>
-    </button>`;
+    return `<button type="button" class="sharing-status-button" data-action="${out?"toggle":"use"}" data-id="${esc(row.id)}"
+      data-state="${state}" aria-pressed="${enabled}" aria-label="${label("启用凭据")}" title="${label(enabled?"停用":"启用")}"></button>`;
   }
   function fieldValue(row,field,text){
     if(row.direction!=="out"&&field!=="label")return `<span title="${label("由提供方管理")}">${text}</span>`;

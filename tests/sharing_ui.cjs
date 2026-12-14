@@ -31,8 +31,7 @@ const submit=id=>node(id).handlers.submit({preventDefault(){}});
 const borrowedStatus=(kind,id,enabled)=>{
  const row=node(kind+"-credential-rows").innerHTML.match(new RegExp('<tr[^>]*data-credential-id="'+id+'">([\\s\\S]*?)</tr>'))?.[1];assert.ok(row,"Borrowed credential must be shown");
  const status=row.match(/<td class="sharing-row-status"[^>]*>([\s\S]*?)<\/td>/)?.[1];assert.ok(status,"Borrowed credential must have a status cell");
- assert.match(status,new RegExp(`<button[^>]*data-action="use" data-id="${id}"[^>]*aria-pressed="${enabled}" aria-label="启用凭据" title="${enabled?"停用":"启用"}">\\s*<svg[^>]*aria-hidden="true"`));
- assert.match(status,new RegExp(`<circle cx="${enabled?15:9}"`));
+ assert.match(status,new RegExp(`<button[^>]*class="sharing-status-button" data-action="use" data-id="${id}"[^>]*aria-pressed="${enabled}" aria-label="启用凭据" title="${enabled?"停用":"启用"}"></button>`));
  assert.doesNotMatch(status,/\sdisabled(?:\s|>)/,"Active borrowed credentials must still be clickable");
  const actions=row.match(/<div class="sharing-row-actions">([\s\S]*?)<\/div>/)?.[1];assert.ok(actions);assert.doesNotMatch(actions,/data-action="use"|>使用中<|>使用</,"Actions must not repeat the status control");assert.match(actions,/data-action="delete"/);
 };
