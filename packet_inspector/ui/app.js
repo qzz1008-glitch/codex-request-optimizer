@@ -520,32 +520,18 @@ globalThis.InspectorRestartNotice = {
 };
 
 const $ = (id) => document.getElementById(id);
-const logoMotion = matchMedia("(prefers-reduced-motion: no-preference)");
-const logoSheen = $("header-logo-sheen"), logoBrand = logoSheen?.closest(".brand");
-let nextLogoFlowAt = 0, logoHoverTimer;
-function playLogoFlow(preview = false) {
-  const now = performance.now();
-  if ((!preview && now < nextLogoFlowAt) || document.hidden || !logoMotion.matches) return;
-  if (!logoSheen?.animate || logoSheen.getAnimations().length) return;
-  nextLogoFlowAt = now + 20_000;
-  // Move the center of the half-width light from edge to edge, fading at the tips.
-  logoSheen.animate([
-    {transform:"translateX(25%)", opacity:0},
-    {offset:.2, opacity:1},
-    {offset:.8, opacity:1},
-    {transform:"translateX(125%)", opacity:0}
-  ], {duration:1800});
+const logoButton = $("logo-motion");
+if (logoButton) {
+  const motion = matchMedia("(prefers-reduced-motion: no-preference) and (forced-colors: none)");
+  let playing = true;
+  function renderLogoMotion() {
+    logoButton.disabled = !motion.matches;
+    logoButton.setAttribute("aria-pressed", String(motion.matches && playing));
+  }
+  logoButton.onclick = () => { playing = !playing; renderLogoMotion(); };
+  motion.onchange = renderLogoMotion;
+  renderLogoMotion();
 }
-logoBrand?.addEventListener("pointerenter", event => {
-  if (event.buttons || event.pointerType === "touch" || !logoMotion.matches) return;
-  logoHoverTimer = setTimeout(() => playLogoFlow(true), 300);
-});
-for (const type of ["pointerleave", "pointerdown", "pointercancel"]) {
-  logoBrand?.addEventListener(type, () => clearTimeout(logoHoverTimer));
-}
-logoMotion.onchange = () => {
-  if (!logoMotion.matches) logoSheen?.getAnimations().forEach(animation => animation.cancel());
-};
 
 function renderWindowState(value) {
   const enabled=!!value?.enabled,maximized=!!value?.maximized;
@@ -941,8 +927,6 @@ async function refreshRecordScope(storage) {
     const summary = await api("/api/tray-status", undefined, AbortSignal.timeout(2500));
     const {recorded_sessions, first_recorded_at, last_recorded_at} = summary;
     if (!Number.isSafeInteger(recorded_sessions) || recorded_sessions < 0) return;
-    // Short requests can start and finish between status polls, even at the record limit.
-    if (recordScope && last_recorded_at > recordScope.last_recorded_at) playLogoFlow();
     recordScope = {revision, recorded_sessions, first_recorded_at, last_recorded_at};
     renderRecordScope();
   } catch {
@@ -1805,8 +1789,6 @@ async function refreshStatus(fill=false) {
     throw error;
   }
   if(settingsSaving||compressionSaving||exitSaving||serviceRestartSaving||revision!==settingsRevision||connectionRevision!==linkRevision||modeRevision!==compressionRevision||quittingRevision!==exitRevision||restartRevision!==serviceRestartRevision)return;
-  if (!state.status || (status.relay_active_requests ?? status.active_requests) > 0 ||
-      (state.status.storage?.count === 0 && status.storage?.count > 0)) playLogoFlow();
   state.status=status;
   if(!settingsEditing&&["zh","en"].includes(status.ui_language)&&uiI18n.language!==status.ui_language)
     await setInterfaceLanguage(status.ui_language);

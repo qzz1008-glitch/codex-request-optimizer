@@ -23,46 +23,39 @@ function contrastRatio(first,second){
   return (Math.max(...levels)+.05)/(Math.min(...levels)+.05);
 }
 
-async function checkLogoMotion(page,status){
+async function checkLogoMotion(page){
   await page.bringToFront();
-  await page.waitForFunction(()=>state.status&&!state.polling);
-  const light=page.locator('#header-logo-sheen');
-  const passes=()=>light.evaluate(el=>el.getAnimations().length);
-  await light.evaluate(el=>{
-    for(const pass of el.getAnimations())pass.finish();
-    nextLogoFlowAt=0;
-  });
-  await page.evaluate(()=>refreshStatus());
-  assert.equal(await passes(),0,'Idle status polls leave the logo still');
-  status.relay_active_requests=1;
-  await page.evaluate(()=>refreshStatus());
-  const motion=await light.evaluate(el=>{
-    const [pass]=el.getAnimations(),logo=el.ownerSVGElement.getBoundingClientRect();
-    const duration=pass.effect.getTiming().duration;
-    pass.pause();
-    const frames=[.1,.5,.9].map(progress=>{
-      pass.currentTime=duration*progress;
-      const rect=el.getBoundingClientRect();
-      return {progress,center:(rect.left+rect.width/2-logo.left)/logo.width,opacity:Number(getComputedStyle(el).opacity)};
+  const button=page.locator('#logo-motion');
+  const count=()=>button.evaluate(el=>el.getAnimations({subtree:true}).length);
+  const motion=await button.evaluate(async el=>{
+    const lights=el.getAnimations({subtree:true}),svg=el.querySelector('svg');
+    const continuous=lights.every(a=>a.effect.getTiming().iterations===Infinity&&a.playState==='running');
+    await refreshStatus();
+    const stable=lights.every(a=>el.getAnimations({subtree:true}).includes(a));
+    const traces=[...el.querySelectorAll('.logo-trace')].map(node=>{
+      const upper=node.classList.contains('logo-trace-upper');
+      const path=el.querySelector(upper?'#header-logo-funnel-cross-upper':'#header-logo-funnel-cross-lower');
+      const [loop]=node.getAnimations();
+      return [0,.25,.5,.75,1].map(t=>{
+        loop.currentTime=t*loop.effect.getTiming().duration;
+        const box=node.getBoundingClientRect(),progress=parseFloat(getComputedStyle(node).offsetDistance)/100;
+        const p=path.getPointAtLength(progress*path.getTotalLength()).matrixTransform(svg.getScreenCTM());
+        return {progress,error:Math.hypot(p.x-box.left-box.width/2,p.y-box.top-box.height/2)};
+      });
     });
-    pass.finish();
-    return {duration,frames};
+    return {continuous,stable,traces};
   });
-  const [start,middle,end]=motion.frames;
-  assert.ok(motion.duration===1800&&motion.frames.every(({center,progress})=>Math.abs(center-progress)<.01),
-    'The light spends its entire pass crossing the visible logo');
-  assert.ok(start.opacity<middle.opacity&&end.opacity<middle.opacity&&middle.opacity===1,'The light fades at both ends');
-  await page.evaluate(()=>refreshStatus());
-  assert.equal(await passes(),0,'Repeated traffic respects the cooldown');
-  await page.locator('.brand').hover();
-  await page.waitForFunction(()=>document.getElementById('header-logo-sheen').getAnimations().length===1);
-  await page.evaluate(()=>refreshStatus());
-  assert.equal(await passes(),1,'A deliberate hover previews one pass without overlapping traffic');
+  assert.ok(motion.continuous&&motion.stable,'Polling never restarts the continuous highlights');
+  assert.equal(await count(),4,'Both curves and both arrows are illuminated');
+  assert.ok(motion.traces.flat().every(point=>point.error<.1),'Highlights follow the actual curved outlines');
+  assert.notEqual(motion.traces[0][0].progress,motion.traces[1][0].progress,'The two lights are staggered');
+  await button.click();
+  assert.equal(await count(),0,'Clicking the logo restores the static mark');
+  await button.press('Space');
+  assert.equal(await count(),4);
   await page.emulateMedia({reducedMotion:'reduce'});
-  await page.waitForFunction(()=>!document.getElementById('header-logo-sheen').getAnimations().length);
-  await page.evaluate(()=>{nextLogoFlowAt=0;return refreshStatus();});
-  assert.equal(await passes(),0,'Reduced motion keeps the mark static');
-  delete status.relay_active_requests;
+  await page.waitForFunction(()=>document.querySelector('#logo-motion').disabled);
+  assert.equal(await count(),0,'Reduced motion keeps the original logo static');
   await page.emulateMedia({reducedMotion:'no-preference'});
 }
 
@@ -171,7 +164,7 @@ async function run(){
       const actions=header.querySelector('.header-actions').getBoundingClientRect();
       return Math.abs(views.left+views.width/2-innerWidth/2)<1 && views.right<actions.left;
     }),true,'The view switch stays at the window center');
-    await checkLogoMotion(page,status);
+    await checkLogoMotion(page);
     await checkViewMotion(page);
     const open=async()=>{
       await page.locator('#settings-open').click();

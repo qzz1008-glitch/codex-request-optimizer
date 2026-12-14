@@ -185,6 +185,24 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 }
 .brand{display:flex;align-items:center;flex:none}
 .brand svg{display:block;pointer-events:none}
+#logo-motion{display:block;padding:0;border:0;background:transparent;box-shadow:none;opacity:1}
+#logo-motion[aria-pressed="true"] .logo-light{display:inline}
+#logo-motion[aria-pressed="false"] .logo-light>*{animation:none}
+/* The original closed contours carry each highlight along both edges of its ribbon. */
+.logo-trace{display:none}
+@supports (offset-path:url("#header-logo-funnel-cross-upper")){
+  .logo-trace{
+    display:inline;offset-anchor:0 0;offset-rotate:0deg;opacity:.52;
+    animation:logo-trace 7.6s linear infinite
+  }
+  .logo-trace-upper{offset-path:url("#header-logo-funnel-cross-upper");animation-delay:-1.5s}
+  .logo-trace-lower{offset-path:url("#header-logo-funnel-cross-lower");animation-delay:-3.4s}
+}
+.logo-pulse{animation:logo-pulse 3.8s ease-in-out infinite alternate}
+.logo-pulse-input{animation-delay:-2.4s}
+.logo-pulse-output{animation-delay:-.5s}
+@keyframes logo-trace{from{offset-distance:0%}to{offset-distance:100%}}
+@keyframes logo-pulse{from{opacity:.05}to{opacity:.4}}
 .header-actions{display:flex;flex:none;align-items:center;position:relative;margin-inline-start:auto;gap:12px}
 
 /* Only the details pane takes the remaining window width. */

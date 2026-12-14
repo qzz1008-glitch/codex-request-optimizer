@@ -1006,6 +1006,8 @@ const uiI18n = (() => {
     "设置":"Settings",
     "语言":"Language",
     "界面语言":"Language",
+    "标志动效":"Logo animation",
+    "切换标志动效":"Toggle logo animation",
     "界面主题":"Appearance",
     "浅色":"Light",
     "深色":"Dark",
