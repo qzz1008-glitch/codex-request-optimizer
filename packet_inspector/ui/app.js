@@ -4376,6 +4376,7 @@ class TokenTrendView {
   constructor(services) {
     this.services=services;this.active=false;this.loading=false;this.hydrating=false;
     this.packets=new Map();this.native=new Map();this.hours=1;this.windowEnd=null;this.loadedBounds=null;this.requestBounds=null;this.windowTimer=null;this.previewPackets=null;this.oldestCreated=null;this.boundsReady=false;this.paintRefresh=null;
+    this.previewBounds=null;
     this.windowCenter=null;this.sessionSlide=null;this.pendingSlide=null;this.slideNeedsRender=false;
     this.revision=null;this.lastFull=0;this.query="";this.error=false;this.limited=false;
     this.series=[];this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.hoverEvent=null;this.focusEvent=null;this.frame=null;
@@ -4556,9 +4557,9 @@ class TokenTrendView {
     };
     return {start,end,length:virtual,offset,at,gaps,segments};
   }
-  timeScale(now=Date.now()/1000) {
-    const packets=this.previewPackets||this.packets,bounds=this.timeline(now),cached=this.axisCache;
-    if(cached&&cached.packets===packets&&cached.size===packets.size&&cached.revision===this.revision&&cached.loaded===this.loadedBounds&&cached.limited===this.limited&&cached.oldest===this.oldestCreated&&Math.floor(cached.now)===Math.floor(now))return cached.scale;
+  timeScale(now=Date.now()/1000,packets=this.previewPackets||this.packets,loaded=this.previewBounds||this.loadedBounds) {
+    const bounds=this.timeline(now),cached=this.axisCache;
+    if(cached&&cached.packets===packets&&cached.size===packets.size&&cached.revision===this.revision&&cached.loaded===loaded&&cached.limited===this.limited&&cached.oldest===this.oldestCreated&&Math.floor(cached.now)===Math.floor(now))return cached.scale;
     const activity=[];let first=now;
     for(const packet of packets.values()) {
       if(!Number.isFinite(packet.created))continue;first=Math.min(first,packet.created);
@@ -4566,7 +4567,7 @@ class TokenTrendView {
       const duration=Number.isFinite(packet.duration_ms)&&packet.duration_ms>=0?packet.duration_ms/1000:0;
       activity.push([packet.created,["captured","streaming"].includes(packet.state)?now:packet.created+duration]);
     }
-    const loaded=this.loadedBounds,coverage=loaded?{start:Math.max(bounds.start,loaded.since,first),end:Math.min(now,loaded.before??now)}:{start:bounds.start,end:bounds.start};
+    const coverage=loaded?{start:Math.max(bounds.start,loaded.since,first),end:Math.min(now,loaded.before??now)}:{start:bounds.start,end:bounds.start};
     const scale=TokenTrendView.compactTimeScale(bounds.start,bounds.end,activity,coverage);
     this.axisCache={packets,size:packets.size,revision:this.revision,loaded,limited:this.limited,oldest:this.oldestCreated,now,scale};return scale;
   }
@@ -4596,8 +4597,8 @@ class TokenTrendView {
   }
   rangeLimit() {return !this.boundsReady?1:Math.min(12,Math.max(1,this.timeScale().length/3600));}
   timeline(now=Date.now()/1000) {return {start:Math.min(now-3600,this.boundsReady&&Number.isFinite(this.oldestCreated)?this.oldestCreated-1:now-3600),end:now};}
-  viewport(now=Date.now()/1000) {
-    const scale=this.timeScale(now),duration=Math.min(scale.length,Math.max(1,Math.min(12,this.hours||1))*3600);
+  viewport(now=Date.now()/1000,scale=this.timeScale(now)) {
+    const duration=Math.min(scale.length,Math.max(1,Math.min(12,this.hours||1))*3600);
     // Centering can add room before the earliest request. The right edge ends at now.
     const endOffset=Number.isFinite(this.windowCenter)?Math.min(scale.length,scale.offset(this.windowCenter,true)+duration/2):
       Math.max(duration,Math.min(scale.length,Number.isFinite(this.windowEnd)?scale.offset(this.windowEnd):scale.length));
@@ -4752,7 +4753,7 @@ class TokenTrendView {
     if(this.covers(this.loadedBounds)||this.covers(this.requestBounds))return;
     this.windowTimer=setTimeout(()=>{this.windowTimer=null;this.refresh(true);},120);
   }
-  cancelPending() {this.controller?.abort();this.nativeController?.abort();clearTimeout(this.windowTimer);this.windowTimer=null;this.controller=null;this.nativeController=null;this.requestBounds=null;this.paintRefresh=null;this.previewPackets=null;this.loading=false;this.hydrating=false;}
+  cancelPending() {this.controller?.abort();this.nativeController?.abort();clearTimeout(this.windowTimer);this.windowTimer=null;this.controller=null;this.nativeController=null;this.requestBounds=null;this.paintRefresh=null;this.previewPackets=null;this.previewBounds=null;this.loading=false;this.hydrating=false;}
   setActive(active) {
     this.active=active;this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.hoverEvent=null;this.focusEvent=null;this.emphasis=null;this.focusSeries=null;
     if(!active){
@@ -4778,6 +4779,17 @@ class TokenTrendView {
     if(this.frame!==null)return;
     this.frame=requestAnimationFrame(()=>{this.frame=null;this.render(false,true);});
   }
+  previewWindow(incoming,since,before) {
+    // Pages arrive newest first. Never paint just the right part of a window.
+    const now=Date.now()/1000,view=this.viewport(now),bounds={since,before};
+    if(!Number.isFinite(since)||this.covers(this.previewBounds,view)||!this.covers(bounds,view))return false;
+    const packets=this.packets.size?new Map([...this.packets,...incoming]):new Map(incoming);
+    // Folding an idle period can move the visible left edge further into history.
+    const scale=this.timeScale(now,packets,bounds);
+    if(!this.covers(bounds,this.viewport(now,scale)))return false;
+    this.previewPackets=packets;this.previewBounds=bounds;this.scheduleRender();
+    return true;
+  }
   async refresh(force=false) {
     const status=this.services.status();
     if(!status||!this.active||document.hidden||this.loading||this.paintRefresh)return;
@@ -4800,11 +4812,10 @@ class TokenTrendView {
         controller.signal.throwIfAborted();if(!Array.isArray(values))throw Error("invalid trend data");
         for(const packet of values)if(packet?.id&&Number.isFinite(packet.created)&&packet.created>=since&&(before===null||packet.created<before))incoming.set(packet.id,TokenTrendView.packet(packet));
         const lastPage=values.length<limit||values.at(-1).created<since||(!full&&values.some(packet=>this.packets.has(packet.id)));
-        // Only publish partial snapshots during the initial load. A refresh already has a complete frame.
+        // Show the complete visible window without waiting for unrelated older pages.
         if(!lastPage&&!this.lastFull&&(!published||Date.now()-published>=100)) {
           if(!this.active||this.controller!==controller)return;
-          this.previewPackets=new Map([...this.packets,...incoming]);this.scheduleRender();published=Date.now();
-          await new Promise(resolve=>setTimeout(resolve,0));controller.signal.throwIfAborted();
+          if(this.previewWindow(incoming,values.at(-1).created,before))published=Date.now();
         }
         if(lastPage)break;
         const next=values.at(-1).id;if(next===after)throw Error("invalid trend cursor");after=next;
@@ -4834,7 +4845,7 @@ class TokenTrendView {
     finally {
       clearTimeout(timeout);
       if(this.controller===controller){
-        this.loading=false;this.controller=null;this.requestBounds=null;this.previewPackets=null;this.seriesIndex=null;
+        this.loading=false;this.controller=null;this.requestBounds=null;this.previewPackets=null;this.previewBounds=null;this.seriesIndex=null;
         const direction=this.pendingSlide;this.pendingSlide=null;
         if(this.active){
           // Folding newly discovered idle time can extend the viewport past the requested bounds.
@@ -4915,7 +4926,7 @@ class TokenTrendView {
         series.push({id,title,session,points,lines,source:group,latest:points.at(-1)?.packet.created??0});inRange.add(id);
       }
     }
-    const outside=new Map(),covered=this.covers(this.loadedBounds,view);
+    const outside=new Map(),covered=this.covers(this.previewBounds||this.loadedBounds,view);
     for(const session of sessions) {
       const stamp=session.latest_packet?.created;
       if(Number.isFinite(stamp)&&!inRange.has(session.thread_id)&&(stamp<since||stamp>now&&covered))
@@ -5007,7 +5018,14 @@ class TokenTrendView {
     if(key!=="overflow"&&events.length>1)node.append(this.svgNode("text",{x:6,y:-6,class:"trend-event-count",fill:point.series.color},"+"+(events.length-1)));
     layer.append(node);return node;
   }
-  chartSizes() {return this.charts.map(({plot})=>plot.getBoundingClientRect());}
+  chartSizes() {
+    // Fractional translations can perturb DOMRect widths without a layout resize.
+    const stable=(value,previous)=>Math.abs(value-previous)<.001?previous:value;
+    return this.charts.map(({plot,bounds})=>{
+      const {width,height}=plot.getBoundingClientRect();
+      return {width:stable(width,bounds?.width),height:stable(height,bounds?.height)};
+    });
+  }
   resizeCharts() {
     if(!this.active||!this.chartModel)return;
     const sizes=this.chartSizes();
@@ -5039,10 +5057,10 @@ class TokenTrendView {
     const view=this.displayWindow(),status=this.services.status();
     const fetching=this.loading||this.windowTimer!==null||!!this.paintRefresh;
     const initializing=!status||this.services.sessionsReady?.()===false;
-    const waiting=!!this.pendingSlide||(!this.error&&initializing)||(fetching&&!this.covers(this.loadedBounds,view));
+    const waiting=!!this.pendingSlide||(!this.error&&initializing)||(fetching&&!this.covers(this.previewBounds||this.loadedBounds,view));
     this.tooltipHost.setAttribute("aria-busy",String(waiting));
     // Do not swap an intact pair of plots for a pending, uncovered time range.
-    this.holding=waiting&&!!this.chartModel&&this.charts.some(chart=>chart.linePoints?.length)&&(!this.previewPackets||!!this.pendingSlide);
+    this.holding=waiting&&!!this.chartModel&&this.charts.some(chart=>chart.linePoints?.length);
     if(this.holding){
       this.renderFocus();
       return;

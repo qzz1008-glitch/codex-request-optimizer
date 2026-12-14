@@ -873,8 +873,10 @@ function eventRows(){return [
   assert.equal(frames.length,0);assert.equal(result.chartModel,previousModel);
   for(const chart of result.charts)assert.equal(chart.svg.attrs.viewBox,'0 0 800.25 260.5');
   const points=result.charts.map(chart=>chart.points);
+  for(const {plot} of result.charts)plot.getBoundingClientRect=()=>({width:800.2499389648438,height:260.5});
   result.resize.callback();
   for(const [index,chart] of result.charts.entries())assert.equal(chart.points,points[index]);
+  for(const {plot} of result.charts)delete plot.getBoundingClientRect;
   assert.equal(frames.length,0);
   assert.equal(result.charts[0].bounds.x(now-100),result.charts[1].bounds.x(now-100));
   const point=result.charts[0].points[0];result.charts[0].svg.onpointermove({clientX:point.x,clientY:point.y});
@@ -1189,12 +1191,51 @@ function eventRows(){return [
   setWorkspaceView('sharing');setWorkspaceView('trends');setWorkspaceView('records');
   assert.deepEqual(activations,[true,false,true,false]);
  });
- await test('progressive pages paint before completion, zoom locally and roll back a failed snapshot',async()=>{
+ await test('a partial page cannot flash the right two thirds before the left third arrives',async()=>{
+  const rows=Array.from({length:900},(_,i)=>packet(3000+i,{created:now-1-i*8,upstream_usage:{input_tokens:5000},outbound_wire_bytes:4000}));
+  let second,third,calls=0;
+  const page2=new Promise(resolve=>second=resolve),page3=new Promise(resolve=>third=resolve);
+  const {result,frames}=rendered([],{api:async()=>{
+   calls++;if(calls===1)return rows.slice(0,300);if(calls===2)return page2;if(calls===3)return page3;return [];
+  }});
+  result.loadedBounds=null;
+  const paints=[],draw=result.renderCharts.bind(result);
+  result.renderCharts=(...args)=>{draw(...args);paints.push(result.charts[0].points.length);};
+  const loading=result.refresh(true);
+  try{
+   await new Promise(resolve=>setTimeout(resolve,0));assert.equal(calls,2);
+   assert.equal(result.previewPackets,null);assert.equal(frames.length,0);
+   second(rows.slice(300,600));await new Promise(resolve=>setTimeout(resolve,0));
+   assert.equal(frames.length,1);frames.shift()();
+   assert.deepEqual(paints,[450]);assert.equal(result.loading,true);
+   assert.ok(result.charts.every(chart=>chart.points.length===450&&chart.points[0].x<chart.bounds.left+2));
+   third(rows.slice(600));await loading;
+   assert.ok(paints.every(n=>n===450));assert.equal(result.previewBounds,null);
+  }finally{second([]);third([]);result.cancelPending();}
+ });
+ await test('preview coverage is rechecked after folding idle time',()=>{
+  const {result,frames}=rendered([]);result.loadedBounds=null;
+  const rows=Array.from({length:300},(_,i)=>packet(4000+i,{created:i===299?now-3700:now-i-1}));
+  const incoming=new Map(rows.map(row=>[row.id,row]));
+  assert.equal(result.previewWindow(incoming,rows.at(-1).created,null),false);
+  assert.equal(result.previewPackets,null);assert.equal(frames.length,0);
+  for(let i=0;i<300;i++){
+   const row=packet(4300+i,{created:now-3710-i*15});incoming.set(row.id,row);
+  }
+  assert.equal(result.previewWindow(incoming,now-8195,null),true);frames.shift()();
+  assert.equal(result.chartModel.view.scale.gaps.length,1);assert.ok(result.chartModel.view.start<now-3700);
+  assert.ok(result.covers(result.previewBounds,result.chartModel.view));
+  assert.equal(result.previewWindow(incoming,now-9000,null),false);assert.equal(frames.length,0);
+  result.cancelPending();assert.equal(result.previewBounds,null);
+ });
+ await test('the full visible window paints before older pages, holds during zoom and rolls back a failed snapshot',async()=>{
   let release,entered,reads=0;const second=new Promise(resolve=>entered=resolve),old=packet(900,{created:now-10,upstream_usage:{input_tokens:100}});
-  const {result,frames}=rendered([old],{api:async()=>{if(++reads===1)return Array.from({length:300},(_,i)=>packet(i+1));entered();return new Promise(resolve=>release=resolve);}});
+  const {result,frames}=rendered([old],{api:async()=>{if(++reads===1)return Array.from({length:300},(_,i)=>packet(i+1,{created:now-1-12*(i+1)}));entered();return new Promise(resolve=>release=resolve);}});
   const loading=result.refresh(true);await second;assert.equal(result.packets.size,1);assert.equal(result.previewPackets.size,301);
-  frames.shift()();assert.equal(result.model().series[0].points.length,301);
+  frames.shift()();assert.equal(result.model().series[0].points.length,300);
+  const preview=result.chartModel;
   result.setRange(4);assert.equal(result.loading,true);assert.equal(result.controller.signal.aborted,false);frames.shift()();assert.equal(reads,2);
+  assert.equal(result.chartModel,preview);
   release({invalid:true});await loading;assert.equal(result.error,true);assert.equal(result.previewPackets,null);assert.equal(result.packets.size,1);assert.ok(result.packets.has(old.id));
  });
  await test('background pagination never publishes an intermediate snapshot over an existing graph',async()=>{
