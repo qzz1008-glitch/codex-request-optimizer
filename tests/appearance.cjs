@@ -119,6 +119,64 @@ async function checkViewMotion(page){
   await page.emulateMedia({reducedMotion:'no-preference'});
 }
 
+async function checkSettingsOpening(context){
+  const page=await context.newPage();
+  try{
+    await page.goto('http://appearance.test/');
+    await page.waitForFunction(()=>state.status&&!state.polling&&!updateStatusLoading&&!firstRunChecking);
+    const checks=await page.evaluate(async()=>{
+      clearInterval(pollTimer);
+      const dialog=$('settings-dialog'),content=dialog.querySelector('.settings-content');
+      const holds=[];
+      // Delay each response independently, even after cancellation, to test stale callbacks.
+      api=(path,data,signal)=>new Promise(resolve=>holds.push({path,signal,resolve}));
+      const pending=path=>holds.filter(request=>request.path==='/api/'+path).at(-1);
+      const status={...state.status,max_packets:1200,linux_data_directories:{server:'/cache'}};
+      state.status=status;state.statusUpdatedAt=Date.now();
+      $('settings-open').click();
+      await Promise.resolve();
+      const immediate=dialog.open&&settingsEditing&&!content.inert&&!$('packet-limit').disabled&&
+        $('packet-limit').value==='1200'&&$('context-custom').disabled&&!pending('status');
+      const firstContext=pending('context-settings'),firstServers=pending('connections');
+      closeSettings();
+      const cancelled=firstContext.signal.aborted&&firstServers.signal.aborted;
+      const second=openSettings();
+      $('packet-limit').value='1300';
+      $('packet-limit').dispatchEvent(new Event('input',{bubbles:true}));
+      const readyToSave=!$('settings-save').disabled;
+      const contextData={context_tokens:240000,compact_tokens:null,max_context_tokens:500000};
+      pending('context-settings').resolve(contextData);
+      await Promise.resolve();
+      const independent=!$('context-custom').disabled&&$('context-tokens').value==='240'&&
+        $('linux-storage-targets').hidden;
+      pending('connections').resolve({targets:[{kind:'ssh',id:'server',name:'Example'}]});
+      await second;
+      const directory=$('linux-storage-targets').querySelector('input');
+      const initialized=directory.value==='/cache'&&changedSettings().join()==='max_packets';
+      directory.value='/draft';$('context-tokens').value='260';
+      firstContext.resolve({...contextData,context_tokens:100000});
+      firstServers.resolve({targets:[]});
+      pending('updates').resolve({state:'idle'});
+      await new Promise(resolve=>setTimeout(resolve,0));
+      const preserved=directory.isConnected&&directory.value==='/draft'&&$('context-tokens').value==='260'&&
+        $('packet-limit').value==='1300'&&changedSettings().length===3;
+      closeSettings();
+      state.statusUpdatedAt=0;
+      const stale=openSettings();
+      const waiting=dialog.open&&content.inert&&!$('settings-close').disabled;
+      pending('status').resolve({...status,max_packets:1400});
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(holds.filter(request=>request.path==='/api/context-settings').length!==3)throw Error('Missing context read after status refresh');
+      pending('context-settings').resolve(contextData);
+      pending('connections').resolve({targets:[]});pending('updates').resolve({state:'idle'});
+      await stale;
+      const refreshed=!content.inert&&$('packet-limit').value==='1400'&&!changedSettings().length;
+      return {immediate,cancelled,readyToSave,independent,initialized,preserved,waiting,refreshed};
+    });
+    for(const [name,passed] of Object.entries(checks))assert.ok(passed,'Settings open: '+name);
+  }finally{await page.close();}
+}
+
 async function run(){
   const browser=await chromium.launch({executablePath,headless:true});
   try {
@@ -155,6 +213,7 @@ async function run(){
       return route.fulfill({contentType:types[extension]+'; charset=utf-8',body});
     });
 
+    await checkSettingsOpening(context);
     const page=await context.newPage(),tray=await context.newPage(),errors=[];
     for(const view of [page,tray])view.on('pageerror',error=>errors.push(error.message));
     await Promise.all([page.goto('http://appearance.test/'),tray.goto('http://appearance.test/tray.html')]);

@@ -35,6 +35,7 @@ async function run(){
   "window.updateStatus=null;window.updateBusy=false;window.settingsSaving=false;window.updateAction='';",
   "window.updateRevision=0;window.updateStatusLoading=false;window.settingsOpening=false;window.compressionSaving=false;window.exitSaving=false;window.connectSaving=false;window.connectChecking=false;",
   "window.firstRunChecking=false;window.refreshStatus=async()=>{};window.loadContextSettings=async()=>{};window.readSettingsDraft=()=>({});",
+  "window.statusPollInterval=2000;window.fillSettings=()=>{};window.settingsEditing=false;",
   "window.settingsSaveProgress={total:0,steps:[]};window.renderLanguageSelection=()=>{};window.renderThemeSelection=()=>{};",
   "window.renderConnectionActions=()=>{};window.updateSettingsSaveState=()=>{};",
   "window.closeZstdLevelPicker=()=>{};window.discardSettingsDraft=()=>{};",

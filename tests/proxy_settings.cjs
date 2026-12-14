@@ -29,6 +29,7 @@ let browser,cases=0;
     window.fillSettings=()=>fillProxySettings();window.renderContextPlaceholders=()=>{};window.renderUpdates=()=>{};
     window.renderStatus=()=>{};window.renderSettingsSaveProgress=()=>{};window.resetSettingsSaveProgress=()=>{};
     window.renderLanguageSelection=()=>{};window.renderConnectionActions=()=>{};window.updateSettingsSaveState=()=>{};
+    window.renderSharingTabHint=()=>{};window.renderThemeSelection=()=>{};
     window.setInterfaceLanguage=async language=>uiI18n.setLanguage(language,{persist:false});
     window.setSettingsMessage=text=>{$('settings-message').textContent=typeof text==='function'?text():text;};
     window.runSettingsSaveStep=async(label,apply)=>apply();window.restartNotices={ingest(){}};
@@ -186,7 +187,11 @@ let browser,cases=0;
       await page.locator('#proxy-test').scrollIntoViewIfNeeded();
       const address=mode==='auto'?'#proxy-detected-address':'#proxy-address';
       const controls=await proxyRow.locator('#proxy-settings-label,#proxy-mode,'+address+',#proxy-test').evaluateAll(nodes=>nodes.map(node=>{
-        const r=node.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};
+        const {x,y,width,height}=node.getBoundingClientRect();
+        if(node.id!=='proxy-settings-label')return {x,y,width,height};
+        // The key stretches across the warning. Its first line aligns with the controls.
+        const style=getComputedStyle(node);
+        return {x,y:y+parseFloat(style.paddingTop),width,height:parseFloat(style.lineHeight)};
       }));
       assert(controls.slice(1).every(r=>r.width>=24&&r.height>=24),'Controls remain usable');
       assert(controls.slice(1).every(r=>r.x>=controls[0].x+controls[0].width),'Proxy actions stay to the right of the key');

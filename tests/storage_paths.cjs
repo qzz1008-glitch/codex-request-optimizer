@@ -10,12 +10,12 @@ const elements=new Map(),requests=[],messages=[];
 const context={
   state:{status:{data_dir:'C:\\Inspector',storage_dir_supported:true,storage_layout:'grouped',open_directory_supported:true}},
   settingsEditing:false,settingsSaving:false,settingsBaseline:null,settingsLanguage:null,uiI18n:{language:'zh-CN'},
-  directoryOpening:new Set(),
+  directoryOpening:new Set(),uiAppearance:{activeTheme:'light'},
   api:async(path,data)=>{requests.push({path,data});return {opened:true};},
   setSettingsMessage:(text,error=false)=>messages.push({text,error}),
   selectedImageAnalysisMode:()=>'native',t:value=>value,
   $:id=>{
-    if(!elements.has(id))elements.set(id,{value:'',textContent:'',checked:false,disabled:false,dataset:{}});
+    if(!elements.has(id))elements.set(id,{value:'',textContent:'',checked:false,disabled:false,dataset:{},setCustomValidity(){}});
     return elements.get(id);
   }
 };

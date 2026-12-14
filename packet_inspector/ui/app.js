@@ -557,7 +557,8 @@ let treeQueryTimer=null,requestBodyView=null,requestBodyHighlight=null;
 let requestBodyTextMode=true;
 let contextSettings = null;
 const contextCustomValues = new Map();
-let settingsEditing = false, settingsSaving = false, settingsOpening = false, settingsRevision = 0;
+const statusPollInterval = 2000;
+let settingsEditing = false, settingsSaving = false, settingsOpening = null, settingsRevision = 0;
 let linkSaving = "", linkRevision = 0;
 let settingsBaseline = null, settingsLanguage = null;
 let interfaceLanguageRevision = 0;
@@ -1767,18 +1768,21 @@ async function loadPackets(append=false,background=false) {
     }
   }
 }
-async function refreshStatus(fill=false) {
+async function refreshStatus(fill=false,signal) {
   const revision=settingsRevision, connectionRevision=linkRevision, modeRevision=compressionRevision, quittingRevision=exitRevision, restartRevision=serviceRestartRevision;
   let status;
-  try {status=await api("/api/status");}
+  try {status=await api("/api/status",undefined,signal);}
   catch(error) {
+    if(signal?.aborted)return;
     try {const result=await api("/api/service-restart");if(restartRevision===serviceRestartRevision)renderServiceRestart(result.request);}catch {}
     throw error;
   }
-  if(settingsSaving||compressionSaving||exitSaving||serviceRestartSaving||revision!==settingsRevision||connectionRevision!==linkRevision||modeRevision!==compressionRevision||quittingRevision!==exitRevision||restartRevision!==serviceRestartRevision)return;
+  if(signal?.aborted||settingsSaving||compressionSaving||exitSaving||serviceRestartSaving||revision!==settingsRevision||connectionRevision!==linkRevision||modeRevision!==compressionRevision||quittingRevision!==exitRevision||restartRevision!==serviceRestartRevision)return;
   state.status=status;
+  state.statusUpdatedAt=Date.now();
   if(!settingsEditing&&["zh","en"].includes(status.ui_language)&&uiI18n.language!==status.ui_language)
     await setInterfaceLanguage(status.ui_language);
+  if(signal?.aborted)return;
   renderStatus(fill);
   void refreshRecordScope(status.storage);
 }
@@ -2389,6 +2393,7 @@ function renderEntryPortStatus() {
 function contextMessage(text,error=false) { const node=$("context-message");uiI18n.text(node,text);node.className="help"+(error?" error":"");node.hidden=!node.textContent; }
 function syncContextControls() {
   const unavailable=settingsSaving||!contextSettings;
+  $("context-defaults-open").disabled=unavailable;
   for(const key of ["context","compact"]) {
     const toggle=$(key+"-custom");
     toggle.disabled=unavailable;
@@ -2396,16 +2401,17 @@ function syncContextControls() {
   }
   renderContextPlaceholders();
 }
-function fillContextSettings(data) {
+function fillContextSettings(data,initialize=false) {
   contextSettings=data;
   const maximum=data.max_context_tokens/1000;
   for(const [key,value] of [["context",data.context_tokens],["compact",data.compact_tokens]]) {
     const input=$(key+"-tokens");
     input.max=String(maximum);
-    if(!settingsEditing) {
+    if(!settingsEditing||initialize) {
       $(key+"-custom").checked=value!=null;
       input.value=value==null?"":String(value/1000);
       if(value!=null)contextCustomValues.set(key,input.value);
+      if(initialize)settingsBaseline[key+"_tokens"]=value==null?null:input.value;
     }
   }
   syncContextControls();
@@ -2433,10 +2439,14 @@ $("bad-request-retry").addEventListener("change",fillBadRequestRetry);
 function renderContextPlaceholders() {
   for(const key of ["context","compact"])$(key+"-tokens").placeholder=$(key+"-custom").checked?"":t("默认");
 }
-async function loadContextSettings() {
-  contextMessage("");
-  try {fillContextSettings(await api("/api/context-settings"));}
-  catch(error) {contextSettings=null;syncContextControls();contextMessage(()=>t("上下文配置读取失败：")+t(error.message),true);}
+async function loadContextSettings(signal) {
+  contextMessage("");contextSettings=null;syncContextControls();
+  try {
+    const data=await api("/api/context-settings",undefined,signal);
+    if(!signal.aborted)fillContextSettings(data,true);
+  } catch(error) {
+    if(!signal.aborted)contextMessage(()=>t("上下文配置读取失败：")+t(error.message),true);
+  }
 }
 function openContextDefaults() {
   const dialog=$("context-defaults-dialog"),scroll=$("context-defaults-scroll");
@@ -2607,6 +2617,7 @@ async function saveSettings() {
   let saved=0,error=null;
   settingsSaveProgress={total:Number(!!entries.length)+Number(!!contextChanged)+Number(!!portChanged)+Number(!!proxyChanged)+Number(changed.has("language"))+Number(changed.has("theme")),steps:[]};
   settingsSaving=true;settingsRevision++;
+  $("linux-storage-targets").inert=true;
   for(const node of controls.keys())node.disabled=true;
   $("settings-dialog").setAttribute("aria-busy","true");renderSettingsSaveProgress();
   try {
@@ -2686,6 +2697,7 @@ async function saveSettings() {
   } catch(failure) {error=failure;}
   finally {
     settingsSaving=false;settingsRevision++;
+    $("linux-storage-targets").inert=false;
     for(const [node,disabled] of controls)if(node.isConnected)node.disabled=disabled;
     $("settings-dialog").setAttribute("aria-busy","false");
     renderSettingsSaveProgress();
@@ -2860,20 +2872,51 @@ async function performUpdate(which) {
   catch(error){if(which==="install")updateStatus={...updateStatus,state:"error",error:error.message};}
   finally {updateBusy=false;updateAction="";renderUpdates();}
 }
+async function loadSettingsTargets(signal) {
+  if(!state.status.linux_data_directories)return;
+  const remote=await api("/api/connections",undefined,signal).catch(()=>null);
+  if(signal.aborted)return;
+  renderLinuxStorageTargets(remote);
+  settingsBaseline.linux_data_directories=linuxStorageDraft();
+}
+function cancelSettingsLoad() {
+  if(!settingsOpening)return;
+  settingsOpening.abort();settingsOpening=null;
+  $("settings-dialog").querySelector(".settings-content").inert=false;
+}
 async function openSettings() {
   if(settingsOpening||compressionSaving||exitSaving||connectSaving||connectChecking||firstRunChecking||$("connect-confirm-dialog").open||$("exit-confirm-dialog").open||$("compression-confirm-dialog").open||$("settings-dialog").open)return;
-  settingsOpening=true;
+  const dialog=$("settings-dialog"),content=dialog.querySelector(".settings-content");
+  const load=new AbortController();
+  settingsOpening=load;
   try {
-    await Promise.all([refreshStatus(true),loadContextSettings(),loadUpdates()]);
-    if(state.status.linux_data_directories)renderLinuxStorageTargets(await api("/api/connections").catch(()=>null));
-    else $("linux-storage-targets").hidden=true;
-    settingsLanguage=uiI18n.language;
+    // Show the latest poll immediately. After a suspended window, refresh before taking edits.
+    const stale=!state.status||Date.now()-state.statusUpdatedAt>2*statusPollInterval;
+    const targets=$("linux-storage-targets");
+    targets.hidden=true;targets.replaceChildren();
+    if(state.status)fillSettings();
+    content.inert=stale;
     renderThemeSelection();
-    settingsBaseline=readSettingsDraft();settingsEditing=true;
     resetSettingsSaveProgress();
-    renderLanguageSelection();renderConnectionActions();renderUpdates();updateSettingsSaveState();
-    $("settings-dialog").showModal();restartNotices.render();
-  } finally {settingsOpening=false;}
+    renderUpdates();dialog.showModal();restartNotices.render();
+    void loadUpdates();
+    if(stale){
+      await refreshStatus(true,load.signal);
+      if(load.signal.aborted)return;
+      content.inert=false;
+    }
+    settingsLanguage=uiI18n.language;
+    settingsBaseline=readSettingsDraft();settingsEditing=true;
+    updateSettingsSaveState();
+    // Each section initializes just its own fields, even if another draft is already dirty.
+    await Promise.all([loadContextSettings(load.signal),loadSettingsTargets(load.signal)]);
+  } catch(error) {
+    if(load.signal.aborted)return;
+    if(!settingsEditing&&dialog.open)dialog.close();
+    throw error;
+  } finally {
+    if(settingsOpening===load){content.inert=false;settingsOpening=null;}
+  }
 }
 function packetDetailVersion(p) {
   return JSON.stringify([p.state,p.status,p.duration_ms,p.outbound_wire_bytes,p.outbound_content_encoding,
@@ -4110,6 +4153,7 @@ function restoreSettings() {
 }
 function closeSettings() {
   if(settingsSaving)return;
+  cancelSettingsLoad();
   closeZstdLevelPicker(false);
   $("settings-dialog").close();return discardSettingsDraft();
 }
@@ -4122,7 +4166,7 @@ $("proxy-settings").addEventListener("input",()=>setProxyTestStatus());
 action("storage-dir-open",()=>openSettingsDirectory("storage-dir"));
 $("settings-dialog").addEventListener("cancel",event=>{event.preventDefault();closeSettings();});
 $("settings-dialog").addEventListener("close",()=>{
-  if(!$("settings-dialog").open){closeZstdLevelPicker(false);discardSettingsDraft();}
+  if(!$("settings-dialog").open){cancelSettingsLoad();closeZstdLevelPicker(false);discardSettingsDraft();}
 });
 $("ui-theme").addEventListener("click",({target})=>{
   if(!settingsEditing||settingsSaving||!target.matches("input:checked"))return;
@@ -5295,7 +5339,7 @@ async function poll() {
     await Promise.all([refreshSessionSummaries(),loadTokenWindow()]);loadListTokens();
   } catch(e) {fail(e);} finally {state.polling=false;}
 }
-const pollTimer=setInterval(poll,2000);
+const pollTimer=setInterval(poll,statusPollInterval);
 globalThis.addEventListener("inspector-appearance-change",()=>tokenTrendView.render());
 document.addEventListener("visibilitychange",()=>{if(document.hidden){tokenTrendView.cancelPending();return;}if(workspaceView==="trends")tokenTrendView.refresh();else if(workspaceView==="records"){loadTokenWindow();loadMorePackets();loadListTokens();}});
 globalThis.InspectorConnectionControls=InspectorConnections.create({request:api});
