@@ -186,18 +186,12 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 .brand{display:flex;align-items:center;flex:none}
 .brand svg{display:block;pointer-events:none}
 @media (prefers-reduced-motion:no-preference) and (forced-colors:none){
-  @supports (offset-path:path("M0 0L1 1")){
-    .logo-light{display:inline;--travel-time:2.8s}
-    .logo-trace{
-      /* Follow the open ribbon centerline. Both ends extend past the mask for a hidden wrap. */
-      offset-path:path("M-16 24 H5 C45.2 24 59.4 21.4 86.8 56.7 C109 85.5 126 120.4 151.2 147.6 C179.3 177.9 199.6 180 238 180 H324");
-      offset-anchor:0 0;offset-rotate:auto;
-      animation:logo-trace var(--travel-time) linear calc(-.2 * var(--travel-time)) infinite
-    }
-    .logo-trace-lower{animation-delay:calc(-.7 * var(--travel-time))}
-  }
+  .logo-flow{display:inline;--travel-time:3.2s}
+  .logo-wave{animation:logo-flow var(--travel-time) linear calc(-.8 * var(--travel-time)) infinite}
+  .logo-wave-lower{animation-delay:calc(-.3 * var(--travel-time))}
 }
-@keyframes logo-trace{from{offset-distance:0%}to{offset-distance:100%}}
+/* Move the repeating fill exactly one gradient vector under each stationary curved mask. */
+@keyframes logo-flow{from{transform:translate(0,0)}to{transform:translate(233px,156px)}}
 .header-actions{display:flex;flex:none;align-items:center;position:relative;margin-inline-start:auto;gap:12px}
 
 /* Only the details pane takes the remaining window width. */
