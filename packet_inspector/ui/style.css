@@ -186,27 +186,17 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 .brand{display:flex;align-items:center;flex:none}
 .brand svg{display:block;pointer-events:none}
 @media (prefers-reduced-motion:no-preference) and (forced-colors:none){
-  /* Stagger the actual gradient colors from the blue arrow through the crossing to the teal tip. */
-  #header-logo-input-flow{--shade:#523bc6;--light:#208fff;--phase:-1.4s}
-  #header-logo-input-flow stop:last-child{--shade:#2a50bf;--light:#24dbff;--phase:-1s}
-  .logo-arc-input{--shade:#515eaa;--light:#329ffa;--phase:-.55s}
-  .logo-arc-output{--shade:#346b9a;--light:#0ecece;--phase:-4.45s}
-  #header-logo-output-flow{--shade:#0c6595;--light:#04cfe1;--phase:-4s}
-  #header-logo-output-flow stop:last-child{--shade:#007367;--light:#20e9b7;--phase:-3.6s}
-  .logo-arrow stop,.logo-arc-input,.logo-arc-output{
-    animation:logo-color 4.8s ease-in-out var(--phase) infinite
-  }
-  @supports (offset-path:url("#header-logo-funnel-cross-upper")){
-    .logo-light{display:inline}
+  @supports (offset-path:path("M0 0L1 1")){
+    .logo-light{display:inline;--travel-time:2.8s}
     .logo-trace{
-      offset-anchor:0 0;offset-rotate:0deg;opacity:.66;
-      animation:logo-trace 5.6s linear infinite
+      /* Follow the open ribbon centerline. Both ends extend past the mask for a hidden wrap. */
+      offset-path:path("M-16 24 H5 C45.2 24 59.4 21.4 86.8 56.7 C109 85.5 126 120.4 151.2 147.6 C179.3 177.9 199.6 180 238 180 H324");
+      offset-anchor:0 0;offset-rotate:auto;
+      animation:logo-trace var(--travel-time) linear calc(-.2 * var(--travel-time)) infinite
     }
-    .logo-trace-upper{offset-path:url("#header-logo-funnel-cross-upper");animation-delay:-1.1s}
-    .logo-trace-lower{offset-path:url("#header-logo-funnel-cross-lower");animation-delay:-2.5s}
+    .logo-trace-lower{animation-delay:calc(-.7 * var(--travel-time))}
   }
 }
-@keyframes logo-color{0%,100%{stop-color:var(--shade)}50%{stop-color:var(--light)}}
 @keyframes logo-trace{from{offset-distance:0%}to{offset-distance:100%}}
 .header-actions{display:flex;flex:none;align-items:center;position:relative;margin-inline-start:auto;gap:12px}
 

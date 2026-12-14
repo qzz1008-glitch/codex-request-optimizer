@@ -18,7 +18,7 @@
       <!-- Inline the product mark so older desktop hosts need no extra asset route. -->
       <svg viewBox="0 0 256 256" width="28" height="28" aria-hidden="true" focusable="false">
         <defs>
-          <linearGradient id="header-logo-input-flow" class="logo-arrow" gradientUnits="userSpaceOnUse" x1="22" y1="128" x2="114" y2="128">
+          <linearGradient id="header-logo-input-flow" gradientUnits="userSpaceOnUse" x1="22" y1="128" x2="114" y2="128">
             <stop offset="0" stop-color="#5B66D5" stop-opacity="0" />
             <stop offset="0.3" stop-color="#5770D4" />
             <stop offset="1" stop-color="#4D87D3" />
@@ -29,27 +29,30 @@
             <stop offset="0.1" stop-color="#718BBF" stop-opacity="0.352" />
             <stop offset="0.15" stop-color="#6F8CBE" stop-opacity="0.648" />
             <stop offset="0.2" stop-color="#6C8DBD" stop-opacity="0.896" />
-            <stop offset="0.25" class="logo-arc-input" stop-color="#698EBC" stop-opacity="1" />
-            <stop offset="0.78" class="logo-arc-output" stop-color="#4B9AB1" stop-opacity="1" />
+            <stop offset="0.25" stop-color="#698EBC" stop-opacity="1" />
+            <stop offset="0.78" stop-color="#4B9AB1" stop-opacity="1" />
             <stop offset="0.824" stop-color="#499BB0" stop-opacity="0.896" />
             <stop offset="0.868" stop-color="#479CAF" stop-opacity="0.648" />
             <stop offset="0.912" stop-color="#449CAF" stop-opacity="0.352" />
             <stop offset="0.956" stop-color="#429DAE" stop-opacity="0.104" />
             <stop offset="1" stop-color="#409EAD" stop-opacity="0" />
           </linearGradient>
-          <linearGradient id="header-logo-output-flow" class="logo-arrow" gradientUnits="userSpaceOnUse" x1="172" y1="128" x2="240" y2="128">
+          <linearGradient id="header-logo-output-flow" gradientUnits="userSpaceOnUse" x1="172" y1="128" x2="240" y2="128">
             <stop offset="0" stop-color="#3098B5" stop-opacity="0" />
             <stop offset="0.35" stop-color="#299EAC" />
             <stop offset="1" stop-color="#1DA99C" />
           </linearGradient>
-          <radialGradient id="header-logo-light">
-            <stop offset="0" stop-color="#D4FDFF" />
-            <stop offset=".34" stop-color="#91EFFF" stop-opacity=".78" />
-            <stop offset=".7" stop-color="#65DBF8" stop-opacity=".24" />
-            <stop offset="1" stop-color="#65DBF8" stop-opacity="0" />
-          </radialGradient>
+          <linearGradient id="header-logo-light">
+            <stop offset="0" stop-color="#364DDC" stop-opacity="0" />
+            <stop offset=".32" stop-color="#1859EF" stop-opacity=".8" />
+            <stop offset=".56" stop-color="#009EFF" />
+            <stop offset=".71" stop-color="#00E5FF" />
+            <stop offset=".84" stop-color="#D6FFFF" />
+            <stop offset=".91" stop-color="#65F8FF" />
+            <stop offset="1" stop-color="#0ACFFF" stop-opacity="0" />
+          </linearGradient>
           <mask id="header-logo-mask" mask-type="alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
-            <use href="#header-logo-funnel-outline" />
+            <use href="#header-logo-funnel-cross-upper" />
           </mask>
         </defs>
         <g id="header-logo-input-arrow" transform="matrix(1.215 0 0 1.215 -23.4124 -27.52)">
@@ -62,9 +65,13 @@
         <g id="header-logo-output-arrow" transform="matrix(1.3 0 0 1.3 -61.701 -38.4)">
           <path fill="url(#header-logo-output-flow)" d="M 172 115 L 204 115 C 206.21 115 208 113.21 208 111 L 208 106.4 C 208 103.18 212.68 101.56 215.18 103.86 L 237.8 124.22 C 240.12 126.31 240.12 129.69 237.8 131.78 L 215.18 152.14 C 212.68 154.44 208 152.82 208 149.6 L 208 145 C 208 142.79 206.21 141 204 141 L 172 141 Z" />
         </g>
-        <g class="logo-light" mask="url(#header-logo-mask)" fill="url(#header-logo-light)" display="none">
-          <circle class="logo-trace logo-trace-upper" r="64" />
-          <circle class="logo-trace logo-trace-lower" r="64" />
+        <g class="logo-light" fill="url(#header-logo-light)" display="none">
+          <g mask="url(#header-logo-mask)">
+            <rect class="logo-trace" x="-84" y="-45" width="100" height="90" />
+          </g>
+          <g mask="url(#header-logo-mask)" transform="translate(0 256) scale(1 -1)">
+            <rect class="logo-trace logo-trace-lower" x="-84" y="-45" width="100" height="90" />
+          </g>
         </g>
       </svg>
     </div>

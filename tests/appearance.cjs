@@ -29,45 +29,49 @@ async function checkLogoMotion(page){
   assert.equal(await logo.locator('button,[role="button"],[tabindex],[title]').count(),0,'The mark has no toggle or tooltip');
   const motion=await logo.evaluate(async el=>{
     const lights=el.getAnimations({subtree:true}),svg=el.querySelector('svg');
+    const fixedColors=[...el.querySelectorAll('stop')].every(stop=>!stop.getAnimations().length);
     const continuous=lights.every(a=>a.effect.getTiming().iterations===Infinity&&a.playState==='running');
     el.click();
     await refreshStatus();
     const stable=lights.every(a=>el.getAnimations({subtree:true}).includes(a));
-    const stops=[...el.querySelectorAll('.logo-arrow stop:not(:first-child),.logo-arc-input,.logo-arc-output')];
-    const colors=stops.map(stop=>{
-      const [wave]=stop.getAnimations();
-      return [0,.25,.5,.75,1].map(t=>{
-        wave.currentTime=t*wave.effect.getTiming().duration;
-        return getComputedStyle(stop).stopColor;
-      });
-    });
-    const traces=CSS.supports('offset-path:url("#header-logo-funnel-cross-upper")')&&[...el.querySelectorAll('.logo-trace')].map(node=>{
-      const upper=node.classList.contains('logo-trace-upper');
-      const path=el.querySelector(upper?'#header-logo-funnel-cross-upper':'#header-logo-funnel-cross-lower');
+    const inverse=svg.getScreenCTM().inverse();
+    const traces=[...el.querySelectorAll('.logo-trace')].map((node,index)=>{
+      const path=el.querySelector(index?'#header-logo-funnel-cross-lower':'#header-logo-funnel-cross-upper');
+      const ribbon=path.getBBox(),light=node.getBBox();
       const [loop]=node.getAnimations();
-      return [0,.25,.5,.75,1].map(t=>{
-        loop.currentTime=t*loop.effect.getTiming().duration;
-        const box=node.getBoundingClientRect(),progress=parseFloat(getComputedStyle(node).offsetDistance)/100;
-        const p=path.getPointAtLength(progress*path.getTotalLength()).matrixTransform(svg.getScreenCTM());
-        return {progress,error:Math.hypot(p.x-box.left-box.width/2,p.y-box.top-box.height/2)};
+      const {duration,delay}=loop.effect.getTiming();
+      // Sample the bright head in the original mark's coordinates, including the mirrored ribbon.
+      const points=Array.from({length:65},(_,i)=>{
+        loop.currentTime=delay+duration*(1+Math.min(i/64,.9999));
+        return new DOMPoint(0,0).matrixTransform(inverse.multiply(node.getScreenCTM()));
       });
+      const visible=points.filter(p=>p.x>ribbon.x&&p.x<ribbon.x+ribbon.width);
+      const steps=points.slice(1).map((p,i)=>Math.hypot(p.x-points[i].x,p.y-points[i].y));
+      return {
+        phase:-delay/duration,
+        onCurve:visible.length>32&&visible.every(p=>path.isPointInFill(p)),
+        forward:points.slice(1).every((p,i)=>p.x>points[i].x),
+        uniform:Math.min(...steps)>.8*Math.max(...steps),
+        hiddenWrap:points[0].x+light.x+light.width<=ribbon.x&&points.at(-1).x+light.x>=ribbon.x+ribbon.width
+      };
     });
-    return {continuous,stable,traces,colors};
+    return {continuous,stable,traces,fixedColors};
   });
   assert.ok(motion.continuous&&motion.stable,'Clicks and polling leave the continuous highlights running');
-  assert.equal(motion.colors.length,6);
-  for(const colors of motion.colors){
-    const levels=colors.map(luminance);
-    assert.ok(Math.max(...levels)-Math.min(...levels)>.1,'The actual arrow and ribbon colors have a visible luminance swing');
-    assert.equal(colors[0],colors.at(-1),'The gradient loops seamlessly');
+  assert.ok(motion.fixedColors,'The underlying logo colors stay fixed');
+  assert.equal(motion.traces.length,2);
+  assert.ok(Math.abs(motion.traces[1].phase-motion.traces[0].phase-.5)<.001,'Highlights alternate at the crossing');
+  for(const trace of motion.traces){
+    assert.ok(trace.onCurve,'The light travels inside its ribbon');
+    assert.ok(trace.forward&&trace.uniform,'The light moves forward at a steady speed');
+    assert.ok(trace.hiddenWrap,'The entire trail clears the ribbon before the loop restarts');
   }
-  if(motion.traces){
-    assert.ok(motion.traces.flat().every(point=>point.error<.1),'Highlights follow the actual curved outlines');
-    assert.notEqual(motion.traces[0][0].progress,motion.traces[1][0].progress,'The two lights are staggered');
+  for(const media of [{reducedMotion:'reduce'},{forcedColors:'active',reducedMotion:'no-preference'}]){
+    await page.emulateMedia(media);
+    assert.equal(await logo.evaluate(el=>el.getAnimations({subtree:true}).length),0,'Accessibility overrides keep the original logo static');
+    assert.equal(await logo.locator('.logo-light').isVisible(),false);
   }
-  await page.emulateMedia({reducedMotion:'reduce'});
-  assert.equal(await logo.evaluate(el=>el.getAnimations({subtree:true}).length),0,'Reduced motion keeps the original logo static');
-  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.emulateMedia({reducedMotion:'no-preference',forcedColors:'none'});
 }
 
 async function checkViewMotion(page){
