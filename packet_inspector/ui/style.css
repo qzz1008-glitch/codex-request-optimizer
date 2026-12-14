@@ -79,14 +79,21 @@
 
 /* Reserve the scrollbar lane even when filtering leaves too few rows to scroll. */
 .packet-list{overflow-x:auto;overflow-y:scroll;scrollbar-gutter:stable}
-:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar{width:10px;height:10px}
-:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar-track{background:transparent}
-:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar-thumb{background:var(--scroll-thumb,#bac4d2);border:3px solid transparent;border-radius:999px;background-clip:padding-box}
-:is(.packet-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar-thumb:hover{background-color:var(--scroll-thumb-hover,#8d9db2)}
-:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar-button{display:none;width:0;height:0}
-:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail)::-webkit-scrollbar-corner{background:transparent}
+:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
+    .sharing-workspace,.sharing-config,.sharing-table-scroll)::-webkit-scrollbar{width:10px;height:10px}
+:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
+    .sharing-workspace,.sharing-config,.sharing-table-scroll)::-webkit-scrollbar-track{background:transparent}
+:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
+    .sharing-workspace,.sharing-config,.sharing-table-scroll)::-webkit-scrollbar-thumb{background:var(--scroll-thumb,#bac4d2);border:3px solid transparent;border-radius:999px;background-clip:padding-box}
+:is(.packet-list,.detail-content,.json-content,.request-event-detail,
+    .sharing-workspace,.sharing-config,.sharing-table-scroll)::-webkit-scrollbar-thumb:hover{background-color:var(--scroll-thumb-hover,#8d9db2)}
+:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
+    .sharing-workspace,.sharing-config,.sharing-table-scroll)::-webkit-scrollbar-button{display:none;width:0;height:0}
+:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
+    .sharing-workspace,.sharing-config,.sharing-table-scroll)::-webkit-scrollbar-corner{background:transparent}
 @supports not selector(::-webkit-scrollbar){
-  .packet-list,.session-list,.detail-content,.json-content,.request-event-detail{scrollbar-width:thin;scrollbar-color:var(--scroll-thumb,#bac4d2) transparent}
+  .packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
+  .sharing-workspace,.sharing-config,.sharing-table-scroll{scrollbar-width:thin;scrollbar-color:var(--scroll-thumb,#bac4d2) transparent}
 }
 
 /* Keep timestamps on one line and center request table columns. */
@@ -1083,7 +1090,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog #context-defaults-open:is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:3px}
 #image-preview-dialog{
   inline-size:min(960px,calc(100vw - 48px));max-block-size:calc(100dvh - 44px);
-  padding:0;overflow:auto;border-radius:12px
+  padding:0;overflow:hidden;border-radius:12px
 }
 #image-preview-dialog:modal,#image-preview-dialog::backdrop{overscroll-behavior:contain}
 #image-preview-dialog::backdrop{overflow:hidden}
@@ -1111,6 +1118,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #image-preview-stage>*{grid-area:1/1}
 #image-preview-status{margin:0;color:var(--muted);font-size:13px;text-align:center;overflow-wrap:anywhere}
+/* Keep the screen-reader instructions inside the dialog. */
+#image-preview-gestures{inset-block-start:0;inset-inline-start:0}
 #context-defaults-dialog{
   inline-size:min(580px,calc(100vw - 32px));max-block-size:min(580px,calc(100dvh - 40px));
   padding:16px 20px;overflow:hidden
