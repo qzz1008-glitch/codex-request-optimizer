@@ -316,25 +316,20 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   .view-toggle svg{transition:transform 110ms ease-out}
   .view-toggle button:active svg{transform:translateY(1px) scale(.92)}
 }
-/* Move one recessed surface and its underline together, without moving the hit targets. */
+/* Slide the recessed surface without moving the hit targets. */
 @supports (position-anchor:--active-view) and (width:anchor-size(width)){
   .view-toggle button[aria-pressed=true]{anchor-name:--active-view}
-  .view-toggle::before,.view-toggle::after{
-    content:"";position:absolute;position-anchor:--active-view;pointer-events:none;
-    left:calc(anchor(left) + var(--inset));width:calc(anchor-size(width) - 2 * var(--inset))
+  .view-toggle::before{
+    content:"";position-anchor:--active-view;
+    left:calc(anchor(left) + 1px);width:calc(anchor-size(width) - 2px)
   }
-  .view-toggle::before{--inset:1px}
-  .view-toggle::after{--inset:9px;bottom:-1px;border-bottom:2px solid var(--accent)}
   @media(prefers-reduced-motion:no-preference){
-    .view-toggle::before,.view-toggle::after{transition:left var(--workspace-switch-time) var(--workspace-switch-easing)}
+    .view-toggle::before{transition:left var(--workspace-switch-time) var(--workspace-switch-easing)}
     .view-toggle button{transition:color var(--workspace-switch-time) var(--workspace-switch-easing)}
   }
 }
 @supports not ((position-anchor:--active-view) and (width:anchor-size(width))){
   .view-toggle button[aria-pressed=true]::before{content:""}
-  .view-toggle button[aria-pressed=true]::after{
-    content:"";position:absolute;inset:auto 9px -1px;border-bottom:2px solid currentColor
-  }
 }
 .app-header button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .app-header :is(.view-toggle,.window-controls) button:focus-visible{outline-offset:-3px}
