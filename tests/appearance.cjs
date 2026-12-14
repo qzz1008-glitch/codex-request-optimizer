@@ -72,8 +72,11 @@ async function checkViewMotion(page){
   const switches=await page.evaluate(()=>{
     const group=document.getElementById('view-toggle'),buttons=[...group.querySelectorAll('button')];
     const anchored=CSS.supports('(position-anchor:--active-view) and (width:anchor-size(width))');
-    const indicator=()=>getComputedStyle(group,'::after');
-    const center=()=>parseFloat(indicator().left)+parseFloat(indicator().width)/2;
+    const center=(pseudo='::after')=>{
+      const style=getComputedStyle(group,pseudo);
+      return parseFloat(style.left)+parseFloat(style.width)/2;
+    };
+    const aligned=()=>Math.abs(center('::before')-center())<.1;
     const checks=[];
     let current=0;
     for(const next of [1,2,0,2,1,0]){
@@ -81,26 +84,30 @@ async function checkViewMotion(page){
       const from=center(),target=buttons[next].getBoundingClientRect();
       const to=target.left+target.width/2-group.getBoundingClientRect().left;
       buttons[next].click();
-      const line=group.getAnimations({subtree:true}).find(a=>a.transitionProperty==='left');
+      const markers=group.getAnimations({subtree:true}).filter(a=>a.transitionProperty==='left');
       const slide=panel.getAnimations().find(a=>a.transitionProperty==='transform');
       if(anchored){
-        if(!line||!slide)throw Error('Missing view transition '+current+' -> '+next);
-        const timing=slide.effect.getTiming(),other=line.effect.getTiming();
-        checks.push(timing.duration===other.duration&&timing.easing===other.easing);
-        line.currentTime=slide.currentTime=timing.duration/4;
+        if(markers.length!==2||!slide)throw Error('Missing view transition '+current+' -> '+next);
+        const timing=slide.effect.getTiming();
+        for(const marker of markers){
+          const other=marker.effect.getTiming();
+          checks.push(timing.duration===other.duration&&timing.easing===other.easing);
+          marker.currentTime=timing.duration/4;
+        }
+        slide.currentTime=timing.duration/4;
         const dx=new DOMMatrixReadOnly(getComputedStyle(panel).transform).m41/panel.offsetWidth;
         const distance=(center()-from)/(to-from);
-        checks.push(distance>0&&distance<1&&Math.abs(distance-(next>current?1-dx:dx))<.002);
+        checks.push(aligned()&&distance>0&&distance<1&&Math.abs(distance-(next>current?1-dx:dx))<.002);
       }else checks.push(getComputedStyle(buttons[next],'::after').borderBottomWidth==='2px');
       for(const effect of [...group.getAnimations({subtree:true}),...panel.getAnimations()])effect.finish();
-      checks.push(buttons[next].getAttribute('aria-pressed')==='true'&&(!anchored||Math.abs(center()-to)<.1));
-      const pressed=buttons.filter(button=>getComputedStyle(button,'::before').boxShadow.includes('inset'));
-      if(pressed.length!==1||pressed[0]!==buttons[next])throw Error('Only the selected view should appear pressed');
+      checks.push(buttons[next].getAttribute('aria-pressed')==='true'&&(!anchored||(aligned()&&Math.abs(center()-to)<.1)));
+      const face=getComputedStyle(anchored?group:buttons[next],'::before');
+      checks.push(face.content!=='none'&&face.boxShadow.includes('inset'));
       current=next;
     }
     return checks;
   });
-  assert.ok(switches.every(Boolean),'The selected underline and panel travel together in all six directions');
+  assert.ok(switches.every(Boolean),'Selected background, underline and panel travel together in all six directions');
   await page.emulateMedia({reducedMotion:'reduce'});
   const immediate=await page.evaluate(()=>{
     const group=document.getElementById('view-toggle');

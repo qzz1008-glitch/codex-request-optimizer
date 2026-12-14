@@ -276,40 +276,44 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   display:grid;position:relative;place-items:center;min-width:36px;min-height:32px;
   padding:0 8px;border:0;border-radius:0;background:transparent;color:var(--ink-secondary,#546379)
 }
-.view-toggle button::before{
-  content:"";position:absolute;inset:0 1px;margin-block:auto;height:32px;
+.view-toggle::before,.view-toggle button::before{
+  position:absolute;inset-block:0;margin-block:auto;height:32px;
   border-radius:9px;pointer-events:none
 }
+.view-toggle button::before{inset-inline:1px}
 .view-toggle svg{display:block;position:relative;width:19px;height:19px;pointer-events:none}
 .view-toggle button[aria-pressed=true]{color:var(--accent)}
-.view-toggle button:is([aria-pressed=true],:active)::before{
+.view-toggle::before,.view-toggle button[aria-pressed=true]::before{
   background:var(--soft);
   background:color-mix(in srgb,var(--soft),var(--accent) 7%);
   box-shadow:inset 0 2px 3px var(--shadow-edge,#18337326),inset 0 0 0 1px color-mix(in srgb,var(--accent) 14%,transparent)
 }
 @media(hover:hover){
   .view-toggle button:hover{color:var(--accent);background:transparent}
-  .view-toggle button[aria-pressed=false]:hover:not(:active)::before{background:var(--surface-hover,#f1f4f9)}
+  .view-toggle button[aria-pressed=false]:hover::before{
+    content:"";background:color-mix(in srgb,var(--ink-secondary,#546379) 9%,transparent)
+  }
 }
 @media(prefers-reduced-motion:no-preference){
-  .view-toggle button::before{transition:background-color 120ms ease,box-shadow 120ms ease}
   .view-toggle svg{transition:transform 110ms ease-out}
   .view-toggle button:active svg{transform:translateY(1px) scale(.92)}
 }
-/* One underline follows the selected icon even when the sharing button is hidden. */
+/* Move one recessed surface and its underline together, without moving the hit targets. */
 @supports (position-anchor:--active-view) and (width:anchor-size(width)){
   .view-toggle button[aria-pressed=true]{anchor-name:--active-view}
-  .view-toggle::after{
+  .view-toggle::before,.view-toggle::after{
     content:"";position:absolute;position-anchor:--active-view;pointer-events:none;
-    left:calc(anchor(left) + 9px);width:calc(anchor-size(width) - 18px);bottom:-1px;
-    border-bottom:2px solid var(--accent)
+    left:calc(anchor(left) + var(--inset));width:calc(anchor-size(width) - 2 * var(--inset))
   }
+  .view-toggle::before{--inset:1px}
+  .view-toggle::after{--inset:9px;bottom:-1px;border-bottom:2px solid var(--accent)}
   @media(prefers-reduced-motion:no-preference){
-    .view-toggle::after{transition:left var(--workspace-switch-time) var(--workspace-switch-easing)}
+    .view-toggle::before,.view-toggle::after{transition:left var(--workspace-switch-time) var(--workspace-switch-easing)}
     .view-toggle button{transition:color var(--workspace-switch-time) var(--workspace-switch-easing)}
   }
 }
 @supports not ((position-anchor:--active-view) and (width:anchor-size(width))){
+  .view-toggle button[aria-pressed=true]::before{content:""}
   .view-toggle button[aria-pressed=true]::after{
     content:"";position:absolute;inset:auto 9px -1px;border-bottom:2px solid currentColor
   }
