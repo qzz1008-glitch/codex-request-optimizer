@@ -208,11 +208,31 @@ globalThis.InspectorSharing=(()=>{
   function isActive(row){return row.direction==="in"&&row.id===(row.kind==="quota"?current.client?.active_id:current.egress?.selection?.active_id);}
   const lending=row=>row.enabled!==false&&(row.kind==="quota"?current?.host?.running===true:current?.egress?.host?.active===true);
   function expired(row){const d=data(row);return d.expired===true||(Number.isFinite(d.expires_at)&&Date.now()>=d.expires_at*1000);}
+  function statusState(row,enabled){
+    if(enabled&&expired(row))return "expired";
+    if(row.direction==="out"&&row.exhausted)return "warn";
+    return enabled?"enabled":"disabled";
+  }
   function statusControl(row){
-    const out=row.direction==="out",enabled=out?lending(row):isActive(row),d=data(row);
-    const state=enabled&&expired(row)?"expired":out&&d.exhausted?"warn":enabled?"enabled":"disabled";
+    const out=row.direction==="out",enabled=out?lending(row):isActive(row);
     return `<button type="button" class="sharing-status-button" data-action="${out?"toggle":"use"}" data-id="${esc(row.id)}"
-      data-state="${state}" aria-pressed="${enabled}" aria-label="${label("启用凭据")}" title="${label(enabled?"停用":"启用")}"></button>`;
+      data-state="${statusState(row,enabled)}" aria-pressed="${enabled}" aria-label="${label("启用凭据")}" title="${label(enabled?"停用":"启用")}"></button>`;
+  }
+  function previewStatusChange(button,row,enabled){
+    // Keep the confirmed snapshot intact until the server accepts the change.
+    const borrowed=row.direction==="in";
+    function show(control,pressed){
+      control.setAttribute("aria-pressed",String(pressed));
+      control.dataset.state=statusState(row,pressed);
+      control.title=tr("正在切换…");
+      control.closest("td").dataset.state=pressed?"enabled":"disabled";
+      if(borrowed)control.closest("tr").classList.toggle("current",pressed);
+    }
+    if(borrowed&&enabled){
+      const previous=get(row.kind+"-credential-rows").querySelector('.sharing-status-button[aria-pressed="true"]');
+      if(previous)show(previous,false);
+    }
+    show(button,enabled);
   }
   function fieldValue(row,field,text){
     if(row.direction!=="out"&&field!=="label")return `<span title="${label("由提供方管理")}">${text}</span>`;
@@ -309,7 +329,16 @@ globalThis.InspectorSharing=(()=>{
       const identifier=dataValue.action==="credential_issue"?result.issued_id:dataValue.action==="credential_use"&&dataValue.link?(dataValue.kind==="quota"?result.client?.active_id:result.egress?.selection?.active_id):null;
       globalThis.inspectorRestartNotices?.sharing(result);
       highlightCredential(identifier,state);
-      render(state);if(link)await copy(link,dataValue.action==="credential_issue"?dataValue.kind+"-generate":"sharing-copy-"+dataValue.id);else if(success!==null&&result.reload_required===true)message(dataValue.action==="credential_delete"?"已删除凭据。请重新加载 Codex 配置或重启 ChatGPT 应用。":"已切换额度来源。请重新加载 Codex 配置或重启 ChatGPT 应用。");else message(success===null?"":success||"已更新，新请求使用当前设置。");return result;
+      if(link){
+        render(state);
+        await copy(link,dataValue.action==="credential_issue"?dataValue.kind+"-generate":"sharing-copy-"+dataValue.id);
+      }else{
+        // Render once after unlocking the controls in finally.
+        current=state;
+        if(success!==null&&result.reload_required===true)message(dataValue.action==="credential_delete"?"已删除凭据。请重新加载 Codex 配置或重启 ChatGPT 应用。":"已切换额度来源。请重新加载 Codex 配置或重启 ChatGPT 应用。");
+        else message(success===null?"":success||"已更新，新请求使用当前设置。");
+      }
+      return result;
     }catch(error){message(error.message,true);}finally{busy=false;button?.setAttribute("aria-busy","false");if(button)button.disabled=false;if(current)render(current);}}
   async function refresh(){if(!active||document.hidden||busy||editing||deleting||calendar||dragging||weeklyPickerOpen())return;controller?.abort();const task=new AbortController();controller=task;try{const value=await request(null,task.signal);if(active&&!task.signal.aborted)render(value);}catch(error){if(error.name!=="AbortError")message(error.message,true);}finally{if(controller===task)controller=null;}}
   function finishDrag(restore=true){
@@ -501,8 +530,17 @@ globalThis.InspectorSharing=(()=>{
     if(command==="weekly")return;
     if(command==="delete"){openDelete(row);return;}
     if(command==="field"){openInline(row,button.dataset.field,button);return;}if(editing)closeInline(false);if(command==="copy"){await action(button,{action:"credential_copy",id:row.id});return;}
-    if(command==="toggle")await action(button,{action:"credential_edit",id:row.id,enabled:!lending(row)},null);
-    if(command==="use")await action(button,isActive(row)?(row.kind==="quota"?{action:"client_disconnect"}:{action:"egress_select",mode:"local"}):{action:"credential_use",kind:row.kind,id:row.id});
+    if(command==="toggle"){
+      const enabled=!lending(row);
+      previewStatusChange(button,row,enabled);
+      await action(button,{action:"credential_edit",id:row.id,enabled},null);
+    }
+    if(command==="use"){
+      const enabled=!isActive(row);
+      previewStatusChange(button,row,enabled);
+      const disconnect=row.kind==="quota"?{action:"client_disconnect"}:{action:"egress_select",mode:"local"};
+      await action(button,enabled?{action:"credential_use",kind:row.kind,id:row.id}:disconnect);
+    }
   });
   get("sharing-cards").addEventListener("change",async event=>{
     const input=event.target;if(input.dataset.action!=="weekly")return;

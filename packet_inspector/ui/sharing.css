@@ -119,6 +119,15 @@
 .sharing-status-button[aria-pressed=true]:is([data-state=warn],[data-state=expired]){color:color-mix(in srgb,var(--warn) 85%,var(--ink))}
 .sharing-status-button:hover:not(:disabled){border-color:currentColor;background:color-mix(in srgb,currentColor 14%,var(--panel))}
 .sharing-status-button:disabled{opacity:1}
+.sharing-status-button[aria-busy=true]{cursor:progress}
+.sharing-status-button[aria-busy=true]::after{
+  box-sizing:border-box;border:2px solid currentColor;border-right-color:transparent;
+  animation:sharing-status-wait 0s .2s forwards,sharing-spin .8s linear .2s infinite
+}
+@keyframes sharing-status-wait{to{background-color:transparent}}
+@media(prefers-reduced-motion:reduce){
+  .sharing-status-button[aria-busy=true]::after{animation:sharing-status-wait 0s .2s forwards}
+}
 @media(forced-colors:active){.sharing-status-button::after{forced-color-adjust:none;background:ButtonText}}
 .sharing-expiry-cell{display:inline-flex;align-items:center;width:calc(10ch + 16px)}
 .sharing-table .sharing-expiry-trigger{display:inline-flex;align-items:center;justify-content:space-between;width:100%;text-align:left}

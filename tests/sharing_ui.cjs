@@ -25,7 +25,11 @@ node("sharing-cards").querySelector=selector=>selector===".sharing-weekly-select
 context.globalThis=context;vm.createContext(context);vm.runInContext(fs.readFileSync("packet_inspector/ui/sharing.js","utf8"),context);
 const formMarkup=()=>node("quota-config").innerHTML+node("exit-config").innerHTML;
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
-const click=(target,dataset)=>{const button=new Element();button.dataset=dataset;return node(target).handlers.click({target:{closest:()=>button}});};
+const click=(target,dataset,button=new Element())=>{
+ button.dataset=dataset;
+ button.closest=selector=>node(dataset.id+selector);
+ return node(target).handlers.click({target:{closest:()=>button}});
+};
 const submit=id=>node(id).handlers.submit({preventDefault(){}});
 
 const borrowedStatus=(kind,id,enabled)=>{
@@ -130,7 +134,15 @@ const visualOrder=kind=>node(kind+"-credential-rows").rows.map(row=>row.querySel
  const borrowing={...host,host:{active:false,running:false},client:{active:true,active_id:"q2"}};
  pending.push({status:200,data:{...borrowing,reload_required:true}});await click("sharing-cards",{action:"use",id:"q2"});await flush();assert.equal(requests.at(-1).data.id,"q2");assert.equal(requests.at(-1).data.action,"credential_use");assert.match(node("sharing-message").textContent,/重启/);assert.equal(node("quota-generate").disabled,true);
  borrowedStatus("quota","q2",true);
- pending.push({status:400,data:{error:"synthetic quota stop failure"}});await click("sharing-cards",{action:"use",id:"q2"});assert.deepEqual(requests.at(-1).data,{action:"client_disconnect"});borrowedStatus("quota","q2",true);
+ const quotaSwitch=new Element();
+ pending.push(new Promise(resolve=>{release=resolve;}));
+ const disconnect=click("sharing-cards",{action:"use",id:"q2"},quotaSwitch);
+ assert.equal(quotaSwitch.attributes["aria-pressed"],"false","The switch updates before the server replies");
+ assert.equal(quotaSwitch.attributes["aria-busy"],"true");
+ assert.deepEqual(requests.at(-1).data,{action:"client_disconnect"});
+ release({status:400,data:{error:"synthetic quota stop failure"}});
+ await disconnect;
+ borrowedStatus("quota","q2",true);
  const localQuota={...borrowing,client:{active:false}};
  pending.push({status:200,data:localQuota});await click("sharing-cards",{action:"use",id:"q2"});assert.deepEqual(requests.at(-1).data,{action:"client_disconnect"});borrowedStatus("quota","q2",false);
  pending.push({status:400,data:{error:"synthetic quota start failure"}});await click("sharing-cards",{action:"use",id:"q2"});assert.deepEqual(requests.at(-1).data,{action:"credential_use",kind:"quota",id:"q2"});borrowedStatus("quota","q2",false);
@@ -204,7 +216,19 @@ const visualOrder=kind=>node(kind+"-credential-rows").rows.map(row=>row.querySel
  pending.push({status:200,data:{...host,used_quota_edit_supported:undefined}});await interval();const beforeLegacyUsed=requests.length;edit("q1","used");assert.equal(requests.length,beforeLegacyUsed);assert.equal(node("sharing-inline-editor").hidden,true);assert.match(node("sharing-message").textContent,/不支持修改已用额度/);
  pending.push({status:200,data:host});await interval();
  pending.push({status:200,data:{...host,host:{active:false,running:false}}});await interval();assert.match(node("quota-credential-rows").innerHTML,/data-action="toggle"[^>]*title="启用"/,"A stopped channel is shown as disabled even if its saved flag is true");pending.push({status:200,data:{...host,reload_required:true}});await click("sharing-cards",{action:"toggle",id:"q1"});assert.equal(requests.at(-1).data.enabled,true,"Enable opens the channel even if its saved flag was already true");assert.equal(node("sharing-message").hidden,true,"Enabling does not show a success or reload toast");
- pending.push({status:400,data:{error:"Toggle failed"}});await click("sharing-cards",{action:"toggle",id:"q1"});assert.equal(node("sharing-message").hidden,false);assert.equal(node("sharing-message").textContent,"Toggle failed");
+ const lendingSwitch=new Element();
+ pending.push(new Promise(resolve=>{release=resolve;}));
+ const stopLending=click("sharing-cards",{action:"toggle",id:"q1"},lendingSwitch);
+ assert.equal(lendingSwitch.attributes["aria-pressed"],"false");
+ assert.equal(lendingSwitch.disabled,true);
+ const inFlightRequests=requests.length;
+ await interval();
+ await click("sharing-cards",{action:"toggle",id:"q1"});
+ assert.equal(requests.length,inFlightRequests,"Polling and repeated clicks cannot race a pending switch");
+ release({status:400,data:{error:"Toggle failed"}});
+ await stopLending;
+ assert.match(node("quota-credential-rows").innerHTML,/data-action="toggle" data-id="q1"[^>]*aria-pressed="true"/);
+ assert.equal(node("sharing-message").hidden,false);assert.equal(node("sharing-message").textContent,"Toggle failed");
  const before=requests.length;pending.push({status:400,data:{error:"此凭据的本期额度已用完。"}});await click("sharing-cards",{action:"use",id:"q2"});assert.equal(requests.length,before+1);assert.match(node("sharing-message").textContent,/额度已用完/);
  const legacyDate=new Date(Date.now()+3600000);legacyDate.setMinutes(17,23,0);const legacyExpiry=legacyDate.getTime()/1000,legacy={...host,credentials:[{...outgoing,expires_at:legacyExpiry,budget_nanos:10000000}]};pending.push({status:200,data:legacy});await interval();edit("q1","expires_at");assert.equal(node("sharing-inline-expiry").value,day(legacyExpiry*1000));assert.equal(node("sharing-inline-expiry-display").textContent,day(legacyExpiry*1000)+" "+String(legacyDate.getHours()).padStart(2,"0")+":17","Existing non-midnight deadlines retain their actual time");const unchangedRequests=requests.length;assert.equal(node("sharing-inline-expiry-calendar").hidden,false);calendarKey("sharing-inline-expiry","Escape");edit("q1","expires_at");noExpiry("sharing-inline-expiry",true);noExpiry("sharing-inline-expiry",false);await save();assert.equal(requests.length,unchangedRequests,"An untouched legacy deadline preserves its original hour, minutes, and seconds without a request");
  edit("q1","label");node("sharing-inline-value").value="Legacy alias";pending.push({status:200,data:legacy});await save();assert.equal(JSON.stringify(requests.at(-1).data),JSON.stringify({action:"credential_edit",id:"q1",label:"Legacy alias"}),"Unrelated updates must not submit legacy budget or expiry");
