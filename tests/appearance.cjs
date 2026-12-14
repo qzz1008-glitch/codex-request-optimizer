@@ -23,10 +23,55 @@ function contrastRatio(first,second){
   return (Math.max(...levels)+.05)/(Math.min(...levels)+.05);
 }
 
+async function checkViewMotion(page){
+  await page.bringToFront();
+  await page.locator('#view-sharing').waitFor({state:'visible'});
+  const switches=await page.evaluate(()=>{
+    const group=document.getElementById('view-toggle'),buttons=[...group.querySelectorAll('button')];
+    const anchored=CSS.supports('(position-anchor:--active-view) and (width:anchor-size(width))');
+    const indicator=()=>getComputedStyle(group,'::after');
+    const center=()=>parseFloat(indicator().left)+parseFloat(indicator().width)/2;
+    const checks=[];
+    let current=0;
+    for(const next of [1,2,0,2,1,0]){
+      const panel=document.getElementById(current===2||next===2?'sharing-view':'token-trend-view');
+      const from=center(),target=buttons[next].getBoundingClientRect();
+      const to=target.left+target.width/2-group.getBoundingClientRect().left;
+      buttons[next].click();
+      const line=group.getAnimations({subtree:true}).find(a=>a.transitionProperty==='left');
+      const slide=panel.getAnimations().find(a=>a.transitionProperty==='transform');
+      if(anchored){
+        if(!line||!slide)throw Error('Missing view transition '+current+' -> '+next);
+        const timing=slide.effect.getTiming(),other=line.effect.getTiming();
+        checks.push(timing.duration===other.duration&&timing.easing===other.easing);
+        line.currentTime=slide.currentTime=timing.duration/4;
+        const dx=new DOMMatrixReadOnly(getComputedStyle(panel).transform).m41/panel.offsetWidth;
+        const distance=(center()-from)/(to-from);
+        checks.push(distance>0&&distance<1&&Math.abs(distance-(next>current?1-dx:dx))<.002);
+      }else checks.push(getComputedStyle(buttons[next],'::after').borderBottomWidth==='2px');
+      for(const effect of [...group.getAnimations({subtree:true}),...panel.getAnimations()])effect.finish();
+      checks.push(buttons[next].getAttribute('aria-pressed')==='true'&&(!anchored||Math.abs(center()-to)<.1));
+      current=next;
+    }
+    return checks;
+  });
+  assert.ok(switches.every(Boolean),'The selected underline and panel travel together in all six directions');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const immediate=await page.evaluate(()=>{
+    const group=document.getElementById('view-toggle');
+    document.getElementById('view-trends').click();
+    const moving=group.getAnimations({subtree:true}).length||document.getElementById('token-trend-view').getAnimations().length;
+    document.getElementById('view-records').click();
+    return !moving;
+  });
+  assert.ok(immediate,'Reduced motion switches both views immediately');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+}
+
 async function run(){
   const browser=await chromium.launch({executablePath,headless:true});
   try {
-    const context=await browser.newContext({viewport:{width:1280,height:760},colorScheme:'dark'});
+    const context=await browser.newContext({viewport:{width:1280,height:760},colorScheme:'dark',reducedMotion:'no-preference'});
     const status={profile:{active:false},storage:{count:0,stored:0,revision:1},max_packets:2000,ui_language:'zh'};
     const responses={
       '/api/status':status,'/api/context-settings':{context_tokens:null,compact_tokens:null,max_context_tokens:500000},
@@ -74,6 +119,7 @@ async function run(){
       const actions=header.querySelector('.header-actions').getBoundingClientRect();
       return Math.abs(views.left+views.width/2-innerWidth/2)<1 && views.right<actions.left;
     }),true,'The view switch stays at the window center');
+    await checkViewMotion(page);
     const open=async()=>{
       await page.locator('#settings-open').click();
       await page.locator('#settings-dialog').waitFor({state:'visible'});

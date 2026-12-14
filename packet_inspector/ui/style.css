@@ -188,7 +188,8 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 .header-actions{display:flex;flex:none;align-items:center;position:relative;margin-inline-start:auto;gap:12px}
 
 /* Only the details pane takes the remaining window width. */
-.workspace-stage{--workspace-switch-time:280ms;--workspace-switch-easing:cubic-bezier(.22,.72,.26,1);position:relative;display:flex;flex:1;min-width:0;min-height:0;isolation:isolate;overflow:clip}
+:root{--workspace-switch-time:280ms;--workspace-switch-easing:cubic-bezier(.22,.72,.26,1)}
+.workspace-stage{position:relative;display:flex;flex:1;min-width:0;min-height:0;isolation:isolate;overflow:clip}
 .workspace{display:grid;flex:1;min-height:0;min-width:0;height:auto;grid-template-columns:300px 400px minmax(0,1fr);grid-template-rows:minmax(0,1fr);isolation:isolate;overflow:hidden}
 .workspace.skip-view-slide{--workspace-switch-time:0ms}
 .workspace>.sessions-sidebar{grid-area:1/1}
@@ -277,8 +278,23 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .view-toggle svg{display:block;width:19px;height:19px;pointer-events:none}
 .view-toggle button[aria-pressed=true]{color:var(--accent)}
-.view-toggle button[aria-pressed=true]::after{
-  content:"";position:absolute;inset:auto 9px -1px;border-bottom:2px solid currentColor
+/* One underline follows the selected icon even when the sharing button is hidden. */
+@supports (position-anchor:--active-view) and (width:anchor-size(width)){
+  .view-toggle button[aria-pressed=true]{anchor-name:--active-view}
+  .view-toggle::after{
+    content:"";position:absolute;position-anchor:--active-view;pointer-events:none;
+    left:calc(anchor(left) + 9px);width:calc(anchor-size(width) - 18px);bottom:-1px;
+    border-bottom:2px solid var(--accent)
+  }
+  @media(prefers-reduced-motion:no-preference){
+    .view-toggle::after{transition:left var(--workspace-switch-time) var(--workspace-switch-easing)}
+    .view-toggle button{transition:color var(--workspace-switch-time) var(--workspace-switch-easing)}
+  }
+}
+@supports not ((position-anchor:--active-view) and (width:anchor-size(width))){
+  .view-toggle button[aria-pressed=true]::after{
+    content:"";position:absolute;inset:auto 9px -1px;border-bottom:2px solid currentColor
+  }
 }
 @media(hover:hover){
   .view-toggle button:hover{color:var(--accent);background:var(--surface-hover,#f5f8fd)}
@@ -287,10 +303,10 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .app-header :is(.view-toggle,.window-controls) button:focus-visible{outline-offset:-3px}
 /* Keep a clear path to the server dropdown below the desktop minimum size. */
 @container inspector-window (max-width:1050px){
-  .desktop-titlebar .view-toggle{position:static;transform:none}
+  .desktop-titlebar .view-toggle{position:relative;inset:auto;transform:none}
 }
 @container inspector-window (max-width:760px){
-  .view-toggle{position:static;transform:none;gap:0}
+  .view-toggle{position:relative;inset:auto;transform:none;gap:0}
   .view-toggle button{min-width:34px;padding-inline:6px}
 }
 
