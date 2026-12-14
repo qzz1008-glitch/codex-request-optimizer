@@ -215,7 +215,7 @@ async function run() {
     await page.setViewportSize({width:1120,height:900});
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});statusData.restart_notice={revision:50,items:[{key:'connection',target:'chatgpt',scope:''}]};notice.ingest();},language);
     const [views,badge,connect,settings,controls]=await rects(page,['view-toggle','restart-notice-open','request-compression','settings-open','window-controls']);
-    assert(views[0]+views[2]<=badge[0]&&badge[0]+badge[2]<=connect[0]&&connect[0]+connect[2]<=settings[0]&&settings[0]+settings[2]<=controls[0],
+    assert(connect[0]+connect[2]<=views[0]&&views[0]+views[2]<=badge[0]&&badge[0]+badge[2]<=settings[0]&&settings[0]+settings[2]<=controls[0],
       'header controls must fit beside the view switch: '+JSON.stringify({language,views,badge,connect,settings,controls}));
   }cases++;
   const pendingCases=[
@@ -243,7 +243,7 @@ async function run() {
         'Restart targets must fit in the badge: '+example.name+' / '+language);
       assert.equal(await page.locator('#restart-notice-label').evaluate(node=>getComputedStyle(node).whiteSpace),'nowrap');
       const [views,badge,connect]=await rects(page,['view-toggle','restart-notice-open','request-compression']);
-      assert(views[0]+views[2]<=badge[0]&&badge[0]+badge[2]<=connect[0],'Named targets must fit the header');
+      assert(connect[0]+connect[2]<=views[0]&&views[0]+views[2]<=badge[0],'Named targets must fit the header');
       const [header]=await page.locator('.app-header').evaluate(node=>{const box=node.getBoundingClientRect();return [[box.y,box.height]];});
       assert(badge[1]>=header[0]&&badge[1]+badge[3]<=header[0]+header[1],'The restart badge must stay inside the title bar');
       await page.locator('#restart-notice-open').click();
@@ -298,7 +298,7 @@ async function run() {
     restart_notice:{revision:1,items:[{key:'connection',target:'chatgpt',scope:''}]},provider_warnings:[]});
   const warningHeaderIds=['view-toggle',...headerIds];
   const normalHeader=await rects(page,warningHeaderIds);
-  const surface=page.locator('.restart-notice-surface');
+  const surface=page.locator('#restart-notice-open');
   const pendingColor=await surface.evaluate(node=>getComputedStyle(node).backgroundColor);
   await page.evaluate(()=>{statusData.provider_warnings=[{provider:'fixture',detail:'Synthetic connection warning'}];notice.ingest();});
   assert.deepEqual(await rects(page,warningHeaderIds),normalHeader,'errors replace the badge without shifting the other controls');

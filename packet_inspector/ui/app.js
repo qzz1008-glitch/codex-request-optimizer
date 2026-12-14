@@ -4,29 +4,17 @@ globalThis.InspectorConnections = {
   create({request}) {
     const get=id=>document.getElementById(id), tr=value=>uiI18n.t(value);
     const panel=get("connection-panel"), controls=get("connection-controls");
-    const headerToggle=get("request-compression"), servers=get("server-list-trigger");
-    const localLabel=controls.querySelector(".connection-local-label");
-    const restartBadge=get("restart-notice-open");
-    const restartSurface = restartBadge.querySelector(".restart-notice-surface");
-    const restartLabel = get("restart-notice-label");
-    const restartOutline = restartBadge.querySelector(".restart-notice-outline path");
-    const restartCaption = restartBadge.querySelector(".restart-notice-caption");
-    const restartMotion = matchMedia("(prefers-reduced-motion: no-preference)");
-    const supportsRestartMorph = CSS.supports("d", 'path("M 0 0 L 1 1")');
-    const viewToggle=get("view-toggle");
-    const settingsButton=get("settings-open");
+    const servers=get("server-list-trigger");
     const dialog=get("devices-confirm-dialog"), list=get("connection-devices-list");
     const applyButton=get("devices-confirm-apply"), cancelButton=get("devices-confirm-cancel");
     const nativePopover="popover" in HTMLElement.prototype;
     const nodes=new Map(), confirmNodes=new Map(), pending=new Map(), reconnectPrompts=new Map();
-    let rows=[],hasServers=false,loading=false,submitting=false,catalogError="",revision="",timer=null,closeTimer=null,hover=false;
-    let openRequested=false,focusOnOpen=false;
+    let rows=[],hasServers=false,loading=false,submitting=false,catalogError="",revision="",timer=null;
+    let mode=null,openTimer=null,closeTimer=null,focusOnOpen=false;
     let plan=null,finished=false,disposed=false;
-    const restartDuration = 280;
-    let restartAnimations = [], restartBendFactor = .85;
     const text=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
     const isOpen=()=>nativePopover?panel.matches(":popover-open"):!panel.hidden;
-    const inDropdown=node=>controls.contains(node)||panel.contains(node)||(isOpen()&&restartBadge.contains(node));
+    const inDropdown=node=>servers.contains(node)||panel.contains(node);
     const busy=row=>!!row.busy;
     const desired=action=>action==="activate"?"connected":"disconnected";
     const operationError=(row,action)=>row.error||(action==="reconnect"?row.codex_reconnect?.error:"");
@@ -91,7 +79,6 @@ globalThis.InspectorConnections = {
     }
     function render() {
       servers.hidden=!hasServers;
-      controls.tabIndex=hasServers?-1:0;
       for(const [id,value] of nodes)if(!rows.some(row=>row.id===id)){value.root.remove();nodes.delete(id);}
       for(const row of rows) {
         const value=rowNodes(row);text(value.label,row.name);
@@ -145,183 +132,47 @@ globalThis.InspectorConnections = {
       get("devices-confirm-hint").hidden=finished&&!failed&&plan.action!=="reconnect"&&!selected[0].reload_required;
       dialog.setAttribute("aria-busy",String(submitting||running));
     }
-    function toggleDivider(toggle) {
-      const [disconnect, connect] = toggle.children;
-      return (disconnect.getBoundingClientRect().right + connect.getBoundingClientRect().left) / 2;
-    }
     function place() {
-      if (!isOpen()) return;
-      const trigger = controls.getBoundingClientRect();
-      const localToggle = headerToggle.getBoundingClientRect();
-      const settingsLeft = settingsButton.getBoundingClientRect().left;
-      const panelRight = Math.min(innerWidth - 12, (localToggle.right + settingsLeft) / 2);
-      const frameEndPadding = Math.max(0, panelRight - localToggle.right);
-      const label = localLabel.getBoundingClientRect();
-      const deviceToggle = list.querySelector(".connection-device-actions");
-      const address = list.querySelector(".connection-device-info strong");
-      panel.style.setProperty("--connection-panel-top", `${trigger.bottom + 4}px`);
-      panel.style.paddingInlineEnd = "";
-      if (deviceToggle) {
-        const localEnd = localToggle.right - toggleDivider(headerToggle);
-        const remoteEnd = deviceToggle.getBoundingClientRect().right - toggleDivider(deviceToggle);
-        // Align both dividers while allowing for the scrollbar and the two different button widths.
-        const edgeInset = panel.offsetWidth - panel.clientWidth - 1;
-        panel.style.paddingInlineEnd = `${Math.max(0, frameEndPadding + localEnd - remoteEnd - edgeInset)}px`;
-      }
-      const addressInset = address ? address.getBoundingClientRect().left - panel.getBoundingClientRect().left : 28;
-      const minWidth = addressInset + label.width + 8 + trigger.width + frameEndPadding;
-      const availableWidth = panelRight - viewToggle.getBoundingClientRect().right - 4;
-      panel.style.setProperty("--connection-panel-min-width", `${minWidth}px`);
-      panel.style.setProperty("--connection-panel-available-width", `${Math.max(minWidth, availableWidth)}px`);
-      const {width} = panel.getBoundingClientRect();
-      const panelLeft = Math.max(12, panelRight - width);
-      panel.style.left = `${panelLeft}px`;
-      controls.style.setProperty("--connection-frame-left", `${panelLeft - trigger.left}px`);
-      controls.style.setProperty("--connection-frame-width", `${width}px`);
-      // The local label and the end of the compact badge align with the server addresses.
-      controls.parentElement.style.setProperty("--connection-local-start", `${panelLeft + addressInset - trigger.left}px`);
-    }
-    function restartSurfaceFrame() {
-      const {x, y, width, height} = restartSurface.getBoundingClientRect();
-      const {borderRadius, backgroundColor, borderTopColor} = getComputedStyle(restartSurface);
-      const radius = Math.min(width / 2, height / 2, Number.parseFloat(borderRadius));
-      // Inset the path by half its stroke to match the static badge's border box.
-      return {x:x + width / 2, y:y + height / 2, halfWidth:(width - 1) / 2, halfHeight:(height - 1) / 2,
-        radius:Math.max(0, radius - .5), fill:backgroundColor, stroke:borderTopColor};
-    }
-    function restartCaptionFrame() {
-      const {left, top, width} = restartLabel.getBoundingClientRect();
-      return {left:`${left}px`, top:`${top}px`, width:`${width}px`, color:getComputedStyle(restartLabel).color};
-    }
-    function restartOutlinePath(front, tail, direction) {
-      function roundedEnd({x, y, halfHeight, radius}, outward, vertical) {
-        const endX = x + outward * radius;
-        const tangentX = x + outward * radius * .552285;
-        const tangentY = vertical * radius * .552285;
-        const startY = y - vertical * halfHeight, finishY = y + vertical * halfHeight;
-        const firstCorner = startY + vertical * radius, lastCorner = finishY - vertical * radius;
-        return `C ${tangentX} ${startY} ${endX} ${firstCorner - tangentY} ${endX} ${firstCorner} V ${lastCorner} ` +
-          `C ${endX} ${lastCorner + tangentY} ${tangentX} ${finishY} ${x} ${finishY}`;
-      }
-      const span = (front.x - tail.x) / 3;
-      const frontTop = front.y - front.halfHeight, frontBottom = front.y + front.halfHeight;
-      const tailTop = tail.y - tail.halfHeight, tailBottom = tail.y + tail.halfHeight;
-      return `M ${tail.x} ${tailTop} C ${tail.x + span} ${tailTop} ${front.x - span} ${frontTop} ${front.x} ${frontTop} ` +
-        `${roundedEnd(front, direction, 1)} C ${front.x - span} ${frontBottom} ${tail.x + span} ${tailBottom} ${tail.x} ${tailBottom} ` +
-        `${roundedEnd(tail, -direction, -1)} Z`;
-    }
-    function restartOutlineFrames(capsule, dot, captionEnd) {
-      const direction = dot.x >= capsule.x ? 1 : -1;
-      const bend = Math.min(6, Math.abs(dot.x - capsule.x) / 9) * restartBendFactor;
-      const mix = (start, end, progress) => start + (end - start) * progress;
-      function ease(time, start, end) {
-        const t = Math.min(1, Math.max(0, (time - start) / (end - start)));
-        return t * t * (3 - 2 * t);
-      }
-      function end(side, travel, shrink, pinch = 0) {
-        const halfHeight = mix(capsule.halfHeight, dot.halfHeight, shrink) - pinch;
-        return {
-          x:mix(capsule.x + side * (capsule.halfWidth - capsule.radius), dot.x, travel),
-          y:mix(capsule.y, dot.y, travel) + 4 * bend * travel * (1 - travel),
-          halfHeight,
-          radius:Math.min(halfHeight, mix(capsule.radius, dot.radius, shrink))
-        };
-      }
-      const steps = 24;
-      const frames = Array.from({length:steps + 1}, (_, index) => {
-        const time = index / steps;
-        const frontTravel = ease(time, .08, .8), tailTravel = ease(time, .24, 1);
-        const pinch = dot.halfHeight * frontTravel * tailTravel * (1 - tailTravel);
-        const front = end(direction, frontTravel, ease(time, .07, .72));
-        const tail = end(-direction, tailTravel, ease(time, .2, .84), pinch);
-        return {offset:time, d:`path("${restartOutlinePath(front, tail, direction)}")`};
-      });
-      Object.assign(frames[0], {fill:capsule.fill, stroke:capsule.stroke});
-      Object.assign(frames[steps], {fill:dot.fill, stroke:dot.stroke});
-      frames.push({offset:captionEnd, fill:capsule.fill, stroke:capsule.stroke});
-      return frames.sort((a, b) => a.offset - b.offset);
-    }
-    function stopRestartMorph() {
-      restartBadge.removeAttribute("data-morphing");
-      for (const animation of restartAnimations) animation.cancel();
-      restartAnimations = [];
-    }
-    function playRestartMorph(expanded, capsule, dot, caption) {
-      const playbackRate = expanded ? 1 : -1;
-      const [current] = restartAnimations;
-      if (current && current.playState !== "finished") {
-        if (current.currentTime === (expanded ? restartDuration : 0)) stopRestartMorph();
-        else for (const animation of restartAnimations) {
-          animation.updatePlaybackRate(playbackRate);
-          animation.play();
-        }
-        return;
-      }
-      stopRestartMorph();
-      if (expanded) restartBendFactor = .75 + Math.random() * .25;
-      Object.assign(restartCaption.style, caption);
-      restartCaption.dataset.caption = restartLabel.textContent;
-      restartBadge.dataset.morphing = "";
-      const captionEnd = .18;
-      const timing = {duration:restartDuration, fill:"both"};
-      const outline = restartOutline.animate(restartOutlineFrames(capsule, dot, captionEnd), timing);
-      const label = restartCaption.animate([{opacity:1}, {offset:captionEnd, opacity:0}, {opacity:0}], timing);
-      restartAnimations = [outline, label];
-      for (const animation of restartAnimations) {
-        animation.currentTime = expanded ? 0 : restartDuration;
-        animation.playbackRate = playbackRate;
-      }
-      outline.onfinish = () => {
-        if (restartAnimations[0] === outline && outline.playState === "finished") stopRestartMorph();
-      };
-    }
-    function setPanelMode(mode) {
-      const expanded = mode !== null;
-      servers.setAttribute("aria-expanded",String(expanded));
-      if (expanded === controls.hasAttribute("data-server-panel-open")) return;
-      const animate = supportsRestartMorph && restartMotion.matches && restartBadge.dataset.visible === "true";
-      const from = animate ? restartSurfaceFrame() : null;
-      const caption = animate && expanded ? restartCaptionFrame() : null;
-      if (expanded) {
-        controls.dataset.serverPanelOpen = mode;
-        place();
-      } else controls.removeAttribute("data-server-panel-open");
-      if (!from) return stopRestartMorph();
-      const to = restartSurfaceFrame();
-      playRestartMorph(expanded, expanded ? from : to, expanded ? to : from, caption ?? restartCaptionFrame());
+      if(!isOpen())return;
+      const trigger=controls.getBoundingClientRect();
+      panel.style.setProperty("--connection-panel-top",trigger.bottom+12+"px");
+      panel.style.setProperty("--connection-panel-left",trigger.left+"px");
     }
     function hide() {
-      clearTimeout(closeTimer);
-      openRequested=false;focusOnOpen=false;
-      if(nativePopover){if(isOpen())panel.hidePopover();}else{panel.hidden=true;}
-      setPanelMode(null);
+      clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=closeTimer=null;
+      mode=null;focusOnOpen=false;
+      servers.removeAttribute("aria-busy");
+      servers.setAttribute("aria-expanded","false");
+      if(nativePopover){if(isOpen())panel.hidePopover();}else panel.hidden=true;
     }
-    function focusFirstAction() {
-      controls.dataset.serverPanelOpen="";
-      panel.querySelector("button:not(:disabled):not([hidden])")?.focus();
-    }
-    function show(focus=false) {
-      clearTimeout(closeTimer);
-      if(document.querySelector("dialog[open]"))return;
-      if(isOpen()) {
-        if(focus)focusFirstAction();
-        return;
+    function show(nextMode="pinned",focus=false) {
+      if(disposed||!hasServers||document.querySelector("dialog[open]"))return;
+      clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=closeTimer=null;
+      mode=nextMode;focusOnOpen ||= focus;
+      if(isOpen())openAfterPoll();
+      else {
+        servers.setAttribute("aria-busy","true");
+        poll();
       }
-      openRequested=true;focusOnOpen ||= focus;
-      poll();
     }
     function openAfterPoll() {
-      const focus=focusOnOpen;
-      const shouldOpen=openRequested&&hasServers&&(hover||controls.contains(document.activeElement));
-      openRequested=false;focusOnOpen=false;
-      if(!shouldOpen||disposed||document.querySelector("dialog[open]"))return;
-      if(nativePopover)panel.showPopover({source:controls});else{panel.hidden=false;}
-      setPanelMode(hover&&!focus?"hover":"");
-      if(focus)focusFirstAction();
+      if(!mode||disposed)return;
+      if(!hasServers||document.querySelector("dialog[open]")){hide();return;}
+      servers.removeAttribute("aria-busy");
+      if(!isOpen()){
+        panel.toggleAttribute("data-preview",mode==="hover");
+        if(nativePopover)panel.showPopover({source:servers});else panel.hidden=false;
+        servers.setAttribute("aria-expanded","true");
+        place();
+      }
+      if(focusOnOpen){
+        focusOnOpen=false;
+        panel.querySelector("button:enabled:not([hidden])")?.focus();
+      }
     }
     function leave() {
-      hover=false;clearTimeout(closeTimer);
-      closeTimer=setTimeout(()=>{if(!hover&&!inDropdown(document.activeElement))hide();},180);
+      clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=closeTimer=null;
+      if(mode==="hover")closeTimer=setTimeout(hide,200);
     }
     function schedule() {
       clearTimeout(timer);
@@ -413,38 +264,46 @@ globalThis.InspectorConnections = {
       finally {submitting=false;offerReconnect();render();schedule();}
     }
     if(!nativePopover){panel.hidden=true;panel.classList.add("connection-panel-fallback");}
-    else panel.addEventListener("toggle",()=>{if(!isOpen())setPanelMode(null);});
-    restartMotion.addEventListener("change",()=>{
-      if(!restartMotion.matches)stopRestartMorph();
+    else panel.addEventListener("toggle",()=>{if(!isOpen()&&servers.getAttribute("aria-expanded")==="true")hide();});
+    // Discover a first SSH target without opening a popup over the local switch.
+    for(const event of ["pointerenter","focusin"])controls.addEventListener(event,()=>{
+      if(!hasServers)poll();
     });
-    globalThis.addEventListener("inspector-appearance-change",stopRestartMorph);
-    for(const node of [controls,panel]) {
-      node.addEventListener("pointerenter",event=>{if(event.pointerType==="touch")return;hover=true;show();});
-      node.addEventListener("pointerleave",leave);
-      node.addEventListener("focusin",()=>{
-        if(node===panel&&isOpen())controls.dataset.serverPanelOpen="";
-        show();
-      });
-      node.addEventListener("focusout",leave);
-    }
-    restartBadge.addEventListener("pointerenter",event=>{
-      if(isOpen()&&event.pointerType!=="touch"){hover=true;clearTimeout(closeTimer);}
+    servers.addEventListener("pointerenter",event=>{
+      if(event.pointerType==="touch")return;
+      clearTimeout(closeTimer);clearTimeout(openTimer);
+      if(!mode)openTimer=setTimeout(()=>show("hover"),160);
     });
-    restartBadge.addEventListener("pointerleave",()=>{if(isOpen())leave();});
-    servers.addEventListener("click",()=>show(true));
+    servers.addEventListener("pointerleave",leave);
+    panel.addEventListener("pointerenter",()=>clearTimeout(closeTimer));
+    panel.addEventListener("pointerleave",leave);
+    panel.addEventListener("focusin",()=>{clearTimeout(closeTimer);mode="pinned";});
+    servers.addEventListener("click",event=>{
+      event.preventDefault();
+      if(mode==="pinned")hide();
+      else show("pinned",event.detail===0);
+    });
     controls.addEventListener("keydown",event=>{
-      if(event.key==="ArrowDown"){event.preventDefault();show(true);}
+      if(event.key==="ArrowDown"&&hasServers){event.preventDefault();show("pinned",true);}
     });
-    document.addEventListener("pointerdown",event=>{if(!inDropdown(event.target))hide();});
-    document.addEventListener("keydown",event=>{if(event.key==="Escape"&&(isOpen()||openRequested)){hide();event.stopPropagation();}});
-    globalThis.addEventListener("resize",()=>{stopRestartMorph();place();});
+    for(const event of ["pointerdown","focusin"])document.addEventListener(event,ev=>{
+      if((mode||openTimer)&&!inDropdown(ev.target))hide();
+    });
+    document.addEventListener("keydown",event=>{
+      if(event.key!=="Escape"||(!mode&&!openTimer))return;
+      const returnFocus=panel.contains(document.activeElement);
+      hide();
+      if(returnFocus)servers.focus();
+      event.stopPropagation();
+    });
+    globalThis.addEventListener("resize",place);
     applyButton.addEventListener("click",apply);
     cancelButton.addEventListener("click",()=>dialog.close());
     document.addEventListener("close",event=>{
       if(event.target instanceof HTMLDialogElement)offerReconnect();
       if(event.target===dialog)schedule();
     },true);
-    globalThis.addEventListener("pagehide",()=>{disposed=true;clearTimeout(timer);clearTimeout(closeTimer);});
+    globalThis.addEventListener("pagehide",()=>{disposed=true;clearTimeout(timer);hide();});
     render();poll();
     return {render,hide};
   }
@@ -645,13 +504,13 @@ globalThis.InspectorRestartNotice = {
       await openSettings();render();
       card.focus();
     });
-    const localToggle = $("connection-controls"), viewToggle = $("view-toggle");
+    const settings = $("settings-open"), viewToggle = $("view-toggle");
     const badgeSizeObserver = new ResizeObserver(() => {
       const gap = parseFloat(getComputedStyle(badge.parentElement).columnGap) || 0;
-      const available = localToggle.getBoundingClientRect().left - viewToggle.getBoundingClientRect().right - gap - 4;
+      const available = settings.getBoundingClientRect().left - viewToggle.getBoundingClientRect().right - gap - 4;
       badge.style.setProperty("--restart-badge-max-width", `${Math.max(24, available)}px`);
     });
-    for (const element of [badge.closest(".app-header"), viewToggle, localToggle, $("window-controls")]) {
+    for (const element of [badge.closest(".app-header"), viewToggle, settings, $("window-controls")]) {
       badgeSizeObserver.observe(element);
     }
     globalThis.addEventListener("pagehide", () => badgeSizeObserver.disconnect(), {once:true});
@@ -5444,7 +5303,7 @@ async function initializePage() {
   const startup=document.body.dataset.desktopStartup;
   const progress=$("desktop-startup-status");
   const workspace=document.querySelector(".workspace-stage");
-  const controls=startup?[$("view-toggle"),document.querySelector(".header-actions"),workspace]:[];
+  const controls=startup?[$("connection-controls"),$("view-toggle"),document.querySelector(".header-actions"),workspace]:[];
   state.polling=true;
   try {
     if(startup) {

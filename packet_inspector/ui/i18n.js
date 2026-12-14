@@ -56,6 +56,8 @@ const uiI18n = (() => {
   const english = {
     "接入管理":"Connection management",
     "本机 Codex 接入":"Local Codex connection",
+    "断开本机 Codex":"Disconnect local Codex",
+    "接入本机 Codex":"Connect local Codex",
     "服务器接入":"Server connections",
     "将接入本机的 Codex，包括检测到的 WSL 配置。":"Connect Codex on this computer, including detected WSL configurations.",
     "本机接入状态暂不可用。":"Local connection status is unavailable.",
