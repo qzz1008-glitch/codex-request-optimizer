@@ -1421,7 +1421,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   padding:2px;border:1px solid var(--line);border-radius:10px;background:var(--surface-subtle,#eff2f6)
 }
 :is(.compression-toggle,.connection-device-actions) button{
-  display:inline-flex;align-items:center;justify-content:center;position:relative;gap:5px;
+  display:inline-flex;align-items:center;justify-content:center;position:relative;
   min-width:56px;min-height:26px;padding:2px 8px;border-radius:7px;font-size:12px;font-weight:600;
   line-height:20px;color:var(--ink-secondary,#536278);background:transparent;white-space:nowrap
 }
@@ -1431,10 +1431,6 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 }
 :is(.compression-toggle,.connection-device-actions) button:last-child[aria-pressed=true]{
   color:var(--ink-on-fill,#fff);background:var(--accent)
-}
-:is(.compression-toggle,.connection-device-actions) button[aria-pressed=true]::before{
-  content:"";width:8px;height:4px;flex:none;border:solid currentColor;border-width:0 0 1.6px 1.6px;
-  transform:translateY(-1px) rotate(-45deg);pointer-events:none
 }
 @media(hover:hover){
   :is(.compression-toggle,.connection-device-actions) button:enabled:hover{color:var(--ink);background:var(--surface-hover,#ffffffbd)}
