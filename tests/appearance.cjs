@@ -94,6 +94,8 @@ async function checkViewMotion(page){
       }else checks.push(getComputedStyle(buttons[next],'::after').borderBottomWidth==='2px');
       for(const effect of [...group.getAnimations({subtree:true}),...panel.getAnimations()])effect.finish();
       checks.push(buttons[next].getAttribute('aria-pressed')==='true'&&(!anchored||Math.abs(center()-to)<.1));
+      const pressed=buttons.filter(button=>getComputedStyle(button,'::before').boxShadow.includes('inset'));
+      if(pressed.length!==1||pressed[0]!==buttons[next])throw Error('Only the selected view should appear pressed');
       current=next;
     }
     return checks;

@@ -276,8 +276,26 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   display:grid;position:relative;place-items:center;min-width:36px;min-height:32px;
   padding:0 8px;border:0;border-radius:0;background:transparent;color:var(--ink-secondary,#546379)
 }
-.view-toggle svg{display:block;width:19px;height:19px;pointer-events:none}
+.view-toggle button::before{
+  content:"";position:absolute;inset:0 1px;margin-block:auto;height:32px;
+  border-radius:9px;pointer-events:none
+}
+.view-toggle svg{display:block;position:relative;width:19px;height:19px;pointer-events:none}
 .view-toggle button[aria-pressed=true]{color:var(--accent)}
+.view-toggle button:is([aria-pressed=true],:active)::before{
+  background:var(--soft);
+  background:color-mix(in srgb,var(--soft),var(--accent) 7%);
+  box-shadow:inset 0 2px 3px var(--shadow-edge,#18337326),inset 0 0 0 1px color-mix(in srgb,var(--accent) 14%,transparent)
+}
+@media(hover:hover){
+  .view-toggle button:hover{color:var(--accent);background:transparent}
+  .view-toggle button[aria-pressed=false]:hover:not(:active)::before{background:var(--surface-hover,#f1f4f9)}
+}
+@media(prefers-reduced-motion:no-preference){
+  .view-toggle button::before{transition:background-color 120ms ease,box-shadow 120ms ease}
+  .view-toggle svg{transition:transform 110ms ease-out}
+  .view-toggle button:active svg{transform:translateY(1px) scale(.92)}
+}
 /* One underline follows the selected icon even when the sharing button is hidden. */
 @supports (position-anchor:--active-view) and (width:anchor-size(width)){
   .view-toggle button[aria-pressed=true]{anchor-name:--active-view}
@@ -295,9 +313,6 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   .view-toggle button[aria-pressed=true]::after{
     content:"";position:absolute;inset:auto 9px -1px;border-bottom:2px solid currentColor
   }
-}
-@media(hover:hover){
-  .view-toggle button:hover{color:var(--accent);background:var(--surface-hover,#f5f8fd)}
 }
 .app-header button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .app-header :is(.view-toggle,.window-controls) button:focus-visible{outline-offset:-3px}
