@@ -19,7 +19,7 @@ class PresentationTests(unittest.TestCase):
         self.identity, self.other = "1" * 32, "2" * 32
         self.server = SimpleNamespace(data_dir=self.data, link=SimpleNamespace(config=self.config),
                                       worker_id=self.identity, worker_state="standby", public_port=47844,
-                                      tray_status=Mock(return_value={}))
+                                      settings={"ui_language": "zh"}, tray_status=Mock(return_value={}))
         self.factory, self.retire = Mock(), Mock()
         self.tray = self.factory.return_value.start.return_value
         self.tray.thread.is_alive.return_value = True
@@ -130,6 +130,49 @@ class PresentationTests(unittest.TestCase):
             self.presentation._open_window()
         signal.assert_called_once_with(self.data)
         launch.assert_not_called()
+
+    def test_only_confirmed_hung_window_recovery_reopens_the_managed_desktop(self):
+        with patch("packet_inspector.window_lifecycle.activate_from_tray", side_effect=TimeoutError), \
+                patch("packet_inspector.window_lifecycle.tray_panel_host_running", return_value=True), \
+                patch("packet_inspector.window_lifecycle.recover_hung_window", side_effect=[False, True]) as recover, \
+                patch("packet_inspector.presentation.subprocess.Popen") as launch:
+            self.presentation._open_window()
+            launch.assert_not_called()
+            self.presentation._open_window()
+        self.assertEqual(recover.call_count, 2)
+        launch.assert_called_once()
+        self.assertNotIn("--background", launch.call_args.args[0])
+        self.assertNotIn("--tray-preload", launch.call_args.args[0])
+        from packet_inspector.startup_diagnostics import startup_records
+        records = startup_records(self.data / "logs")
+        self.assertEqual([record["phase"] for record in records], ["desktop.activation_timeout"] * 2)
+
+    def test_timeout_during_worker_handover_cannot_reopen_or_close_the_desktop(self):
+        with patch("packet_inspector.window_lifecycle.activate_from_tray", side_effect=TimeoutError), \
+                patch("packet_inspector.window_lifecycle.tray_panel_host_running", return_value=True), \
+                patch("packet_inspector.window_lifecycle.recover_hung_window") as recover, \
+                patch("packet_inspector.presentation.subprocess.Popen") as launch:
+            def handover(_folder, _executable, current, **_options):
+                self.assertTrue(current())
+                self.active(self.other)
+                self.assertFalse(current())
+                return True
+            recover.side_effect = handover
+            self.presentation._open_window()
+            self.presentation._open_window()
+            recover.assert_called_once()
+            launch.assert_not_called()
+
+    def test_concurrent_double_clicks_have_one_activation_in_flight(self):
+        with patch("packet_inspector.window_lifecycle.activate_from_tray") as activate, \
+                patch("packet_inspector.presentation.subprocess.Popen") as launch:
+            def second_click(_folder):
+                self.presentation._open_window()
+                return True
+            activate.side_effect = second_click
+            self.presentation._open_window()
+            activate.assert_called_once()
+            launch.assert_not_called()
 
     def test_ready_panel_is_signaled_directly_without_starting_another_exe(self):
         with patch("packet_inspector.window_lifecycle.request_tray_panel", return_value=True) as signal, \

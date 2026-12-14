@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 from ctypes import wintypes
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ from .service_options import argument_parser, default_data_dir
 from .desktop_ui import DesktopUI, window_geometry
 from .app_icon import APP_ICON
 from .frontend_dev import load_profile, validate_ui_dir, resolve_profile, remember_profile, installed_profile
-from .window_lifecycle import WindowLifecycle, allow_window_activation, window_control_prefix
+from .window_lifecycle import WindowLifecycle, allow_window_activation, mark_main_window, window_control_prefix
 from .window_chrome import WindowChrome
 from .startup_diagnostics import StartupTrace, startup_environment, startup_wait_seconds, wait_for_startup
 
@@ -121,6 +122,24 @@ def tray_available(data_dir, status):
         return False
 
 
+def watch_service(port, lifecycle, data_dir):
+    """A busy local entry or a short transport failure must not dispose the UI."""
+    failures = 0
+    while not lifecycle.closed.wait(1):
+        try:
+            local_api(port, "/health")
+        except (OSError, ValueError, HTTPException) as exc:
+            failures += 1
+            if failures < 3:
+                continue
+            trace = StartupTrace(data_dir, "desktop")
+            trace.step("service.disconnected", port=port, consecutive_failures=failures)
+            trace.fail(exc)
+            lifecycle.exit()
+            return
+        failures = 0
+
+
 class SingleWindow:
     """One UI per data directory across builds, modes, and entry ports."""
 
@@ -146,10 +165,12 @@ class SingleWindow:
         ctypes.set_last_error(0)
         self.mutex = self.kernel.CreateMutexW(None, False, prefix + "-window")
         error = ctypes.get_last_error()
-        if not self.event or not self.panel_event or not self.panel_ready_event or not self.exit_event or not self.mutex:
+        self.existing = error == 183  # ERROR_ALREADY_EXISTS
+        self.shown_event = None if self.existing else self.kernel.CreateEventW(None, True, False, prefix + "-shown")
+        if not (self.event and self.panel_event and self.panel_ready_event and self.exit_event and self.mutex
+                and (self.existing or self.shown_event)):
             self.close()
             raise OSError("无法创建桌面窗口标识。")
-        self.existing = error == 183  # ERROR_ALREADY_EXISTS
         if not self.existing:
             self.kernel.ResetEvent(self.panel_ready_event)
         self.activations = 0
@@ -166,23 +187,30 @@ class SingleWindow:
         if self.panel_ready_event:
             (self.kernel.SetEvent if ready else self.kernel.ResetEvent)(self.panel_ready_event)
 
+    def acknowledge_show(self):
+        if self.shown_event and not self.stop.is_set():
+            self.kernel.SetEvent(self.shown_event)
+
     def watch(self, show, exit_window=None, show_panel=None):
-        handles = (wintypes.HANDLE * 3)(self.exit_event, self.panel_event, self.event)
+        handles = (wintypes.HANDLE * 3)(self.exit_event, self.event, self.panel_event)
+        panel_thread = None
         while not self.stop.is_set():
             signaled = self.kernel.WaitForMultipleObjects(3, handles, False, 250)
             if signaled == 0 and exit_window:
                 exit_window()
                 return
-            if signaled == 1 and show_panel:
-                show_panel()
-            if signaled == 2:
+            if signaled == 1:
                 self.activations += 1
                 show()
+            if signaled == 2 and show_panel and not (panel_thread and panel_thread.is_alive()):
+                # The panel can wait for WinForms. Keep activation and exit signals independent.
+                panel_thread = threading.Thread(target=show_panel, name="tray-panel-open", daemon=True)
+                panel_thread.start()
 
     def close(self):
         if hasattr(self, "stop"):
             self.stop.set()
-        for name in ("event", "panel_event", "panel_ready_event", "exit_event", "mutex"):
+        for name in ("event", "panel_event", "panel_ready_event", "exit_event", "shown_event", "mutex"):
             handle = getattr(self, name, None)
             if handle:
                 self.kernel.CloseHandle(handle)
@@ -262,17 +290,28 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
                                        js_api=chrome, text_select=True, background_color=background, hidden=bool(options.desktop_check or not main_loaded))
         chrome._bind(window)
         lifecycle = WindowLifecycle(window, lambda: tray_available(options.data_dir, status))
+        window.events.before_show += lambda: mark_main_window(window, options.data_dir)
+
+        def load_main():
+            nonlocal main_loaded
+            if not main_loaded:
+                window.load_url(ui.ui_url)
+                main_loaded = True
+
+        def displayed():
+            ui.window_opened += 1
+            instance.acknowledge_show()
+
+        def activation_failed(exc):
+            trace = StartupTrace(options.data_dir, "desktop")
+            trace.step("desktop.activate", main_loaded=main_loaded)
+            trace.fail(exc)
 
         def show():
-            nonlocal main_loaded
             try:
-                ui.window_opened += 1
-                if not main_loaded:
-                    main_loaded = True
-                    window.load_url(ui.ui_url)
-                lifecycle.show()
-            except Exception:
-                pass
+                lifecycle.show(prepare=load_main, displayed=displayed, failed=activation_failed)
+            except Exception as exc:
+                activation_failed(exc)
 
         from .tray_panel import TrayPanel
         startup_error = None
@@ -314,12 +353,7 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
                     check_window(window, options, instance, ui)
                 return
             # Closing hides the UI; the tray or an upgrade owns its real exit.
-            while not lifecycle.closed.wait(1):
-                try:
-                    local_api(options.port, "/health")
-                except (OSError, ValueError):
-                    lifecycle.exit()
-                    return
+            watch_service(options.port, lifecycle, options.data_dir)
 
         webview.start(workers, gui="edgechromium", private_mode=True, debug=False, icon=str(APP_ICON))
         if startup_error is not None:

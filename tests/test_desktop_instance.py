@@ -11,9 +11,32 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from packet_inspector.desktop import SingleWindow
+from packet_inspector.desktop import SingleWindow, watch_service
 from packet_inspector.router import PROTOCOL, atomic_json, open_desktop
-from packet_inspector.window_lifecycle import request_window_exit, request_main_window, request_tray_panel, tray_panel_host_running, tray_panel_ready
+from packet_inspector.window_lifecycle import (activate_from_tray, request_window_exit, request_main_window,
+                                                request_tray_panel, tray_panel_host_running, tray_panel_ready)
+
+
+class DesktopHealthTests(unittest.TestCase):
+    def test_recovered_health_check_resets_the_disconnect_count(self):
+        lifecycle = Mock()
+        lifecycle.closed.wait.side_effect = [False] * 5 + [True]
+        with patch("packet_inspector.desktop.local_api", side_effect=[TimeoutError, OSError, {}, ValueError, OSError]), \
+                patch("packet_inspector.desktop.StartupTrace") as trace:
+            watch_service(47844, lifecycle, Path.cwd())
+        lifecycle.exit.assert_not_called()
+        trace.assert_not_called()
+
+    def test_persistent_disconnect_closes_the_window_and_records_the_reason(self):
+        lifecycle = Mock()
+        lifecycle.closed.wait.return_value = False
+        with patch("packet_inspector.desktop.local_api", side_effect=ConnectionRefusedError) as health, \
+                patch("packet_inspector.desktop.StartupTrace") as trace:
+            watch_service(47844, lifecycle, Path.cwd())
+        self.assertEqual(health.call_count, 3)
+        lifecycle.exit.assert_called_once()
+        trace.return_value.step.assert_called_once_with("service.disconnected", port=47844, consecutive_failures=3)
+        trace.return_value.fail.assert_called_once()
 
 
 @unittest.skipUnless(os.name == "nt", "Windows named window handles")
@@ -129,6 +152,62 @@ raise SystemExit(desktop.run(sys.argv[2:]))
         for handle in (owner.panel_event, owner.exit_event, other.event):
             self.assertNotEqual(owner.kernel.WaitForSingleObject(handle, 0), 0)
         self.assertFalse(request_main_window(self.folder / "missing"))
+
+    def test_stalled_tray_panel_does_not_block_main_window_or_exit(self):
+        owner = SingleWindow(self.folder)
+        pending, release, exited = threading.Event(), threading.Event(), threading.Event()
+
+        def panel():
+            pending.set()
+            release.wait(5)
+
+        watcher = threading.Thread(target=owner.watch, args=(owner.acknowledge_show, exited.set, panel), daemon=True)
+        watcher.start()
+        try:
+            self.assertTrue(request_tray_panel(self.folder))
+            self.assertTrue(pending.wait(1))
+            self.assertTrue(activate_from_tray(self.folder, timeout_ms=500))
+            self.assertEqual(owner.activations, 1)
+            self.assertTrue(request_window_exit(self.folder))
+            self.assertTrue(exited.wait(1))
+        finally:
+            release.set()
+            owner.stop.set()
+            watcher.join(2)
+            owner.close()
+
+    def test_stale_confirmation_is_reset_and_a_missed_activation_is_retried_once(self):
+        owner = SingleWindow(self.folder)
+        owner.acknowledge_show()
+
+        def second_attempt():
+            if owner.activations == 2:
+                owner.acknowledge_show()
+
+        watcher = threading.Thread(target=owner.watch, args=(second_attempt,), daemon=True)
+        watcher.start()
+        try:
+            self.assertTrue(activate_from_tray(self.folder, timeout_ms=150))
+            self.assertEqual(owner.activations, 2)
+            with self.assertRaises(TimeoutError):
+                activate_from_tray(self.folder, timeout_ms=100)
+        finally:
+            owner.stop.set()
+            watcher.join(2)
+            owner.close()
+
+    def test_desktop_disappearing_after_receiving_the_signal_requests_a_new_host(self):
+        owner = SingleWindow(self.folder)
+        watcher = threading.Thread(target=owner.watch, args=(owner.close,), daemon=True)
+        watcher.start()
+        try:
+            self.assertFalse(activate_from_tray(self.folder, timeout_ms=250))
+            self.assertEqual(owner.activations, 1)
+            self.assertFalse(tray_panel_host_running(self.folder))
+        finally:
+            owner.stop.set()
+            watcher.join(2)
+            owner.close()
 
     def test_tray_panel_signal_does_not_show_main_window_or_start_another_service(self):
         owner = SingleWindow(self.folder)

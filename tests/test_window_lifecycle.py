@@ -56,6 +56,31 @@ class WindowLifecycleTests(unittest.TestCase):
         self.window.restore.assert_not_called()
         self.assertEqual(self.window.native.WindowState, "Maximized")
 
+    def test_show_acknowledged_only_after_native_visibility_and_activation(self):
+        prepare, displayed, failed = Mock(), Mock(), Mock()
+        self.window.native.Visible = False
+        self.lifecycle.show(prepare=prepare, displayed=displayed, failed=failed)
+        displayed.assert_not_called()
+        self.window.native.Visible = True
+        self.window.native.InvokeRequired = True
+        with patch.dict(sys.modules, {"System": SimpleNamespace(Action=lambda fn: fn)}):
+            self.lifecycle.show(prepare=prepare, displayed=displayed, failed=failed)
+        displayed.assert_not_called()
+        self.window.native.BeginInvoke.call_args.args[0]()
+        displayed.assert_called_once()
+        failed.assert_not_called()
+
+    def test_main_navigation_failure_is_reported_and_the_next_activation_can_retry(self):
+        error = RuntimeError("navigation failed")
+        prepare, displayed, failed = Mock(side_effect=[error, None]), Mock(), Mock()
+        self.lifecycle.show(prepare=prepare, displayed=displayed, failed=failed)
+        failed.assert_called_once_with(error)
+        displayed.assert_not_called()
+        self.window.show.assert_not_called()
+        self.lifecycle.show(prepare=prepare, displayed=displayed, failed=failed)
+        displayed.assert_called_once()
+        self.window.show.assert_called_once()
+
     def queue_show(self):
         self.window.native.InvokeRequired = True
         with patch.dict(sys.modules, {"System": SimpleNamespace(Action=lambda callback: callback)}):

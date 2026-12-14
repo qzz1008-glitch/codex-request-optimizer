@@ -8,7 +8,7 @@ import subprocess
 import threading
 
 from .router import atomic_json, worker_info
-from .startup_diagnostics import startup_environment
+from .startup_diagnostics import StartupTrace, startup_environment
 
 
 class WorkerPresentation:
@@ -18,6 +18,7 @@ class WorkerPresentation:
         self.tray_factory = tray_factory
         self.retire_entry = retire_entry
         self.guard = threading.RLock()
+        self._opening = threading.Lock()
         self.stop_event = threading.Event()
         self.thread = None
         self.tray = None
@@ -36,9 +37,44 @@ class WorkerPresentation:
         return value
 
     def _open_window(self):
-        from .window_lifecycle import request_main_window
-        if not request_main_window(self.server.data_dir):
-            self._launch_window()
+        from .window_lifecycle import activate_from_tray
+        if not self._opening.acquire(blocking=False):
+            return
+        try:
+            try:
+                if activate_from_tray(self.server.data_dir):
+                    return
+            except TimeoutError as exc:
+                if not self._recover_window(exc):
+                    return
+            if not self.stop_event.is_set():
+                self._launch_window()
+        except Exception as exc:
+            trace = StartupTrace(self.server.data_dir, "tray")
+            trace.step("desktop.open")
+            trace.fail(exc)
+            raise
+        finally:
+            self._opening.release()
+
+    def _recover_window(self, error):
+        from .frontend_dev import installed_profile
+        from .window_lifecycle import recover_hung_window, tray_panel_host_running
+
+        def current():
+            return not self.stop_event.is_set() and self._state()["active"] == self.server.worker_id
+
+        target = installed_profile(self.server.data_dir).get("pid")
+        trace = StartupTrace(self.server.data_dir, "tray", worker_id=self.server.worker_id)
+        trace.step("desktop.activation_timeout", target_pid=target if type(target) is int else None)
+        trace.fail(error)
+        if not current():
+            return False
+        if not tray_panel_host_running(self.server.data_dir):
+            return True
+        recovered = recover_hung_window(self.server.data_dir, self._active_executable(), current,
+                                        english=self.server.settings.get("ui_language") == "en")
+        return recovered and current()
 
     def _show_panel(self):
         from .window_lifecycle import request_tray_panel
@@ -53,12 +89,16 @@ class WorkerPresentation:
         except (OSError, ValueError, KeyError):
             pass  # A failed warmup must not affect the relay or tray actions.
 
-    def _launch_window(self, *, panel=False, preload=False):
+    def _active_executable(self):
         state = self._state()
         worker = worker_info(self.server.data_dir, state["active"])
         executable = Path(worker["executable"]).resolve()
         if not executable.is_relative_to((self.server.data_dir / "bin" / "versions").resolve()) or not executable.is_file():
             raise ValueError("desktop executable is outside managed versions")
+        return executable
+
+    def _launch_window(self, *, panel=False, preload=False):
+        executable = self._active_executable()
         arguments = [str(executable), "--port", str(self.server.public_port), "--data-dir", str(self.server.data_dir),
                      "--config", str(self.server.link.config)]
         if panel:
