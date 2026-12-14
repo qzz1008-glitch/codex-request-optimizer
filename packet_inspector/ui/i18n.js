@@ -397,7 +397,7 @@ const uiI18n = (() => {
     "输入长度不符合要求。":"The input length does not meet the requirements.",
     "输入格式不正确。":"The input format is invalid.",
     "已复制，仅供一台机器使用":"Copied. For use on one machine only.",
-    "复制失败，请点击右侧“凭据”重试。":"Copy failed. Click Credential on the right to try again.",
+    "复制失败，请点击凭据旁的复制按钮重试。":"Copy failed. Try the copy button next to the credential.",
     "请选择未来的到期时间，或选择无期限。":"Choose a future expiration time or no expiry.",
     "仅显示汇总用量，不保存借用方请求。":"Only aggregate usage is shown; borrower requests are not stored.",
     "达到上限后拒绝新请求，进行中的请求可完成。":"New requests are rejected at the limit; started requests may finish.",

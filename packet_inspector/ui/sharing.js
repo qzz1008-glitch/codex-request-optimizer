@@ -31,7 +31,6 @@ globalThis.InspectorSharing=(()=>{
   let recentId=null,recentTimer=null,recentScroll=false;
   let feedbackKind="quota";
   const copiedButtons=new Map();
-  const copyCaption=(anchor,caption)=>copiedButtons.has(anchor)?"已复制":caption;
   const views={quota:null,exit:null};
   const message=(value,error=false,anchor="")=>{
     const box=get("sharing-message");box.textContent=tr(value);box.hidden=!value||!!(error&&(editing||deleting));box.classList.toggle("error",error);
@@ -239,12 +238,11 @@ globalThis.InspectorSharing=(()=>{
     const upper=Array.from(get("quota-table-head").querySelectorAll("th"),node=>node.getBoundingClientRect().width);
     const columns=get("exit-table-columns")?.querySelectorAll("col")||[],width=target.parentElement.clientWidth;
     if(upper.length!==7||columns.length!==6||width<=0||upper.some(value=>value<=0))return;
-    // Keep the timestamp fixed; the traffic column fills only the available page width.
-    const recent=Math.min(124,width),shared=upper[0]+upper[3]+upper[5]+upper[6];
-    const scale=Math.min(1,Math.max(0,width-recent-Math.min(120,width*.2))/shared);
-    const widths=[upper[0]*scale,0,upper[3]*scale,recent,upper[5]*scale,upper[6]*scale];
+    // Reserve space for the actions and timestamp before scaling the shared columns.
+    const actions=Math.min(upper[6],width),recent=Math.min(124,width-actions),shared=upper[0]+upper[3]+upper[5];
+    const scale=Math.min(1,Math.max(0,width-actions-recent-Math.min(120,width*.2))/shared);
+    const widths=[upper[0]*scale,0,upper[3]*scale,recent,upper[5]*scale,actions];
     widths[1]=width-widths.reduce((sum,value)=>sum+value,0);
-    target.classList.toggle("sharing-network-narrow-actions",widths[5]<(document.documentElement?.lang?.startsWith("en")?158:130));
     target.style.width=target.style.minWidth="";
     columns.forEach((column,index)=>{column.style.width=widths[index]+"px";});
   }
@@ -258,12 +256,29 @@ globalThis.InspectorSharing=(()=>{
     }
     alignNetworkColumns();
   }
+  function credentialActions(row){
+    const anchor="sharing-copy-"+row.id,copied=copiedButtons.has(anchor),id=esc(row.id);
+    const copyButton=row.direction==="out"?`<button type="button" id="${esc(anchor)}" class="sharing-copy-button" data-copied="${copied}" data-action="copy" data-id="${id}" title="${label(copied?"已复制，仅供一台机器使用":"复制凭据")}" aria-label="${label("复制凭据")}">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path class="sharing-copy-glyph" d="M9 9h11v11H9zM15 6V4H4v11h2"/>
+        <path class="sharing-copy-check" d="M5 12l4 4L19 6"/>
+      </svg>
+    </button>`:"";
+    const deleteLabel=label("删除凭据");
+    return `<div class="sharing-row-actions">${copyButton}
+      <button type="button" class="sharing-row-delete" data-action="delete" data-id="${id}" title="${deleteLabel}" aria-label="${deleteLabel}">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M4 7h16M9 7V4h6v3M18 7l-1 13H7L6 7m4 3v6m4-6v6"/>
+        </svg>
+      </button>
+    </div>`;
+  }
   function renderList(kind){
     const rows=shownRows(kind),quota=kind==="quota";
     get(kind+"-credential-count").textContent=number(rows.length);
     get(kind+"-table-head").innerHTML=`<tr>${(quota?["凭据名称","额度使用","累计用量","期限","每周刷新","状态","操作"]:["凭据名称","上传 / 下载流量","期限","最近连接","状态","操作"]).map(value=>`<th${["凭据名称","最近连接","期限","每周刷新","状态","操作"].includes(value)?` class="sharing-column-compact${value==="状态"?" sharing-column-status":""}"`:""}>${label(value)}</th>`).join("")}</tr>`;
     get(kind+"-credential-rows").innerHTML=rows.map(row=>{const d=data(row),out=row.direction==="out";
-      return `<tr class="${[isActive(row)?"current":"",recentId===row.id?"sharing-recent":""].filter(Boolean).join(" ")}" data-credential-id="${esc(row.id)}"><td>${fieldValue(row,"label",`<strong title="${esc(row.label)}">${esc(row.label)}</strong>`)}</td><td>${quota?quotaUsage(row):`<span class="sharing-value sharing-upload" title="${esc(bytes(d.totals?.sent_bytes))}">${esc(bytes(d.totals?.sent_bytes))}</span><span class="sharing-value-separator"> / </span><span class="sharing-value sharing-download" title="${esc(bytes(d.totals?.received_bytes))}">${esc(bytes(d.totals?.received_bytes))}</span>`}</td>${quota?`<td>${esc(money(d.totals?.cost_nanos,[row]))}</td>`:""}<td><span class="sharing-expiry-cell" data-expired="${expired(row)}"${expired(row)?` title="${label("已过期")}"`:""}>${fieldValue(row,"expires_at",esc(d.expires_at===undefined?"—":date(d.expires_at)))}</span></td>${quota?`<td class="sharing-weekly-cell">${weeklyValue(row)}</td>`:`<td class="sharing-last-connected">${connectionValue(d.last_seen)}</td>`}<td class="sharing-row-status" data-state="${(out?lending(row):isActive(row))?"enabled":"disabled"}">${statusControl(row)}</td><td><div class="sharing-row-actions">${out?`<button type="button" id="sharing-copy-${row.id}" class="sharing-copy-button" data-copied="${copiedButtons.has("sharing-copy-"+row.id)}" data-action="copy" data-id="${row.id}" title="${label(copiedButtons.has("sharing-copy-"+row.id)?"已复制，仅供一台机器使用":"复制凭据")}" aria-label="${label("复制凭据")}">${label(copyCaption("sharing-copy-"+row.id,"凭据"))}</button>`:""}<button type="button" class="sharing-row-delete" data-action="delete" data-id="${row.id}" title="${label("删除凭据")}">${label("删除")}</button></div></td></tr>`;
+      return `<tr class="${[isActive(row)?"current":"",recentId===row.id?"sharing-recent":""].filter(Boolean).join(" ")}" data-credential-id="${esc(row.id)}"><td>${fieldValue(row,"label",`<strong title="${esc(row.label)}">${esc(row.label)}</strong>`)}</td><td>${quota?quotaUsage(row):`<span class="sharing-value sharing-upload" title="${esc(bytes(d.totals?.sent_bytes))}">${esc(bytes(d.totals?.sent_bytes))}</span><span class="sharing-value-separator"> / </span><span class="sharing-value sharing-download" title="${esc(bytes(d.totals?.received_bytes))}">${esc(bytes(d.totals?.received_bytes))}</span>`}</td>${quota?`<td>${esc(money(d.totals?.cost_nanos,[row]))}</td>`:""}<td><span class="sharing-expiry-cell" data-expired="${expired(row)}"${expired(row)?` title="${label("已过期")}"`:""}>${fieldValue(row,"expires_at",esc(d.expires_at===undefined?"—":date(d.expires_at)))}</span></td>${quota?`<td class="sharing-weekly-cell">${weeklyValue(row)}</td>`:`<td class="sharing-last-connected">${connectionValue(d.last_seen)}</td>`}<td class="sharing-row-status" data-state="${(out?lending(row):isActive(row))?"enabled":"disabled"}">${statusControl(row)}</td><td>${credentialActions(row)}</td></tr>`;
     }).join("");
     get(kind+"-empty").hidden=rows.length>0;
   }
@@ -462,11 +477,20 @@ globalThis.InspectorSharing=(()=>{
   function showCopied(anchor){
     const button=get(anchor);if(!button)return;
     const previous=copiedButtons.get(anchor);clearTimeout(previous?.timer);
-    const item={caption:anchor.startsWith("sharing-copy-")?"凭据":"生成凭据",title:previous?.title??button.title??""};
-    copiedButtons.set(anchor,item);button.textContent=tr("已复制");button.dataset.copied="true";button.title=tr("已复制，仅供一台机器使用");
-    item.timer=setTimeout(()=>{if(copiedButtons.get(anchor)!==item)return;copiedButtons.delete(anchor);const currentButton=get(anchor);if(currentButton){currentButton.textContent=tr(item.caption);currentButton.title=tr(item.title);delete currentButton.dataset.copied;}},2400);
+    const rowCopy=anchor.startsWith("sharing-copy-");
+    const item={caption:rowCopy?null:"生成凭据",title:rowCopy?"复制凭据":previous?.title??button.title??""};
+    copiedButtons.set(anchor,item);
+    if(item.caption)button.textContent=tr("已复制");
+    button.dataset.copied="true";button.title=tr("已复制，仅供一台机器使用");
+    item.timer=setTimeout(()=>{
+      if(copiedButtons.get(anchor)!==item)return;
+      copiedButtons.delete(anchor);
+      const currentButton=get(anchor);if(!currentButton)return;
+      if(item.caption)currentButton.textContent=tr(item.caption);
+      currentButton.title=tr(item.title);delete currentButton.dataset.copied;
+    },2400);
   }
-  async function copy(value,anchor){try{await navigator.clipboard.writeText(value);showCopied(anchor);}catch(_){message("复制失败，请点击右侧“凭据”重试。",true);}}
+  async function copy(value,anchor){try{await navigator.clipboard.writeText(value);showCopied(anchor);}catch(_){message("复制失败，请点击凭据旁的复制按钮重试。",true);}}
   for(const kind of ["quota","exit"]){
     get(kind+"-borrow-link").addEventListener("input",refreshDefaultNames);
     get(kind+"-issue").addEventListener("submit",async event=>{event.preventDefault();feedbackKind=kind;try{const result=await action(get(kind+"-generate"),{action:"credential_issue",kind,label:credentialName(kind,get(kind+"-label").value.trim()||defaultCredentialName(kind)),expires_at:expiry(kind+"-expiry"),...(kind==="quota"?{budget:budget("quota-budget"),...weeklySettings(get("quota-weekly").value)}:{})},null);if(result)resetIssue(kind);}catch(error){message(error.message,true);}});

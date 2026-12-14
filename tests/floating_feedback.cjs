@@ -439,19 +439,34 @@ async function run(){
  for(const language of ['zh','en']){
   await sharing.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});InspectorSharing.setActive(true);},language);
   const selector='[data-action=copy][data-id=quota1]';await sharing.waitForSelector(selector);
-  const before=await geometry(sharing,['quota-credential-rows','sharing-copy-quota1']),caption=await sharing.locator(selector).textContent();
+  const copy=sharing.locator(selector),check=copy.locator('.sharing-copy-check'),glyph=copy.locator('.sharing-copy-glyph');
+  for(const width of [1200,1600]){
+   await sharing.setViewportSize({width,height:900});
+   for(const id of ['quota1','exit1']){
+    const buttons=sharing.locator(`.sharing-row-actions button[data-id="${id}"]`);
+    assert.deepEqual(await buttons.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),language==='zh'?['复制凭据','删除凭据']:['Copy credential','Delete credential']);
+    const positions=await buttons.evaluateAll(nodes=>nodes.map(node=>{
+     const bounds=node.getBoundingClientRect();
+     return {x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height,icon:node.querySelector('svg')?.getAttribute('aria-hidden'),text:node.textContent.trim(),fits:bounds.right<=node.closest('td').getBoundingClientRect().right};
+    }));
+    const [first,second]=positions;
+    assert(positions.every(({width,height,icon,text,fits})=>width===26&&height===26&&icon==='true'&&!text&&fits));
+    assert.equal(first.y,second.y);assert(second.x>first.x);
+   }
+  }
+  const before=await geometry(sharing,['quota-credential-rows','sharing-copy-quota1']);
   await sharing.locator(selector).click();await sharing.waitForFunction(()=>typeof window.finishCopy==='function');
   assert.deepEqual(await geometry(sharing,['quota-credential-rows','sharing-copy-quota1']),before);
   await sharing.evaluate(()=>{window.finishCopy();window.finishCopy=null;});await noPopup(sharing);
   await sharing.waitForFunction(()=>document.getElementById('sharing-copy-quota1').dataset.copied==='true');
-  assert.equal(await sharing.locator(selector).textContent(),language==='zh'?'已复制':'Copied');
+  assert(await check.isVisible());assert(!await glyph.isVisible());
   assert.equal(await sharing.evaluate(()=>window.copiedValue),'synthetic-secret');
   assert(!await sharing.locator('body').textContent().then(value=>value.includes('synthetic-secret')));
   await sharing.evaluate(()=>window.sharingPoll());await noPopup(sharing);
-  assert.equal(await sharing.locator(selector).textContent(),language==='zh'?'已复制':'Copied');
+  assert(await check.isVisible());assert(!await glyph.isVisible());
   assert.deepEqual(await geometry(sharing,['quota-credential-rows','sharing-copy-quota1']),before);
   await sharing.waitForFunction(()=>document.getElementById('sharing-copy-quota1').dataset.copied!=='true');
-  assert.equal(await sharing.locator(selector).textContent(),caption);cases++;
+  assert(!await check.isVisible());assert(await glyph.isVisible());cases++;
  }
  await sharing.evaluate(()=>{uiI18n.setLanguage('zh',{persist:false});feedbackText('sharing-message','已更新，新请求使用当前设置。');});await noPopup(sharing);
  assert((await sharing.locator('#quota-inline-feedback').textContent()).includes('已更新'));cases++;
