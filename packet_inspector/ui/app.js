@@ -2836,6 +2836,7 @@ async function saveSettings() {
 function renderUpdates() {
   const u=updateStatus;
   const supported=u?.supported!==false&&state.status?.updates_supported!==false;
+  renderUpdateDot(supported);
   const currentVersion=u?.current_version||state.status?.version;
   setText($("updates-versions"),currentVersion||"");
   const displayedState=updateBusy?(updateAction==="check"?"checking":"downloading"):u?.state;
@@ -2864,6 +2865,33 @@ function renderUpdates() {
   setText(message,statusText);
   message.title=message.textContent;
   message.classList.toggle("error",supported&&displayedState==="error");
+}
+let seenUpdateKey="";
+function updateKey(u) {return [u.repository,u.latest_version].join("@");}
+function renderUpdateDot(supported) {
+  const button=$("settings-open"),u=updateStatus;
+  const available=supported&&u?.latest_version&&u.latest_version!==u.current_version&&
+    (u.state==="available"||(u.state==="checking"&&button.classList.contains("has-update")));
+  // Older desktop services have no persistent acknowledgement field.
+  if(available&&u.seen_version===undefined&&!seenUpdateKey) {
+    try {seenUpdateKey=localStorage.getItem("inspector-seen-update")||"";}catch {}
+  }
+  const unread=!!available&&u.seen_version!==u.latest_version&&seenUpdateKey!==updateKey(u);
+  button.classList.toggle("has-update",unread);
+  if(unread)button.setAttribute("aria-description",t("发现新版本，可以升级。"));
+  else button.removeAttribute("aria-description");
+}
+function acknowledgeUpdateDot() {
+  const u=updateStatus;
+  if(!u?.latest_version||!$("settings-open").classList.contains("has-update"))return;
+  seenUpdateKey=updateKey(u);
+  renderUpdateDot(true);
+  if(u.seen_version===undefined) {
+    try {localStorage.setItem("inspector-seen-update",seenUpdateKey);}catch {}
+    return;
+  }
+  // Do not block opening settings or replace a newer check with this response.
+  void api("/api/updates",{action:"acknowledge",repository:u.repository,version:u.latest_version}).catch(()=>{});
 }
 function wireUpdateNotesNavigation(navigation, content, dialog) {
   const links=[...navigation.children],releases=[...content.querySelectorAll(".update-release-notes")];
@@ -4199,6 +4227,7 @@ for(const button of document.querySelectorAll("#language-toggle button"))action(
   await setInterfaceLanguage(settingsLanguage,{persist:false});
 });
 action("settings-open",openSettings);action("empty-connect",openSettings);
+$("settings-open").addEventListener("click",acknowledgeUpdateDot);
 function discardSettingsDraft() {
   if(!settingsEditing&&!settingsBaseline&&settingsLanguage===null)return;
   const language=settingsBaseline?.language??state.status?.ui_language??uiI18n.language;
@@ -4269,8 +4298,13 @@ action("ui-refresh",()=>{if(state.status?.ui_live_reload)location.reload();});
 action("updates-check",()=>performUpdate("check"));
 action("updates-install",()=>performUpdate("install"));
 action("updates-notes-open",openUpdateNotes);
-setInterval(()=>{if($("settings-dialog").open&&!settingsSaving&&!updateBusy&&["checking","downloading","upgrading"].includes(updateStatus?.state))loadUpdates();},2000);
-setInterval(()=>{if(!document.hidden&&$("settings-dialog").open&&!settingsSaving)loadUpdates();},30000);
+setInterval(()=>{if(!document.hidden&&!settingsSaving&&!updateBusy&&["checking","downloading","upgrading"].includes(updateStatus?.state))loadUpdates();},2000);
+// GET reads the local release cache. The service owns the GitHub check schedule.
+function refreshUpdateNotice() {
+  if(!document.hidden&&!settingsSaving&&state.status&&state.status.updates_supported!==false)void loadUpdates();
+}
+setInterval(refreshUpdateNotice,30000);
+document.addEventListener("visibilitychange",refreshUpdateNotice);
 action("compression-connect",()=>requestCompressionChange("connected"));
 action("compression-disconnect",()=>requestCompressionChange("disconnected"));
 action("compression-confirm-cancel",cancelCompressionChange);action("compression-confirm-apply",confirmCompressionChange);
@@ -5423,6 +5457,7 @@ async function initializePage() {
       if(progress)uiI18n.text(progress,"正在加载会话…");
     }
     await Promise.all([refreshStatus(true),refreshFilters()]);
+    refreshUpdateNotice();
     if(workspaceView==="trends")void tokenTrendView.refresh();
     await refreshSessionSummaries();
   } finally {

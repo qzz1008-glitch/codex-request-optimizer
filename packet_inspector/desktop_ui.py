@@ -511,6 +511,8 @@ class UIHandler(BaseHTTPRequestHandler):
                 if not status.get("updates_supported"):
                     updates.poll()
                 result = updates.status()
+            elif data.get("action") == "acknowledge":
+                result = updates.acknowledge(data)
             elif data.get("action") == "configure":
                 result = updates.configure(data)
                 if result["automatic"] and not status.get("updates_supported"):

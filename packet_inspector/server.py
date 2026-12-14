@@ -1190,8 +1190,13 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("invalid update request")
             self.server.updates.port = self.server.public_port
-            result = (self.server.updates.configure(data) if data.get("action") == "configure"
-                      else self.server.updates.start(data.get("action")))
+            updates = self.server.updates
+            if data.get("action") == "acknowledge":
+                result = updates.acknowledge(data)
+            elif data.get("action") == "configure":
+                result = updates.configure(data)
+            else:
+                result = updates.start(data.get("action"))
             self._json(200, result)
         elif path == "/api/session-summaries" and self.command == "GET":
             updates = self.server.session_label_updates

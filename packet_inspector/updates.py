@@ -104,7 +104,7 @@ class Updates:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.settings_path, self.state_path = self.directory / "updates.json", self.directory / "update-state.json"
         channel = json.loads(Path(__file__).with_name("update_channel.json").read_text(encoding="utf8"))
-        self.defaults = {"repository": channel["repository"], "automatic": False}
+        self.defaults = {"repository": channel["repository"], "automatic": False, "seen_version": ""}
         self.opener = opener or github_opener()
         self.guard, self.task = threading.Lock(), None
         self.action = ""
@@ -159,10 +159,22 @@ class Updates:
         automatic = data.get("automatic", current["automatic"])
         if not isinstance(automatic, bool):
             raise ValueError("自动升级设置必须为布尔值。")
-        atomic_json(self.settings_path, {"repository": repository, "automatic": automatic})
+        seen = current["seen_version"] if repository == current["repository"] else ""
+        atomic_json(self.settings_path, {"repository": repository, "automatic": automatic, "seen_version": seen})
         if repository != current["repository"]:
             atomic_json(self.state_path, {"state": "idle"})
         self.next_poll = 0
+        return self.status()
+
+    def acknowledge(self, data):
+        """Remember only the release shown on the settings button, never a newer result."""
+        current = self.settings()
+        cached = self.cached()
+        version = data.get("version")
+        if (self.supported and cached.get("state") in {"available", "checking"} and cached.get("asset")
+                and data.get("repository") == current["repository"] == cached.get("repository")
+                and version and version == cached.get("latest_version") and version != current["seen_version"]):
+            atomic_json(self.settings_path, {**current, "seen_version": version})
         return self.status()
 
     def _request(self, url, token="", binary=False):

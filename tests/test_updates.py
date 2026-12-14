@@ -178,6 +178,35 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.updates.configure(data)
 
+    def test_seen_release_survives_rechecks_and_restart_without_hiding_the_upgrade(self):
+        self.updates.supported = True
+        self.opener.open.return_value = self.release_reply()
+        self.updates.check()
+        result = self.updates.status()
+        self.assertEqual(result["seen_version"], "")
+        cached = self.updates.cached()
+        seen = self.updates.acknowledge({"repository": result["repository"], "version": "9.1.1"})
+        self.assertEqual(seen["seen_version"], "9.1.1")
+        self.assertEqual(seen["state"], "available")
+        self.assertEqual(self.updates.cached(), cached)
+        self.updates.configure({"automatic": False})
+        reopened = Updates(self.directory, self.updates.config, 47844, "9.1.0", opener=self.opener)
+        reopened.supported = True
+        self.opener.open.return_value = self.release_reply()
+        reopened.check()
+        self.assertEqual(reopened.status()["seen_version"], "9.1.1")
+        reopened.configure({"repository": "owner/other"})
+        self.assertEqual(reopened.status()["seen_version"], "")
+
+    def test_late_acknowledgement_does_not_clear_another_release_or_source(self):
+        self.updates.supported = True
+        self.opener.open.return_value = self.release_reply()
+        self.updates.check()
+        repo = self.updates.settings()["repository"]
+        for repository, version in [(repo, "9.1.0"), ("other/source", "9.1.1")]:
+            self.assertEqual(self.updates.acknowledge({"repository": repository, "version": version})["seen_version"], "")
+        self.assertFalse(self.updates.settings_path.exists())
+
     def test_local_upgrade_cannot_be_downgraded_by_old_available_state(self):
         self.opener.open.return_value = self.release_reply()
         self.updates.check()

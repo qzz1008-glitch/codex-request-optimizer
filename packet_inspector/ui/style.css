@@ -786,8 +786,12 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
 .language-toggle button:hover{color:var(--ink);background:var(--soft)}
 .language-toggle button[aria-pressed="true"]{background:var(--panel);color:var(--accent);box-shadow:0 1px 3px var(--shadow-edge,#14243b20)}
 .language-toggle button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.settings-button{display:grid;place-items:center;width:36px;height:36px;padding:7px;flex:none}
+.settings-button{position:relative;display:grid;place-items:center;width:36px;height:36px;padding:7px;flex:none}
 .settings-button svg{display:block;width:20px;height:20px}
+.settings-button.has-update::after{
+  content:"";position:absolute;top:2px;right:2px;width:8px;height:8px;border-radius:50%;
+  background:#e43e45;box-shadow:0 0 0 1.5px var(--panel);pointer-events:none
+}
 input[type=checkbox][switch]{
   appearance:none;position:relative;display:inline-block;flex:none;
   inline-size:38px;block-size:22px;margin:0;padding:0;border:1px solid var(--line-control,#7c899c);

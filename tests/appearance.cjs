@@ -34,9 +34,15 @@ async function run(){
       '/api/session-summaries':{state:'available',sessions:[]},'/api/connections':{targets:[]},'/api/updates':{state:'idle'}
     };
     let saved='light',rejectSave=false,olderDesktop=false;
-    const writes=[];
+    const writes=[],acknowledgements=[];
     await context.route('http://appearance.test/**',async route=>{
       const request=route.request(),url=new URL(request.url()),endpoint=url.pathname;
+      if(endpoint==='/api/updates'&&request.method()==='POST'){
+        const data=request.postDataJSON();
+        acknowledgements.push(data);
+        if(data.action==='acknowledge')responses[endpoint].seen_version=data.version;
+        return route.fulfill({json:responses[endpoint]});
+      }
       if(request.method()==='POST'){
         const data=request.postDataJSON();writes.push([endpoint,data]);
         if(rejectSave)return route.fulfill({status:500,json:{error:'界面主题未保存，请重试。'}});
@@ -151,6 +157,46 @@ async function run(){
     await page.waitForFunction(()=>uiAppearance.theme==='dark'&&!settingsSaving);
     await page.reload();await waitForTheme(page,true);
     assert.equal(writes.length,count,'A hot reload under an older desktop can use local storage');
+
+    const gear=page.locator('#settings-open'),dot=page.locator('#settings-open.has-update');
+    const gearBounds=await gear.boundingBox();
+    assert.equal(await dot.count(),0);
+    const release=responses['/api/updates']={state:'available',repository:'owner/app',current_version:'1.0.0',latest_version:'1.1.0',seen_version:''};
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await dot.waitFor({state:'visible'});
+    assert.deepEqual(await gear.boundingBox(),gearBounds);
+    assert.equal(await gear.getAttribute('aria-description'),'发现新版本，可以升级。');
+    assert.deepEqual(await gear.evaluate(button=>{
+      const style=getComputedStyle(button,'::after');
+      return [style.position,style.width,style.height,style.top,style.right,style.pointerEvents];
+    }),['absolute','8px','8px','2px','2px','none']);
+    assert.deepEqual(acknowledgements,[]);
+    await gear.click({position:{x:30,y:6}});
+    await page.locator('#settings-dialog').waitFor({state:'visible'});
+    assert.equal(await dot.count(),0);
+    assert.equal(await gear.getAttribute('aria-description'),null);
+    assert(await page.locator('#updates-install').isVisible());
+    await close();
+    assert.deepEqual(acknowledgements,[{action:'acknowledge',repository:'owner/app',version:'1.1.0'}]);
+    await page.reload();
+    await page.waitForFunction(()=>updateStatus?.seen_version==='1.1.0');
+    assert.equal(await dot.count(),0);
+    release.latest_version='1.2.0';
+    await page.evaluate(()=>loadUpdates());
+    await dot.waitFor({state:'visible'});
+    await gear.press('Enter');
+    await page.locator('#settings-dialog').waitFor({state:'visible'});
+    await close();
+    assert.equal(await dot.count(),0);
+    assert.deepEqual(acknowledgements.map(item=>item.version),['1.1.0','1.2.0']);
+    release.latest_version='1.3.0';
+    delete release.seen_version;
+    await page.evaluate(()=>loadUpdates());
+    await dot.waitFor({state:'visible'});
+    await open();await close();await page.reload();
+    await page.waitForFunction(()=>updateStatus?.latest_version==='1.3.0');
+    assert.equal(await dot.count(),0,'Older services remember this release in the browser');
+    assert.equal(acknowledgements.length,2,'No new commands are sent to legacy services');
     assert.deepEqual(errors,[]);
     console.log('Appearance: segmented controls, keyboard preview, saving, tray synchronization, legacy preferences and contrast passed.');
   } finally {await browser.close();}

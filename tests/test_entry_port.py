@@ -63,6 +63,19 @@ class EntryPortTests(unittest.TestCase):
         self.assertEqual(self.api("/api/updates", {"action": "install"}, port=self.ui.port,
                                   headers={"Origin": "https://example.invalid"})[0], 403)
 
+    @unittest.skipUnless(os.name == "nt", "Windows update reminders")
+    def test_update_dot_acknowledgement_is_shared_by_desktop_and_service(self):
+        repository = self.server.updates.settings()["repository"]
+        for port, other, version in [(self.ui.port, self.server.port, "99.1.0"), (self.server.port, self.ui.port, "99.2.0")]:
+            self.server.updates.state_path.write_text(json.dumps({
+                "state": "available", "repository": repository, "asset": {"id": 1}, "latest_version": version
+            }), encoding="utf8")
+            self.assertNotEqual(self.api("/api/updates", port=port)[1]["seen_version"], version)
+            code, result = self.api("/api/updates", {"action": "acknowledge", "version": version,
+                                                    "repository": repository}, port=port)
+            self.assertEqual((code, result["state"]), (200, "available"))
+            self.assertEqual(self.api("/api/updates", port=other)[1]["seen_version"], version)
+
     def test_desktop_can_save_entry_port_without_changing_live_settings_or_provider_config(self):
         before_settings = self.server.settings_path.read_bytes()
         before_config = self.config.read_bytes()
