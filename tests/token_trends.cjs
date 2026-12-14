@@ -38,7 +38,8 @@ class Node {
  closest(selector){return selector==='.session-row'&&this.attrs.class==='session-row'?this:null;}
  matches(selector){return selector===':focus-visible'&&this.focusVisible===true;}
  addEventListener(type,callback,options){this.events.set(type,{callback,options});}
- append(...nodes){for(const node of nodes)this.children.push(...(node.tag==='#fragment'?node.children:[node]));}
+  append(...nodes){for(const node of nodes)for(const child of node.tag==='#fragment'?node.children:[node]){child.parentNode=this;this.children.push(child);}}
+  remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(child=>child!==this);this.parentNode=null;}
  prepend(node){this.children.unshift(node);}
  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
  all(test){return this.children.flatMap(child=>[...(test(child)?[child]:[]),...child.all(test)]);}
@@ -117,7 +118,7 @@ function eventRows(){return [
    assert.equal(chartNodes(chart,'trend-curve').length,1);assert.match(chartNodes(chart,'trend-curve')[0].attrs.d,/L/);
    assert.equal(chartNodes(chart,'trend-sample').length,0);assert.equal(chart.eventNodes.length,0);
    const [layer]=chartNodes(chart,'trend-series-line'),[clip]=chart.svg.all(node=>node.tag==='clipPath');
-   assert.equal(layer.attrs['clip-path'],`url(#${clip.attrs.id})`);
+   assert.equal(layer.parentNode.attrs['clip-path'],`url(#${clip.attrs.id})`);
    assert.equal(Number(clip.children[0].attrs.x),chart.bounds.left);
    assert.equal(Number(clip.children[0].attrs.width),chart.bounds.width-chart.bounds.left-chart.bounds.right);
   }
@@ -831,20 +832,20 @@ function eventRows(){return [
  });
  await test('mechanism highlights survive live SVG publication and missing usage without bright flashes',()=>{
   const {result,ids}=rendered([...eventRows(),packet(707,{usage_override_applied:true,outbound_wire_bytes:700000})]);
-  ids.get('trend-event-predictive').onpointerenter();let published=0;
-  for(const chart of result.charts){const replace=chart.svg.replaceChildren.bind(chart.svg);chart.svg.replaceChildren=fragment=>{
-   assert.ok(chart.svg.attrs.class.includes('trend-event-filtering'));
-   for(const node of chartNodes({svg:fragment},'trend-event-node')){
-    assert.equal(node.attrs.class.includes('highlighted'),node.dataset.events.split(' ').includes('predictive'));
-    assert.equal(node.attrs.class.includes('dimmed'),!node.dataset.events.split(' ').includes('predictive'));
-   }
-   published++;replace(fragment);
-  };}
+  ids.get('trend-event-predictive').onpointerenter();
+  for(const chart of result.charts)chart.svg.replaceChildren=()=>assert.fail('event refresh replaced the whole plot');
   for(let index=0;index<3;index++){
    const next=packet(708+index,{thread_id:'session-b',usage_override_applied:true,upstream_usage:{input_tokens:900+index},outbound_wire_bytes:800000+index});
    result.packets.set(next.id,next);result.render();
+   for(const chart of result.charts){
+    assert.ok(chart.svg.attrs.class.includes('trend-event-filtering'));
+    for(const node of chartNodes(chart,'trend-event-node')){
+     assert.equal(node.attrs.class.includes('highlighted'),node.dataset.events.split(' ').includes('predictive'));
+     assert.equal(node.attrs.class.includes('dimmed'),!node.dataset.events.split(' ').includes('predictive'));
+    }
+   }
   }
-  assert.equal(published,6);assert.ok(result.charts[0].eventNodes.some(node=>node.dataset.packet===id(707)));assert.ok(!result.charts[1].eventNodes.some(node=>node.dataset.packet===id(707)));
+  assert.ok(result.charts[0].eventNodes.some(node=>node.dataset.packet===id(707)));assert.ok(!result.charts[1].eventNodes.some(node=>node.dataset.packet===id(707)));
   ids.get('trend-event-predictive').onpointerleave();for(const chart of result.charts)assert.equal(chartNodes(chart,'dimmed').length,0);
  });
  await test('one metric can render before the other and accepts later real zero usage',()=>{
@@ -887,17 +888,15 @@ function eventRows(){return [
  });
  await test('live refresh never publishes bright background curves while a point is hovered',()=>{
   const {result,events}=rendered([...dualRows(),packet(201,{thread_id:'session-b',created:now-5,upstream_usage:{input_tokens:500},outbound_wire_bytes:500000})]);
-  result.hover=id(101);result.hoverChart='token';result.renderFocus();let published=0;
-  for(const chart of result.charts){const replace=chart.svg.replaceChildren.bind(chart.svg);chart.svg.replaceChildren=(fragment)=>{
-   for(const node of fragment.querySelectorAll('[data-series]'))assert.equal((node.attrs.class||'').includes('dimmed'),node.dataset.series!=='session-a','curve brightness changed during SVG publication');
-   published++;replace(fragment);
-  };}
+  result.hover=id(101);result.hoverChart='token';result.renderFocus();
+  for(const chart of result.charts)chart.svg.replaceChildren=()=>assert.fail('live update replaced the whole plot');
   for(let index=0;index<5;index++){
    const next=packet(202+index,{thread_id:'session-b',created:now+index/10,upstream_usage:{input_tokens:600+index},outbound_wire_bytes:600000+index});
    result.packets.set(next.id,next);result.render();assert.equal(result.hover,id(101));
+   for(const chart of result.charts)for(const node of chart.svg.querySelectorAll('[data-series]'))
+    assert.equal(node.attrs.class.includes('dimmed'),node.dataset.series!=='session-a','curve brightness changed during live update');
    assert.equal(focusLines(result).length,1);
   }
-  assert.equal(published,10);
   events.get('pointermove')({target:result.charts[0].svg});assert.equal(result.hover,id(101));
   events.get('pointermove')({target:new Node('header')});assert.equal(result.hover,null);assert.equal(result.hoverChart,null);
   assert.equal(result.guide.children.length,0);assert.equal(result.timeTooltip.hidden,true);
@@ -906,17 +905,15 @@ function eventRows(){return [
  await test('native backfill and sidebar emphasis keep redraw brightness stable until hover ends',async()=>{
   const pending=packet(301,{created:now-10,outbound_wire_bytes:200000});
   const {result,frames}=rendered([pending,packet(302,{thread_id:'session-b',created:now-5,upstream_usage:{input_tokens:500},outbound_wire_bytes:500000})]);
-  result.hover=pending.id;result.hoverChart='size';result.renderFocus();let active='session-a',published=0;
-  for(const chart of result.charts){const replace=chart.svg.replaceChildren.bind(chart.svg);chart.svg.replaceChildren=(fragment)=>{
-   for(const node of fragment.querySelectorAll('[data-series]'))assert.equal((node.attrs.class||'').includes('dimmed'),!!active&&node.dataset.series!==active,'backfill or sidebar redraw changed curve brightness');
-   published++;replace(fragment);
-  };}
+  result.hover=pending.id;result.hoverChart='size';result.renderFocus();
+  const check=active=>{for(const chart of result.charts)for(const node of chart.svg.querySelectorAll('[data-series]'))
+    assert.equal(node.attrs.class.includes('dimmed'),node.dataset.series!==active,'backfill or sidebar changed curve brightness');};
+  for(const chart of result.charts)chart.svg.replaceChildren=()=>assert.fail('native backfill replaced the whole plot');
   result.services.read=async()=>({state:'available',input_tokens:1234});await result.hydrate();frames.shift()();
   assert.equal(result.charts[1].points.find(point=>point.packet.id===pending.id).input,1234);assert.equal(result.hover,pending.id);
-  active='session-b';result.emphasis=active;result.render();
-  active=null;result.emphasis=null;result.charts[0].svg.onpointerleave();result.render();
+  check('session-a');result.emphasis='session-b';result.render();check('session-b');
+  result.emphasis=null;result.charts[0].svg.onpointerleave();result.render();
   for(const chart of result.charts)assert.equal(chartNodes(chart,'dimmed').length,0);
-  assert.equal(published,6);
  });
  await test('hovering a long segment highlights its session across redraws without inventing a sample',()=>{
   const {result,ids,events}=rendered([
@@ -932,10 +929,9 @@ function eventRows(){return [
   assert.deepEqual(highlightedRows(ids).map(row=>row.dataset.session),['thread:session-a']);
   for(const chart of result.charts){assert.equal(chart.tooltip.hidden,true);assert.equal(chartNodes(chart,'dimmed').length,1);}
   assert.equal(result.timeTooltip.hidden,true);assert.equal(focusLines(result).length,0);
-  for(const chart of result.charts){const replace=chart.svg.replaceChildren.bind(chart.svg);chart.svg.replaceChildren=fragment=>{
-   for(const line of fragment.querySelectorAll('[data-series]'))assert.equal(line.attrs.class.includes('dimmed'),line.dataset.series!=='session-a');replace(fragment);
-  };}
   result.render();assert.equal(result.hoverSeries,'session-a');
+  for(const chart of result.charts)for(const line of chart.svg.querySelectorAll('[data-series]'))
+   assert.equal(line.attrs.class.includes('dimmed'),line.dataset.series!=='session-a');
   events.get('pointermove')({target:new Node('header')});assert.equal(result.hoverSeries,null);
   for(const chart of result.charts)assert.equal(chartNodes(chart,'dimmed').length,0);
   token.svg.onpointermove({clientX:x,clientY:y});result.setActive(false);assert.equal(result.hoverSeries,null);
@@ -964,6 +960,57 @@ function eventRows(){return [
   token=result.charts[1];[a,b]=token.points;token.svg.onpointermove({clientX:(a.x+b.x)/2,clientY:(a.y+b.y)/2});
   assert.equal(result.hoverSeries,null);assert.equal(result.hover,null);
  });
+ await test('horizontal movement translates stable paths while samples cross both edges',()=>clocked(()=>{
+  const rows=Array.from({length:81},(_,i)=>packet(1600+i,{created:now-60*i,upstream_usage:{input_tokens:2000},
+   outbound_wire_bytes:120000,native_retry_advised:i%3===0}));
+  const {result,frames}=rendered(rows);
+  const paths=result.charts.map(chart=>chartNodes(chart,'trend-curve')[0]);
+  const initial=paths.map(path=>path.attrs.d),anchor=result.charts[0].points.find(p=>p.packet.id===id(1615));
+  const oldX=anchor.x,node=anchor.node,index=result.seriesIndex;
+  for(const chart of result.charts)chart.svg.replaceChildren=()=>assert.fail('pan rebuilt the SVG root');
+  result.pan(-60);result.pan(-60);result.pan(-60);assert.equal(frames.length,1);frames.shift()();
+  assert.equal(result.seriesIndex,index);
+  for(const [i,chart] of result.charts.entries()) {
+   const path=chartNodes(chart,'trend-curve')[0];
+   assert.equal(path,paths[i]);assert.equal(path.attrs.d,initial[i]);
+   assert.match(path.parentNode.attrs.transform,/^translate\(/);
+   assert.equal(chart.points.length,61);assert.equal(chart.points.at(-1).packet.id,id(1603));
+   assert.ok(chart.eventNodes.every(icon=>chart.points.some(p=>p.node===icon)));
+   for(const p of chart.points)assert.ok(Math.abs(p.x-chart.bounds.x(p.packet.created))<1e-6);
+  }
+  const top=result.charts[0],point=top.points.find(p=>p.packet.id===id(1615));
+  assert.equal(point.node,node);assert.ok(point.x>oldX);
+  top.svg.onpointermove({clientX:point.x,clientY:point.y});assert.equal(result.hover,point.packet.id);
+  result.setRange(2);frames.shift()();
+  assert.equal(chartNodes(top,'trend-curve')[0],paths[0]);assert.notEqual(paths[0].attrs.d,initial[0]);
+ }));
+ await test('an unchanged history poll updates the slider without touching the plots, but a budget change still draws',()=>clocked(async advance=>{
+  let budget=1000000;
+  const {result,frames}=rendered(dualRows(),{status:()=>({storage:{revision:1,oldest_created:now-12*3600},budget_bytes:budget})});
+  result.pan(-10);frames.shift()();
+  result.lastFull=context.Date.now();result.revision=1;
+  const before=result.chartModel,position=Number(result.range.value);
+  advance(2000);await result.refresh();
+  assert.equal(result.chartModel,before);assert.ok(Number(result.range.value)<position);
+  budget=500000;await result.refresh();assert.notEqual(result.chartModel,before);
+  assert.equal(result.chartModel.budget,budget);
+ }));
+ await test('discrete wheel motion moves both plots in sync, respects reduced motion and yields to a drag',()=>clocked(advance=>{
+  const media=context.matchMedia;context.matchMedia=()=>({matches:true});
+  try{
+   const {result,ids,frames}=rendered(dualRows()),wheel=ids.get('trend-charts').events.get('wheel');
+   const roll=()=>wheel.callback({deltaY:-90,preventDefault(){}});
+   roll();const target=result.viewport().end;
+   advance(40);frames.shift()();
+   const middle=result.charts[0].bounds.end;
+   assert.ok(middle>target&&middle<now);assert.equal(middle,result.charts[1].bounds.end);
+   advance(100);frames.shift()();assert.equal(result.charts[1].bounds.end,target);assert.equal(frames.length,0);
+   roll();result.seek(.8);frames.shift()();assert.equal(result.charts[0].bounds.end,result.viewport().end);
+   assert.equal(result.panMotion,null);assert.equal(frames.length,0);
+   context.matchMedia=()=>({matches:false});roll();frames.shift()();
+   assert.equal(result.charts[0].bounds.end,result.viewport().end);assert.equal(frames.length,0);
+  }finally{context.matchMedia=media;}
+ }));
  await test('plain wheel pans and Ctrl wheel zooms locally without canceling covered history',()=>{
   const {result,ids,frames}=rendered(dualRows()),slider=ids.get('trend-range-slider');
   result.controller=new AbortController();result.loading=true;result.refresh=()=>assert.fail('local zoom performed network work');
@@ -1043,11 +1090,56 @@ function eventRows(){return [
  await test('a failed historical read keeps its cache and reports failure instead of claiming no requests',()=>clocked(async()=>{
   const recent=packet(1320,{created:now-60,upstream_usage:{input_tokens:100},outbound_wire_bytes:1000});
   const {result}=rendered([recent],{status:()=>({storage:{revision:1,oldest_created:now-48*3600}}),api:async()=>{throw Error('offline');}});
-  result.pan(-18*3600);result.render();for(const chart of result.charts)assert.equal(chart.empty.textContent,'正在加载趋势…');
+  const lastFrame=result.chartModel;
+  result.pan(-18*3600);result.render();
+  assert.equal(result.chartModel,lastFrame);assert.equal(result.tooltipHost.attrs['aria-busy'],'true');
+  for(const chart of result.charts){assert.equal(chart.empty.hidden,true);assert.equal(chart.points[0].packet.id,recent.id);}
   await result.refresh(true);assert.equal(result.error,true);assert.ok(result.packets.has(recent.id));
   for(const chart of result.charts){assert.equal(chart.empty.hidden,false);assert.equal(chart.empty.textContent,'暂时无法加载趋势，请稍后重试');}
   const old=packet(1321,{created:now-18.5*3600,upstream_usage:{input_tokens:200},outbound_wire_bytes:2000});
   result.services.api=async()=>[old];await result.refresh(true);assert.equal(result.error,false);for(const chart of result.charts)assert.equal(chart.empty.hidden,true);result.cancelPending();
+ }));
+ await test('slow historical reads retain both plots and the axis, then commit one matching snapshot',()=>clocked(async()=>{
+  const recent=packet(1340,{created:now-60,upstream_usage:{input_tokens:2000},outbound_wire_bytes:20000});
+  const history=packet(1341,{created:now-18.5*3600,upstream_usage:{input_tokens:4000},outbound_wire_bytes:40000});
+  let release,entered;const waiting=new Promise(resolve=>entered=resolve);
+  const {result,frames}=rendered([recent],{status:()=>({storage:{revision:2,oldest_created:now-48*3600,count:40000}}),
+   api:()=>{entered();return new Promise(resolve=>release=resolve);}});
+  const last=result.chartModel,axis=result.timeAxis.children[0];result.lastFull=Date.now();
+  result.pan(-18*3600);frames.shift()();
+  const read=result.refresh(true);await waiting;result.render();
+  assert.equal(result.chartModel,last);assert.equal(result.timeAxis.children[0],axis);
+  for(const chart of result.charts) {
+   assert.equal(chart.points[0].packet.id,recent.id);assert.equal(chart.empty.hidden,true);
+   assert.equal(result.pointAt({clientX:chart.points[0].x,clientY:chart.points[0].y},chart),undefined);
+  }
+  release([history]);await read;
+  assert.notEqual(result.chartModel,last);assert.equal(result.tooltipHost.attrs['aria-busy'],'false');
+  for(const chart of result.charts) {
+   assert.equal(chart.points[0].packet.id,history.id);assert.equal(chart.empty.hidden,true);
+   assert.equal(chart.bounds.end,result.viewport().end);
+  }
+ }));
+ await test('a remote session slides only once its history is ready, and a superseding drag cancels the slide',()=>clocked(async()=>{
+  const recent=packet(1350,{created:now-60,upstream_usage:{input_tokens:2000},outbound_wire_bytes:20000});
+  const history=packet(1351,{created:now-18.5*3600,thread_id:'session-b',upstream_usage:{input_tokens:4000},outbound_wire_bytes:40000});
+  const {result,frames}=rendered([recent],{status:()=>({storage:{revision:2,oldest_created:now-48*3600,count:40000}}),
+   sessions:()=>[recent,history].map(p=>({thread_id:p.thread_id,members:[p],latest_packet:p})),api:async()=>[history]});
+  const slides=[],media=context.matchMedia,css=context.CSS;
+  context.CSS={supports:()=>true};context.matchMedia=()=>({matches:true});
+  context.document.startViewTransition=({types,update})=>{
+   let finish;const slide={types,update,finished:new Promise(resolve=>finish=resolve),skipTransition(){finish();}};
+   slide.finish=finish;slides.push(slide);return slide;
+  };
+  try{
+   const last=result.chartModel;
+   result.revealSession('thread:session-b');assert.equal(slides.length,0);assert.equal(result.chartModel,last);
+   result.seek(1);frames.shift()();assert.equal(result.pendingSlide,null);assert.equal(result.windowTimer,null);
+   result.revealSession('thread:session-b');await result.refresh(true);
+   assert.equal(slides.length,1);assert.equal(result.chartModel.view.end,now);assert.equal(slides[0].types[0],'trend-earlier');
+   slides[0].update();slides[0].finish();await slides[0].finished;
+   for(const chart of result.charts)assert.equal(chart.points[0].packet.id,history.id);
+  }finally{context.matchMedia=media;context.CSS=css;result.cancelPending();}
  }));
  await test('rapid historical navigation debounces reads and leaving trends cancels pending work',()=>clocked(async()=>{
   let reads=0;const {result}=rendered([],{status:()=>({storage:{revision:1,oldest_created:now-48*3600}})});result.refresh=async()=>{reads++;};
@@ -1060,44 +1152,42 @@ function eventRows(){return [
   result.seek(1);assert.equal(result.windowEnd,null);advance(5*60000);result.render();assert.equal(result.viewport().end,now+600);
   result.seek(0);result.oldestCreated=now-3*3600;result.render();assert.equal(result.viewport().start,result.oldestCreated-1);result.cancelPending();
  }));
+ await test('a cold slide shows the grid, never a false empty result, and a warm slide keeps the plots',async()=>{
+  const {result,frames}=rendered([]);
+  result.setActive(false);result.loadedBounds=null;result.chartModel=null;
+  result.setActive(true);
+  for(const chart of result.charts){
+   assert.ok(chartNodes(chart,'trend-grid').length>0);assert.equal(chart.empty.textContent,'正在加载趋势…');
+  }
+  result.setActive(false);frames.shift()();
+  const {result:warm}=rendered(dualRows()),model=warm.chartModel;
+  const paths=warm.charts.map(chart=>chartNodes(chart,'trend-curve')[0]);
+  warm.setActive(false);warm.setActive(true);
+  assert.equal(warm.chartModel,model);
+  for(const [index,chart] of warm.charts.entries()){
+   assert.equal(chartNodes(chart,'trend-curve')[0],paths[index]);assert.equal(chart.empty.hidden,true);
+  }
+  warm.setActive(false);
+ });
  await test('first paint precedes history loading and pending activation can be canceled',async()=>{
   let reads=0;const {result,frames}=rendered([],{api:async()=>{reads++;return[];}});
   result.setActive(false);result.setActive(true);assert.equal(reads,0);await result.refresh();assert.equal(reads,0);
   result.setActive(false);frames.shift()();await new Promise(resolve=>setTimeout(resolve,5));assert.equal(reads,0);
   result.setActive(true);assert.equal(reads,0);frames.shift()();await new Promise(resolve=>setTimeout(resolve,5));assert.equal(reads,1);
  });
- await test('chart activation waits for the visible workspace slide and skips obsolete switches',async()=>{
+ await test('the trend view starts with the slide and repeated or obsolete switches cannot reactivate it',()=>{
   const elements=new Map(['records-view','token-trend-view','sharing-view','view-records','view-trends','view-sharing'].map(id=>[id,new Node('div')]));
   elements.get('view-sharing').hidden=false;
-  const frames=[],timers=[],activations=[];
-  let finishTrends,finishSharing;
-  const trends=new Promise(resolve=>finishTrends=resolve),sharing=new Promise(resolve=>finishSharing=resolve);
-  elements.get('token-trend-view').getAnimations=()=>[{transitionProperty:'opacity'},{transitionProperty:'transform',finished:trends}];
-  elements.get('sharing-view').getAnimations=()=>[{transitionProperty:'transform',finished:sharing}];
-  const start=source.indexOf('function activateTrendsAfterSlide(');
+  const activations=[],start=source.indexOf('function setWorkspaceView(');
   const {setWorkspaceView}=vm.runInNewContext(source.slice(start,source.indexOf('$("view-records").onclick=',start))+'\nthis;',{
-   workspaceView:'records',restoreSharingView:false,trendActivation:null,tokenTrendView:{setActive:active=>activations.push(active)},state:{tab:'headers'},
-   $:id=>elements.get(id),hideSessionTitleTooltip(){},cancelTokenRead(){},localStorage:{setItem(){}},
-   requestAnimationFrame:callback=>frames.push(callback),setTimeout:callback=>timers.push(callback),InspectorSharing:{setActive(){}}
+   workspaceView:'records',restoreSharingView:false,tokenTrendView:{active:false,setActive(active){this.active=active;activations.push(active);}},state:{tab:'headers'},
+   $:id=>elements.get(id),hideSessionTitleTooltip(){},cancelTokenRead(){},localStorage:{setItem(){}},InspectorSharing:{setActive(){}}
   });
-
   setWorkspaceView('trends');setWorkspaceView('trends');
   assert.equal(elements.get('view-trends').attrs['aria-pressed'],'true');
-  assert.deepEqual(activations,[]);assert.equal(frames.length,0);
-  finishTrends();await Promise.resolve();
-  assert.equal(frames.length,1);assert.equal(activations.length,0);
-  frames.shift()();assert.equal(activations.length,0);timers.shift()();
   assert.deepEqual(activations,[true]);
-
-  setWorkspaceView('sharing');setWorkspaceView('trends');await Promise.resolve();
-  assert.deepEqual(activations,[true,false]);assert.equal(frames.length,0);
-  finishSharing();await Promise.resolve();
-  assert.equal(frames.length,1);
-  setWorkspaceView('records');
-  elements.get('token-trend-view').getAnimations=()=>[];
-  setWorkspaceView('trends');
-  frames.shift()();timers.shift()();assert.deepEqual(activations,[true,false,false]);
-  frames.shift()();timers.shift()();assert.deepEqual(activations,[true,false,false,true]);
+  setWorkspaceView('sharing');setWorkspaceView('trends');setWorkspaceView('records');
+  assert.deepEqual(activations,[true,false,true,false]);
  });
  await test('progressive pages paint before completion, zoom locally and roll back a failed snapshot',async()=>{
   let release,entered,reads=0;const second=new Promise(resolve=>entered=resolve),old=packet(900,{created:now-10,upstream_usage:{input_tokens:100}});
@@ -1106,6 +1196,23 @@ function eventRows(){return [
   frames.shift()();assert.equal(result.model().series[0].points.length,301);
   result.setRange(4);assert.equal(result.loading,true);assert.equal(result.controller.signal.aborted,false);frames.shift()();assert.equal(reads,2);
   release({invalid:true});await loading;assert.equal(result.error,true);assert.equal(result.previewPackets,null);assert.equal(result.packets.size,1);assert.ok(result.packets.has(old.id));
+ });
+ await test('background pagination never publishes an intermediate snapshot over an existing graph',async()=>{
+  const old=packet(1400,{created:now-15,upstream_usage:{input_tokens:42},outbound_wire_bytes:1000});
+  let release,entered,reads=0;const second=new Promise(resolve=>entered=resolve);
+  const {result,frames}=rendered([old],{api:async()=>{
+   if(++reads===1)return Array.from({length:300},(_,i)=>packet(i+1,{upstream_usage:{input_tokens:2000},outbound_wire_bytes:10000}));
+   entered();return new Promise(resolve=>release=resolve);
+  }});
+  result.lastFull=Date.now();const paths=result.charts.map(chart=>chartNodes(chart,'trend-curve')[0]);
+  const pending=result.refresh(true);await second;
+  assert.equal(result.previewPackets,null);assert.equal(frames.length,0);
+  result.pan(-1);frames.shift()();
+  for(const chart of result.charts)assert.equal(chart.points[0].packet.id,old.id);
+  release([]);await pending;
+  for(const [i,chart] of result.charts.entries()){
+   assert.equal(chartNodes(chart,'trend-curve')[0],paths[i]);assert.equal(chart.points.length,300);
+  }
  });
  await test('old backends use small pages and discard response payloads while retaining real usage',async()=>{
   const queries=[],rows=Array.from({length:53},(_,i)=>packet(i+1,{upstream_usage:{input_tokens:i,payload:'x'.repeat(10000)},reported_usage:{input_tokens:500000},capacity_retry_diagnostic:{events:['private']}}));

@@ -689,7 +689,6 @@ const expandedBreakdownRows=new Set();
 const nf = new Intl.NumberFormat("zh-CN");
 const storageUsageFormat = new Intl.NumberFormat("zh-CN", {minimumFractionDigits:2, maximumFractionDigits:2});
 let workspaceView="records",tokenTrendView=null,restoreSharingView=false;
-let trendActivation=null;
 let requestBodyCache=null, requestBodyExportUrl="", requestBodySequence=0;
 let treeQueryTimer=null,requestBodyView=null,requestBodyHighlight=null;
 let requestBodyTextMode=true;
@@ -4377,10 +4376,10 @@ class TokenTrendView {
   constructor(services) {
     this.services=services;this.active=false;this.loading=false;this.hydrating=false;
     this.packets=new Map();this.native=new Map();this.hours=1;this.windowEnd=null;this.loadedBounds=null;this.requestBounds=null;this.windowTimer=null;this.previewPackets=null;this.oldestCreated=null;this.boundsReady=false;this.paintRefresh=null;
-    this.windowCenter=null;this.sessionSlide=null;this.slideNeedsRender=false;
+    this.windowCenter=null;this.sessionSlide=null;this.pendingSlide=null;this.slideNeedsRender=false;
     this.revision=null;this.lastFull=0;this.query="";this.error=false;this.limited=false;
     this.series=[];this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.hoverEvent=null;this.focusEvent=null;this.frame=null;
-    this.chartModel=null;
+    this.chartModel=null;this.seriesIndex=null;this.panMotion=null;
     this.emphasis=null;this.focusSeries=null;this.highlightedSeries=null;this.sidebarColors=new Map();
     this.sidebarOutside=new Map();
     this.sessionList=$("session-list");
@@ -4455,16 +4454,20 @@ class TokenTrendView {
     return result;
   }
   static size(packet) {return compressedBytes(packet);}
-  static windowPoints(points,field,start,end) {
-    let before=null,after=null;const inside=[];
-    for(const point of points) {
-      if(point[field]===null)continue;
-      if(point.packet.created<start)before=point;
-      else if(point.packet.created>end){after=point;break;}
-      else inside.push(point);
-    }
-    if(!inside.length&&(!before||!after))return [];
-    return [...(before?[before]:[]),...inside,...(after?[after]:[])];
+  static windowPoints(points,start,end,connect=false) {
+    const bound=(stamp,inclusive)=>{
+      let lo=0,hi=points.length;
+      while(lo<hi) {
+        const mid=(lo+hi)>>>1,time=points[mid].packet.created;
+        if(time<stamp||inclusive&&time===stamp)lo=mid+1;else hi=mid;
+      }
+      return lo;
+    };
+    const first=bound(start,false),last=bound(end,true);
+    if(!connect)return points.slice(first,last);
+    // Keep the two neighbours of the viewport, even when a segment crosses the entire plot.
+    if(first===last&&(first===0||last===points.length))return [];
+    return points.slice(Math.max(0,first-1),last+1);
   }
   static sizeLabel(bytes) {return bytes>=1000&&bytes<1000000?Math.round(bytes/1000)+" KB":compact(bytes);}
   static sizeScale(maximum) {
@@ -4636,7 +4639,7 @@ class TokenTrendView {
       this.setRange(this.hours*Math.exp(Math.max(-240,Math.min(240,delta))/450),Math.max(0,Math.min(1,fraction)),anchorTime);
     }else {
       const bounds=this.charts[0].bounds,width=bounds?bounds.width-bounds.left-bounds.right:500;
-      this.pan(Math.max(-1,Math.min(1,delta/Math.max(1,width)))*this.viewport().duration);
+      this.pan(Math.max(-1,Math.min(1,delta/Math.max(1,width)))*this.viewport().duration,Math.abs(delta)>=40);
     }
   }
   statusRange() {
@@ -4656,9 +4659,10 @@ class TokenTrendView {
         this.oldestCreated=rows.length?rows[0].created:Date.now()/1000;this.boundsReady=true;
       }catch(error){controller.signal.throwIfAborted();if(!this.boundsReady)throw error;}
     }
-    if(this.range)this.updateRange();this.scheduleRender();return true;
+    if(this.range)this.updateRange();return true;
   }
   updateRange() {
+    const width=this.range.clientWidth||180;
     const maximum=this.rangeLimit();this.hours=Math.max(1,Math.min(maximum,Number.isFinite(this.hours)?this.hours:1));
     const view=this.viewport(),duration=view.duration,travel=view.scale.length-duration;
     // A revealed session at the right edge rejoins the live view.
@@ -4666,13 +4670,13 @@ class TokenTrendView {
     if(Number.isFinite(this.windowEnd))this.windowEnd=view.end;
     this.range.disabled=!this.boundsReady;this.range.setAttribute("aria-busy",String(!this.boundsReady));
     this.range.max="1";this.range.value=String(travel>0?Math.max(0,Math.min(1,view.startOffset/travel)):1);
-    const width=this.range.clientWidth||180;
     this.range.style.setProperty("--trend-thumb-width",Math.min(width,Math.max(12,width*duration/view.scale.length))+"px");
     const label=t("{hours} 小时").replace("{hours}",nf.format(Math.round(this.hours*100)/100));
     this.range.setAttribute("aria-valuetext",this.time(view.start)+" – "+this.time(view.end)+" · "+label+(view.scale.gaps.length?" · "+t("已跳过空档"):""));
   }
-  navigate(end,scale=this.timeScale()) {
+  navigate(end,scale=this.timeScale(),smooth=false) {
     this.stopSessionSlide();
+    this.panMotion=null;
     const duration=Math.min(scale.length,this.hours*3600);
     // Allow manual panning back through any space added before the earliest request.
     const centeredEnd=Number.isFinite(this.windowCenter)?scale.offset(this.windowCenter,true)+duration/2:null;
@@ -4680,21 +4684,41 @@ class TokenTrendView {
     end=Math.max(minEnd,Math.min(scale.length,end));
     this.windowCenter=end<duration?scale.at(end-duration/2,true):null;
     this.windowEnd=this.windowCenter!==null||end>=scale.length-.001?null:scale.at(end);
-    this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.updateRange();this.scheduleRender();this.ensureWindow();
+    this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.updateRange();this.ensureWindow();
+    const from=this.chartModel?.view;
+    if(smooth&&from&&from.duration===duration&&Math.abs(scale.offset(from.end,true)-end)>.01&&this.covers(this.loadedBounds)&&
+      globalThis.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) {
+      this.panMotion={from:from.end,start:Date.now()};
+    }
+    this.scheduleRender(true);
+  }
+  displayWindow() {
+    const view=this.viewport(),motion=this.panMotion;
+    if(!motion)return view;
+    const progress=Math.min(1,Math.max(0,(Date.now()-motion.start)/120));
+    if(progress>=1){this.panMotion=null;return view;}
+    const endOffset=view.endOffset+(view.scale.offset(motion.from,true)-view.endOffset)*(1-progress)**3;
+    const startOffset=endOffset-view.duration;
+    return {...view,startOffset,endOffset,start:view.scale.at(startOffset,true),end:view.scale.at(endOffset,true)};
   }
   revealSession(session) {
     const stamp=this.sidebarOutside.get(session);
     if(!this.active||!Number.isFinite(stamp))return;
-    this.stopSessionSlide();
-    const apply=()=>{
-      this.windowCenter=stamp;this.windowEnd=null;
-      this.hover=null;this.hoverChart=null;this.hoverSeries=null;
-      this.render(true);this.ensureWindow();
-    };
+    this.stopSessionSlide();this.panMotion=null;
+    const direction=stamp<this.viewport().start?"trend-earlier":"trend-later";
+    this.windowCenter=stamp;this.windowEnd=null;
+    this.hover=null;this.hoverChart=null;this.hoverSeries=null;
+    this.ensureWindow();
+    if(!this.covers(this.loadedBounds)){
+      // A view transition needs two distinct snapshots. Keep the old one until the read completes.
+      this.pendingSlide=direction;this.render(false,true);return;
+    }
+    this.slideToSession(direction);
+  }
+  slideToSession(direction) {
+    const apply=()=>this.render(true,true);
     if(!document.startViewTransition||!globalThis.CSS?.supports("selector(:active-view-transition-type(trend-earlier))")||
       !matchMedia("(prefers-reduced-motion: no-preference)").matches){apply();return;}
-
-    const direction=stamp<this.viewport().start?"trend-earlier":"trend-later";
     this.slideNeedsRender=false;
     const slide=document.startViewTransition({types:[direction],update:()=>{if(this.sessionSlide===slide)apply();}});
     this.sessionSlide=slide;
@@ -4706,7 +4730,7 @@ class TokenTrendView {
     slide.finished.then(finish,finish);
   }
   stopSessionSlide() {
-    this.sessionSlide?.skipTransition();this.sessionSlide=null;
+    this.pendingSlide=null;this.sessionSlide?.skipTransition();this.sessionSlide=null;
   }
   setRange(hours,fraction=.5,anchorTime=null) {
     if(!this.boundsReady||!Number.isFinite(hours))return;
@@ -4715,7 +4739,7 @@ class TokenTrendView {
     const anchor=Number.isFinite(anchorTime)?view.scale.offset(anchorTime,Number.isFinite(this.windowCenter)):view.startOffset+view.duration*fraction,duration=Math.min(view.scale.length,next*3600);
     this.hours=next;this.navigate(anchor+(1-fraction)*duration,view.scale);
   }
-  pan(seconds) {if(this.boundsReady&&Number.isFinite(seconds)&&seconds){const view=this.viewport();this.navigate(view.endOffset+seconds,view.scale);}}
+  pan(seconds,smooth=false) {if(this.boundsReady&&Number.isFinite(seconds)&&seconds){const view=this.viewport();this.navigate(view.endOffset+seconds,view.scale,smooth);}}
   seek(position) {
     if(!this.boundsReady||!Number.isFinite(position))return;
     const view=this.viewport();
@@ -4732,21 +4756,34 @@ class TokenTrendView {
   setActive(active) {
     this.active=active;this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.hoverEvent=null;this.focusEvent=null;this.emphasis=null;this.focusSeries=null;
     if(!active){
-      this.chartModel=null;this.stopSessionSlide();this.cancelPending();this.highlightSidebar(null);
+      this.seriesIndex=null;
+      if(this.frame!==null){globalThis.cancelAnimationFrame?.(this.frame);this.frame=null;}
+      this.panMotion=null;this.stopSessionSlide();this.cancelPending();this.highlightSidebar(null);
       this.guide.replaceChildren();this.timeTooltip.hidden=true;for(const chart of this.charts)chart.tooltip.hidden=true;
     }
     else {
-      this.render();const ticket={};this.paintRefresh=ticket;
+      const ticket={};this.paintRefresh=ticket;
+      // Paint the grid on first entry. On return the previous plots are already in the sliding panel.
+      if(!this.chartModel)this.render();
+      else {
+        for(const row of this.sessionList.querySelectorAll(".session-row"))this.styleSessionRow(row);
+        this.renderFocus();this.resizeCharts();
+      }
       requestAnimationFrame(()=>setTimeout(()=>{if(this.active&&this.paintRefresh===ticket){this.paintRefresh=null;this.refresh();}},0));
     }
   }
-  scheduleRender() {if(!this.active||this.frame!==null)return;this.frame=requestAnimationFrame(()=>{this.frame=null;this.render();});}
+  scheduleRender(navigation=false) {
+    if(!this.active)return;
+    if(!navigation)this.seriesIndex=null;
+    if(this.frame!==null)return;
+    this.frame=requestAnimationFrame(()=>{this.frame=null;this.render(false,true);});
+  }
   async refresh(force=false) {
     const status=this.services.status();
     if(!status||!this.active||document.hidden||this.loading||this.paintRefresh)return;
     const revision=status.storage?.revision,now=Date.now();
     let full=force||!this.lastFull||now-this.lastFull>=30000||!this.covers(this.loadedBounds);
-    if(!full&&revision===this.revision){this.render();this.hydrate();return;}
+    if(!full&&revision===this.revision){this.render(false,true);this.hydrate();return;}
     const controller=new AbortController();this.controller=controller;this.loading=true;this.error=false;
     clearTimeout(this.windowTimer);this.windowTimer=null;
     const timeout=setTimeout(()=>controller.abort(),60000),incoming=new Map();
@@ -4762,13 +4799,14 @@ class TokenTrendView {
         const values=await this.services.api("/api/packets?"+query,undefined,controller.signal);
         controller.signal.throwIfAborted();if(!Array.isArray(values))throw Error("invalid trend data");
         for(const packet of values)if(packet?.id&&Number.isFinite(packet.created)&&packet.created>=since&&(before===null||packet.created<before))incoming.set(packet.id,TokenTrendView.packet(packet));
-        if(!published||Date.now()-published>=100) {
+        const lastPage=values.length<limit||values.at(-1).created<since||(!full&&values.some(packet=>this.packets.has(packet.id)));
+        // Only publish partial snapshots during the initial load. A refresh already has a complete frame.
+        if(!lastPage&&!this.lastFull&&(!published||Date.now()-published>=100)) {
           if(!this.active||this.controller!==controller)return;
           this.previewPackets=new Map([...this.packets,...incoming]);this.scheduleRender();published=Date.now();
           await new Promise(resolve=>setTimeout(resolve,0));controller.signal.throwIfAborted();
         }
-        if(values.length<limit||values.at(-1).created<since)break;
-        if(!full&&values.some(packet=>this.packets.has(packet.id)))break;
+        if(lastPage)break;
         const next=values.at(-1).id;if(next===after)throw Error("invalid trend cursor");after=next;
         if(page===Math.ceil(maximum/limit)-1)limited=true;
       }
@@ -4794,7 +4832,17 @@ class TokenTrendView {
       this.axisCache=null;this.revision=revision;this.error=false;
     } catch(error) {if(this.active&&this.controller===controller)this.error=true;}
     finally {
-      clearTimeout(timeout);if(this.controller===controller){this.loading=false;this.controller=null;this.requestBounds=null;this.previewPackets=null;if(this.active){this.render();this.hydrate();}}
+      clearTimeout(timeout);
+      if(this.controller===controller){
+        this.loading=false;this.controller=null;this.requestBounds=null;this.previewPackets=null;this.seriesIndex=null;
+        const direction=this.pendingSlide;this.pendingSlide=null;
+        if(this.active){
+          // Folding newly discovered idle time can extend the viewport past the requested bounds.
+          if(direction&&!this.error)this.slideToSession(direction);
+          else this.render();
+          this.hydrate();
+        }
+      }
     }
   }
   tokenData(packet) {
@@ -4809,43 +4857,63 @@ class TokenTrendView {
       const cached=this.native.get(packet.id);return !cached||cached.version!==tokenVersion(packet)||cached.expires<=now;
     }).sort((a,b)=>b.created-a.created).slice(0,8);
     if(!jobs.length)return;
-    const controller=new AbortController();this.nativeController=controller;this.hydrating=true;let at=0;
+    const controller=new AbortController();this.nativeController=controller;this.hydrating=true;let at=0,changed=false;
     this.hydration=Promise.all(Array.from({length:Math.min(2,jobs.length)},async()=>{
       while(at<jobs.length&&!controller.signal.aborted) {
         const packet=jobs[at++],version=tokenVersion(packet);let data;
         try {data=await this.services.read(packet,controller.signal);}catch(error){if(controller.signal.aborted)return;data={state:"unavailable"};}
         if(controller.signal.aborted)return;
         if(!data||typeof data!=="object")data={state:"unavailable"};
-        if(this.packets.has(packet.id)&&tokenVersion(this.packets.get(packet.id))===version)this.native.set(packet.id,{version,data,expires:Date.now()+(data.state==="available"?300000:["loading","pending"].includes(data.state)?1000:30000)});
+        if(this.packets.has(packet.id)&&tokenVersion(this.packets.get(packet.id))===version){
+          this.native.set(packet.id,{version,data,expires:Date.now()+(data.state==="available"?300000:["loading","pending"].includes(data.state)?1000:30000)});
+          if(this.input(packet)!==null)changed=true;
+        }
       }
-    })).finally(()=>{if(this.nativeController===controller){this.hydrating=false;this.nativeController=null;this.scheduleRender();}});
+    })).finally(()=>{if(this.nativeController===controller){this.hydrating=false;this.nativeController=null;if(changed)this.scheduleRender();}});
     return this.hydration;
   }
-  model() {
+  indexSeries(packets) {
     const sessions=this.services.sessions().filter(session=>session.thread_id!==OTHER_SESSION_GROUP),ownerByThread=new Map();
     for(const session of sessions) {
       for(const member of session.members)ownerByThread.set(member.thread_id,session);
     }
-    const groups=new Map(),inRange=new Set();let unknown=0;
-    const view=this.viewport(),now=view.end,since=view.start;
-    for(const packet of (this.previewPackets||this.packets).values()) {
+    const groups=new Map(),others=[];
+    for(const packet of packets.values()) {
       if(!Number.isFinite(packet.created))continue;
-      const inView=packet.created>=since&&packet.created<=now;
       const session=ownerByThread.get(packet.thread_id);
-      if(inView&&session)inRange.add(session.thread_id);
-      if(!packet.is_compaction&&!this.services.isGeneration(packet))continue;
-      if(!session){if(inView)unknown++;continue;}
+      const eligible=packet.is_compaction||this.services.isGeneration(packet);
+      if(!eligible||!session){
+        if(session||eligible)others.push({packet,session});
+        continue;
+      }
       const id=session.thread_id;
-      if(!groups.has(id))groups.set(id,{id,title:session.title,session,points:[],latest:0});
-      const group=groups.get(id);if(inView)group.latest=Math.max(group.latest,packet.created);
+      if(!groups.has(id))groups.set(id,{id,title:session.title,session,points:[]});
+      const group=groups.get(id);
       group.points.push({packet,input:packet.is_compaction?null:this.input(packet),size:TokenTrendView.size(packet),events:TokenTrendView.events(packet)});
     }
-    const series=[];
+    const order=(a,b)=>a.packet.created-b.packet.created||a.packet.id.localeCompare(b.packet.id);
     for(const group of groups.values()) {
-      group.points.sort((a,b)=>a.packet.created-b.packet.created||a.packet.id.localeCompare(b.packet.id));
-      group.lines=Object.fromEntries(["input","size"].map(field=>[field,TokenTrendView.windowPoints(group.points,field,since,now)]));
-      group.points=group.points.filter(point=>point.packet.created>=since&&point.packet.created<=now);
-      if(group.points.length||group.lines.input.length||group.lines.size.length){series.push(group);inRange.add(group.id);}
+      group.points.sort(order);
+      group.input=group.points.filter(point=>point.input!==null);
+      group.size=group.points.filter(point=>point.size!==null);
+    }
+    return {packets,sessions,groups,others:others.sort(order)};
+  }
+  model(view=this.viewport(),reuse=false) {
+    const packets=this.previewPackets||this.packets;
+    if(!reuse||this.seriesIndex?.packets!==packets)this.seriesIndex=this.indexSeries(packets);
+    const {sessions,groups,others}=this.seriesIndex;
+    const series=[],inRange=new Set(),now=view.end,since=view.start;let unknown=0;
+    for(const {session} of TokenTrendView.windowPoints(others,since,now)) {
+      if(session)inRange.add(session.thread_id);else unknown++;
+    }
+    for(const group of groups.values()) {
+      const points=TokenTrendView.windowPoints(group.points,since,now);
+      const lines={input:TokenTrendView.windowPoints(group.input,since,now,true),size:TokenTrendView.windowPoints(group.size,since,now,true)};
+      if(points.length||lines.input.length||lines.size.length) {
+        const {id,title,session}=group;
+        series.push({id,title,session,points,lines,source:group,latest:points.at(-1)?.packet.created??0});inRange.add(id);
+      }
     }
     const outside=new Map(),covered=this.covers(this.loadedBounds,view);
     for(const session of sessions) {
@@ -4886,8 +4954,11 @@ class TokenTrendView {
   }
   svgNode(tag,attrs={},text) {const node=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [name,value]of Object.entries(attrs))node.setAttribute(name,String(value));if(text!==undefined)node.textContent=text;return node;}
   time(value,withSeconds=false) {
-    const date=new Date(value*1000),locale=uiI18n.language==="en"?"en-GB":"zh-CN";
-    return date.toLocaleString(locale,{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",...(withSeconds?{second:"2-digit"}:{})});
+    const locale=uiI18n.language==="en"?"en-GB":"zh-CN";
+    if(this.clockFormats?.locale!==locale)this.clockFormats={locale};
+    const key=withSeconds?"seconds":"minutes";
+    this.clockFormats[key]??=new Intl.DateTimeFormat(locale,{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",...(withSeconds?{second:"2-digit"}:{})});
+    return this.clockFormats[key].format(value*1000);
   }
   setSidebarEmphasis(field,target) {
     if(!this.active)return;
@@ -4949,10 +5020,38 @@ class TokenTrendView {
     // ResizeObserver runs before paint; draw with the new size in that same frame.
     this.renderCharts(this.chartModel,sizes);
   }
-  render(duringSlide=false) {
+  samePlot(view,sizes,budget) {
+    const previous=this.chartModel,prior=previous?.view;
+    if(!prior||previous.waiting||this.error||this.panMotion||previous.budget!==budget)return false;
+    if(this.seriesIndex?.packets!==(this.previewPackets||this.packets))return false;
+    if(prior.start!==view.start||prior.end!==view.end||prior.duration!==view.duration)return false;
+    if(sizes.some(({width,height},i)=>width!==this.charts[i].bounds?.width||height!==this.charts[i].bounds?.height))return false;
+    const gaps=view.scale.gaps;
+    return prior.scale.gaps.length===gaps.length&&prior.scale.gaps.every((gap,i)=>
+      gap.start===gaps[i].start&&gap.end===gaps[i].end&&gap.length===gaps[i].length);
+  }
+  render(duringSlide=false,reuse=false) {
     if(!this.active)return;
     if(this.sessionSlide&&!duringSlide){this.slideNeedsRender=true;return;}
-    this.updateRange();const model=this.model();this.assignSeriesColors(model.series);this.series=model.series;
+    if(!reuse)this.seriesIndex=null;
+    const sizes=this.chartSizes(),axisHeight=this.timeAxis.getBoundingClientRect().height;
+    this.updateRange();
+    const view=this.displayWindow(),status=this.services.status();
+    const fetching=this.loading||this.windowTimer!==null||!!this.paintRefresh;
+    const initializing=!status||this.services.sessionsReady?.()===false;
+    const waiting=!!this.pendingSlide||(!this.error&&initializing)||(fetching&&!this.covers(this.loadedBounds,view));
+    this.tooltipHost.setAttribute("aria-busy",String(waiting));
+    // Do not swap an intact pair of plots for a pending, uncovered time range.
+    this.holding=waiting&&!!this.chartModel&&this.charts.some(chart=>chart.linePoints?.length)&&(!this.previewPackets||!!this.pendingSlide);
+    if(this.holding){
+      this.renderFocus();
+      return;
+    }
+    // Polling still advances the scrollbar on historical views, but an unchanged plot needs no work.
+    if(reuse&&!waiting&&this.samePlot(view,sizes,status?.budget_bytes)){this.renderFocus();return;}
+    const model=this.model(view,reuse);
+    model.waiting=waiting;model.budget=status?.budget_bytes;
+    this.assignSeriesColors(model.series);this.series=model.series;
     this.sidebarColors=new Map(model.visible.map(group=>["thread:"+group.id,group.color]));
     this.sidebarOutside=model.outside;
     for(const row of this.sessionList.querySelectorAll(".session-row"))this.styleSessionRow(row);
@@ -4960,10 +5059,10 @@ class TokenTrendView {
     if(!this.sidebarColors.has("thread:"+this.emphasis))this.emphasis=null;
     if(!this.sidebarColors.has("thread:"+this.focusSeries))this.focusSeries=null;
     this.chartModel=model;
-    this.renderCharts(model,this.chartSizes());
+    this.renderCharts(model,sizes,axisHeight);
+    if(this.panMotion)this.scheduleRender(true);
   }
-  renderCharts(model,sizes) {
-    const axisHeight=this.timeAxis.getBoundingClientRect().height;
+  renderCharts(model,sizes,axisHeight=this.timeAxis.getBoundingClientRect().height) {
     const axis=this.chartAxis(model.view,Math.max(1,sizes[0].width-132));
     const pointSeries=this.hover?model.visible.find(group=>group.points.some(point=>point.packet.id===this.hover&&(point.input!==null||point.size!==null)))?.id:null;
     const emphasis=this.eventKey()?null:this.emphasis||this.hoverSeries||pointSeries||this.focusSeries;
@@ -4974,22 +5073,31 @@ class TokenTrendView {
   renderChart(chart,model,{width,height},axis,emphasis) {
     if(!width||!height){chart.points=[];chart.linePoints=[];chart.eventNodes=[];chart.bounds=null;return;}
     const {start,end}=model.view;
-    chart.eventKey=this.eventKey();chart.svg.classList.toggle("trend-event-filtering",!!chart.eventKey);chart.eventNodes=[];
+    chart.eventNodes=[];
     const left=104,right=28,top=30,bottom=12,plotWidth=Math.max(1,width-left-right),plotHeight=Math.max(1,height-top-bottom);
-    const known=model.visible.flatMap(group=>group.lines[chart.field]);
     const budget=this.services.status()?.budget_bytes,limit=chart.key==="size"&&Number.isSafeInteger(budget)&&budget>0?budget:null;
-    const maximum=Math.max(limit??0,...known.map(point=>point[chart.field])),scale=chart.key==="size"?TokenTrendView.sizeScale(maximum):TokenTrendView.scale(maximum);
+    let maximum=limit??0,known=false;
+    for(const group of model.visible)for(const point of group.lines[chart.field]){
+      known=true;maximum=Math.max(maximum,point[chart.field]);
+    }
+    const scale=chart.key==="size"?TokenTrendView.sizeScale(maximum):TokenTrendView.scale(maximum);
     const x=value=>left+axis.fraction(value)*plotWidth,y=value=>top+plotHeight-value/scale.max*plotHeight;
     const ticks=axis.ticks;
     chart.bounds={width,height,left,right,top,bottom,start,end,x,ticks,axis};
-    const root=document.createDocumentFragment();chart.svg.setAttribute("viewBox",`0 0 ${width} ${height}`);
-    const clipId=chart.prefix+"-viewport",clip=this.svgNode("clipPath",{id:clipId}),clipDefs=this.svgNode("defs");
-    clip.append(this.svgNode("rect",{x:left,y:top,width:plotWidth,height:plotHeight}));clipDefs.append(clip);root.append(clipDefs);
-    root.append(this.svgNode("text",{x:36,y:top+plotHeight/2,transform:`rotate(-90 36 ${top+plotHeight/2})`,"text-anchor":"middle","dominant-baseline":"central",class:"trend-axis-title"},t(chart.key==="size"?"请求大小":"输入 Token")));
-    for(let value=0;value<=scale.max+scale.step*.01;value+=scale.step) {
-      const py=y(value),label=chart.key==="size"?TokenTrendView.sizeLabel(value):value>=1000000?nf.format(value/1000000)+"M":value>=1000?nf.format(value/1000)+"k":nf.format(value);
-      root.append(this.svgNode("line",{x1:left,y1:py,x2:width-right,y2:py,class:"trend-grid"}),this.svgNode("text",{x:left-12,y:py+4,"text-anchor":"end",class:"trend-axis-label"},label));
+    const clipId=chart.prefix+"-viewport";
+    if(!chart.layers){
+      chart.layers=new Map();
+      chart.frame=this.svgNode("g");chart.grid=this.svgNode("g");chart.seriesLayer=this.svgNode("g",{"clip-path":`url(#${clipId})`});
+      chart.budget=this.svgNode("g");chart.focusLayer=this.svgNode("g",{"pointer-events":"none"});
+      chart.svg.replaceChildren(chart.frame,chart.grid,chart.seriesLayer,chart.budget,chart.focusLayer);
     }
+    const geometry=[width,height,scale.max,scale.step,limit,uiI18n.language].join("/");
+    if(chart.geometry!==geometry) {
+      chart.geometry=geometry;
+      chart.svg.setAttribute("viewBox",`0 0 ${width} ${height}`);
+      this.renderGrid(chart,{clipId,width,left,right,top,plotWidth,plotHeight,scale,y,limit});
+    }
+    const root=document.createDocumentFragment();
     for(const stamp of ticks) {
       const px=x(stamp);
       root.append(this.svgNode("line",{x1:px,y1:top,x2:px,y2:height-bottom,class:"trend-grid trend-time-grid","data-time":stamp}));
@@ -5007,48 +5115,119 @@ class TokenTrendView {
           this.svgNode("path",{d:`M${from},${top}V${height-bottom}M${to},${top}V${height-bottom}`,class:"trend-fold-edge"}));root.append(band);
       }
     }
+    reconcileContent(chart.grid,root);
     chart.points=[];chart.linePoints=[];
+    const visible=new Set();
     for(const group of model.visible) {
-      // Set brightness before attachment: layout reads can otherwise start a fade from full opacity.
-      const highlight=emphasis?(group.id===emphasis?" emphasized":" dimmed"):"";
-      const layer=this.svgNode("g",{class:"trend-series-line"+highlight,"data-series":group.id,"clip-path":`url(#${clipId})`}),events=this.svgNode("g");let path="",pen=false,lastDot=null,lastPoint=null;
-      for(const source of group.lines[chart.field]) {
-        const value=source[chart.field],inView=source.packet.created>=start&&source.packet.created<=end;
-        const point={...source,value,series:group,inView,x:x(source.packet.created),y:y(value)};
-        path+=(pen?"L":"M")+point.x.toFixed(2)+","+point.y.toFixed(2);pen=true;chart.linePoints.push(point);
-        if(!inView)continue;chart.points.push(point);
-        if(point.events.some(event=>["predictive","overflow","retry","compact"].includes(event))){point.node=this.marker(point,events);chart.eventNodes.push(point.node);}
-        else if(!lastDot||Math.hypot(point.x-lastDot.x,point.y-lastDot.y)>=4){point.node=this.svgNode("circle",{cx:point.x,cy:point.y,r:2.1,fill:group.color,class:"trend-sample"});layer.append(point.node);lastDot=point;}
-        lastPoint=point;
-      }
-      if(lastPoint&&lastDot!==lastPoint&&!lastPoint.events.length){lastPoint.node=this.svgNode("circle",{cx:lastPoint.x,cy:lastPoint.y,r:2.1,fill:group.color,class:"trend-sample"});layer.append(lastPoint.node);}
-      layer.prepend(this.svgNode("path",{d:path,class:"trend-curve",stroke:group.color}));layer.append(events);root.append(layer);
+      visible.add(group.id);
+      this.renderSeries(chart,group,model.view,x,y,emphasis);
     }
+    for(const [id,layer] of chart.layers)if(!visible.has(id)){layer.node.remove();chart.layers.delete(id);}
+    chart.empty.hidden=known;
+    const missingWindow=!this.packets.size||!this.covers(this.loadedBounds,model.view);
+    chart.empty.textContent=t(model.waiting?"正在加载趋势…":this.error&&missingWindow?"暂时无法加载趋势，请稍后重试":!model.matched.length?(this.query?"没有匹配的会话":"此时间范围内没有请求"):chart.key==="size"?"暂无可确认的请求大小":"暂无可确认的 Token 用量");
+  }
+  renderGrid(chart,{clipId,width,left,right,top,plotWidth,plotHeight,scale,y,limit}) {
+    const root=document.createDocumentFragment(),clip=this.svgNode("clipPath",{id:clipId}),clipDefs=this.svgNode("defs");
+    clip.append(this.svgNode("rect",{x:left,y:top,width:plotWidth,height:plotHeight}));clipDefs.append(clip);root.append(clipDefs);
+    root.append(this.svgNode("text",{x:36,y:top+plotHeight/2,transform:`rotate(-90 36 ${top+plotHeight/2})`,"text-anchor":"middle","dominant-baseline":"central",class:"trend-axis-title"},t(chart.key==="size"?"请求大小":"输入 Token")));
+    for(let value=0;value<=scale.max+scale.step*.01;value+=scale.step) {
+      const py=y(value),label=chart.key==="size"?TokenTrendView.sizeLabel(value):value>=1000000?nf.format(value/1000000)+"M":value>=1000?nf.format(value/1000)+"k":nf.format(value);
+      root.append(this.svgNode("line",{x1:left,y1:py,x2:width-right,y2:py,class:"trend-grid"}),this.svgNode("text",{x:left-12,y:py+4,"text-anchor":"end",class:"trend-axis-label"},label));
+    }
+    reconcileContent(chart.frame,root);
+    const budget=document.createDocumentFragment();
     if(limit!==null) {
       const py=y(limit),guide=this.svgNode("g",{class:"trend-budget","pointer-events":"none"});
       guide.append(this.svgNode("line",{x1:left,y1:py,x2:width-right,y2:py,class:"trend-budget-line"}),
         this.svgNode("text",{x:width-right,y:py-8,"text-anchor":"end",class:"trend-budget-label"},t("阈值 {size}").replace("{size}",TokenTrendView.sizeLabel(limit))));
-      root.append(guide);
+      budget.append(guide);
     }
-    chart.focusLayer=this.svgNode("g",{"pointer-events":"none"});root.append(chart.focusLayer);chart.svg.replaceChildren(root);
-    chart.empty.hidden=known.length>0;
-    const missingWindow=!this.packets.size||!this.covers(this.loadedBounds,model.view);
-    chart.empty.textContent=t((this.loading||this.windowTimer!==null)&&missingWindow?"正在加载趋势…":this.error&&missingWindow?"暂时无法加载趋势，请稍后重试":!model.matched.length?(this.query?"没有匹配的会话":"此时间范围内没有请求"):chart.key==="size"?"暂无可确认的请求大小":"暂无可确认的 Token 用量");
+    reconcileContent(chart.budget,budget);
+  }
+  renderSeries(chart,group,view,x,y,emphasis) {
+    const {start,end,duration,scale,startOffset,endOffset}=view;
+    let layer=chart.layers.get(group.id);
+    if(!layer||layer.color!==group.color) {
+      layer?.node.remove();
+      const highlight=emphasis?(group.id===emphasis?" emphasized":" dimmed"):"";
+      const node=this.svgNode("g",{class:"trend-series-line"+highlight,"data-series":group.id});
+      const path=this.svgNode("path",{class:"trend-curve",stroke:group.color}),dots=this.svgNode("g"),events=this.svgNode("g");
+      node.append(path,dots,events);chart.seriesLayer.append(node);
+      layer={node,path,dots,events,color:group.color,markers:new Map(),shift:0};
+      chart.layers.set(group.id,layer);
+    }
+    // Project a little past both edges. Ordinary pans only translate this clipped layer,
+    // even as individual samples enter or leave. Reproject on zoom, resize or data changes.
+    const source=group.source[chart.field],{width,left,right}=chart.bounds;
+    const pixels=Math.max(1,width-left-right)/duration;
+    let buffer=layer.buffer;
+    if(!buffer||buffer.source!==source||buffer.scale!==scale||buffer.geometry!==chart.geometry||
+      buffer.duration!==duration||startOffset<buffer.from||endOffset>buffer.to) {
+      const from=startOffset-duration/4,to=endOffset+duration/4;
+      const rows=TokenTrendView.windowPoints(source,scale.at(from,true),scale.at(to,true),true);
+      const anchor=buffer?.points[0],delta=anchor?x(anchor.packet.created)-anchor.localX:0;
+      const offset=Math.abs(delta)<2*width?delta:0;
+      const points=rows.map(row=>{
+        const value=row[chart.field],localX=x(row.packet.created)-offset;
+        return {packet:row.packet,input:row.input,size:row.size,events:row.events,series:group,value,localX,x:localX,y:y(value),inView:false,mark:false,node:null};
+      });
+      const path=points.map((p,i)=>(i?"L":"M")+p.localX.toFixed(2)+","+p.y.toFixed(2)).join("");
+      if(path!==layer.pathData){layer.path.setAttribute("d",path);layer.pathData=path;}
+      buffer=layer.buffer={source,scale,geometry:chart.geometry,duration,from,to,points,startOffset,offset};
+    }
+    const shift=buffer.offset+(buffer.startOffset-startOffset)*pixels;
+    if(shift!==layer.shift)layer.node.setAttribute("transform",`translate(${shift} 0)`);
+    layer.shift=shift;
+    // Only visible samples participate in hit tests, tooltip values and marker selection.
+    const points=TokenTrendView.windowPoints(buffer.points,start,end,true);
+    const markers=new Map();let lastDot=null,lastPoint=null;
+    for(const point of points) {
+      point.x=point.localX+shift;point.inView=point.packet.created>=start&&point.packet.created<=end;
+      chart.linePoints.push(point);
+      if(!point.inView)continue;
+      chart.points.push(point);lastPoint=point;
+      point.mark=point.events.length||!lastDot||Math.hypot(point.x-lastDot.x,point.y-lastDot.y)>=4;
+      if(point.mark&&!point.events.length)lastDot=point;
+    }
+    if(lastPoint)lastPoint.mark=true;
+    for(const point of points) {
+      if(!point.inView||!point.mark)continue;
+      const id=point.packet.id,old=layer.markers.get(id);
+      if(old&&(old===point||old.events.join(" ")===point.events.join(" "))) {
+        point.node=old.node;
+        if(old.y!==point.y||Math.abs(old.localX-point.localX)>.0001) {
+          if(point.events.length)point.node.setAttribute("transform",`translate(${point.localX} ${point.y})`);
+          else {point.node.setAttribute("cx",point.localX);point.node.setAttribute("cy",point.y);}
+        }
+      }else if(point.events.length) {
+        point.node=this.marker({...point,x:point.localX},layer.events);
+      }else {
+        point.node=this.svgNode("circle",{cx:point.localX,cy:point.y,r:2.1,fill:group.color,class:"trend-sample"});
+        layer.dots.append(point.node);
+      }
+      if(point.events.length)chart.eventNodes.push(point.node);
+      markers.set(id,point);
+    }
+    for(const [id,old] of layer.markers)if(markers.get(id)?.node!==old.node){old.node.remove();old.node=null;}
+    layer.markers=markers;
   }
   renderTimeAxis(height) {
     const bounds=this.charts[0].bounds,root=document.createDocumentFragment();
     if(bounds&&height) {
       const {width,left,right,start,end,x,ticks,axis}=bounds;
       const locale=uiI18n.language==="en"?"en-GB":"zh-CN";
-      const dateFormat=new Intl.DateTimeFormat(locale,{month:"2-digit",day:"2-digit"});
-      const timeFormat=new Intl.DateTimeFormat(locale,{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+      if(this.tickFormats?.locale!==locale)this.tickFormats={locale,
+        dateFormat:new Intl.DateTimeFormat(locale,{month:"2-digit",day:"2-digit"}),
+        timeFormat:new Intl.DateTimeFormat(locale,{hour:"2-digit",minute:"2-digit",hourCycle:"h23"})};
+      const {dateFormat,timeFormat}=this.tickFormats;
       this.timeAxis.setAttribute("viewBox",`0 0 ${width} ${height}`);
       root.append(this.svgNode("line",{x1:left,y1:1,x2:width-right,y2:1,class:"trend-time-tick"}));
       for(const stamp of ticks) {
         const px=x(stamp),instant=stamp*1000;
         const label=`${dateFormat.format(instant)} ${timeFormat.format(instant)}`;
         root.append(this.svgNode("line",{x1:px,y1:1,x2:px,y2:5,class:"trend-time-tick","data-time":stamp}),
-          this.svgNode("text",{x:px,y:23,"text-anchor":px>width-right-40?"end":"middle",class:"trend-axis-label","data-time":stamp},label));
+          this.svgNode("text",{x:px,dx:Math.min(0,width-42-px),y:23,"text-anchor":"middle",class:"trend-axis-label","data-time":stamp},label));
       }
       for(const gap of axis.gaps) {
         const a=x(Math.max(start,gap.start)),b=x(Math.min(end,gap.end)),center=(a+b)/2,offset=3;
@@ -5057,10 +5236,10 @@ class TokenTrendView {
           this.svgNode("rect",{x:center-11,y:0,width:22,height:13,rx:3}),this.svgNode("path",{d:`M${center-offset+1},2l-2,7M${center+offset+1},2l-2,7`}));root.append(mark);
       }
     }
-    this.timeAxis.replaceChildren(root);
+    reconcileContent(this.timeAxis,root);
   }
   pointAt(event,chart) {
-    if(!chart.bounds)return;
+    if(!chart.bounds||this.holding||this.panMotion)return;
     const rect=chart.svg.getBoundingClientRect();if(!rect.width||!rect.height)return;
     const x=event.clientX-rect.left,y=event.clientY-rect.top,scaleX=rect.width/chart.bounds.width,scaleY=rect.height/chart.bounds.height;
     if(x<chart.bounds.left*scaleX||x>(chart.bounds.width-chart.bounds.right)*scaleX||y<chart.bounds.top*scaleY||y>(chart.bounds.height-chart.bounds.bottom)*scaleY) {
@@ -5080,8 +5259,9 @@ class TokenTrendView {
       previous=point;lastX=px;lastY=py;
     }
     const series=line&&lineDistance<distance?line.series.id:nearest?.series.id||null;
-    this.hover=nearest?.series.id===series?nearest.packet.id:null;
-    this.hoverSeries=this.hover?null:series;
+    const hover=nearest?.series.id===series?nearest.packet.id:null,hoverSeries=hover?null:series;
+    if(this.hover===hover&&this.hoverSeries===hoverSeries&&this.hoverChart===chart.key)return series;
+    this.hover=hover;this.hoverSeries=hoverSeries;
     this.hoverChart=chart.key;this.renderFocus();
     return series;
   }
@@ -5092,7 +5272,8 @@ class TokenTrendView {
     this.highlightSidebar(emphasis||null);
     this.guide.replaceChildren();
     this.timeTooltip.hidden=true;
-    const host=this.tooltipHost.getBoundingClientRect(),originX=host.left+(this.tooltipHost.clientLeft||0),originY=host.top+(this.tooltipHost.clientTop||0);
+    const host=anchor?this.tooltipHost.getBoundingClientRect():null;
+    const originX=host?host.left+(this.tooltipHost.clientLeft||0):0,originY=host?host.top+(this.tooltipHost.clientTop||0):0;
     if(anchor&&this.charts[0].bounds) {
       const first=this.charts[0],area=this.guide.getBoundingClientRect(),rect=first.svg.getBoundingClientRect(),axis=this.timeAxis.getBoundingClientRect();
       if(area.width&&area.height) {
@@ -5138,23 +5319,7 @@ class TokenTrendView {
     }
   }
 }
-tokenTrendView=new TokenTrendView({api,status:()=>state.status,sessions:sessionGroups,peek:listTokens,read:readListTokens,isGeneration:isTrendGeneration});
-function activateTrendsAfterSlide(pane) {
-  if(trendActivation)return;
-  const ticket={};trendActivation=ticket;
-  const activate=()=>{
-    if(trendActivation!==ticket)return;
-    trendActivation=null;
-    tokenTrendView.setActive(true);
-  };
-  const afterPaint=()=>{
-    if(trendActivation===ticket)requestAnimationFrame(()=>setTimeout(activate,0));
-  };
-  // Rendering large cached charts can block the frames that move the view.
-  const slide=pane?.getAnimations().find(animation=>animation.transitionProperty==="transform");
-  if(slide)slide.finished.then(afterPaint,afterPaint);
-  else afterPaint();
-}
+tokenTrendView=new TokenTrendView({api,status:()=>state.status,sessions:sessionGroups,sessionsReady:()=>!!sessionMetadataAt,peek:listTokens,read:readListTokens,isGeneration:isTrendGeneration});
 function renderSharingNavigation(status) {
   const tab=$("view-sharing");
   // Keep sharing accessible with older backends that lack this preference.
@@ -5186,8 +5351,7 @@ function setWorkspaceView(view) {
   $("view-records").setAttribute("aria-pressed",String(workspaceView==="records"));$("view-trends").setAttribute("aria-pressed",String(workspaceView==="trends"));
   $("view-sharing")?.setAttribute("aria-pressed",String(sharing));
   try {localStorage.setItem("packet-inspector-view",workspaceView);} catch(_) {}
-  if(trends)activateTrendsAfterSlide(wasSharing?$("sharing-view"):$("token-trend-view"));
-  else {trendActivation=null;tokenTrendView.setActive(false);}
+  if(tokenTrendView.active!==trends)tokenTrendView.setActive(trends);
   globalThis.InspectorSharing?.setActive(sharing);
   if(sharing&&!globalThis.InspectorSharing&&$("sharing-message")) {
     $("sharing-message").textContent=t("当前后台不支持共享，请更新软件后使用。");$("sharing-message").hidden=false;

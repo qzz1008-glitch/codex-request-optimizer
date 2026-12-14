@@ -337,7 +337,10 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .trend-event-node.trend-hover-node .trend-event{transform:scale(1.3);transform-origin:0 0;stroke-width:1.8}
 .trend-time-fold{cursor:help}.trend-fold-shade{fill:var(--theme-line,#e9eef5);fill-opacity:.65}.trend-fold-hatch{fill:none;stroke:var(--chart-guide,#a8b5c7);stroke-opacity:.5;stroke-width:1;vector-effect:non-scaling-stroke}.trend-fold-edge{fill:none;stroke:var(--chart-guide,#98a6ba);stroke-width:1;stroke-dasharray:2 3;vector-effect:non-scaling-stroke}
 .trend-time-break rect{fill:var(--surface-raised,#edf1f6);stroke:var(--chart-guide,#b5c1d1);stroke-width:1}.trend-time-break path{fill:none;stroke:var(--chart-guide,#60738d);stroke-width:1.8;vector-effect:non-scaling-stroke}
-.trend-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;pointer-events:none;padding:30px;text-align:center;background:var(--chart-wash,#ffffffd9)}
+.trend-empty{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:max-content;max-width:90%;color:var(--muted);font-size:13px;pointer-events:none;padding:6px 10px;text-align:center;border-radius:6px;background:var(--chart-wash,#ffffffd9)}
+.trend-charts[aria-busy="true"] .trend-empty{animation:trend-loading .14s .24s backwards}
+@keyframes trend-loading{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.trend-charts[aria-busy="true"] .trend-empty{animation:none}}
 .trend-tooltip,.trend-time-tooltip{position:absolute;z-index:2;width:max-content;max-width:calc(100% - 16px);pointer-events:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 .trend-tooltip{display:flex;align-items:baseline;gap:7px;background:var(--surface-popover,#fffffffa);border:1px solid var(--line-control,#cdd7e4);border-radius:7px;box-shadow:0 3px 12px var(--shadow-edge,#16284214);padding:5px 9px;font-size:11px;line-height:18px;color:var(--muted)}
 .trend-tooltip strong{font-size:13px;font-weight:600;color:var(--ink)}
