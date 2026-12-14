@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import mmap
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 
 APP_EXE = "CodexPacketInspector.exe"
@@ -15,11 +17,23 @@ RUNTIME_DIRECTORY = "runtime"
 LIBRARIES = "_internal"
 EMBEDDED_RUNTIME = "packet_inspector/_managed"
 LAYOUT_FILE = "layout.json"
+RUNTIME_PARTS = "runtime-parts.bin"
 
 
 def sha256_file(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def retry_windows_replace(operation, *args):
+    """Allow up to half a second for a reader without FILE_SHARE_DELETE to close."""
+    for attempt in range(5):
+        try:
+            return operation(*args)
+        except PermissionError as exc:
+            if sys.platform != "win32" or getattr(exc, "winerror", None) not in {5, 32, 33} or attempt == 4:
+                raise
+            time.sleep(.05 * (attempt + 1))
 
 
 def _valid_resource(name):
@@ -41,6 +55,25 @@ def read_layout(path):
                    for digest in [value.get("exe"), *files.values()])):
         raise ValueError("Invalid Windows runtime files")
     return value
+
+
+def assemble_runtime(application, parts, shared):
+    """Recover the original installed EXE using the single PYZ in the verified application."""
+    if not isinstance(shared, dict):
+        raise ValueError("Invalid shared module archive")
+    offset, size, prefix = (shared.get(key) for key in ("offset", "size", "prefix"))
+    if (type(offset) is not int or not 0 < offset < len(parts)
+            or type(size) is not int or size < 32
+            or not isinstance(prefix, str) or not re.fullmatch(r"[0-9a-f]{64}", prefix)):
+        raise ValueError("Invalid shared module archive")
+    # Locate the exact build's archive without depending on private bootloader
+    # attributes, section order, PE offsets, or the position of a signature.
+    marker = bytes.fromhex(prefix)
+    with application.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as payload:
+        start = payload.find(marker)
+        if start < 0 or start + size > len(payload) or payload.find(marker, start + 1) >= 0:
+            raise ValueError("Missing or ambiguous shared module archive")
+        return b"".join((parts[:offset], payload[start:start + size], parts[offset:]))
 
 
 def _runtime_files(directory, layout):
@@ -106,14 +139,18 @@ def install_runtime(application, resources=None):
             # single-file application also supports deeper installation paths.
             if sys.platform == "win32" and not _fits_windows_paths(files):
                 return application
-            shutil.copyfile(layout_path.with_name(APP_EXE), target / APP_EXE)
+            if "shared_pyz" in layout:
+                parts = layout_path.with_name(RUNTIME_PARTS).read_bytes()
+                (target / APP_EXE).write_bytes(assemble_runtime(application, parts, layout["shared_pyz"]))
+            else:
+                shutil.copyfile(layout_path.with_name(APP_EXE), target / APP_EXE)
             for name in layout["files"]:
                 destination = target / LIBRARIES / name
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(resources / name, destination)
             _verify(files)
             shutil.copyfile(layout_path, target / LAYOUT_FILE)
-            target.rename(runtime)
+            retry_windows_replace(target.rename, runtime)
     return runtime / APP_EXE
 
 

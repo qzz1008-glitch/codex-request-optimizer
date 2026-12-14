@@ -5,7 +5,8 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
 
-from packet_inspector.managed_runtime import APP_EXE, EMBEDDED_RUNTIME, LAYOUT_FILE, LIBRARIES, sha256_file
+from packet_inspector.managed_runtime import EMBEDDED_RUNTIME, LAYOUT_FILE, LIBRARIES, RUNTIME_PARTS, sha256_file
+from scripts.build_inspector import split_runtime
 
 configuration = json.loads((Path(SPECPATH) / "windows-build.json").read_text(encoding="utf8"))
 settings = dict(console=False, icon=configuration["icon"], upx=False)
@@ -25,11 +26,14 @@ for name, source, kind in [*analysis.binaries, *analysis.datas]:
         raise ValueError("Unsupported Windows runtime file type: " + kind)
     files[name.replace("\\", "/")] = sha256_file(Path(source))
 layout = Path(runtime.name).with_name(LAYOUT_FILE)
-layout.write_text(json.dumps({"version": 1, "exe": sha256_file(Path(runtime.name)), "files": files},
+parts = layout.with_name(RUNTIME_PARTS)
+remainder, shared = split_runtime(Path(runtime.name).read_bytes(), Path(modules.name).read_bytes())
+parts.write_bytes(remainder)
+layout.write_text(json.dumps({"version": 1, "exe": sha256_file(Path(runtime.name)), "files": files, "shared_pyz": shared},
                              sort_keys=True), encoding="utf8")
 package = EXE(
     modules, analysis.scripts, analysis.binaries, analysis.datas,
-    [(f"{EMBEDDED_RUNTIME}/{APP_EXE}", runtime.name, "DATA"),
+    [(f"{EMBEDDED_RUNTIME}/{RUNTIME_PARTS}", str(parts), "DATA"),
      (f"{EMBEDDED_RUNTIME}/{LAYOUT_FILE}", str(layout), "DATA")],
     name=configuration["name"], **settings,
 )

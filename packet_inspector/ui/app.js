@@ -2526,11 +2526,6 @@ function renderEntryPortStatus() {
   node.title=supported?t("当前端口：{port}").replace("{port}",port.current_port)+(port.pending?" · "+t("待生效端口：{port}").replace("{port}",port.configured_port)+"\n"+t("入口服务重新启动后应用新端口，重启 ChatGPT App 生效"):""):"";
   if(kind==="error")node.title=t(label)+(node.title?"\n"+node.title:"");
 }
-function providerStatus(s) {
-  if(s.profile.config_error || s.provider_sync_error)return t("无法读取 Codex 配置。");
-  if(s.auto_detect_providers && s.profile.all_providers)return t("已自动接管 {count} 个 provider").replace("{count}",s.provider_count);
-  return s.profile.active?t("已配置接入"):t("尚未接入");
-}
 function contextMessage(text,error=false) { const node=$("context-message");uiI18n.text(node,text);node.className="help"+(error?" error":"");node.hidden=!node.textContent; }
 function syncContextControls() {
   const unavailable=settingsSaving||!contextSettings;

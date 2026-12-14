@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-from collections import Counter
 from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -11,7 +10,6 @@ import re
 import secrets
 import sqlite3
 import ssl
-import sys
 import threading
 import time
 from urllib.error import HTTPError
@@ -30,7 +28,7 @@ from .connection_resume import ConnectionResume
 from .remote_connections import Connections
 from .remote_relay import RemoteRelays
 from .entry_port import port_status, save_port, validate_port
-from .service_options import argument_parser, default_data_dir
+from .service_options import argument_parser
 from .restart_notice import RestartNotices
 from .updates import Updates
 from .token_window import TokenWindows

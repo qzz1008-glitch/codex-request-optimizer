@@ -17,7 +17,8 @@ from scripts.build_source import Workspace, Snapshot, SourceError, local_develop
 from packet_inspector import VERSION
 from packet_inspector.app_icon import APP_ICON
 from packet_inspector.frontend_dev import PROFILE_NAME, PORTABLE_UI
-from packet_inspector.managed_runtime import APP_EXE, EMBEDDED_RUNTIME, LAYOUT_FILE, read_layout
+from packet_inspector.managed_runtime import (EMBEDDED_RUNTIME, LAYOUT_FILE, RUNTIME_PARTS,
+                                              assemble_runtime, read_layout)
 
 ROOT=Path(__file__).resolve().parents[1]
 PUBLIC_FILES = ("CodexPacketInspector.exe", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.txt")
@@ -94,6 +95,16 @@ def collect_licenses(source, work):
     return licenses
 
 
+def split_runtime(installed, modules):
+    """Share only a byte-identical PYZ. Reject changed packager layouts at build time."""
+    offset = installed.find(modules)
+    if (len(modules) < 32 or offset <= 0 or offset + len(modules) >= len(installed)
+            or installed.find(modules, offset + 1) >= 0):
+        raise SourceError("Expected a unique, uncompressed PYZ in the Windows runtime")
+    return (installed[:offset] + installed[offset + len(modules):],
+            {"offset": offset, "size": len(modules), "prefix": modules[:32].hex()})
+
+
 def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
     source=snapshot.source
     build=work/mode
@@ -124,6 +135,10 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
     command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                "--distpath", str(stage), "--workpath", str(build / "app")]
     if windows:
+        # Win32 COM dispatch does not need the PythonWin makepy GUI (and MFC).
+        # CFFI runs prebuilt extensions, Bottle serves no Jinja templates, and
+        # the upgrade window draws shapes with Pillow but renders text with Tk.
+        excludes.extend(["pywin", "win32ui", "setuptools", "jinja2", "PIL._imagingft"])
         spec = build / "windows_application.spec"
         shutil.copyfile(source / "scripts" / spec.name, spec)
         spec.with_name("windows-build.json").write_text(json.dumps({
@@ -166,7 +181,8 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
         layout_path = build / LAYOUT_FILE
         layout_path.write_bytes(archive.extract(entries[f"{EMBEDDED_RUNTIME}/{LAYOUT_FILE}"]))
         layout = read_layout(layout_path)
-        runtime = archive.extract(entries[f"{EMBEDDED_RUNTIME}/{APP_EXE}"])
+        parts = archive.extract(entries[f"{EMBEDDED_RUNTIME}/{RUNTIME_PARTS}"])
+        runtime = assemble_runtime(executable, parts, layout["shared_pyz"])
         if hashlib.sha256(runtime).hexdigest() != layout["exe"]:
             raise SourceError("EXE contains a mismatched installed application")
         for file, expected in layout["files"].items():

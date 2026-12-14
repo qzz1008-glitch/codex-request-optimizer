@@ -18,7 +18,8 @@ import tempfile
 from packet_inspector.downloaded_launcher import DownloadedLauncher, is_settings_download
 from packet_inspector.entry_port import configured_port
 from packet_inspector.locking import file_lock
-from packet_inspector.managed_runtime import application_payload, embedded_resources, install_runtime, sha256_file as digest
+from packet_inspector.managed_runtime import (application_payload, embedded_resources, install_runtime,
+                                              retry_windows_replace, sha256_file as digest)
 from packet_inspector.window_lifecycle import EXIT_PROPERTY, request_window_exit
 from packet_inspector.frontend_dev import (FIRST_RUN_PENDING, BuildProfile, load_profile,
                                           installed_profile, remember_upgrade_profile)
@@ -118,17 +119,7 @@ class Upgrade:
         self.progress(message)
 
     def _save_journal(self):
-        # Existing services can read this file without FILE_SHARE_DELETE.
-        # Windows then briefly denies atomic replacement. Bound the wait to
-        # half a second; other errors retain their original failure semantics.
-        for attempt in range(5):
-            try:
-                atomic_json(self.data_dir / "upgrade-result.json", self.journal)
-                return
-            except PermissionError as exc:
-                if os.name != "nt" or getattr(exc, "winerror", None) not in {5, 32, 33} or attempt == 4:
-                    raise
-                time.sleep(.05 * (attempt + 1))
+        retry_windows_replace(atomic_json, self.data_dir / "upgrade-result.json", self.journal)
 
     def _wait_worker(self, identity, seconds=STARTUP_SECONDS):
         def ready():

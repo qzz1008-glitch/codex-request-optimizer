@@ -1,11 +1,9 @@
 """A separate exit capability. Incoming tunnels always use the physical exit."""
 import base64
-import hashlib
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler
 import json
 import select
-import secrets
 import socket
 import ssl
 import threading
