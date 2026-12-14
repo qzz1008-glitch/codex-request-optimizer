@@ -169,7 +169,7 @@ async function run(){
     assert.deepEqual(await gear.evaluate(button=>{
       const style=getComputedStyle(button,'::after');
       return [style.position,style.width,style.height,style.top,style.right,style.pointerEvents];
-    }),['absolute','8px','8px','2px','2px','none']);
+    }),['absolute','6px','6px','3px','3px','none']);
     assert.deepEqual(acknowledgements,[]);
     await gear.click({position:{x:30,y:6}});
     await page.locator('#settings-dialog').waitFor({state:'visible'});

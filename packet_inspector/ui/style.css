@@ -789,8 +789,8 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
 .settings-button{position:relative;display:grid;place-items:center;width:36px;height:36px;padding:7px;flex:none}
 .settings-button svg{display:block;width:20px;height:20px}
 .settings-button.has-update::after{
-  content:"";position:absolute;top:2px;right:2px;width:8px;height:8px;border-radius:50%;
-  background:var(--accent);box-shadow:0 0 0 1.5px var(--panel);pointer-events:none
+  content:"";position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;
+  background:var(--green);box-shadow:0 0 0 1.5px var(--panel);pointer-events:none
 }
 input[type=checkbox][switch]{
   appearance:none;position:relative;display:inline-block;flex:none;
