@@ -61,6 +61,8 @@ globalThis.InspectorConnections = {
       const actions={};
       for(const action of ["restore","activate"]) {
         const button=element("button");button.type="button";
+        const local=get(action==="activate"?"compression-connect":"compression-disconnect");
+        button.append(local.querySelector("svg").cloneNode(true));
         button.addEventListener("click",()=>confirm(action,row.id));buttons.append(button);actions[action]=button;
       }
       const tools=element("div","connection-device-controls"),reconnect=element("button","connection-device-reconnect");
@@ -91,7 +93,8 @@ globalThis.InspectorConnections = {
         value.buttons.setAttribute("aria-label",row.name);
         value.buttons.setAttribute("aria-description",stateLabel);
         for(const [action,button] of Object.entries(value.actions)) {
-          text(button,tr(action==="activate"?"接入":"断开"));
+          button.setAttribute("aria-label",tr(action==="activate"?"接入":"断开"));
+          button.title=tr(action==="activate"?"接入服务器":"断开服务器")+" · "+row.name;
           button.setAttribute("aria-pressed",String(row.state===desired(action)&&!row.error));
           button.disabled=busy(row)||submitting||(row.state===desired(action)&&!row.error);
         }

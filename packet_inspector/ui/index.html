@@ -83,7 +83,12 @@
     </div>
     <div id="connection-controls" class="header-compression" role="group" aria-label="接入管理">
       <div id="request-compression" class="language-toggle compression-toggle" role="group" aria-label="本机 Codex 接入" aria-describedby="compression-hint">
-        <button id="compression-disconnect" type="button" data-compression="disconnected" title="断开本机 Codex" aria-pressed="false" disabled>断开</button><button id="compression-connect" type="button" data-compression="connected" title="接入本机 Codex" aria-pressed="false" disabled>接入</button>
+        <button id="compression-disconnect" type="button" data-compression="disconnected" title="断开本机 Codex" aria-label="断开" aria-pressed="false" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3l18 18M9 3v1.5M15 3v5m-2.5 0H20m-2 0v3.5q0 .85-.23 1.65M4 8h4m-2 0v3.5a6 6 0 0 0 10 4.47M12 17.5V21"/></svg>
+        </button>
+        <button id="compression-connect" type="button" data-compression="connected" title="接入本机 Codex" aria-label="接入" aria-pressed="false" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3v5m6-5v5M4 8h16M6 8v3.5a6 6 0 0 0 12 0V8M12 17.5V21"/></svg>
+        </button>
       </div>
       <span id="compression-hint" hidden></span>
       <button id="server-list-trigger" type="button" aria-label="服务器接入" title="服务器接入" aria-controls="connection-panel" aria-keyshortcuts="ArrowDown" popovertarget="connection-panel" aria-expanded="false" hidden>

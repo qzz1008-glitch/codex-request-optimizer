@@ -1382,7 +1382,6 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   box-shadow:0 10px 32px -6px var(--shadow-edge,#14284829),0 2px 6px var(--shadow-edge,#1428480a);
   text-align:start;z-index:40
 }
-.connection-panel:lang(en){--menu-width:min(424px,calc(100vw - 24px))}
 .connection-panel h2{
   position:sticky;top:0;z-index:1;background:var(--panel);color:var(--ink-secondary,#546379);
   margin:0 5px 3px;padding:10px 4px 8px;border-bottom:1px solid var(--line);
@@ -1416,10 +1415,13 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 }
 :is(.compression-toggle,.connection-device-actions) button{
   display:inline-flex;align-items:center;justify-content:center;position:relative;
-  min-width:56px;min-height:26px;padding:2px 8px;border-radius:7px;font-size:12px;font-weight:600;
-  line-height:20px;color:var(--ink-secondary,#536278);background:transparent;white-space:nowrap
+  min-width:34px;min-height:26px;padding:0;border-radius:7px;
+  color:var(--ink-secondary,#536278);background:transparent
 }
-:is(.compression-toggle,.connection-device-actions):lang(en) button{min-width:106px;padding-inline:5px}
+:is(.compression-toggle,.connection-device-actions) button svg{
+  width:18px;height:18px;flex:none;pointer-events:none;fill:none;stroke:currentColor;
+  stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round
+}
 :is(.compression-toggle,.connection-device-actions) button[aria-pressed=true]{
   opacity:1;color:var(--ink);background:var(--panel);box-shadow:0 1px 3px var(--shadow-edge,#172d501f)
 }

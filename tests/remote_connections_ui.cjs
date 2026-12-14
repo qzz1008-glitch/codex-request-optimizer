@@ -95,7 +95,7 @@ const localControls=[
         await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
         await trigger.hover();await panel.waitFor({state:'visible'});
       };
-      const assertAlignment=async()=>{
+      const assertAlignment=async(english=false)=>{
         const [brand,local,server,views,settings]=await Promise.all(['.brand','#request-compression','#server-list-trigger','#view-toggle','#settings-open']
           .map(selector=>page.locator(selector).boundingBox()));
         assert(brand.x+brand.width<local.x&&local.x+local.width<server.x,'Local switch immediately follows the logo, before the server picker');
@@ -105,6 +105,18 @@ const localControls=[
         const groups=await page.locator('#request-compression,.connection-device-actions').evaluateAll(nodes=>
           nodes.map(node=>[node.offsetWidth,node.offsetHeight].join('x')));
         assert.equal(new Set(groups).size,1,'Same shape and size for local and remote switches');
+        const pairs=await page.locator('#request-compression,.connection-device-actions').evaluateAll(nodes=>
+          nodes.map(group=>[...group.querySelectorAll('button')].map(button=>({
+            label:button.getAttribute('aria-label'),title:button.title,text:button.textContent.trim(),
+            icon:button.querySelector('svg[aria-hidden="true"] path')?.getAttribute('d')
+          }))));
+        for(const [index,pair] of pairs.entries()){
+          assert.deepEqual(pair.map(b=>b.label),english?['Disconnected','Connected']:['断开','接入']);
+          assert(pair.every(b=>!b.text&&b.icon&&b.title),'Every connection action has just an icon and a tooltip');
+          assert.notEqual(pair[0].icon,pair[1].icon,'Connection states have distinct shapes');
+          assert.deepEqual(pair.map(b=>b.icon),pairs[0].map(b=>b.icon),'Server actions use the same icons as local actions');
+          assert(pair.every(b=>b.title.includes(index?(english?'server':'服务器'):(english?'local':'本机'))));
+        }
       };
       const assertDropdownFrame=async()=>{
         const [group,menu]=await Promise.all([controls.boundingBox(),panel.boundingBox()]);
@@ -348,14 +360,15 @@ const localControls=[
       await reopenPanel();
       assert.equal(await panel.getAttribute('aria-label'),'Server connections');
       assert.equal(await panel.locator('h2').textContent(),'Server connections');
-      await assertAlignment();
+      await assertAlignment(true);
+      assert.equal((await localToggle.boundingBox()).width,pinnedBounds.width,'Language changes do not resize the switch');
       await assertDropdownFrame();
       await page.evaluate(()=>{
         fixture.rows.push({id:'remote-b',name:'10.0.0.1',kind:'ssh',state:'connected'});
       });
       await reopenPanel();
       await page.waitForFunction(()=>document.querySelectorAll('.connection-device').length===2);
-      await assertAlignment();
+      await assertAlignment(true);
       const restartBadge=page.locator('#restart-notice-open');
       await restartBadge.evaluate(node=>{node.dataset.visible='true';node.dataset.state='pending';});
       await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
