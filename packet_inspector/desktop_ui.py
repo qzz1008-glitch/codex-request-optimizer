@@ -13,7 +13,6 @@ import threading
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import VERSION
-from .app_icon import APP_ICON
 from .build_info import build_info
 from .token_window import TokenWindows, is_token_request
 from .response_usage import packet_usage
@@ -34,7 +33,6 @@ from .router import atomic_json
 UI_DIR = Path(__file__).with_name("ui")
 THEME_SCHEMES = {"light": "light", "dark": "dark", "system": "light dark"}
 UI_FILES = {"/": ("index.html", "text/html; charset=utf-8"),
-            "/app-icon.ico": (APP_ICON, "image/x-icon"),
             "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/style.css": ("style.css", "text/css; charset=utf-8"),

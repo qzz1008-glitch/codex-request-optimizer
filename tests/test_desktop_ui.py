@@ -105,12 +105,6 @@ class DesktopUITests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_titlebar_icon_is_available_without_relay_or_external_ui_assets(self):
-        status, _, headers = self.request("/app-icon.ico")
-        self.assertEqual(status, 200)
-        self.assertEqual(headers["Content-Type"], "image/x-icon")
-        self.assertEqual(self.backend.requests, [])
-
     def test_new_ui_uses_legacy_service_and_reports_both_versions(self):
         status, body, headers = self.request("/")
         self.assertEqual(status, 200)

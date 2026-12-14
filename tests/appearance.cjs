@@ -64,12 +64,16 @@ async function run(){
     await Promise.all([page.goto('http://appearance.test/'),tray.goto('http://appearance.test/tray.html')]);
     assert.equal(await scheme(page),'light','Existing installs remain light even on a dark OS');
     assert.equal(await page.locator('.app-header :is(#ui-refresh,#desktop-build,.brand-wordmark)').count(),0);
-    assert.deepEqual(await page.locator('#view-toggle button span').allTextContents(),['记录','趋势','共享']);
+    assert.equal(await page.locator('.brand svg').isVisible(),true,'Logo renders even on a host serving only the original UI files');
+    assert.equal(await page.locator('.brand img').count(),0);
+    assert.deepEqual(await page.locator('#view-toggle button').evaluateAll(buttons=>buttons.map(button=>
+      [button.textContent.trim(),button.title,button.getAttribute('aria-label')])),
+      ['记录','趋势','共享'].map(name=>['',name,name]));
     assert.equal(await page.locator('.app-header').evaluate(header=>{
       const views=header.querySelector('#view-toggle').getBoundingClientRect();
       const actions=header.querySelector('.header-actions').getBoundingClientRect();
-      return views.left<header.clientWidth/4 && views.right<actions.left;
-    }),true,'View navigation and connection controls belong to opposite edges');
+      return Math.abs(views.left+views.width/2-innerWidth/2)<1 && views.right<actions.left;
+    }),true,'The view switch stays at the window center');
     const open=async()=>{
       await page.locator('#settings-open').click();
       await page.locator('#settings-dialog').waitFor({state:'visible'});

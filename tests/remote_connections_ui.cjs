@@ -385,7 +385,10 @@ const localControls=[
       assert.equal(await page.evaluate(()=>fixture.calls.at(-1).action),'activate','Missing capability data also allows the choice after a connection change');
       await page.locator('#devices-confirm-cancel').click();
       await page.setViewportSize({width:1200,height:800});
-      await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
+      await page.evaluate(()=>{
+        document.getElementById('view-sharing').hidden=false;
+        uiI18n.setLanguage('en',{persist:false});
+      });
       await reopenPanel();
       assert.equal(await panel.getAttribute('aria-label'),'Server connections');
       assert.equal(await localLabel.textContent(),'Local');
@@ -474,6 +477,7 @@ const localControls=[
       const dropdown=await panel.boundingBox();
       const labelWithBadge=await localLabel.boundingBox();
       const serverStatus=await panel.locator('.connection-device-state').first().boundingBox();
+      assert(Math.abs(viewSwitch.x+viewSwitch.width/2-page.viewportSize().width/2)<1,'The server list does not shift the view switch');
       assert(viewSwitch.x+viewSwitch.width<=restart.x,'The restart badge clears the view switch');
       assert.equal(restart.width,24,'The status dot keeps a 24px target');
       assert(Math.abs(restart.x+restart.width-labelWithBadge.x)<1,'The restart dot sits to the left of the local label');

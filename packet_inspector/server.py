@@ -18,7 +18,6 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHand
 import webbrowser
 
 from . import VERSION
-from .app_icon import APP_ICON
 from .build_info import build_info
 from .analyzer import (MAX_BODY, clean_text, describe_node, encode, inspect_request,
                        classify_request, decode_body, thread_identity, resolve, safe_path, search_body)
@@ -80,7 +79,6 @@ from .sharing_credentials import CLIENT_HEADER
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
        "te", "trailer", "transfer-encoding", "upgrade"}
 UI_FILES = {"/": ("index.html", "text/html; charset=utf-8"),
-            "/app-icon.ico": (APP_ICON, "image/x-icon"),
             "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/style.css": ("style.css", "text/css; charset=utf-8"),

@@ -661,13 +661,6 @@ globalThis.InspectorRestartNotice = {
 };
 
 const $ = (id) => document.getElementById(id);
-// Older desktop hosts can load the new UI before they expose the icon.
-const brandIcon=document.querySelector(".brand img");
-if(brandIcon){
-  const hideMissingBrand=()=>{brandIcon.parentElement.hidden=true;};
-  if(brandIcon.complete&&!brandIcon.naturalWidth)hideMissingBrand();
-  else brandIcon.addEventListener("error",hideMissingBrand,{once:true});
-}
 function renderWindowState(value) {
   const enabled=!!value?.enabled,maximized=!!value?.maximized;
   document.documentElement.classList.toggle("desktop-titlebar",enabled);

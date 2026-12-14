@@ -32,7 +32,7 @@ def check_window(window, options, instance, ui):
         return window.evaluate_js("""({
           ready: typeof state !== 'undefined' && !!state.status?.version && !document.body.dataset.desktopStartup,
           minimalHeader: !document.querySelector('#ui-refresh, #desktop-build, .brand-wordmark'),
-          logoLoaded: document.querySelector('.brand img')?.naturalWidth > 0,
+          logoLoaded: document.querySelector('.brand svg')?.getBoundingClientRect().width > 0,
           developerSettings: !!document.getElementById('ui-development-settings'),
           reloadScript: !!document.querySelector('script[src="/__dev__/reload.js"]'),
           dialog: document.getElementById('settings-dialog')?.open
