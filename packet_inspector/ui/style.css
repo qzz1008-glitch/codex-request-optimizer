@@ -1090,7 +1090,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog #context-defaults-open:is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:3px}
 #image-preview-dialog{
   inline-size:min(960px,calc(100vw - 48px));max-block-size:calc(100dvh - 44px);
-  padding:0;overflow:auto;border-radius:12px
+  padding:0;overflow:hidden;border-radius:12px
 }
 #image-preview-dialog:modal,#image-preview-dialog::backdrop{overscroll-behavior:contain}
 #image-preview-dialog::backdrop{overflow:hidden}
@@ -1118,6 +1118,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #image-preview-stage>*{grid-area:1/1}
 #image-preview-status{margin:0;color:var(--muted);font-size:13px;text-align:center;overflow-wrap:anywhere}
+/* Keep the screen-reader instructions inside the dialog. */
+#image-preview-gestures{inset-block-start:0;inset-inline-start:0}
 #context-defaults-dialog{
   inline-size:min(580px,calc(100vw - 32px));max-block-size:min(580px,calc(100dvh - 40px));
   padding:16px 20px;overflow:hidden
