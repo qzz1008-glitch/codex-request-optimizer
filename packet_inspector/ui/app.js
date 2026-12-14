@@ -520,19 +520,6 @@ globalThis.InspectorRestartNotice = {
 };
 
 const $ = (id) => document.getElementById(id);
-const logoButton = $("logo-motion");
-if (logoButton) {
-  const motion = matchMedia("(prefers-reduced-motion: no-preference) and (forced-colors: none)");
-  let playing = true;
-  function renderLogoMotion() {
-    logoButton.disabled = !motion.matches;
-    logoButton.setAttribute("aria-pressed", String(motion.matches && playing));
-  }
-  logoButton.onclick = () => { playing = !playing; renderLogoMotion(); };
-  motion.onchange = renderLogoMotion;
-  renderLogoMotion();
-}
-
 function renderWindowState(value) {
   const enabled=!!value?.enabled,maximized=!!value?.maximized;
   document.documentElement.classList.toggle("desktop-titlebar",enabled);

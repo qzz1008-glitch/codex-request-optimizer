@@ -25,14 +25,23 @@ function contrastRatio(first,second){
 
 async function checkLogoMotion(page){
   await page.bringToFront();
-  const button=page.locator('#logo-motion');
-  const count=()=>button.evaluate(el=>el.getAnimations({subtree:true}).length);
-  const motion=await button.evaluate(async el=>{
+  const logo=page.locator('.brand');
+  assert.equal(await logo.locator('button,[role="button"],[tabindex],[title]').count(),0,'The mark has no toggle or tooltip');
+  const motion=await logo.evaluate(async el=>{
     const lights=el.getAnimations({subtree:true}),svg=el.querySelector('svg');
     const continuous=lights.every(a=>a.effect.getTiming().iterations===Infinity&&a.playState==='running');
+    el.click();
     await refreshStatus();
     const stable=lights.every(a=>el.getAnimations({subtree:true}).includes(a));
-    const traces=[...el.querySelectorAll('.logo-trace')].map(node=>{
+    const stops=[...el.querySelectorAll('.logo-arrow stop:not(:first-child),.logo-arc-input,.logo-arc-output')];
+    const colors=stops.map(stop=>{
+      const [wave]=stop.getAnimations();
+      return [0,.25,.5,.75,1].map(t=>{
+        wave.currentTime=t*wave.effect.getTiming().duration;
+        return getComputedStyle(stop).stopColor;
+      });
+    });
+    const traces=CSS.supports('offset-path:url("#header-logo-funnel-cross-upper")')&&[...el.querySelectorAll('.logo-trace')].map(node=>{
       const upper=node.classList.contains('logo-trace-upper');
       const path=el.querySelector(upper?'#header-logo-funnel-cross-upper':'#header-logo-funnel-cross-lower');
       const [loop]=node.getAnimations();
@@ -43,19 +52,21 @@ async function checkLogoMotion(page){
         return {progress,error:Math.hypot(p.x-box.left-box.width/2,p.y-box.top-box.height/2)};
       });
     });
-    return {continuous,stable,traces};
+    return {continuous,stable,traces,colors};
   });
-  assert.ok(motion.continuous&&motion.stable,'Polling never restarts the continuous highlights');
-  assert.equal(await count(),4,'Both curves and both arrows are illuminated');
-  assert.ok(motion.traces.flat().every(point=>point.error<.1),'Highlights follow the actual curved outlines');
-  assert.notEqual(motion.traces[0][0].progress,motion.traces[1][0].progress,'The two lights are staggered');
-  await button.click();
-  assert.equal(await count(),0,'Clicking the logo restores the static mark');
-  await button.press('Space');
-  assert.equal(await count(),4);
+  assert.ok(motion.continuous&&motion.stable,'Clicks and polling leave the continuous highlights running');
+  assert.equal(motion.colors.length,6);
+  for(const colors of motion.colors){
+    const levels=colors.map(luminance);
+    assert.ok(Math.max(...levels)-Math.min(...levels)>.1,'The actual arrow and ribbon colors have a visible luminance swing');
+    assert.equal(colors[0],colors.at(-1),'The gradient loops seamlessly');
+  }
+  if(motion.traces){
+    assert.ok(motion.traces.flat().every(point=>point.error<.1),'Highlights follow the actual curved outlines');
+    assert.notEqual(motion.traces[0][0].progress,motion.traces[1][0].progress,'The two lights are staggered');
+  }
   await page.emulateMedia({reducedMotion:'reduce'});
-  await page.waitForFunction(()=>document.querySelector('#logo-motion').disabled);
-  assert.equal(await count(),0,'Reduced motion keeps the original logo static');
+  assert.equal(await logo.evaluate(el=>el.getAnimations({subtree:true}).length),0,'Reduced motion keeps the original logo static');
   await page.emulateMedia({reducedMotion:'no-preference'});
 }
 
