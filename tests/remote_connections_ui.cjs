@@ -95,6 +95,8 @@ const localControls=[
       const trigger=page.locator('#server-list-trigger'),localConnect=page.locator('#compression-connect');
       const localToggle=page.locator('#request-compression'),serverAddress=panel.locator('.connection-device-info strong');
       const actions=panel.locator('.connection-device-actions'),reconnect=panel.locator('.connection-device-reconnect');
+      assert.equal(await reconnect.getAttribute('data-hint'),'重连 Codex');
+      assert.match(await reconnect.getAttribute('aria-description'),/重载此服务器/);
       const reopenPanel=async()=>{
         await page.mouse.move(0,page.viewportSize().height-1);
         await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
@@ -120,7 +122,8 @@ const localControls=[
           assert(pair.every(b=>!b.text&&b.icon&&b.title),'Every connection action has just an icon and a tooltip');
           assert.notEqual(pair[0].icon,pair[1].icon,'Connection states have distinct shapes');
           assert.deepEqual(pair.map(b=>b.icon),pairs[0].map(b=>b.icon),'Server actions use the same icons as local actions');
-          assert(pair.every(b=>b.title.includes(index?(english?'server':'服务器'):(english?'local':'本机'))));
+          if(index)assert.deepEqual(pair.map(b=>b.title),english?['Disconnect','Connect']:['断开','接入']);
+          else assert(pair.every(b=>b.title.includes(english?'local':'本机')));
         }
       };
       const assertDropdownFrame=async()=>{

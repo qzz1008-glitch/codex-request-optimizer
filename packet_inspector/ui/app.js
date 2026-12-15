@@ -105,8 +105,8 @@ globalThis.InspectorConnections = {
         reconnect.removeAttribute("aria-describedby");
         value.hint.remove();value.hint=null;
       }
-      reconnect.dataset.hint=pending?description:tr("重连")+" Codex\n"+description;
-      reconnect.setAttribute("aria-description",description);
+      reconnect.dataset.hint=pending?description:[tr("重连")+" Codex",description].filter(Boolean).join("\n");
+      reconnect.setAttribute("aria-description",description||tr("重载此服务器当前账号的 Codex 后台，使配置生效。"));
     }
     function render() {
       servers.hidden=!hasServers;
@@ -122,15 +122,15 @@ globalThis.InspectorConnections = {
         value.buttons.setAttribute("aria-label",row.name);
         value.buttons.setAttribute("aria-description",stateLabel);
         for(const [action,button] of Object.entries(value.actions)) {
-          button.setAttribute("aria-label",tr(action==="activate"?"接入":"断开"));
-          button.dataset.hint=tr(action==="activate"?"接入服务器":"断开服务器")+" · "+row.name;
+          const label=action==="activate"?"接入":"断开";
+          button.setAttribute("aria-label",tr(label));
+          button.dataset.hint=uiI18n.language==="en"?(action==="activate"?"Connect":"Disconnect"):label;
           button.setAttribute("aria-pressed",String(row.state===desired(action)&&!row.error));
           button.disabled=!!unavailable(row)||busy(row)||submitting||(row.state===desired(action)&&!row.error);
         }
         value.reconnect.disabled=!!unavailable(row);
         const nativeHint=row.codex_reconnect?.error||row.codex_reconnect?.warning;
-        const description=unavailable(row)?stateLabel:[pending,tr(nativeHint||"")].filter(Boolean).join("\n")
-          ||tr("重载此服务器当前账号的 Codex 后台，使配置生效。");
+        const description=unavailable(row)?stateLabel:[pending,tr(nativeHint||"")].filter(Boolean).join("\n");
         reconnectHint(value,pending,description);
       }
       const note=get("connection-devices-status");
@@ -593,7 +593,7 @@ function renderWindowState(value) {
   document.documentElement.classList.toggle("desktop-maximized",maximized);
   $("window-controls").hidden=!enabled;
   const button=$("window-maximize"),label=t(maximized?"还原":"最大化");
-  button.dataset.hint=label;button.setAttribute("aria-label",label);
+  button.setAttribute("aria-label",label);
 }
 async function initializeWindowControls() {
   const api=window.pywebview?.api;
@@ -1609,7 +1609,7 @@ function renderListTokens(p) {
   const cell=listTokenCells.get(p.id);if(!cell)return;
   const data=listTokens(p), value=sortInputTokens(data), available=value!==null;
   setText(cell,available?(data.estimated?"≈ ":"")+nf.format(value):"—");
-  cell.dataset.hint=available?(data.estimated?t("超限摘要前输入 Token（估算）"):""):!data || ["loading","pending"].includes(data.state)?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
+  cell.dataset.hint=available?(data.estimated?t("超限摘要前估算值"):""):!data || ["loading","pending"].includes(data.state)?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
 }
 function tokenDataLifetime(data) {
   return data?.state==="available"?300000:["loading","pending"].includes(data?.state)?1500:30000;
@@ -3202,7 +3202,7 @@ function requestForwardingPanel(m) {
   if(summaryTriggered) {
     const estimate=requestTokenUsage(m);
     const actual=m.upstream_usage?.input_tokens;
-    fact(facts,t("输入 Token（估算）"),sortInputTokens(estimate)!==null?"≈ "+nf.format(estimate.input_tokens):"—").dataset.hint=t("超限摘要前输入 Token（估算）");
+    fact(facts,t("输入 Token（估算）"),sortInputTokens(estimate)!==null?"≈ "+nf.format(estimate.input_tokens):"—").dataset.hint=t("超限摘要前估算值");
     fact(facts,t("上游实际输入 Token"),Number.isSafeInteger(actual)&&actual>=0?nf.format(actual):"—");
   }
   section.append(facts);
@@ -3232,7 +3232,7 @@ function requestProtectionPanel(m) {
     section.dataset.protection=category;section.dataset.mechanism=key;section.dataset.triggered=String(triggered);
     const heading=fact(section,t(protectionLabels[key]),triggered?"✓":"—"),status=heading.lastChild;
     heading.classList.add("protection-heading");status.classList.add("protection-status");
-    status.dataset.hint=t(triggered?"已触发":"未触发");status.setAttribute("role","img");status.setAttribute("aria-label",status.dataset.hint);steps.append(section);
+    status.setAttribute("role","img");status.setAttribute("aria-label",t(triggered?"已触发":"未触发"));steps.append(section);
     if(!triggered)return null;
     const details=el("div","protection-details");details.dataset.renderKey="protection-details";section.append(details);return details;
   };

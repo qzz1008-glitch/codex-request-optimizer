@@ -99,8 +99,8 @@ function rows(){return protection().children.filter(child=>child.dataset.protect
 function headings(){return rows().map(row=>{
   const heading=row.children[0],status=heading.lastChild;
   assert.equal(heading.lastChild.text,row.dataset.triggered==='true'?'✓':'—');
-  assert.equal(status.dataset.hint,context.t(row.dataset.triggered==='true'?'已触发':'未触发'));
-  assert.equal(status.attributes['aria-label'],status.dataset.hint);
+  assert.equal(status.dataset.hint,undefined);
+  assert.equal(status.attributes['aria-label'],context.t(row.dataset.triggered==='true'?'已触发':'未触发'));
   assert.equal(status.attributes.role,'img');
   assert.equal(row.dataset.mechanism,row.dataset.renderKey.replace('protection:',''));
   return {label:heading.children[0].text,value:status.text};
@@ -206,6 +206,7 @@ context.renderHeaders({...interrupted,state:'complete',usage_override_applied:tr
 assert.deepEqual(Object.entries(forwardedFacts()).slice(-2),[
   ['输入 Token（估算）','≈ 230,000'],['上游实际输入 Token','19,643']]);
 assert.equal(basicFacts()['输入 Token（估算）'],undefined);
+assert.equal(descendants(rendered.children[1]).find(row=>row.children[0]?.text==='输入 Token（估算）').dataset.hint,'超限摘要前估算值');
 assert.equal(basicFacts()['上游实际输入 Token'],undefined);
 assert.equal(protectionFacts()['大小预测'],'✓');
 assert.deepEqual(fields(details('predictive')),{'原始 Token':'19,643','改写 Token':'500,000'});

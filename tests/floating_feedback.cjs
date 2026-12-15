@@ -41,7 +41,14 @@ async function run(){
   document.body.append(label);
  });
  const popup=hints.locator('.hover-hint'),field=hints.locator('#clipped-feedback');
- for(const id of ['view-records','view-trends','view-sharing','settings-open','window-maximize']){
+ for(const id of ['settings-open','window-minimize','window-maximize','window-close','updates-repository','updates-check','updates-install']){
+  const button=hints.locator('#'+id);
+  assert.equal(await button.getAttribute('data-hint'),null,id+' should not repeat its icon label on hover');
+  assert(await button.getAttribute('aria-label'),id+' must still have an accessible label');
+ }
+ assert.equal(await hints.locator('th:has([data-sort="input_tokens"])').getAttribute('data-hint'),null);
+ assert.equal(await hints.locator('#trend-range-slider').getAttribute('data-hint'),'滚轮平移，Ctrl + 滚轮缩放');
+ for(const id of ['view-records','view-trends','view-sharing']){
   const button=hints.locator('#'+id);
   await button.hover({position:{x:5,y:5}});await popup.waitFor({state:'visible'});
   assert.equal(await popup.textContent(),await button.getAttribute('data-hint'));
@@ -106,7 +113,7 @@ async function run(){
   assert.equal(await continuityHint.isVisible(),false);
   for(const [button,label] of [[checkButton,updateLabels[language].check],[installButton,updateLabels[language].install]]){
    assert.equal((await button.textContent()).trim(),'','The controls use icons only');
-   assert.equal(await button.getAttribute('data-hint'),label);
+    assert.equal(await button.getAttribute('data-hint'),null);
    assert.equal(await button.getAttribute('aria-label'),label);
    assert.equal(await button.locator('svg').getAttribute('aria-hidden'),'true');
   }
