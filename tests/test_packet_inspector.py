@@ -533,6 +533,34 @@ class StorageTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.path=Path(self.temp.name)
 
+    def test_revision_wait_catches_commits_before_and_during_subscription(self):
+        store = Store(self.path, max_count=1)
+        initial = store.stats()["revision"]
+        packet = store.add({"method": "POST", "thread_id": "active"})
+        after = store.wait_for_revision(initial, timeout=0)
+        self.assertGreater(after, initial)
+        waiting = threading.Event()
+        wait = store._writes.wait
+
+        def enter_wait(timeout):
+            waiting.set()
+            return wait(timeout)
+
+        with patch.object(store._writes, "wait", enter_wait), ThreadPoolExecutor(1) as pool:
+            result = pool.submit(store.wait_for_revision, after, timeout=3)
+            self.assertTrue(waiting.wait(1))
+            store.update(packet, state="complete", status=200)
+            revision = result.result(timeout=1)
+        self.assertGreater(revision, after)
+        self.assertEqual(store.get(packet)[0]["state"], "complete")
+        with self.assertRaises(RuntimeError), store.connect() as db:
+            db.execute("DELETE FROM packets")
+            raise RuntimeError("rollback")
+        self.assertEqual(store.wait_for_revision(revision, timeout=0.01), revision)
+        store.add({"method": "POST", "thread_id": "next"})
+        self.assertEqual(store.stats()["count"], 1)
+        self.assertGreater(store.wait_for_revision(revision, timeout=0), revision)
+
     def test_null_body_metadata_is_bounded_and_newest_records_survive(self):
         s=Store(self.path,max_count=2,max_bytes=1000000)
         live=s.add({"wire_bytes":0},None)
@@ -1185,6 +1213,18 @@ class RelayTests(unittest.TestCase):
             time.sleep(.05)
         self.assertTrue(self.server.store.get(pid)[0]["is_compaction"])
         self.assertEqual(self.server.analysis_errors,0)
+
+    def test_packet_updates_expose_only_the_committed_revision(self):
+        code, status = self.api("/api/status")
+        self.assertEqual(code, 200)
+        self.assertTrue(status["packet_updates_supported"])
+        after = status["storage"]["revision"]
+        self.server.store.add({"method": "POST", "thread_id": "live"})
+        code, result = self.api(f"/api/packets/wait?after={after}")
+        self.assertEqual(code, 200)
+        self.assertEqual(result, {"revision": self.server.store.stats()["revision"]})
+        for after in ("", "-1", "1.2", "1"*17):
+            self.assertEqual(self.api(f"/api/packets/wait?after={after}")[0], 400)
 
     def test_packet_api_hides_get_until_requested(self):
         self.server.store.add({"method":"POST","thread_id":"get-filter","wire_bytes":123})

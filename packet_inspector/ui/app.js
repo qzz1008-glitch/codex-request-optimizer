@@ -1009,6 +1009,8 @@ async function refreshRecordScope(storage) {
     // Keep the last known scope during brief relay outages.
   } finally {
     recordScopePending = false;
+    const latest=state.status?.storage;
+    if(!document.hidden&&latest?.revision!==revision)void refreshRecordScope(latest);
   }
 }
 function renderStorageInfo() {
@@ -1087,12 +1089,17 @@ async function watchSessionLabels(revision) {
   if(changed)await refreshSessionSummaries(true);
 }
 async function refreshSessionSummaries(fromLabels=false) {
-  if(!state.status||(!fromLabels&&Date.now()-sessionMetadataAt<5000))return;
+  if(!state.status)return;
+  const revision=state.status.storage?.revision;
+  const changed=revision!==state.sessionRevision;
+  // Names and native token lookups can change without a packet write.
+  if(!fromLabels&&!changed&&Date.now()-sessionMetadataAt<5000)return;
   if(sessionMetadataLoading) {
-    if(fromLabels)sessionMetadataRefreshQueued=true;
+    if(fromLabels||changed)sessionMetadataRefreshQueued=true;
     return;
   }
-  const membership=()=>JSON.stringify(sessionGroups().map(group=>[group.thread_id,group.members.map(row=>row.thread_id).sort()]));
+  state.sessionRevision=revision;
+  const membership=()=>JSON.stringify(selectedSessionGroup()?.members.map(row=>row.thread_id).sort());
   const previousMembers=membership();
   sessionMetadataLoading=true;
   try {
@@ -1387,7 +1394,8 @@ function renderSessions() {
   $("session-metadata-note").hidden=sessionMetadataSupported!==false;
   if(nextFocus&&nextFocus!==document.activeElement)nextFocus.focus({preventScroll:true});
   const currentScroll=list.scrollTop;
-  const restoredScroll=nextAnchor
+  // Follow new requests at the top. Keep the reading position further down.
+  const restoredScroll=scrollTop<1?0:nextAnchor
     ?currentScroll+nextAnchor.getBoundingClientRect().top-list.getBoundingClientRect().top-anchorOffset
     :scrollTop;
   // Keep an in-progress smooth scroll when the refreshed rows have the same position.
@@ -1444,7 +1452,7 @@ uiI18n.hoverHints((node,hint)=>{
   const value=node.closest(".packet-compressed")?compressedBytes(state.detail):originalBytes(state.detail);
   return hint===bytes(value)?"":hint;
 });
-function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.request_token_estimate?.state,packet.request_token_estimate?.input_tokens].join(":"); }
+function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.request_token_estimate?.state,packet.request_token_estimate?.input_tokens,packet.upstream_usage?.input_tokens].join(":"); }
 function cancelTokenRead() {
   clearTimeout(tokenTimer);tokenTimer=null;
   tokenController?.abort();tokenController=null;
@@ -1821,9 +1829,14 @@ function renderList() {
   }
 }
 const packetPageSize=100;
+function followsLatestPackets() {
+  return !state.older||(!state.canLoadPrevious&&$("packet-list").scrollTop<1);
+}
 function loadMorePackets() {
   if(state.listController || document.hidden)return;
   const list=$("packet-list");
+  if(followsLatestPackets()&&state.listRevision!==state.status?.storage.revision)
+    return loadPackets({background:true}).catch(fail);
   if(state.canLoadPrevious&&list.scrollTop<180)return loadPackets({page:"previous"}).catch(fail);
   if(state.canLoadMore&&list.scrollHeight-list.scrollTop-list.clientHeight<=180)return loadPackets({page:"next"}).catch(fail);
 }
@@ -1876,7 +1889,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     const values=await read(q,previous);
     controller.signal.throwIfAborted();
     if(requestId!==state.listRequest)return;
-    state.listRevision=revision;
+    if(!append)state.listRevision=revision;
     const anchor=previous?$("packet-rows").firstElementChild:null;
     const anchorTop=anchor?.getBoundingClientRect().top;
     if(previous){
@@ -4947,6 +4960,7 @@ class TokenTrendView {
           if(direction&&!this.error)this.slideToSession(direction);
           else this.render();
           this.hydrate();
+          if(!this.error&&revision!==this.services.status()?.storage?.revision)void this.refresh();
         }
       }
     }
@@ -5491,6 +5505,7 @@ function setWorkspaceView(view,packet=null) {
   try {localStorage.setItem("packet-inspector-view",workspaceView);} catch(_) {}
   if(tokenTrendView.active!==trends)tokenTrendView.setActive(trends);
   globalThis.InspectorSharing?.setActive(sharing);
+  if(wasSharing&&!sharing&&state.status)void poll(true);
   if(sharing&&!globalThis.InspectorSharing&&$("sharing-message")) {
     $("sharing-message").textContent=t("当前后台不支持共享，请更新软件后使用。");$("sharing-message").hidden=false;
     if($("sharing-cards"))$("sharing-cards").hidden=true;
@@ -5506,26 +5521,68 @@ try {
   restoreSharingView=saved==="sharing";
   if(saved==="trends")setWorkspaceView(saved);
 } catch(_) {}
-async function poll() {
-  if(state.polling || document.hidden)return;
+// Keep at most one outstanding wait. A write during a refresh is picked up by
+// the next wait against the revision actually read by /api/status.
+let packetWatch=null,packetWatchTimer=null,pollQueued=false;
+function stopPacketWatch() {
+  clearTimeout(packetWatchTimer);packetWatchTimer=null;
+  packetWatch?.abort();packetWatch=null;
+}
+async function watchPackets() {
+  const status=state.status,after=status?.storage?.revision;
+  if(document.hidden||state.polling||packetWatch||packetWatchTimer!==null||!Number.isSafeInteger(after))return;
+  if(!status.packet_updates_supported)return;
+  const controller=new AbortController();packetWatch=controller;
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(17000)]);
+  let delay=150;
+  try {
+    const update=await api("/api/packets/wait?after="+after,undefined,signal);
+    if(!Number.isSafeInteger(update?.revision))throw Error("invalid packet revision");
+    if(!signal.aborted&&update.revision!==after&&update.revision!==state.status?.storage?.revision)await poll(true);
+  } catch {
+    // The independent status check also covers restarts and writes by a draining worker.
+    delay=statusPollInterval;
+  } finally {
+    if(packetWatch===controller) {
+      packetWatch=null;
+      packetWatchTimer=setTimeout(()=>{packetWatchTimer=null;void watchPackets();},delay);
+    }
+  }
+}
+function finishPoll() {
+  state.polling=false;
+  if(pollQueued){pollQueued=false;void poll(true);}
+  else void watchPackets();
+}
+async function poll(urgent=false) {
+  if(document.hidden)return;
+  if(state.polling){if(urgent)pollQueued=true;return;}
   state.polling=true;
   try {
+    const previous=state.status?.storage.revision;
     await refreshStatus();
-    if(workspaceView==="sharing")return;
-    if(workspaceView==="trends") {
-      if(state.filterRevision!==state.status.storage.revision)await refreshFilters();
-      await refreshSessionSummaries();await tokenTrendView.refresh();return;
+    if(document.hidden||!state.status)return;
+    if(workspaceView==="sharing") {
+      if(urgent||previous!==state.status.storage.revision)globalThis.InspectorSharing?.refreshUsage?.();
+      return;
     }
-    const revision=state.status.storage.revision, pending=[];
-    if(state.filterRevision!==revision)pending.push(refreshFilters());
-    if(!state.older && (state.listRevision!==revision || state.sort==="input_tokens" && (tokenSortCache?.dirty || tokenSortCache?.expires<=Date.now())))pending.push(loadPackets({background:true}));
-    await Promise.all(pending);
-    await Promise.all([refreshSessionSummaries(),loadTokenWindow()]);loadListTokens();
-  } catch(e) {fail(e);} finally {state.polling=false;}
+    const revision=state.status.storage.revision;
+    const filters=state.filterRevision!==revision?refreshFilters():null;
+    if(sessionMetadataSupported===false)await filters;
+    if(workspaceView==="trends")void tokenTrendView.refresh().catch(fail);
+    await Promise.all([filters,refreshSessionSummaries()]);
+    if(workspaceView!=="records"||document.hidden)return;
+    if(followsLatestPackets() && (state.listRevision!==revision || state.sort==="input_tokens" && (tokenSortCache?.dirty || tokenSortCache?.expires<=Date.now())))void loadPackets({background:true}).catch(fail);
+    void loadTokenWindow();loadListTokens();
+  } catch(e) {fail(e);} finally {finishPoll();}
 }
 const pollTimer=setInterval(poll,statusPollInterval);
 globalThis.addEventListener("inspector-appearance-change",()=>tokenTrendView.render());
-document.addEventListener("visibilitychange",()=>{if(document.hidden){tokenTrendView.cancelPending();return;}if(workspaceView==="trends")tokenTrendView.refresh();else if(workspaceView==="records"){loadTokenWindow();loadMorePackets();loadListTokens();}});
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){stopPacketWatch();tokenTrendView.cancelPending();return;}
+  void poll(true);
+  if(workspaceView==="records")loadMorePackets();
+});
 globalThis.InspectorConnectionControls=InspectorConnections.create({request:api});
 async function initializePage() {
   const startup=document.body.dataset.desktopStartup;
@@ -5554,7 +5611,7 @@ async function initializePage() {
       delete document.body.dataset.desktopStartup;
       for(const control of controls)control.inert=false;
     }
-    state.polling=false;
+    finishPoll();
   }
 }
 initializePage().catch(fail);

@@ -51,6 +51,8 @@ class LegacyHandler(BaseHTTPRequestHandler):
                 value["data_dir"] = self.server.test_data_dir
         elif self.path == "/api/session-summaries":
             status, value = 404, {"error": "not_supported"}
+        elif self.path == "/api/packets/wait?after=41":
+            value = {"revision": 42}
         elif self.path == "/api/packets/" + "a" * 32:
             value = self.server.test_packet
         elif self.path.startswith("/api/packets?") and hasattr(self.server, "test_packet"):
@@ -428,6 +430,10 @@ class DesktopUITests(unittest.TestCase):
             status, _, _ = self.request("/api/open-directory", "POST",
                                         json.dumps({"path": str(self.folder)}).encode())
         self.assertEqual(status, 400)
+
+    def test_packet_wait_preserves_revision_on_the_desktop_route(self):
+        code, body, _ = self.request("/api/packets/wait?after=41")
+        self.assertEqual((code, json.loads(body)), (200, {"revision": 42}))
 
     def test_backend_error_status_is_preserved(self):
         self.assertEqual(self.request("/api/packets/missing")[0], 404)

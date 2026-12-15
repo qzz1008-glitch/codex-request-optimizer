@@ -526,6 +526,6 @@ globalThis.InspectorSharing=(()=>{
   });
   document.addEventListener("visibilitychange",()=>{if(document.hidden)controller?.abort();else if(active)refresh();});
   function setActive(value){active=value;clearInterval(timer);timer=null;if(!active){controller?.abort();finishDrag();clearRecent();closeInline(false);closeDelete(false);return;}message("");refresh();timer=setInterval(refresh,3000);}
-  return {setActive};
+  return {setActive,refreshUsage(){if(!controller)void refresh();}};
 })();
 if(typeof workspaceView!=="undefined"&&workspaceView==="sharing")globalThis.InspectorSharing.setActive(true);

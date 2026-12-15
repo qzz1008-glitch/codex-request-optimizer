@@ -1,4 +1,5 @@
 import gzip
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -247,6 +248,37 @@ class RouterTests(unittest.TestCase):
         self.release.set()
         self.assertEqual(response.read(), b"bcdef")
 
+    def test_cutover_releases_packet_wait_and_resubscribes_on_the_same_entry(self):
+        packet = self.first.store.add({"method": "POST", "thread_id": "before"})
+        second = self.worker("2" * 32)
+        after = self.api("/api/status")[1]["storage"]["revision"]
+        path = f"/api/packets/wait?after={after}"
+
+        with ThreadPoolExecutor(1) as pool:
+            def subscribe(worker):
+                waiting = threading.Event()
+                wait = worker.store._writes.wait
+
+                def enter_wait(timeout):
+                    waiting.set()
+                    return wait(timeout)
+
+                with patch.object(worker.store._writes, "wait", enter_wait):
+                    result = pool.submit(self.api, path)
+                    self.assertTrue(waiting.wait(2))
+                return result
+
+            old = subscribe(self.first)
+            self.assertEqual(self.api("/api/status")[1]["relay_active_requests"], 0)
+            self.assertEqual(self.switch(second.worker_id)[0], 200)
+            self.assertEqual(old.result(timeout=2), (200, {"revision": after}))
+            self.assertEqual(second.store.get(packet)[0]["thread_id"], "before")
+            new = subscribe(second)
+            second.store.add({"method": "POST", "thread_id": "after"})
+            status, result = new.result(timeout=2)
+            self.assertEqual(status, 200)
+            self.assertGreater(result["revision"], after)
+
     def test_cutover_preserves_stream_and_active_records_and_sends_new_requests_to_new_worker(self):
         client = http.client.HTTPConnection("127.0.0.1", self.router.port, timeout=HTTP_TIMEOUT)
         path = "/relay/" + self.first.settings["relay_token"] + "/responses?api-version=test"
@@ -298,6 +330,9 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(self.router.state["active"], self.first.worker_id)
         self.assertEqual(self.api("/api/status")[1]["worker_id"], self.first.worker_id)
         self.assertTrue(self.first.maintenance_enabled)
+        after = self.first.store.stats()["revision"]
+        self.first.store.add({"method": "POST", "thread_id": "after-rollback"})
+        self.assertGreater(self.api(f"/api/packets/wait?after={after}")[1]["revision"], after)
 
     def test_foreground_launch_reuses_healthy_entry(self):
         options = SimpleNamespace(data_dir=self.data, config=self.config, port=None)

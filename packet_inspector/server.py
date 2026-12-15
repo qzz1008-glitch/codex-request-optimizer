@@ -417,6 +417,7 @@ class InspectorServer(ThreadingHTTPServer):
             if action == "pause":
                 self.maintenance_enabled = False
                 self.worker_state = "draining"
+                self.store.enable_revision_waits(False)
             elif action == "upgrade_prepare":
                 if self.worker_state != "standby":
                     raise ValueError("升级准备只能在待机服务中执行。")
@@ -457,6 +458,7 @@ class InspectorServer(ThreadingHTTPServer):
                 # ConnectionResume reconciles configured routes once the
                 # router commits this worker. A TOML error is not a failed boot.
                 self.worker_state = "active"
+                self.store.enable_revision_waits(True)
                 self.maintenance_enabled = bool(data.get("maintenance", True))
                 self.connection_resume.schedule()
             elif action == "maintenance":
@@ -667,6 +669,8 @@ class InspectorServer(ThreadingHTTPServer):
             return {"read_error": type(exc).__name__}
 
     def server_close(self):
+        if getattr(self, "store", None) is not None:
+            self.store.enable_revision_waits(False)
         connections = getattr(self, "connections", None)
         if connections is not None:
             connections.close()
@@ -763,6 +767,7 @@ class InspectorServer(ThreadingHTTPServer):
                 "connection_policy": 1, "connection_reload_required": self.restart_notices.connection_pending(notice),
                 "restart_notice": notice,
                 "trend_packets_supported": True,
+                "packet_updates_supported": True,
                 "zstd_level": self.settings["zstd_level"],
                 "image_zstd_level": self.settings["image_zstd_level"],
                 "auto_zstd_level_enabled": self.settings["auto_zstd_level_enabled"],
@@ -1256,6 +1261,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, result)
         elif path == "/api/packet-filters" and self.command == "GET":
             self._json(200, self.server.store.filter_options())
+        elif path == "/api/packets/wait" and self.command == "GET":
+            after = one("after")
+            if not re.fullmatch(r"[0-9]{1,16}", after):
+                raise ValueError("invalid packet revision")
+            self._json(200, {"revision": self.server.store.wait_for_revision(int(after))})
         elif path == "/api/packets" and self.command == "GET":
             before = float(one("before")) if one("before") else None
             since = float(one("since")) if one("since") else None

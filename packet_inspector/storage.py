@@ -61,6 +61,9 @@ class Store:
         self.capture_owner = capture_owner
         self.timeout = timeout
         self.lock = threading.RLock()
+        self._writes = threading.Condition()
+        self._write_sequence = 0
+        self._revision_waits_enabled = True
         self._tray_lock = threading.Lock()
         self._tray_cache = None
         self.reclaimer = SQLiteReclaimer(self.path, self.lock)
@@ -145,8 +148,37 @@ class Store:
         try:
             yield c
             c.commit()
+            if c.total_changes:
+                with self._writes:
+                    self._write_sequence += 1
+                    self._writes.notify_all()
         finally:
             c.close()
+
+    def enable_revision_waits(self, enabled):
+        """Release UI requests during a handover, leaving in-flight writes alone."""
+        with self._writes:
+            self._revision_waits_enabled = enabled
+            if not enabled:
+                self._writes.notify_all()
+
+    def wait_for_revision(self, after, timeout=12):
+        """Wait for committed packet changes without holding a DB handle or the writer lock."""
+        deadline = time.monotonic() + timeout
+        while True:
+            # The sequence covers commits between reading SQLite and starting the wait.
+            # Only the persistent revision is meaningful across worker replacements.
+            with self._writes:
+                if not self._revision_waits_enabled:
+                    return after
+                sequence = self._write_sequence
+            with self.connect() as c:
+                revision = c.execute("SELECT revision FROM packet_index_state WHERE singleton=1").fetchone()[0]
+            remaining = deadline - time.monotonic()
+            if revision != after or remaining <= 0:
+                return revision
+            with self._writes:
+                self._writes.wait_for(lambda: not self._revision_waits_enabled or self._write_sequence != sequence, remaining)
 
     def add(self, meta, content=None):
         packet_id = uuid.uuid4().hex
