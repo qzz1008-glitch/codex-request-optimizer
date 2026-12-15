@@ -333,7 +333,7 @@ globalThis.InspectorSharing=(()=>{
     const positions=new Map(rows.map(row=>[row,row.getBoundingClientRect().top]));
     for(const row of rows)row.getAnimations?.().forEach(animation=>animation.cancel());
     draft.body.insertBefore(draft.source,before);
-    const reduce=typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduce=typeof motionEnabled==="function"?!motionEnabled():globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     if(!reduce)for(const row of rows){const delta=positions.get(row)-row.getBoundingClientRect().top;if(delta)row.animate?.([{transform:`translateY(${delta}px)`},{transform:"translateY(0)"}],{duration:150,easing:"cubic-bezier(.2,.8,.2,1)"});}
   }
   function scrollDrag(){

@@ -185,11 +185,18 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 }
 .brand{display:flex;align-items:center;flex:none}
 .brand svg{display:block;pointer-events:none}
-@media (prefers-reduced-motion:no-preference) and (forced-colors:none){
-  #header-logo-funnel-outline{filter:brightness(.84)}
-  .logo-flow{display:inline;--travel-time:1.8s}
-  .logo-wave{animation:logo-flow var(--travel-time) linear calc(-.5 * var(--travel-time)) infinite}
-  .logo-wave-lower{animation-delay:calc(-.25 * var(--travel-time))}
+/* The native window refreshes this preference on session changes. Older
+   desktop hosts and standalone pages follow the browser's media query. */
+:root{--ui-motion:full}
+@media(prefers-reduced-motion:reduce){:root:not([data-client-animations=true]){--ui-motion:reduce}}
+:root[data-client-animations=false]{--ui-motion:reduce}
+@media (forced-colors:none){
+  @container style(--ui-motion:full){
+    #header-logo-funnel-outline{filter:brightness(.84)}
+    .logo-flow{display:inline;--travel-time:1.8s}
+    .logo-wave{animation:logo-flow var(--travel-time) linear calc(-.5 * var(--travel-time)) infinite}
+    .logo-wave-lower{animation-delay:calc(-.25 * var(--travel-time))}
+  }
 }
 /* One full dash pattern per cycle, in header-logo-track's pathLength units. */
 @keyframes logo-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:300}}
@@ -302,7 +309,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
     content:"";background:color-mix(in srgb,var(--ink-secondary,#546379) 9%,transparent)
   }
 }
-@media(prefers-reduced-motion:no-preference){
+@container style(--ui-motion:full){
   .view-toggle svg{transition:transform 110ms ease-out}
   .view-toggle button:active svg{transform:translateY(1px) scale(.92)}
 }
@@ -313,7 +320,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
     content:"";position-anchor:--active-view;
     left:calc(anchor(left) + 1px);width:calc(anchor-size(width) - 2px)
   }
-  @media(prefers-reduced-motion:no-preference){
+  @container style(--ui-motion:full){
     .view-toggle::before{transition:left var(--workspace-switch-time) var(--workspace-switch-easing)}
     .view-toggle button{transition:color var(--workspace-switch-time) var(--workspace-switch-easing)}
   }
@@ -335,7 +342,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .trend-main{grid-area:1/2/2/-1;z-index:2;display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0;padding:var(--view-inset);overflow:hidden;background:var(--bg);transform:translateX(100%);visibility:hidden;transition:transform var(--workspace-switch-time) var(--workspace-switch-easing),visibility 0s var(--workspace-switch-time)}
 .workspace[data-view="trends"] .trend-main{transform:translateX(0);visibility:visible;transition-delay:0s}
 /* Keep the visible SVG panel on the same layer when the slide settles. */
-@media(prefers-reduced-motion:no-preference){.workspace[data-view="trends"] .trend-main{will-change:transform}}
+@container style(--ui-motion:full){.workspace[data-view="trends"] .trend-main{will-change:transform}}
 .trend-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;flex:none}
 #trend-range{margin-left:auto}
 .trend-range-control{display:flex;align-items:center;flex:none;height:28px;padding:0 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface-field,#f8fafc)}
@@ -365,7 +372,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .trend-time-axis{display:block;width:100%;height:100%;overflow:visible}
 .trend-focus{position:absolute;inset:0;z-index:1;display:block;width:100%;height:100%;pointer-events:none}
 
-@media(prefers-reduced-motion:no-preference){
+/* slideToSession checks motionEnabled before starting a root transition. */
+@supports (view-transition-name:none){
   :root:active-view-transition-type(trend-earlier){--trend-slide-from:-100%}
   :root:active-view-transition-type(trend-later){--trend-slide-from:100%}
   :root:is(:active-view-transition-type(trend-earlier),:active-view-transition-type(trend-later)){view-transition-name:none}
@@ -400,7 +408,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .trend-empty{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:max-content;max-width:90%;color:var(--muted);font-size:13px;pointer-events:none;padding:6px 10px;text-align:center;border-radius:6px;background:var(--chart-wash,#ffffffd9)}
 .trend-charts[aria-busy="true"] .trend-empty{animation:trend-loading .14s .24s backwards}
 @keyframes trend-loading{from{opacity:0}to{opacity:1}}
-@media(prefers-reduced-motion:reduce){.trend-charts[aria-busy="true"] .trend-empty{animation:none}}
+@container style(--ui-motion:reduce){.trend-charts[aria-busy="true"] .trend-empty{animation:none}}
 .trend-tooltip,.trend-time-tooltip{position:absolute;z-index:2;width:max-content;max-width:calc(100% - 16px);pointer-events:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 .trend-tooltip{display:flex;align-items:baseline;gap:7px;background:var(--surface-popover,#fffffffa);border:1px solid var(--line-control,#cdd7e4);border-radius:7px;box-shadow:0 3px 12px var(--shadow-edge,#16284214);padding:5px 9px;font-size:11px;line-height:18px;color:var(--muted)}
 .trend-tooltip strong{font-size:13px;font-weight:600;color:var(--ink)}
@@ -414,7 +422,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-id{min-width:0;overflow-wrap:anywhere;font:calc(11rem / 14)/1.35 Consolas,"Cascadia Mono",monospace;color:var(--muted)}
 .session-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.35em;margin-block-start:2px;overflow:hidden;transition:block-size var(--workspace-switch-time) var(--workspace-switch-easing),margin-block-start var(--workspace-switch-time) var(--workspace-switch-easing),opacity .16s,visibility 0s}
 .workspace[data-view="trends"] .session-meta{block-size:0;margin-block-start:0;opacity:0;visibility:hidden;transition-delay:0s,0s,0s,var(--workspace-switch-time)}
-@media(prefers-reduced-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-meta{transition:none}}
+@container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-meta{transition:none}}
 .session-token{grid-column:1}
 .session-origin{grid-column:2;text-align:center}
 .session-origin.has-address{
@@ -868,7 +876,7 @@ input[type=checkbox][switch]:checked::before{inset-inline-start:calc(100% - 18px
 input[type=checkbox][switch]:disabled{cursor:default;opacity:.55}
 input[type=checkbox][switch]:focus:not(:focus-visible){outline:none}
 input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media (prefers-reduced-motion:no-preference){
+@container style(--ui-motion:full){
   input[type=checkbox][switch]{transition:background-color .15s,border-color .15s,color .15s}
   input[type=checkbox][switch]::before{transition:inset-inline-start .15s}
 }
@@ -1391,7 +1399,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   box-shadow:0 10px 32px -6px var(--shadow-edge,#14284829),0 2px 6px var(--shadow-edge,#1428480a)
 }
 #connection-devices-status:not([hidden]){margin:6px 8px}
-@media(prefers-reduced-motion:no-preference){
+@container style(--ui-motion:full){
   .connection-panel[data-animate]>.connection-panel-body{animation:connection-drop 300ms cubic-bezier(.28,.12,.25,1) backwards}
 }
 @keyframes connection-drop{from{transform:translateY(-100%)}to{transform:translateY(0)}}
@@ -1429,7 +1437,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   :is(.compression-toggle,.connection-device-actions) button:enabled:hover{color:var(--ink);background:var(--surface-hover,#ffffffbd)}
   :is(.compression-toggle,.connection-device-actions) button:last-child:enabled:hover{color:var(--accent)}
 }
-@media(prefers-reduced-motion:no-preference){
+@container style(--ui-motion:full){
   :is(.compression-toggle,.connection-device-actions) button:enabled:active{transform:scale(.96)}
 }
 @media(forced-colors:active){
@@ -1483,7 +1491,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 #exit-confirm-dialog{width:min(540px,calc(100vw - 48px))}#exit-confirm-dialog h2{font-size:20px}#exit-confirm-dialog .button-row{justify-content:flex-end;flex-wrap:wrap}#exit-confirm-message{color:var(--danger)}
 #connect-confirm-dialog{width:min(460px,calc(100vw - 48px))}#connect-confirm-dialog h2{font-size:20px}#connect-confirm-dialog .button-row{justify-content:flex-end}#connect-confirm-message{color:var(--danger)}
 @keyframes update-spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.session-spinner,.updates-icon-button[aria-busy=true] .update-spinner,#settings-save[aria-busy=true] .settings-save-spinner{animation:none}}
+@container style(--ui-motion:reduce){.session-spinner,.updates-icon-button[aria-busy=true] .update-spinner,#settings-save[aria-busy=true] .settings-save-spinner{animation:none}}
 
 
 .protection-item+.protection-item{margin-block-start:3px}

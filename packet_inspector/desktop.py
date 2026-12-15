@@ -21,7 +21,7 @@ from .desktop_ui import DesktopUI, window_geometry
 from .app_icon import APP_ICON
 from .frontend_dev import load_profile, validate_ui_dir, resolve_profile, remember_profile, installed_profile
 from .window_lifecycle import WindowLifecycle, allow_window_activation, mark_main_window, window_control_prefix
-from .window_chrome import WindowChrome
+from .window_chrome import WindowChrome, enable_per_monitor_dpi
 from .startup_diagnostics import StartupTrace, startup_environment, startup_wait_seconds, wait_for_startup
 
 
@@ -247,6 +247,7 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
             elif not options.tray_preload:
                 instance.signal()
             return 0
+        enable_per_monitor_dpi()
         profile = resolve_profile(profile, options.data_dir)
         if not options.desktop_check_ui:
             ui_dir = profile.ui_dir

@@ -6,6 +6,7 @@ from ctypes import wintypes
 from functools import lru_cache
 import json
 import os
+from threading import Timer
 
 from .window_subclass import WM_NCDESTROY, window_subclass_api
 
@@ -18,11 +19,54 @@ SWP_FRAMECHANGED = 0x20
 WM_WINDOWPOSCHANGING = 0x46
 WM_NCCALCSIZE = 0x83
 WM_NCHITTEST = 0x84
+WM_DPICHANGED = 0x02E0
+WM_WTSSESSION_CHANGE = 0x02B1
+WM_SETTINGCHANGE = 0x001A
+WTS_CONSOLE_CONNECT = 1
+WTS_REMOTE_CONNECT = 3
+WTS_SESSION_UNLOCK = 8
+SPI_GETCLIENTAREAANIMATION = 0x1042
+SPI_SETCLIENTAREAANIMATION = 0x1043
 HTCLIENT = 1
 HTTOP = 12
 MONITOR_DEFAULTTONEAREST = 2
 DWMWA_BORDER_COLOR = 34
 DWMWA_COLOR_NONE = 0xFFFFFFFE
+
+
+def enable_per_monitor_dpi():
+    """Select the monitor's DPI before WinForms creates its UI thread."""
+    if os.name != "nt":
+        return False
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    set_context = getattr(user, "SetProcessDpiAwarenessContext", None)
+    if set_context is None:
+        return False
+    set_context.argtypes = [ctypes.c_void_p]
+    set_context.restype = wintypes.BOOL
+    return bool(set_context(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+
+
+def _client_animations():
+    if os.name != "nt":
+        return None
+    enabled = wintypes.BOOL()
+    if _window_api().SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(enabled), 0):
+        return bool(enabled.value)
+    return None
+
+
+def _watch_session(hwnd):
+    """A desktop reconnect can leave both window focus and resolution unchanged."""
+    try:
+        wts = ctypes.WinDLL("wtsapi32", use_last_error=True)
+        wts.WTSRegisterSessionNotification.argtypes = [wintypes.HWND, wintypes.DWORD]
+        wts.WTSUnRegisterSessionNotification.argtypes = [wintypes.HWND]
+        if wts.WTSRegisterSessionNotification(hwnd, 0):  # NOTIFY_FOR_THIS_SESSION
+            return wts
+    except (OSError, AttributeError):
+        pass  # Fall back to the page's visibility and focus notifications.
+    return None
 
 
 class WindowPos(ctypes.Structure):
@@ -46,6 +90,8 @@ class MonitorInfo(ctypes.Structure):
 @lru_cache(maxsize=1)
 def _window_api():
     user = ctypes.WinDLL("user32", use_last_error=True)
+    user.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+    user.SystemParametersInfoW.restype = wintypes.BOOL
     user.IsZoomed.argtypes = user.IsIconic.argtypes = [wintypes.HWND]
     user.IsZoomed.restype = user.IsIconic.restype = wintypes.BOOL
     user.GetWindowInfo.argtypes = [wintypes.HWND, ctypes.POINTER(WindowInfo)]
@@ -100,6 +146,19 @@ def _fit_maximized_window(user, hwnd, position):
     position.flags &= ~geometry_flags
 
 
+def _apply_monitor_dpi(user, hwnd, window, dpi, bounds):
+    # Convert from the original logical minimum every time, including on a return
+    # from a high-DPI remote session. Scaling the previous size accumulates errors.
+    form = window.native
+    minimum = form.MinimumSize
+    width, height = (round(value * dpi / 96) for value in window.min_size)
+    if (minimum.Width, minimum.Height) != (width, height):
+        form.MinimumSize = type(minimum)(width, height)
+    if not user.IsZoomed(hwnd) and not user.IsIconic(hwnd):
+        user.SetWindowPos(hwnd, None, bounds.left, bounds.top, bounds.right - bounds.left,
+                          bounds.bottom - bounds.top, 0x04 | 0x10)  # NOZORDER | NOACTIVATE
+
+
 class WindowChrome:
     def __init__(self):
         self._window = None
@@ -124,13 +183,27 @@ class WindowChrome:
         user = _window_api()
         common, callback_type = window_subclass_api()
         resize_top = 0
+        session = refresh = None
 
         @callback_type
         def window_proc(hwnd, message, wparam, lparam, subclass_id, _data):
-            nonlocal resize_top
+            nonlocal resize_top, refresh
             if message == WM_NCDESTROY:
+                if refresh:
+                    refresh.cancel()
+                if session:
+                    session.WTSUnRegisterSessionNotification(hwnd)
                 common.RemoveWindowSubclass(hwnd, self._position_callback, subclass_id)
                 self._subclass_hwnd = None
+            if ((message == WM_WTSSESSION_CHANGE and wparam in
+                 (WTS_CONSOLE_CONNECT, WTS_REMOTE_CONNECT, WTS_SESSION_UNLOCK))
+                    or (message == WM_SETTINGCHANGE and wparam == SPI_SETCLIENTAREAANIMATION)):
+                # Let the session finish switching. Never wait for WebView2 in WndProc.
+                if refresh:
+                    refresh.cancel()
+                refresh = Timer(0.25, self._send_state)
+                refresh.daemon = True
+                refresh.start()
             if (message == WM_NCCALCSIZE and lparam and not user.IsIconic(hwnd)
                     and not (user.GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION)):
                 # RECT is also the first member of NCCALCSIZE_PARAMS. Keep the
@@ -143,6 +216,9 @@ class WindowChrome:
                 client.top = window_top
                 return 0
             result = common.DefSubclassProc(hwnd, message, wparam, lparam)
+            if message == WM_DPICHANGED and lparam and (wparam & 0xFFFF):
+                _apply_monitor_dpi(user, hwnd, self._window, wparam & 0xFFFF,
+                                   wintypes.RECT.from_address(lparam))
             if message == WM_NCHITTEST and result == HTCLIENT and resize_top > 0 and not user.IsZoomed(hwnd):
                 frame = wintypes.RECT()
                 if user.GetWindowRect(hwnd, ctypes.byref(frame)):
@@ -159,6 +235,7 @@ class WindowChrome:
         if not common.SetWindowSubclass(hwnd, window_proc, 1, 0):
             raise ctypes.WinError(ctypes.get_last_error())
         self._subclass_hwnd = hwnd
+        session = _watch_session(hwnd)
         self._install(refresh_frame=True)
 
         # With the top in the web view, the remaining DWM outline can be hidden
@@ -195,6 +272,7 @@ class WindowChrome:
 
     def window_state(self):
         return {"enabled": self._enabled,
+                "clientAnimations": _client_animations(),
                 "maximized": bool(self._window and str(self._window.native.WindowState) == "Maximized")}
 
     def minimize_window(self):
@@ -216,6 +294,9 @@ class WindowChrome:
 
     def _notify(self):
         self._install()
+        self._send_state()
+
+    def _send_state(self):
         if self._enabled:
             try:
                 self._window.evaluate_js(

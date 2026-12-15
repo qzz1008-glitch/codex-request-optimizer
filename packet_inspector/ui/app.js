@@ -554,7 +554,17 @@ globalThis.InspectorRestartNotice = {
 };
 
 const $ = (id) => document.getElementById(id);
+function motionEnabled() {
+  const native=document.documentElement?.dataset?.clientAnimations;
+  return native===undefined?!!globalThis.matchMedia?.("(prefers-reduced-motion: no-preference)").matches:native==="true";
+}
 function renderWindowState(value) {
+  // WebView2 can retain the previous session's motion preference after reconnect.
+  if(typeof value?.clientAnimations==="boolean"){
+    document.documentElement.dataset.clientAnimations=String(value.clientAnimations);
+  }else if(value?.clientAnimations===null){
+    delete document.documentElement.dataset.clientAnimations;
+  }
   const enabled=!!value?.enabled,maximized=!!value?.maximized;
   document.documentElement.classList.toggle("desktop-titlebar",enabled);
   document.documentElement.classList.toggle("desktop-maximized",maximized);
@@ -569,6 +579,9 @@ async function initializeWindowControls() {
 }
 window.addEventListener("pywebviewready",initializeWindowControls);
 window.addEventListener("desktop-window-state",event=>renderWindowState(event.detail));
+window.addEventListener("focus",initializeWindowControls);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)initializeWindowControls();});
+globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.addEventListener?.("change",initializeWindowControls);
 for(const [id,method] of [["window-minimize","minimize_window"],["window-maximize","toggle_maximize"],["window-close","close_window"]]) {
   $(id).addEventListener("click",async()=>{
     try {const value=await window.pywebview.api[method]();if(value)renderWindowState(value);} catch(_) {}
@@ -2803,7 +2816,6 @@ function acknowledgeUpdateDot() {
 function wireUpdateNotesNavigation(navigation, content, dialog) {
   const links=[...navigation.children],releases=[...content.querySelectorAll(".update-release-notes")];
   const nativeTracking=CSS.supports("scroll-target-group: auto");
-  const motion=matchMedia("(prefers-reduced-motion: no-preference)");
   let lastPosition=0,navigationRequest=0;
   const select=link=>{
     if(!link||link.hasAttribute("aria-current"))return;
@@ -2819,7 +2831,7 @@ function wireUpdateNotesNavigation(navigation, content, dialog) {
       const destination=Math.max(0,Math.min(top,content.scrollHeight-content.clientHeight));
       lastPosition=destination;
       select(link);
-      const scroll=content.scrollTo({top:destination,behavior:motion.matches?"smooth":"instant"});
+      const scroll=content.scrollTo({top:destination,behavior:motionEnabled()?"smooth":"instant"});
       if(scroll){
         await scroll;
         if(Math.abs(content.scrollTop-destination)>1)return;
@@ -4660,7 +4672,7 @@ class TokenTrendView {
     this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.updateRange();this.ensureWindow();
     const from=this.chartModel?.view;
     if(smooth&&from&&from.duration===duration&&Math.abs(scale.offset(from.end,true)-end)>.01&&this.covers(this.loadedBounds)&&
-      globalThis.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) {
+      motionEnabled()) {
       this.panMotion={from:from.end,start:Date.now()};
     }
     this.scheduleRender(true);
@@ -4691,7 +4703,7 @@ class TokenTrendView {
   slideToSession(direction) {
     const apply=()=>this.render(true,true);
     if(!document.startViewTransition||!globalThis.CSS?.supports("selector(:active-view-transition-type(trend-earlier))")||
-      !matchMedia("(prefers-reduced-motion: no-preference)").matches){apply();return;}
+      !motionEnabled()){apply();return;}
     this.slideNeedsRender=false;
     const slide=document.startViewTransition({types:[direction],update:()=>{if(this.sessionSlide===slide)apply();}});
     this.sessionSlide=slide;
@@ -4976,7 +4988,7 @@ class TokenTrendView {
     const bounds=row.getBoundingClientRect();
     const visible=bounds.top>=listTop&&bounds.bottom<=listTop+listHeight;
     const top=visible?0:bounds.top-listTop-(listHeight-bounds.height)/2;
-    const behavior=matchMedia("(prefers-reduced-motion: no-preference)").matches?"smooth":"instant";
+    const behavior=motionEnabled()?"smooth":"instant";
     list.scrollBy({top,behavior});
   }
   eventKey() {return this.hoverEvent||this.focusEvent||null;}

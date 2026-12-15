@@ -127,6 +127,47 @@ async function checkViewMotion(page){
   await page.emulateMedia({reducedMotion:'no-preference'});
 }
 
+async function checkSessionMotion(page){
+  // Simulate reconnecting while the browser still reports the last session's preference.
+  await page.evaluate(()=>{
+    window.pywebview={api:{window_state:async()=>({enabled:false,clientAnimations:window.sessionMotion})}};
+  });
+  for(const enabled of [true,false]){
+    await page.emulateMedia({reducedMotion:enabled?'reduce':'no-preference'});
+    await page.evaluate(value=>{
+      window.sessionMotion=value;
+      window.dispatchEvent(new Event('focus'));
+    },enabled);
+    await page.waitForFunction(value=>document.documentElement.dataset.clientAnimations===String(value),enabled);
+    const result=await page.evaluate(()=>{
+      const trend=document.getElementById('token-trend-view'),sharing=document.getElementById('sharing-view');
+      const slide=target=>target.getAnimations().some(a=>a.transitionProperty==='transform');
+      const panel=document.querySelector('.connection-panel');
+      panel.setAttribute('data-animate','');
+      const drop=getComputedStyle(panel.querySelector('.connection-panel-body')).animationName;
+      panel.removeAttribute('data-animate');
+      const logo=document.querySelector('.logo-wave').getAnimations().length>0;
+      document.getElementById('view-trends').click();
+      const first=slide(trend);
+      trend.getAnimations().forEach(a=>a.finish());
+      document.getElementById('view-sharing').click();
+      const second=slide(sharing);
+      sharing.getAnimations().forEach(a=>a.finish());
+      document.getElementById('view-records').click();
+      sharing.getAnimations().forEach(a=>a.finish());
+      return [motionEnabled(),first,second,logo,drop==='connection-drop'];
+    });
+    assert.deepEqual(result,Array(5).fill(enabled),'Windows session preference applies to scripts, both slides, the logo and the server menu');
+  }
+  await page.evaluate(async()=>{
+    window.sessionMotion=null;
+    await initializeWindowControls();
+    delete window.pywebview;
+    delete window.sessionMotion;
+  });
+  assert.equal(await page.evaluate(()=>motionEnabled()),true,'Missing native preference falls back to the browser');
+}
+
 async function checkSettingsOpening(context){
   const page=await context.newPage();
   try{
@@ -239,6 +280,7 @@ async function run(){
     }),true,'The view switch stays at the window center');
     await checkLogoMotion(page);
     await checkViewMotion(page);
+    await checkSessionMotion(page);
     const open=async()=>{
       await page.locator('#settings-open').click();
       await page.locator('#settings-dialog').waitFor({state:'visible'});

@@ -1,7 +1,8 @@
 /* Synthetic-only contracts for the chart's data flow, cancellation and usage sources. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('packet_inspector/ui/app.js','utf8');
-const classSource=source.slice(source.indexOf('function isTrendGeneration('),source.indexOf('tokenTrendView=new TokenTrendView('));
+const classSource=source.slice(source.indexOf('function motionEnabled('),source.indexOf('function renderWindowState('))+
+  source.slice(source.indexOf('function isTrendGeneration('),source.indexOf('tokenTrendView=new TokenTrendView('));
 const helpers=source.split(/\r?\n/).filter(line=>/^function (tokenVersion|compressedBytes|originalBytes|uploadBytes|compact)\(/.test(line)||/^const (auxiliaryLabels|OTHER_SESSION_GROUP)=/.test(line)).join('\n');
 const sessionHelpers=source.slice(source.indexOf('function auxiliarySessionKind('),source.indexOf('function purposeFromMetadata('));
 const requestHelpers=source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('function cacheRequestPurpose('))+
