@@ -11,12 +11,15 @@ from threading import Timer
 from .window_subclass import WM_NCDESTROY, window_subclass_api
 
 
-WS_CAPTION = 0x00C00000
-GWL_STYLE = -16
 SWP_NOSIZE = 0x01
 SWP_NOMOVE = 0x02
 SWP_FRAMECHANGED = 0x20
 WM_WINDOWPOSCHANGING = 0x46
+WM_WINDOWPOSCHANGED = 0x47
+WM_SYSCOMMAND = 0x0112
+SC_MINIMIZE = 0xF020
+SC_MAXIMIZE = 0xF030
+SC_RESTORE = 0xF120
 WM_NCCALCSIZE = 0x83
 WM_NCHITTEST = 0x84
 WM_DPICHANGED = 0x02E0
@@ -29,7 +32,6 @@ SPI_GETCLIENTAREAANIMATION = 0x1042
 SPI_SETCLIENTAREAANIMATION = 0x1043
 HTCLIENT = 1
 HTTOP = 12
-MONITOR_DEFAULTTONEAREST = 2
 DWMWA_BORDER_COLOR = 34
 DWMWA_COLOR_NONE = 0xFFFFFFFE
 
@@ -75,18 +77,6 @@ class WindowPos(ctypes.Structure):
                 ("cx", ctypes.c_int), ("cy", ctypes.c_int), ("flags", wintypes.UINT)]
 
 
-class WindowInfo(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.DWORD), ("rcWindow", wintypes.RECT), ("rcClient", wintypes.RECT),
-                ("dwStyle", wintypes.DWORD), ("dwExStyle", wintypes.DWORD), ("dwWindowStatus", wintypes.DWORD),
-                ("cxWindowBorders", wintypes.UINT), ("cyWindowBorders", wintypes.UINT),
-                ("atomWindowType", wintypes.WORD), ("wCreatorVersion", wintypes.WORD)]
-
-
-class MonitorInfo(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
-                ("dwFlags", wintypes.DWORD)]
-
-
 @lru_cache(maxsize=1)
 def _window_api():
     user = ctypes.WinDLL("user32", use_last_error=True)
@@ -94,56 +84,14 @@ def _window_api():
     user.SystemParametersInfoW.restype = wintypes.BOOL
     user.IsZoomed.argtypes = user.IsIconic.argtypes = [wintypes.HWND]
     user.IsZoomed.restype = user.IsIconic.restype = wintypes.BOOL
-    user.GetWindowInfo.argtypes = [wintypes.HWND, ctypes.POINTER(WindowInfo)]
-    user.GetWindowInfo.restype = wintypes.BOOL
     user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user.GetWindowRect.restype = wintypes.BOOL
-    user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-    user.GetWindowLongW.restype = ctypes.c_long
-    user.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-    user.SetWindowLongW.restype = ctypes.c_long
+    user.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.SendMessageW.restype = ctypes.c_ssize_t
     user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int,
                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
     user.SetWindowPos.restype = wintypes.BOOL
-    user.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
-    user.MonitorFromRect.restype = wintypes.HMONITOR
-    user.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MonitorInfo)]
-    user.GetMonitorInfoW.restype = wintypes.BOOL
     return user
-
-
-def _fit_maximized_window(user, hwnd, position):
-    geometry_flags = SWP_NOMOVE | SWP_NOSIZE
-    if position.flags & geometry_flags == geometry_flags:
-        return
-    info = WindowInfo(ctypes.sizeof(WindowInfo))
-    if not user.GetWindowInfo(hwnd, ctypes.byref(info)) or info.dwStyle & WS_CAPTION:
-        return
-
-    frame = info.rcWindow
-    if position.flags & SWP_NOMOVE:
-        x, y = frame.left, frame.top
-    else:
-        x, y = position.x, position.y
-    if position.flags & SWP_NOSIZE:
-        width, height = frame.right - frame.left, frame.bottom - frame.top
-    else:
-        width, height = position.cx, position.cy
-    proposed = wintypes.RECT(x, y, x + width, y + height)
-    monitor = user.MonitorFromRect(ctypes.byref(proposed), MONITOR_DEFAULTTONEAREST)
-    monitor_info = MonitorInfo(ctypes.sizeof(MonitorInfo))
-    if not monitor or not user.GetMonitorInfoW(monitor, ctypes.byref(monitor_info)):
-        return
-
-    # Fit the visible client area to the work area and retain the invisible resize border.
-    client, work = info.rcClient, monitor_info.rcWork
-    left = work.left - (client.left - frame.left)
-    top = work.top - (client.top - frame.top)
-    right = work.right + (frame.right - client.right)
-    bottom = work.bottom + (frame.bottom - client.bottom)
-    position.x, position.y = left, top
-    position.cx, position.cy = right - left, bottom - top
-    position.flags &= ~geometry_flags
 
 
 def _apply_monitor_dpi(user, hwnd, window, dpi, bounds):
@@ -168,26 +116,23 @@ class WindowChrome:
     def _bind(self, window):
         self._window = window
         window.events.before_show += self._before_show
-        window.events.shown += self._install
-        window.events.maximized += self._notify
-        window.events.restored += self._notify
+        window.events.maximized += self._send_state
+        window.events.restored += self._send_state
 
     def _before_show(self):
-        if os.name != "nt":
-            return
-        if self._subclass_hwnd:
-            self._install()
+        if os.name != "nt" or self._subclass_hwnd:
             return
 
         # Install on the UI thread before WinForms processes its first maximize.
         user = _window_api()
         common, callback_type = window_subclass_api()
-        resize_top = 0
+        resize_top = caption_inset = 0
+        restoring = None
         session = refresh = None
 
         @callback_type
         def window_proc(hwnd, message, wparam, lparam, subclass_id, _data):
-            nonlocal resize_top, refresh
+            nonlocal resize_top, caption_inset, restoring, refresh
             if message == WM_NCDESTROY:
                 if refresh:
                     refresh.cancel()
@@ -195,6 +140,7 @@ class WindowChrome:
                     session.WTSUnRegisterSessionNotification(hwnd)
                 common.RemoveWindowSubclass(hwnd, self._position_callback, subclass_id)
                 self._subclass_hwnd = None
+                self._enabled = False
             if ((message == WM_WTSSESSION_CHANGE and wparam in
                  (WTS_CONSOLE_CONNECT, WTS_REMOTE_CONNECT, WTS_SESSION_UNLOCK))
                     or (message == WM_SETTINGCHANGE and wparam == SPI_SETCLIENTAREAANIMATION)):
@@ -204,17 +150,35 @@ class WindowChrome:
                 refresh = Timer(0.25, self._send_state)
                 refresh.daemon = True
                 refresh.start()
-            if (message == WM_NCCALCSIZE and lparam and not user.IsIconic(hwnd)
-                    and not (user.GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION)):
-                # RECT is also the first member of NCCALCSIZE_PARAMS. Keep the
-                # side and bottom insets; the HTML title bar paints the top edge.
+            if message == WM_NCCALCSIZE and lparam and not user.IsIconic(hwnd):
+                # Keep the native caption style for the system's window transitions,
+                # but give its pixels to the HTML header. RECT comes first in NCCALCSIZE_PARAMS.
                 client = wintypes.RECT.from_address(lparam)
-                window_top = client.top
+                top, bottom = client.top, client.bottom
                 common.DefSubclassProc(hwnd, message, wparam, lparam)
-                if not user.IsZoomed(hwnd):
-                    resize_top = client.top - window_top
-                client.top = window_top
+                # The bottom inset is the resize border without the system caption.
+                # Windows maximizes with this border outside the monitor work area.
+                resize_top = max(0, bottom - client.bottom)
+                caption_inset = client.top - top
+                client.top = top + resize_top if user.IsZoomed(hwnd) else top
                 return 0
+            if message == WM_WINDOWPOSCHANGED and lparam:
+                pos = WindowPos.from_address(lparam)
+                if (pos.flags & SWP_FRAMECHANGED and not pos.flags & SWP_NOSIZE
+                        and not user.IsZoomed(hwnd) and not user.IsIconic(hwnd)):
+                    restoring = pos.cx, pos.cy
+                    try:
+                        return common.DefSubclassProc(hwnd, message, wparam, lparam)
+                    finally:
+                        restoring = None
+            if message == WM_WINDOWPOSCHANGING and restoring and lparam:
+                # WinForms can issue a nested size request during restore that adds
+                # the caption back. Ignore only that exact adjustment, never a drag.
+                pos = WindowPos.from_address(lparam)
+                width, height = restoring
+                if (pos.flags & SWP_NOMOVE and not pos.flags & SWP_NOSIZE
+                        and pos.cx == width and pos.cy == height + caption_inset):
+                    pos.cy = height
             result = common.DefSubclassProc(hwnd, message, wparam, lparam)
             if message == WM_DPICHANGED and lparam and (wparam & 0xFFFF):
                 _apply_monitor_dpi(user, hwnd, self._window, wparam & 0xFFFF,
@@ -225,9 +189,6 @@ class WindowChrome:
                     screen_y = ctypes.c_short((lparam >> 16) & 0xFFFF).value
                     if frame.top <= screen_y < frame.top + resize_top:
                         return HTTOP
-            if message == WM_WINDOWPOSCHANGING and lparam and user.IsZoomed(hwnd) and not user.IsIconic(hwnd):
-                # WinForms validates WINDOWPOS first. Apply the work area to the final proposal.
-                _fit_maximized_window(user, hwnd, WindowPos.from_address(lparam))
             return result
 
         hwnd = int(self._window.native.Handle.ToInt64())
@@ -236,7 +197,10 @@ class WindowChrome:
             raise ctypes.WinError(ctypes.get_last_error())
         self._subclass_hwnd = hwnd
         session = _watch_session(hwnd)
-        self._install(refresh_frame=True)
+        flags = SWP_FRAMECHANGED | SWP_NOSIZE | SWP_NOMOVE | 0x04 | 0x10
+        if not user.SetWindowPos(hwnd, None, 0, 0, 0, 0, flags):
+            raise ctypes.WinError(ctypes.get_last_error())
+        self._enabled = True
 
         # With the top in the web view, the remaining DWM outline can be hidden
         # without changing the resize region. Older Windows versions ignore this attribute.
@@ -246,55 +210,26 @@ class WindowChrome:
         color = wintypes.DWORD(DWMWA_COLOR_NONE)
         set_attribute(hwnd, DWMWA_BORDER_COLOR, ctypes.byref(color), ctypes.sizeof(color))
 
-    def _install(self, *, refresh_frame=False):
-        if os.name != "nt":
-            return
-        user = _window_api()
-        hwnd = int(self._window.native.Handle.ToInt64())
-        style = user.GetWindowLongW(hwnd, GWL_STYLE)
-        if not refresh_frame and not (style & WS_CAPTION):
-            self._enabled = True
-            return
-        # Keep the system resize border and window commands; remove only the
-        # duplicate caption. WinForms can reapply it when showing/restoring.
-        if style & WS_CAPTION:
-            ctypes.set_last_error(0)
-            previous = user.SetWindowLongW(hwnd, GWL_STYLE, style & ~WS_CAPTION)
-            if not previous and ctypes.get_last_error():
-                raise ctypes.WinError(ctypes.get_last_error())
-        flags = SWP_FRAMECHANGED | SWP_NOSIZE | SWP_NOMOVE | 0x04 | 0x10
-        if not user.SetWindowPos(hwnd, None, 0, 0, 0, 0, flags):
-            error = ctypes.get_last_error()
-            if style & WS_CAPTION:
-                user.SetWindowLongW(hwnd, GWL_STYLE, style)
-            raise ctypes.WinError(error)
-        self._enabled = True
-
     def window_state(self):
         return {"enabled": self._enabled,
                 "clientAnimations": _client_animations(),
                 "maximized": bool(self._window and str(self._window.native.WindowState) == "Maximized")}
 
     def minimize_window(self):
-        if self._enabled:
-            self._window.minimize()
+        if self._enabled and self._subclass_hwnd:
+            _window_api().SendMessageW(self._subclass_hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0)
 
     def toggle_maximize(self):
-        if self._enabled:
-            if self.window_state()["maximized"]:
-                self._window.restore()
-            else:
-                self._window.maximize()
+        if self._enabled and self._subclass_hwnd:
+            user = _window_api()
+            command = SC_RESTORE if user.IsZoomed(self._subclass_hwnd) else SC_MAXIMIZE
+            user.SendMessageW(self._subclass_hwnd, WM_SYSCOMMAND, command, 0)
         return self.window_state()
 
     def close_window(self):
         if self._enabled:
             # WindowLifecycle owns closing, including the existing tray behavior.
             self._window.destroy()
-
-    def _notify(self):
-        self._install()
-        self._send_state()
 
     def _send_state(self):
         if self._enabled:

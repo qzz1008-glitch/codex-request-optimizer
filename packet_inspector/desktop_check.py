@@ -72,9 +72,10 @@ def check_window(window, options, instance, ui):
 
         def native_frame():
             style = user.GetWindowLongW(hwnd, -16)
-            assert not style & 0x00C00000, "duplicate native caption is still visible"
-            assert style & 0x00040000, "native resize border was removed"
+            assert style & win32con.WS_CAPTION == win32con.WS_CAPTION, "window transitions lost the native frame"
+            assert style & win32con.WS_THICKFRAME, "native resize border was removed"
             left, top, right, _ = win32gui.GetWindowRect(hwnd)
+            # The caption style enables native transitions. Only its visible inset is removed.
             assert win32gui.ClientToScreen(hwnd, (0, 0))[1] == top, "native strip remains above the page"
             point = win32api.MAKELONG((left + right) // 2, top)
             assert win32gui.SendMessage(hwnd, win32con.WM_NCHITTEST, 0, point) == win32con.HTTOP, "top resize was lost"
@@ -99,6 +100,7 @@ def check_window(window, options, instance, ui):
         # WinForms records state for a hidden window without applying the native bounds.
         window.show()
         wait_until(lambda: win32gui.IsWindowVisible(hwnd), "desktop window did not show")
+        normal_bounds = win32gui.GetWindowRect(hwnd)
         window.evaluate_js("document.getElementById('window-maximize').click(); true")
         wait_until(lambda: str(window.native.WindowState) == "Maximized", "maximize button did not maximize")
         wait_until(lambda: window.evaluate_js("document.documentElement.classList.contains('desktop-maximized')"),
@@ -106,6 +108,7 @@ def check_window(window, options, instance, ui):
         wait_until(fits_work_area, "maximized window extends beyond the monitor work area")
         window.evaluate_js("document.getElementById('window-maximize').click(); true")
         wait_until(lambda: str(window.native.WindowState) == "Normal", "restore button did not restore")
+        wait_until(lambda: win32gui.GetWindowRect(hwnd) == normal_bounds, "restore changed the original window bounds")
         native_frame()
         window.evaluate_js("document.getElementById('window-minimize').click(); true")
         wait_until(lambda: str(window.native.WindowState) == "Minimized", "minimize button did not minimize")

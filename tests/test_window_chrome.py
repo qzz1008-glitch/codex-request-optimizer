@@ -1,9 +1,10 @@
 """Display changes while the optimizer stays open across Windows sessions."""
 from collections import namedtuple
+import ctypes
 from ctypes import wintypes
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from packet_inspector import window_chrome as chrome
 
@@ -51,21 +52,65 @@ class DisplayTests(unittest.TestCase):
             for enabled in (False, True, None):
                 self.assertIs(state.window_state()["clientAnimations"], enabled)
 
-    def test_reconnection_without_focus_change_refreshes_once_and_cleans_up(self):
+    def install_frame(self):
         state = chrome.WindowChrome()
         state._window = Mock()
         state._window.native.Handle.ToInt64.return_value = 9
-        common, session = Mock(), Mock()
-        with patch.object(chrome, "os", SimpleNamespace(name="nt")), \
-                patch.object(chrome, "_window_api"), patch.object(state, "_install"), \
-                patch.object(chrome, "window_subclass_api", return_value=(common, lambda f: f)), \
-                patch.object(chrome, "_watch_session", return_value=session), \
-                patch.object(chrome.ctypes, "WinDLL", create=True), patch.object(chrome, "Timer") as timer:
-            state._before_show()
+        self.user, self.common, self.session = Mock(), Mock(), Mock()
+        self.user.IsZoomed.return_value = self.user.IsIconic.return_value = False
+        self.enterContext(patch.object(chrome, "os", SimpleNamespace(name="nt")))
+        self.enterContext(patch.object(chrome, "_window_api", return_value=self.user))
+        self.enterContext(patch.object(chrome, "window_subclass_api", return_value=(self.common, lambda f: f)))
+        self.enterContext(patch.object(chrome, "_watch_session", return_value=self.session))
+        self.enterContext(patch.object(chrome.ctypes, "WinDLL", create=True))
+        state._before_show()
+        return state
+
+    def test_title_bar_uses_system_transitions_and_preserves_caption_style(self):
+        state = self.install_frame()
+        self.user.SetWindowLongW.assert_not_called()
+        state.toggle_maximize()
+        self.user.IsZoomed.return_value = True
+        state.toggle_maximize()
+        state.minimize_window()
+        self.assertEqual(self.user.SendMessageW.call_args_list, [
+            call(9, chrome.WM_SYSCOMMAND, command, 0)
+            for command in (chrome.SC_MAXIMIZE, chrome.SC_RESTORE, chrome.SC_MINIMIZE)
+        ])
+
+    def test_client_top_and_nested_restore_use_actual_frame_insets(self):
+        proc = self.install_frame()._position_callback
+        restored = chrome.WindowPos(cx=1280, cy=760, flags=chrome.SWP_FRAMECHANGED)
+        nested = chrome.WindowPos(cx=1280, cy=791, flags=chrome.SWP_NOMOVE)
+
+        def default_proc(hwnd, message, wparam, lparam):
+            if message == chrome.WM_NCCALCSIZE:
+                rect = wintypes.RECT.from_address(lparam)
+                rect.top += 31
+                rect.bottom -= 8
+            elif message == chrome.WM_WINDOWPOSCHANGED:
+                proc(hwnd, chrome.WM_WINDOWPOSCHANGING, 0, ctypes.addressof(nested), 1, 0)
+            return 0
+
+        self.common.DefSubclassProc.side_effect = default_proc
+        for zoomed, top, expected in [(True, -8, 0), (False, 80, 80)]:
+            self.user.IsZoomed.return_value = zoomed
+            bounds = wintypes.RECT(-1280, top, 0, top + 760)
+            proc(9, chrome.WM_NCCALCSIZE, 1, ctypes.addressof(bounds), 1, 0)
+            self.assertEqual(bounds.top, expected)
+        proc(9, chrome.WM_WINDOWPOSCHANGED, 0, ctypes.addressof(restored), 1, 0)
+        self.assertEqual(nested.cy, 760)
+        nested.cy = 791
+        proc(9, chrome.WM_WINDOWPOSCHANGING, 0, ctypes.addressof(nested), 1, 0)
+        self.assertEqual(nested.cy, 791, "An ordinary resize must remain untouched")
+
+    def test_reconnection_without_focus_change_refreshes_once_and_cleans_up(self):
+        state = self.install_frame()
+        with patch.object(chrome, "Timer") as timer:
             proc = state._position_callback
             proc(9, chrome.WM_WTSSESSION_CHANGE, chrome.WTS_CONSOLE_CONNECT, 0, 1, 0)
             timer.assert_called_once_with(0.25, state._send_state)
             timer.return_value.start.assert_called_once()
             proc(9, chrome.WM_NCDESTROY, 0, 0, 1, 0)
             timer.return_value.cancel.assert_called_once()
-            session.WTSUnRegisterSessionNotification.assert_called_once_with(9)
+            self.session.WTSUnRegisterSessionNotification.assert_called_once_with(9)
