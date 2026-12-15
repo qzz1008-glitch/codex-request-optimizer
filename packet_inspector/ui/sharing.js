@@ -250,31 +250,6 @@ globalThis.InspectorSharing=(()=>{
     const progress=knownUsed&&knownBudget&&budget>0?`<progress class="sharing-budget-progress" max="${budget}" value="${Math.min(used,budget)}" data-full="${used>=budget}" aria-label="${label("已用 / 额度")}" aria-valuetext="${esc(text)}" title="${esc(text)}"></progress>`:"";
     return `<div class="sharing-budget-cell"><span><span class="sharing-value sharing-used">${knownUsed?fieldValue(row,"used",esc(amount)):"—"}</span><span class="sharing-value-separator"> / </span><span class="sharing-value sharing-limit">${fieldValue(row,"budget",esc(limit))}</span></span>${progress}</div>`;
   }
-  const quotaHead=get("quota-table-head"),networkScroller=get("exit-table-head").closest?.(".sharing-table-scroll");
-  const quotaColumnObserver=typeof ResizeObserver==="function"?new ResizeObserver(alignNetworkColumns):null;
-  function alignNetworkColumns(){
-    if(!networkScroller)return;
-    // Measure both tables in layout pixels, including when the view is zoomed.
-    const upper=Array.from(quotaHead.querySelectorAll("th"),node=>node.offsetWidth);
-    const columns=get("exit-table-columns")?.querySelectorAll("col")||[],width=networkScroller.clientWidth;
-    if(upper.length!==7||columns.length!==6||width<=0||upper.some(value=>value<=0))return;
-    // Only text columns shrink. Keep both controls aligned with the quota table
-    // and let the table scroller take over before the text columns collapse.
-    const recent=124,status=upper[5],actions=upper[6];
-    const available=width-recent-status-actions;
-    const scale=Math.min(1,Math.max(.5,(available-Math.min(120,width*.2))/(upper[0]+upper[3])));
-    const name=upper[0]*scale,expiry=upper[3]*scale;
-    const widths=[name,Math.max(80,available-name-expiry),expiry,recent,status,actions];
-    columns.forEach((column,index)=>{column.style.width=widths[index]+"px";});
-  }
-  function watchQuotaColumns(){
-    quotaColumnObserver?.disconnect();
-    if(quotaColumnObserver&&networkScroller){
-      quotaColumnObserver.observe(networkScroller);
-      quotaHead.querySelectorAll("th").forEach(node=>quotaColumnObserver.observe(node));
-    }
-    alignNetworkColumns();
-  }
   function credentialActions(row){
     const anchor="sharing-copy-"+row.id,copied=copiedButtons.has(anchor),id=esc(row.id);
     const copyButton=row.direction==="out"?`<button type="button" id="${esc(anchor)}" class="sharing-copy-button" data-copied="${copied}" data-action="copy" data-id="${id}" title="${label(copied?"已复制，仅供一台机器使用":"复制凭据")}" aria-label="${label("复制凭据")}">
@@ -295,7 +270,8 @@ globalThis.InspectorSharing=(()=>{
   function renderList(kind){
     const rows=shownRows(kind),quota=kind==="quota";
     get(kind+"-credential-count").textContent=number(rows.length);
-    get(kind+"-table-head").innerHTML=`<tr>${(quota?["凭据名称","额度使用","累计用量","期限","每周刷新","状态","操作"]:["凭据名称","上传 / 下载流量","期限","最近连接","状态","操作"]).map(value=>`<th${["凭据名称","最近连接","期限","每周刷新","状态","操作"].includes(value)?` class="sharing-column-compact${value==="状态"?" sharing-column-status":""}"`:""}>${label(value)}</th>`).join("")}</tr>`;
+    const headers=quota?["凭据名称","额度使用","累计用量","期限","每周刷新","状态","操作"]:["凭据名称","上传 / 下载流量","期限","最近连接","状态","操作"];
+    get(kind+"-table-head").innerHTML=`<tr>${headers.map(value=>`<th>${label(value)}</th>`).join("")}</tr>`;
     get(kind+"-credential-rows").innerHTML=rows.map(row=>{const d=data(row),out=row.direction==="out";
       return `<tr class="${[isActive(row)?"current":"",recentId===row.id?"sharing-recent":""].filter(Boolean).join(" ")}" data-credential-id="${esc(row.id)}"><td>${fieldValue(row,"label",`<strong title="${esc(row.label)}">${esc(row.label)}</strong>`)}</td><td>${quota?quotaUsage(row):`<span class="sharing-value sharing-upload" title="${esc(bytes(d.totals?.sent_bytes))}">${esc(bytes(d.totals?.sent_bytes))}</span><span class="sharing-value-separator"> / </span><span class="sharing-value sharing-download" title="${esc(bytes(d.totals?.received_bytes))}">${esc(bytes(d.totals?.received_bytes))}</span>`}</td>${quota?`<td>${esc(money(d.totals?.cost_nanos,[row]))}</td>`:""}<td><span class="sharing-expiry-cell" data-expired="${expired(row)}"${expired(row)?` title="${label("已过期")}"`:""}>${fieldValue(row,"expires_at",esc(d.expires_at===undefined?"—":date(d.expires_at)))}</span></td>${quota?`<td class="sharing-weekly-cell">${weeklyValue(row)}</td>`:`<td class="sharing-last-connected">${connectionValue(d.last_seen)}</td>`}<td class="sharing-row-status" data-state="${(out?lending(row):isActive(row))?"enabled":"disabled"}">${statusControl(row)}</td><td>${credentialActions(row)}</td></tr>`;
     }).join("");
@@ -319,7 +295,6 @@ globalThis.InspectorSharing=(()=>{
       get(kind+"-generate").disabled=busy||(kind==="quota"&&borrowing);get(kind+"-activate").disabled=busy||(kind==="quota"&&hosting);
     }
     for(const kind of ["quota","exit"])renderList(kind);
-    watchQuotaColumns();
     if(recentScroll){const row=get("sharing-cards").querySelector(`[data-credential-id="${recentId}"]`);if(row){row.scrollIntoView({block:"nearest",inline:"nearest"});recentScroll=false;}}
     if(busy)for(const kind of ["quota","exit"])for(const input of get(kind+"-credential-rows").querySelectorAll("button,input,select"))input.disabled=true;
     if(!recoveryShown&&(value.recovery_error||value.recovered)){recoveryShown=true;message(value.recovery_error||"上次共享已结束，已恢复原连接。请重新加载 Codex 配置。",!!value.recovery_error);}
@@ -479,7 +454,7 @@ globalThis.InspectorSharing=(()=>{
   sharingView?.addEventListener("transitionend",event=>{
     if(event.target===sharingView&&event.propertyName==="transform")positionEditors();
   });
-  globalThis.addEventListener("resize",()=>{positionEditors();alignNetworkColumns();});
+  globalThis.addEventListener("resize",positionEditors);
   document.addEventListener("scroll",positionEditors,true);
   function openDelete(row){
     controller?.abort();closeInline(false);message("");deleting={id:row.id,kind:row.kind};

@@ -427,6 +427,10 @@ async function run(){
   document.getElementById('records-view').inert=true;document.getElementById('sharing-view').inert=false;
   const credentials=['quota','exit'].map(kind=>({id:kind+'1',kind,direction:'out',label:kind,enabled:true,expires_at:null,weekly_reset:false,budget_nanos:10e9,totals:{},daily:{}}));
   const state={supported:true,protocol:4,credentials_supported:true,weekly_reset_days_supported:true,used_quota_edit_supported:true,host:{active:true,running:true},client:{active:false},egress:{supported:true,host:{active:false},selection:{mode:'local'}},credentials};
+  window.showQuotaRows=show=>{
+   state.credentials=show?credentials:credentials.filter(row=>row.kind!=='quota');
+   return window.sharingPoll();
+  };
   window.fetch=async(_,options)=>{
    const action=options.body?JSON.parse(options.body).action:null;
    if(action==='credential_copy')await new Promise(resolve=>{window.finishCopy=resolve;});
@@ -437,6 +441,10 @@ async function run(){
   Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copiedValue=value;}},configurable:true});
  });
  await sharing.addScriptTag({content:read('sharing.js')});
+ const networkColumns=()=>sharing.locator('#exit-table-head th').evaluateAll(cells=>cells.map(cell=>{
+  const rect=cell.getBoundingClientRect();
+  return [rect.x,rect.width];
+ }));
  for(const language of ['zh','en']){
   await sharing.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});InspectorSharing.setActive(true);},language);
   const selector='[data-action=copy][data-id=quota1]';await sharing.waitForSelector(selector);
@@ -464,6 +472,13 @@ async function run(){
     assert(first.fits&&second.fits&&status.fits,`Clipped credential controls: ${scenario}`);
     assert(first.y===second.y&&first.right<second.left,`Actions must stay on one line: ${scenario}`);
    }
+   const populated=await networkColumns();
+   assert.equal(populated.length,6);
+   await sharing.evaluate(()=>showQuotaRows(false));
+   assert(await sharing.locator('#quota-empty').isVisible());
+   assert.deepEqual(await networkColumns(),populated,`Quota rows shifted network columns: ${language} ${width}px zoom=${zoom}`);
+   await sharing.evaluate(()=>showQuotaRows(true));
+   assert.deepEqual(await networkColumns(),populated);
   }
   const before=await geometry(sharing,['quota-credential-rows','sharing-copy-quota1']);
   await sharing.locator(selector).click();await sharing.waitForFunction(()=>typeof window.finishCopy==='function');
