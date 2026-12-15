@@ -1186,6 +1186,19 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .proxy-test-result.error{color:var(--danger)}
 #settings-dialog #proxy-test-elapsed{color:var(--muted);font-variant-numeric:tabular-nums}
 #settings-dialog .proxy-address-field input{inline-size:100%;min-inline-size:0}
+#settings-dialog #server-targets .settings-controls{container-type:inline-size}
+#settings-dialog #server-editor{
+  display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;align-items:center;
+  flex:1 0 100%;min-width:0;gap:6px var(--settings-column-gap)
+}
+#settings-dialog #server-address{width:100%;min-width:0}
+#settings-dialog #server-targets-message{flex-basis:100%;margin:0}
+#settings-dialog #server-targets button[aria-expanded=true]{background:var(--soft);color:var(--accent)}
+#settings-dialog .server-remove{justify-self:center}
+@container (max-width:355px){
+  #settings-dialog #server-editor{grid-template-columns:minmax(0,1fr) max-content}
+  #settings-dialog #server-editor .image-mode-pills{grid-column:1/-1}
+}
 #settings-dialog .storage-directory-controls{
   --storage-directory-columns:fit-content(42%) minmax(0,1fr) max-content;
   display:grid;grid-template-columns:var(--storage-directory-columns);row-gap:var(--settings-row-gap)

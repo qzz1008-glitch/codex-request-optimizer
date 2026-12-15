@@ -120,7 +120,7 @@ class ConnectionResume:
                 if self.waiting_local:
                     self.schedule()
                     return
-                running = set(server.wsl.backend.running())
+                running = set(server.wsl.running())
             except (OSError, ValueError):
                 return
             if running & (self.deferred_wsl | self.waiting_wsl):

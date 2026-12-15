@@ -365,6 +365,74 @@ async function checkSettingsOpening(context){
   }finally{await page.close();}
 }
 
+async function checkServerSettings(context){
+  const page=await context.newPage();
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  try{
+    await page.goto('http://appearance.test/');
+    await page.waitForFunction(()=>state.status&&!state.polling&&!updateStatusLoading&&!firstRunChecking);
+    await page.evaluate(async()=>{
+      clearInterval(pollTimer);
+      state.status={...state.status,server_targets:{wsl:[],ssh:[]},storage_dir_supported:true,
+        storage_dir:'C:/local',linux_data_directories:{'offline':'/saved'}};
+      state.statusUpdatedAt=Date.now();
+      const wsl={kind:'wsl',distribution:'Ubuntu',name:'WSL · Ubuntu',id:'wsl:test'};
+      const ssh={kind:'ssh',name:'tester@lab:2202',id:'remote-ssh-manual:lab'};
+      window.serverWrites=[];
+      const previous=api;
+      api=async(path,data,signal)=>{
+        if(path==='/api/connections'){
+          if(!data)return {targets:serverWrites.length?[wsl,ssh]:[]};
+          if(data.action!=='detect')throw Error('unexpected server operation');
+          if(data.name==='bad')throw Error('Invalid host');
+          return {targets:[data.kind==='ssh'?ssh:wsl]};
+        }
+        if(path==='/api/settings'){serverWrites.push(data);return data;}
+        return previous(path,data,signal);
+      };
+      await openSettings();
+    });
+    const detect=page.locator('#server-detect'),add=page.locator('#server-add'),input=page.locator('#server-address');
+    const rows=page.locator('#linux-storage-targets .storage-directory-row');
+    assert.equal(await input.isVisible(),false);
+    await detect.click();
+    assert.equal(await rows.count(),1);
+    await rows.first().locator('input').fill('/srv/wsldata');
+    await add.click();
+    for(const width of [320,600,1200]){
+      await page.setViewportSize({width,height:800});
+      assert(await page.locator('#server-editor').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+      assert(await page.locator('#linux-settings').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+    }
+    await input.fill('bad');await input.press('Enter');
+    await page.locator('#server-targets-message').filter({hasText:'Invalid host'}).waitFor();
+    await input.fill('tester@lab:2202');await page.locator('#server-append').click();
+    await detect.click();
+    assert.equal(await rows.count(),2);
+    assert.equal(await rows.first().locator('input').inputValue(),'/srv/wsldata');
+    assert.deepEqual(await page.evaluate(()=>serverWrites),[]);
+    await rows.last().locator('.server-remove').click();
+    assert.equal(await rows.count(),1);
+    await add.click();
+    await page.locator('#server-editor label').filter({hasText:'WSL'}).click();
+    await input.fill('Ubuntu');await input.press('Enter');
+    assert.equal(await rows.count(),1);
+    await page.locator('#server-editor label').filter({hasText:'SSH'}).click();
+    await input.fill('tester@lab:2202');await input.press('Enter');
+    await page.locator('#settings-save').click();
+    await page.waitForFunction(()=>!settingsSaving&&serverWrites.length);
+    assert.deepEqual(await page.evaluate(()=>serverWrites),[{server_targets:{wsl:['Ubuntu'],ssh:['tester@lab:2202']},
+      linux_data_directories:{offline:'/saved','wsl:test':'/srv/wsldata'}}]);
+    await rows.last().locator('.server-remove').click();
+    await page.locator('#settings-restore').click();
+    assert.equal(await rows.count(),2);
+    assert.equal(await page.locator('#settings-save').isDisabled(),true);
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+}
+
 async function run(){
   const browser=await chromium.launch({executablePath,headless:true});
   try {
@@ -402,6 +470,7 @@ async function run(){
     });
 
     await checkSettingsOpening(context);
+    await checkServerSettings(context);
     status.profile.active=true;
     const page=await context.newPage(),tray=await context.newPage(),errors=[];
     for(const view of [page,tray])view.on('pageerror',error=>errors.push(error.message));

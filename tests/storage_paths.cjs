@@ -45,10 +45,12 @@ assert.equal(context.$('storage-dir-open').disabled,true);
 context.settingsSaving=false;
 
 const html=fs.readFileSync('packet_inspector/ui/index.html','utf8');
+const linux=html.slice(html.indexOf('<section id="linux-settings"')).split('</section>')[0];
+for(const id of ['storage-dir','storage-dir-open','linux-storage-targets'])assert(linux.includes(`id="${id}"`));
 const section=html.slice(html.indexOf('<section id="record-storage-settings"')).split('</section>')[0];
-assert.equal((section.match(/<input /g)||[]).length,3);
-assert.equal((section.match(/<button /g)||[]).length,1);
-for(const id of ['storage-dir','storage-dir-open','packet-limit','storage-limit'])assert(section.includes(`id="${id}"`));
+assert.equal((section.match(/<input /g)||[]).length,2);
+assert(!section.includes('id="storage-dir"'));
+for(const id of ['packet-limit','storage-limit'])assert(section.includes(`id="${id}"`));
 for(const id of ['log-dir','cache-dir','image-save-dir'])assert(!html.includes(`id="${id}"`));
 
 (async()=>{

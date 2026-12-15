@@ -52,7 +52,8 @@ class WslDeviceTests(unittest.TestCase):
         server.analysis_stop.clear()
         server.wsl.backend = self.backend
         server.connection_resume.ready = True
-        server.save_settings({**server.settings, "auto_detect_providers": False})
+        server.save_settings({**server.settings, "auto_detect_providers": False,
+                              "server_targets": {"wsl": self.backend.distributions, "ssh": []}})
         self.devices = server.connections
         self.devices.ssh_config = root / "no-ssh"
         self.enterContext(patch("packet_inspector.server.repair_loopback_proxy", return_value={"changed": False}))
@@ -121,6 +122,50 @@ class WslDeviceTests(unittest.TestCase):
             probe.assert_not_called()
         self.assertEqual({name: path.read_bytes() for name, path in self.backend.paths.items()}, before)
         self.assertFalse(self.server.wsl.has_installations())
+
+    def test_explicit_detection_and_saved_wsl_scope(self):
+        # Simulate an existing Windows-only computer with no saved WSL targets.
+        self.server.save_settings({**self.server.settings, "server_targets": {"wsl": [], "ssh": []}})
+        self.backend.distributions.append("No-Codex")
+        self.backend.homes["No-Codex"] = "/home/test/.codex"
+        self.backend.paths["No-Codex"] = None
+        before = self.config.read_bytes()
+        with patch.object(self.backend, "running", wraps=self.backend.running) as running:
+            self.assertEqual(self.read(), {})
+            self.server.wsl._find_labels([])
+            self.server.set_connection(True)
+            self.server.connection_resume.schedule()
+            self.server.connection_resume.step()
+            running.assert_not_called()
+        windows = self.config.read_bytes()
+        self.assertNotEqual(before, windows)
+        self.assertEqual({r["distribution"] for r in self.devices.preview()}, {"Ubuntu", "Debian"})
+        self.assertEqual(self.devices.preview("wsl", "ubuntu")[0]["id"], self.rows["Ubuntu"]["id"])
+        with self.assertRaisesRegex(ValueError, "未找到"):
+            self.devices.preview("wsl", "No-Codex")
+        with self.assertRaisesRegex(ValueError, "未运行"):
+            self.devices.preview("wsl", "Stopped")
+        self.assertEqual(self.read(), {})
+        self.assertEqual(self.config.read_bytes(), windows)
+        self.assertFalse(self.server.status()["wsl_connection"]["warnings"])
+        self.server.save_settings({**self.server.settings, "server_targets": {"wsl": ["Debian"], "ssh": []}})
+        with patch.object(self.backend, "home", wraps=self.backend.home) as home:
+            self.assertEqual(set(self.read()), {"Debian"})
+            self.server.wsl._find_labels([])
+            self.assertEqual({call.args[0] for call in home.call_args_list}, {"Debian"})
+
+    def test_upgrade_remembers_known_wsl_then_preserves_removal(self):
+        settings = {k: v for k, v in self.server.settings.items() if k != "server_targets"}
+        self.server.save_settings(settings)
+        replacement = InspectorServer(("127.0.0.1", 0), self.server.data_dir, self.config)
+        try:
+            self.assertEqual(set(replacement.settings["server_targets"]["wsl"]), {"Ubuntu", "Debian"})
+            replacement.save_settings({**replacement.settings, "server_targets": {"wsl": [], "ssh": []}})
+        finally:
+            replacement.server_close()
+        reopened = InspectorServer(("127.0.0.1", 0), self.server.data_dir, self.config)
+        self.addCleanup(reopened.server_close)
+        self.assertEqual(reopened.settings["server_targets"]["wsl"], [])
 
     def test_stopped_or_changed_user_cannot_receive_old_action(self):
         old = self.rows["Ubuntu"]["id"]

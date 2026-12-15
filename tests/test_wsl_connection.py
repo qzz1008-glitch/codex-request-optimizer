@@ -541,6 +541,7 @@ class WslConnectionTests(unittest.TestCase):
             server = InspectorServer(("127.0.0.1", 0), self.root / "server", config)
             self.addCleanup(server.server_close)
             server.wsl.backend = self.backend
+            server.save_settings({**server.settings, "server_targets": {"wsl": ["Ubuntu-Test"], "ssh": []}})
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             self.addCleanup(server.shutdown)
@@ -595,7 +596,8 @@ class WslConnectionTests(unittest.TestCase):
             server = InspectorServer(("127.0.0.1", 0), self.root / "server", config)
             self.addCleanup(server.server_close)
             server.wsl.backend = self.backend
-            server.save_settings({**server.settings, "auto_detect_providers": False, "auto_zstd_level_enabled": False})
+            server.save_settings({**server.settings, "auto_detect_providers": False, "auto_zstd_level_enabled": False,
+                                  "server_targets": {"wsl": ["Ubuntu-Test"], "ssh": []}})
             threading.Thread(target=server.serve_forever, daemon=True).start()
             self.addCleanup(server.shutdown)
             identity = server.wsl.devices(server.endpoint, server.settings["provider_routes"])[0]["id"]

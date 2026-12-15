@@ -19,8 +19,9 @@ from .linux_image_control import LINUX_IMAGE_PREVIEW_REPLY_MAX
 from .native_state import WSL_HOST_ID, managed_remote_connections, read_global_state, remote_address
 from .network_diagnostics import safe_text
 from .remote_control import SCRIPT, RESULT_PREFIX
+from .server_discovery import MAX_SSH, ssh_destination
 
-MAX_TARGETS = 64
+MAX_TARGETS = MAX_SSH
 PROBE_TTL = 30
 
 
@@ -32,6 +33,15 @@ class Host:
     port: int | None = None
     identity: str | None = None
     address: str | None = field(default=None, compare=False)
+
+    def row(self):
+        destination = self.destination
+        if self.port is not None:
+            user, sep, address = destination.rpartition("@")
+            if ":" in address and not address.startswith("["):
+                destination = user + sep + "[" + address + "]"
+            destination += ":" + str(self.port)
+        return {"id": self.id, "kind": "ssh", "name": self.name, "destination": destination}
 
 
 def _destination(value):
@@ -188,12 +198,14 @@ class SshControl:
 
 
 class Connections:
-    def __init__(self, codex_home, local_profile, local_apply, *, transport=None, ssh_config=None, cache_path=None, wsl=None):
+    def __init__(self, codex_home, local_profile, local_apply, *, transport=None, ssh_config=None, cache_path=None,
+                 wsl=None, ssh_targets=None):
         self.codex_home = Path(codex_home)
         self.ssh_config = Path(ssh_config) if ssh_config else Path.home() / ".ssh" / "config"
         self.local_profile, self.local_apply = local_profile, local_apply
         self.transport = transport or SshControl()
         self.wsl = wsl
+        self.ssh_targets = ssh_targets
         self.guard = threading.RLock()
         self.slots = threading.Semaphore(4)
         self.entries = {}
@@ -256,9 +268,39 @@ class Connections:
         except Exception as exc:
             return {"state": "error", "error": type(exc).__name__, "can_connect": False, "can_disconnect": False}
 
+    @staticmethod
+    def manual_host(name):
+        destination, port = ssh_destination(name)
+        key = hashlib.sha256(json.dumps([destination, port]).encode()).hexdigest()[:24]
+        return Host("remote-ssh-manual:" + key, name, destination, port, address=remote_address(destination))
+
+    def hosts(self, *, config_hash=None):
+        hosts = saved_hosts(self.codex_home, self.ssh_config, config_hash=config_hash)
+        # Prefer Codex's original identity and key file for an existing destination.
+        known = {(host.destination, host.port) for host in hosts}
+        for name in self.ssh_targets() if self.ssh_targets else ():
+            host = self.manual_host(name)
+            if (host.destination, host.port) not in known:
+                hosts.append(host)
+        return hosts
+
+    def preview(self, kind=None, name=None):
+        """Find settings candidates without connecting SSH, publishing routes or writing configuration."""
+        rows = []
+        if kind in (None, "ssh"):
+            hosts = self.hosts()
+            if kind == "ssh":
+                candidate = self.manual_host(name)
+                hosts = [next((host for host in hosts
+                               if (host.destination, host.port) == (candidate.destination, candidate.port)), candidate)]
+            rows.extend(host.row() for host in hosts)
+        if kind in (None, "wsl") and self.wsl:
+            rows.extend(self.wsl.preview(name))
+        return rows
+
     def _discover(self):
         config_hash = hashlib.sha256()
-        hosts = saved_hosts(self.codex_home, self.ssh_config, config_hash=config_hash)
+        hosts = self.hosts(config_hash=config_hash)
         ssh_revision = config_hash.hexdigest()
         source = [(host.id, host.name, host.destination, host.port, host.identity) for host in hosts]
         distributions = self.wsl.targets() if self.wsl else []
@@ -266,7 +308,8 @@ class Connections:
         self.revision = hashlib.sha256(json.dumps((source, ssh_revision)).encode()).hexdigest()
         current = {host.id for host in hosts} | {row["id"] for row in distributions} | {"local"}
         for identity in list(self.entries):
-            if identity not in current and not self.entries[identity].get("busy"):
+            if identity not in current and (not self.entries[identity].get("busy")
+                                            or self.entries[identity].get("action") == "check"):
                 del self.entries[identity]
         for host in [None, *hosts]:
             identity = host.id if host else "local"
@@ -279,7 +322,7 @@ class Connections:
             hint = self.origins.get(identity, {})
             if host and isinstance(hint, dict) and hint.get("destination") == host.destination and hint.get("port") == host.port:
                 entry.setdefault("origin", hint.get("origin", ""))
-            entry.update(host=host, ssh_revision=ssh_revision, name=host.name if host else "本机", kind="ssh" if host else "local")
+            entry.update(host=host, ssh_revision=ssh_revision, **(host.row() if host else {"name": "本机", "kind": "local"}))
         for row in distributions:
             entry = self.entries.setdefault(row["id"], {"host": None})
             if not entry.get("busy"):
@@ -324,7 +367,7 @@ class Connections:
             result = {}
             try:
                 with self.slots:
-                    if self.closed:
+                    if self.closed or self.entries.get(identity) is not entry:
                         return
                     if entry["kind"] == "wsl":
                         result = self.wsl.operate(identity, action)
@@ -345,7 +388,7 @@ class Connections:
                 result = {"codex_reconnect": {"state": "unconfirmed", "error": detail}} if action == "reconnect" else {"state": "error", "error": detail}
             finally:
                 with self.guard:
-                    if host:
+                    if host and self.entries.get(identity) is entry:
                         self._remember_origin(host, result)
                         if result.get("account_key") and result["account_key"] != entry.get("account_key"):
                             entry.pop("codex_reconnect", None)

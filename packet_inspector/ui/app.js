@@ -362,7 +362,7 @@ globalThis.InspectorConnections = {
     },true);
     globalThis.addEventListener("pagehide",()=>{disposed=true;clearTimeout(timer);hide();});
     render();poll();
-    return {render,hide};
+    return {render,hide,poll};
   }
 };
 
@@ -1986,6 +1986,7 @@ function fillSettings() {
   $("runtime-settings-message").textContent=s.capacity_retry_supported?"":t("当前中转暂不支持此功能");
   renderConnectionActions();
   renderCompressionMode();renderLanguageSelection();fillStorageDirectories();fillPacketProtection();syncContextControls();
+  if(!settingsEditing&&s.server_targets)resetServerTargets();
   updateSettingsSaveState(false);
 }
 function renderSharingTabHint() {
@@ -2464,18 +2465,99 @@ function fillStorageDirectories() {
   $("storage-paths-hint").textContent=s.storage_paths_pending?t("目录已保存，重启本软件后生效，原目录数据保留"):"";
   fillDirectoryOpenButtons();
 }
-function renderLinuxStorageTargets(remote) {
+let serverList=null;
+function resetServerTargets() {
+  serverList?.request?.abort();
+  const saved=state.status.server_targets;
+  $("server-targets").hidden=!saved;
+  serverList=saved?{targets:{wsl:[...saved.wsl],ssh:[...saved.ssh]},rows:new Map(),request:null}:null;
+  if(!serverList)return;
+  serverEditor(false);
+  serverBusy(false);
+}
+function serverFeedback(message,error=false) {
+  const node=$("server-targets-message");
+  node.hidden=!message;node.textContent=message;node.className="help "+(error?"error":"muted");
+}
+function serverBusy(busy,manual=false) {
+  for(const id of ["server-detect","server-add","server-append","server-address"])$(id).disabled=busy;
+  $("server-editor").inert=busy;
+  $("server-targets").setAttribute("aria-busy",String(busy));
+  uiI18n.text($("server-detect"),busy&&!manual?"检测中…":"自动检测");
+  uiI18n.text($("server-append"),busy&&manual?"检查中…":"添加");
+}
+function serverEditor(open) {
+  $("server-editor").hidden=!open;
+  $("server-add").setAttribute("aria-expanded",String(open));
+  uiI18n.text($("server-add"),open?"取消":"手动新增");
+  const input=$("server-address"),wsl=$("server-editor").querySelector("input:checked").value==="wsl";
+  input.value="";input.maxLength=wsl?128:255;
+  input.placeholder=t(wsl?"发行版名称":"SSH 别名或 用户@主机:端口");
+  if(open)input.focus();
+  serverFeedback("");
+}
+function updateServerRows() {
+  const values=JSON.parse(linuxStorageDraft());
+  renderLinuxStorageTargets({targets:[...serverList.rows.values()]},values);
+  updateSettingsSaveState();
+}
+function removeServer(row) {
+  if(!serverList||serverList.request||settingsSaving)return;
+  const kind=row.kind,key=kind==="wsl"?row.distribution:row.name;
+  serverList.targets[kind]=serverList.targets[kind].filter(value=>value!==key);
+  serverList.rows.delete(row.id);
+  updateServerRows();
+  serverFeedback("");
+}
+async function detectServers(manual=false) {
+  const list=serverList;
+  if(!list||list.request||!settingsEditing||settingsSaving)return;
+  const data={action:"detect"};
+  if(manual){
+    data.kind=$("server-editor").querySelector("input:checked").value;
+    data.name=$("server-address").value.trim();
+    if(!data.name){$("server-address").focus();return;}
+  }
+  const request=list.request=new AbortController();
+  serverBusy(true,manual);serverFeedback("");updateSettingsSaveState();
+  try {
+    const result=await api("/api/connections",data,request.signal);
+    if(request.signal.aborted)return;
+    let added=0;
+    for(const row of result.targets){
+      if(list.rows.has(row.id))continue;
+      const name=row.kind==="wsl"?row.distribution:row.id.startsWith("remote-ssh-manual:")?row.name:null;
+      if(name&&!list.targets[row.kind].includes(name))list.targets[row.kind].push(name);
+      list.rows.set(row.id,row);added++;
+    }
+    if(added)updateServerRows();
+    if(added)serverEditor(false);
+    serverFeedback(added?t("已新增 {count} 台").replace("{count}",added):t(manual?"服务器已在列表中":"未发现新服务器"));
+  } catch(error) {
+    if(!request.signal.aborted)serverFeedback(t(error.message),true);
+  } finally {
+    if(!request.signal.aborted){
+      list.request=null;serverBusy(false);updateSettingsSaveState(false);
+      if(manual&&!$("server-editor").hidden)$("server-address").focus();
+    }
+  }
+}
+function renderLinuxStorageTargets(remote,values=state.status.linux_data_directories) {
   const status=state.status;
   const wsl=status.wsl_connection||{},targets=new Map();
   for(const row of remote?.targets||[]) {
-    if(row.kind==="ssh"||row.kind==="wsl")targets.set(row.id,{name:row.name,storage:row.image_storage});
+    if(row.kind==="ssh"||row.kind==="wsl")targets.set(row.id,row);
   }
   for(const row of [...(wsl.deferred||[]),...(wsl.detected||[]),...(wsl.targets||[])]) {
-    if(row.id)targets.set(row.id,{name:"WSL · "+row.distribution,storage:row.image_storage});
+    if(!row.id||status.server_targets&&!targets.has(row.id))continue;
+    targets.set(row.id,{kind:"wsl",name:"WSL · "+row.distribution,...targets.get(row.id),
+      image_storage:row.image_storage??targets.get(row.id)?.image_storage});
   }
+  if(serverList)serverList.rows=targets;
   const list=$("linux-storage-targets"),rows=[];
   list.hidden=!status.linux_data_directories||!targets.size;
-  for(const [identity,{name,storage}] of targets) {
+  for(const [identity,device] of targets) {
+    const {name,image_storage:storage}=device;
     const input=el("input"),label=el("label","",name),row=el("div","storage-directory-row");
     input.id="linux-data-dir-"+rows.length;input.name=input.id;label.htmlFor=input.id;
     label.dataset.hintOverflow="";
@@ -2485,9 +2567,16 @@ function renderLinuxStorageTargets(remote) {
     input.placeholder=storage?.data_dir===""&&storage.directory?.endsWith("/images")
       ? storage.directory.slice(0,-"/images".length)||"/"
       : "~/.cache/codex-request-optimizer";
-    input.value=status.linux_data_directories?.[identity]||"";
+    input.value=values?.[identity]||"";
     bindStorageDirectoryLimit(input);
     row.append(label,input);
+    if(serverList&&(device.kind==="wsl"||identity.startsWith("remote-ssh-manual:"))){
+      const remove=el("button","server-remove","×");
+      remove.type="button";remove.disabled=device.state==="connected"||!!device.busy;
+      remove.setAttribute("aria-label",t("移除 {name}").replace("{name}",name));
+      remove.addEventListener("click",()=>removeServer(device));
+      row.append(remove);
+    }
     if(storage?.error) {
       const message=el("p","help error",t(storage.error));message.id=input.id+"-message";
       row.append(message);input.setAttribute("aria-describedby",message.id);
@@ -2655,6 +2744,7 @@ function readSettingsDraft() {
     bad_request_retry_max_retries:$("bad-request-retry").checked?$("bad-request-retry-count").value:String(state.status.bad_request_retry_max_retries??3),
     image_analysis_mode:selectedImageAnalysisMode(),
     storage_dir:$("storage-dir").value,
+    server_targets:state.status.server_targets?JSON.stringify(serverList?.targets??state.status.server_targets):"{}",
     linux_data_directories:state.status.linux_data_directories?linuxStorageDraft():"{}",
     max_storage_mb:$("storage-limit").value,
     max_packets:$("packet-limit").value,
@@ -2705,7 +2795,7 @@ function updateSettingsSaveState(clearMessage=true) {
   for(const node of $("settings-dialog").querySelectorAll("[data-settings-field]"))
     node.classList.toggle("settings-dirty",changed.has(node.dataset.settingsField));
   const canSave=dirty||(settingsEditing&&legacyImageAnalysisPending());
-  $("settings-save").disabled=settingsSaving||!!linkSaving||!canSave;
+  $("settings-save").disabled=settingsSaving||!!linkSaving||!canSave||!!(state.status?.server_targets&&serverList?.request);
   $("settings-restore").disabled=settingsSaving||!dirty;$("settings-close").disabled=settingsSaving;
   if(clearMessage&&settingsEditing&&!settingsSaving)setSettingsMessage(dirty?"有未保存的修改":"");
   if(state.status)renderEntryPortStatus();
@@ -2719,7 +2809,7 @@ function finishSettingsSave() {
   restartNotices.ingest();
 }
 async function saveSettings() {
-  if(!settingsEditing||settingsSaving||linkSaving||!settingsBaseline)return;
+  if(!settingsEditing||settingsSaving||linkSaving||!settingsBaseline||state.status?.server_targets&&serverList?.request)return;
   const draft=readSettingsDraft(),changed=new Set(changedSettings(draft)),s=state.status;
   if(legacyImageAnalysisPending())changed.add("image_analysis_mode");
   if(!changed.size)return;
@@ -2756,6 +2846,7 @@ async function saveSettings() {
       "image_analysis_mode" in s?draft.image_analysis_mode:draft.image_analysis_mode==="optimized",
       imageAnalysisModeSupported(draft.image_analysis_mode,s)],
     ["storage_dir","storage_dir",draft.storage_dir===s.data_dir?"":draft.storage_dir,s.storage_dir_supported],
+    ["server_targets","server_targets",JSON.parse(draft.server_targets),!!s.server_targets],
     ["linux_data_directories","linux_data_directories",JSON.parse(draft.linux_data_directories),!!s.linux_data_directories],
     ["max_storage_mb","max_storage_bytes",storage.toBackend(draft.max_storage_mb),true],
     ["max_packets","max_packets",Number(draft.max_packets),true]
@@ -2788,6 +2879,11 @@ async function saveSettings() {
           values.max_detail_packets=Number(draft.max_packets);
         const result=await api("/api/settings",values);
         state.status={...state.status,...result};
+        if(changed.has("server_targets")){
+          serverList.saved={targets:[...serverList.rows.values()]};
+          serverFeedback("");
+          globalThis.InspectorConnectionControls?.poll?.();
+        }
         restartNotices.ingest();
         for(const [field] of entries)settingsBaseline[field]=draft[field];
         if(entries.some(([field])=>field==="image_analysis_mode"))
@@ -3023,8 +3119,10 @@ async function performUpdate(which) {
 }
 async function loadSettingsTargets(signal) {
   if(!state.status.linux_data_directories)return;
-  const remote=await api("/api/connections",undefined,signal).catch(()=>null);
-  if(signal.aborted)return;
+  const list=serverList;
+  let remote=await api("/api/connections",undefined,signal).catch(()=>null);
+  if(signal.aborted||list!==serverList)return;
+  if(list)list.saved=remote;
   renderLinuxStorageTargets(remote);
   settingsBaseline.linux_data_directories=linuxStorageDraft();
 }
@@ -4294,7 +4392,12 @@ function discardSettingsDraft() {
 }
 function restoreSettings() {
   if(!settingsEditing||settingsSaving)return;
+  const remote=state.status?.server_targets&&serverList?.saved;
   discardSettingsDraft();
+  if(state.status?.server_targets&&serverList){
+    serverList.saved=remote;
+    renderLinuxStorageTargets(remote);
+  }
   settingsLanguage=uiI18n.language;settingsBaseline=readSettingsDraft();settingsEditing=true;
   renderLanguageSelection();renderConnectionActions();updateSettingsSaveState();
 }
@@ -4311,6 +4414,15 @@ $("sharing-tab-enabled").addEventListener("change",renderSharingTabHint);
 $("proxy-mode").addEventListener("change",()=>{fillProxySettings();updateSettingsSaveState();});
 $("proxy-settings").addEventListener("input",()=>setProxyTestStatus());
 action("storage-dir-open",()=>openSettingsDirectory("storage-dir"));
+action("server-detect",()=>detectServers());
+action("server-add",()=>serverEditor($("server-editor").hidden));
+action("server-append",()=>detectServers(true));
+$("server-editor").addEventListener("change",event=>{
+  if(event.target.name==="server-kind")serverEditor(true);
+});
+$("server-address").addEventListener("keydown",event=>{
+  if(event.key==="Enter"&&!event.isComposing){event.preventDefault();void detectServers(true);}
+});
 $("settings-dialog").addEventListener("cancel",event=>{event.preventDefault();closeSettings();});
 $("settings-dialog").addEventListener("close",()=>{
   if(!$("settings-dialog").open){cancelSettingsLoad();closeZstdLevelPicker(false);discardSettingsDraft();}

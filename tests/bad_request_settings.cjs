@@ -171,6 +171,7 @@ async function run(){
     }
     for(const id of ['auto-zstd-level','zstd-level-open','image-zstd-level-open'])$(id).disabled=false;
   },interactive);
+  await page.locator('#server-targets').evaluate(row=>row.hidden=false);
   for(const key of await settings.locator('.settings-key').all()){
     assert.equal(await key.evaluate(node=>node.tagName),'SPAN');
     await key.click();

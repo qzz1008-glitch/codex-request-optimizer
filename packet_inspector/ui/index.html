@@ -689,8 +689,25 @@
         </div>
       </fieldset>
     </section>
-    <section id="record-storage-settings" aria-labelledby="record-storage-title">
-      <h3 id="record-storage-title">记录与存储</h3>
+    <section id="linux-settings" aria-labelledby="linux-settings-title">
+      <h3 id="linux-settings-title">WSL / 远程 Linux</h3>
+      <div class="settings-row" id="server-targets" data-settings-field="server_targets" hidden>
+        <span id="server-targets-label" class="settings-key">设备管理</span>
+        <div class="settings-controls" role="group" aria-labelledby="server-targets-label">
+          <button id="server-detect" type="button">自动检测</button>
+          <button id="server-add" type="button" aria-expanded="false" aria-controls="server-editor">手动新增</button>
+          <div id="server-editor" hidden>
+            <fieldset class="image-mode-pills">
+              <legend class="sr-only">服务器类型</legend>
+              <label><input type="radio" name="server-kind" value="ssh" checked><span>SSH</span></label>
+              <label><input type="radio" name="server-kind" value="wsl"><span>WSL</span></label>
+            </fieldset>
+            <input id="server-address" type="text" aria-label="服务器地址或发行版名称" maxlength="255" autocomplete="off" spellcheck="false">
+            <button id="server-append" type="button">添加</button>
+          </div>
+          <p id="server-targets-message" class="help muted" role="status" hidden></p>
+        </div>
+      </div>
       <div class="settings-row">
         <span id="storage-dir-label" class="settings-key">数据目录</span>
         <div class="settings-controls storage-directory-controls" role="group" aria-labelledby="storage-dir-label">
@@ -704,6 +721,9 @@
           <div id="linux-storage-targets" data-settings-field="linux_data_directories" hidden></div>
         </div>
       </div>
+    </section>
+    <section id="record-storage-settings" aria-labelledby="record-storage-title">
+      <h3 id="record-storage-title">记录与存储</h3>
       <div class="record-limit-grid">
         <div class="settings-row" data-settings-field="max_packets">
           <span id="packet-limit-label" class="settings-key">记录条数</span>

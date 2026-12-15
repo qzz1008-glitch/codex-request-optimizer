@@ -9,10 +9,10 @@ from .session_summary import external_labels
 
 
 class SshSessionLabels(BackgroundSessionLabels):
-    def __init__(self, relays, codex_home, ssh_config, *, updates=None):
+    def __init__(self, relays, codex_home, ssh_config, *, updates=None, host_source=None):
         super().__init__(self._find_labels, batch_size=SSH_LABEL_BATCH, updates=updates)
         self.relays = relays
-        self.codex_home, self.ssh_config = codex_home, ssh_config
+        self.hosts = host_source or (lambda: saved_hosts(codex_home, ssh_config))
 
     def __call__(self, origins):
         return {} if self.relays.closed else super().__call__(origins)
@@ -20,7 +20,7 @@ class SshSessionLabels(BackgroundSessionLabels):
     def route_origins(self, keys):
         """Resolve previously captured route keys using local SSH settings."""
         try:
-            hosts = saved_hosts(self.codex_home, self.ssh_config)
+            hosts = self.hosts()
         except (OSError, ValueError, RuntimeError):
             return {}
         by_host = {}
@@ -44,7 +44,7 @@ class SshSessionLabels(BackgroundSessionLabels):
                 routes[key.partition("-")[0]][key] = record
         if not routes:
             return matches
-        for host in saved_hosts(self.codex_home, self.ssh_config):
+        for host in self.hosts():
             if self.relays.closed:
                 break
             keys = routes.get(self.relays.key(host), {})

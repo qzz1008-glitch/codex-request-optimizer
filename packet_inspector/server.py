@@ -27,6 +27,7 @@ from .wsl_connection import WslConnection
 from .wsl_devices import WslDevices
 from .connection_resume import ConnectionResume
 from .remote_connections import Connections
+from .server_discovery import server_names, server_targets
 from .remote_relay import RemoteRelays
 from .entry_port import port_status, save_port, validate_port
 from .service_options import argument_parser
@@ -138,6 +139,8 @@ def retention_settings(saved):
 
 def protection_settings(saved, *, default_enabled=False):
     values = dict(saved)
+    if "server_targets" in saved:
+        values["server_targets"] = server_targets(saved["server_targets"], loading=True)
     values.pop("request_compression", None)  # Legacy analysis/optimization modes.
     values.pop("image_upload_optimization_enabled", None)
     if "packet_size_protection_enabled" not in values:
@@ -251,7 +254,10 @@ class InspectorServer(ThreadingHTTPServer):
         self.upgrade_draining = False
         self.session_label_updates = SessionLabelUpdates()
         self.wsl = WslConnection(self.data_dir, label_updates=self.session_label_updates,
-                                 image_settings=self.linux_image_settings)
+                                 image_settings=self.linux_image_settings,
+                                 wsl_targets=lambda: self.settings["server_targets"]["wsl"])
+        if "server_targets" not in self.settings:
+            self.settings["server_targets"] = {"wsl": self.wsl.remembered_names(), "ssh": []}
         self.linux_images = LinuxImageTransfer()
         self.token_windows = TokenWindows()
         self.cache_dir = resolve_directory(self.data_dir, self.settings["cache_dir"])
@@ -315,9 +321,10 @@ class InspectorServer(ThreadingHTTPServer):
         )
         self.connections = Connections(self.link.config.parent, self.connection_profile, self.set_connection,
                                        transport=self.remote_relays, wsl=WslDevices(self),
+                                       ssh_targets=lambda: self.settings["server_targets"]["ssh"],
                                        cache_path=self.cache_dir / "remote-connections.json")
         ssh_labels = (SshSessionLabels(self.remote_relays, self.connections.codex_home, self.connections.ssh_config,
-                                       updates=self.session_label_updates)
+                                       updates=self.session_label_updates, host_source=self.connections.hosts)
                       if self.remote_relays is not None else None)
         self.session_summaries = SessionSummaries(self.token_windows, wsl_labels=self.wsl.labels, ssh_labels=ssh_labels,
                                                   ssh_origins=ssh_labels.route_origins if ssh_labels else None)
@@ -813,6 +820,7 @@ class InspectorServer(ThreadingHTTPServer):
                                           != self.image_isolation.directory),
                 "image_isolation_enabled": self.settings["image_isolation_enabled"],
                 "linux_data_directories": self.settings["linux_data_directories"],
+                "server_targets": self.settings["server_targets"],
                 "image_analysis_mode": self.settings["image_analysis_mode"],
                 "image_analysis_modes": list(self.image_config.available_modes()),
                 "image_isolation_supported": True, "image_tool": self.image_config.status(),
@@ -840,7 +848,7 @@ class InspectorServer(ThreadingHTTPServer):
                 "provider_count": self.provider_sync_result.get("provider_count", len({r["provider"] for r in self.settings["provider_routes"].values()})),
                 "provider_sync_error": self.provider_sync_error,
                 "provider_warnings": self.provider_sync_result.get("warnings", []),
-                "wsl_connection": {**self.wsl.result, "metadata_error": self.wsl.metadata_error},
+                "wsl_connection": {**self.wsl.visible_result(), "metadata_error": self.wsl.metadata_error},
                 "connection_resume": self.connection_resume.status(),
                 "connection_diagnostics_supported": True,
                 "desktop_tray": bool(getattr(self, "desktop_tray", False)),
@@ -1058,6 +1066,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self.server.connections.snapshot(refresh=one("refresh") == "1"))
         elif path == "/api/connections" and self.command == "POST":
             data = json.loads(self._body(16384))
+            if isinstance(data, dict) and data.get("action") == "detect":
+                kind = data.get("kind")
+                if kind not in (None, "wsl", "ssh"):
+                    raise ValueError("接入设备列表无效。")
+                name = server_names(kind, [data.get("name")])[0] if kind else None
+                self._json(200, {"targets": self.server.connections.preview(kind, name)})
+                return
             if not isinstance(data, dict) or not isinstance(data.get("revision"), str):
                 raise ValueError("接入操作无效。")
             self._json(202, self.server.connections.apply(data.get("targets"), data.get("action"), revision=data["revision"]))
@@ -1301,6 +1316,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 candidate = dict(self.server.settings)
                 candidate.update(checked_paths)
+                if "server_targets" in data:
+                    candidate["server_targets"] = server_targets(data["server_targets"])
                 if "linux_data_directories" in data:
                     candidate["linux_data_directories"] = linux_data_directories(
                         data["linux_data_directories"], previous=self.server.settings["linux_data_directories"]

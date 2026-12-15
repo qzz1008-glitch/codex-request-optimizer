@@ -94,6 +94,26 @@ class RemoteConnectionsTests(unittest.TestCase):
                       {"hostId": "remote-ssh-codex-managed:z", "hostname": "valid", "sshPort": True}])
         self.assertEqual(len(saved_hosts(self.home, self.ssh)), 2)
 
+    def test_manual_servers_are_additive_and_preview_does_not_connect(self):
+        first = self.manager.preview("ssh", "server-a")[0]
+        self.assertEqual(first["id"], self.rows[0]["hostId"])
+        self.assertEqual(self.manager.preview("ssh", "192.0.2.2:2202")[0]["id"], self.rows[1]["hostId"])
+        manual = self.manager.preview("ssh", "tester@lab:2222")[0]
+        self.assertFalse(self.remote_calls)
+        self.assertNotIn(manual["id"], {h.id for h in self.manager.hosts()})
+        self.manager.ssh_targets = lambda: ["server-a", "tester@lab:2222"]
+        self.remote_active[manual["id"]] = False
+        hosts = self.manager.hosts()
+        self.assertEqual(len(hosts), 3)
+        self.assertEqual((hosts[-1].destination, hosts[-1].port), ("tester@lab", 2222))
+        self.assertEqual(self.settled()[manual["id"]]["state"], "disconnected")
+        self.assertTrue(all(action is None for _, action in self.remote_calls))
+        revision = self.manager.revision
+        self.manager.ssh_targets = lambda: []
+        with self.assertRaisesRegex(ValueError, "设备列表已变化"):
+            self.manager.apply([manual["id"]], "activate", revision=revision)
+        self.assertNotIn(manual["id"], self.settled())
+
     def test_alias_options_and_explicit_identity_match_native_ssh_resolution(self):
         self.rows[0].update(sshPort=9999, identity="ignored-with-alias")
         self.rows[1]["identity"] = "~/.ssh/remote-key"

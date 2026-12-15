@@ -22,14 +22,20 @@ class WslDevices:
         self.server = server
         self.scanning = False
         self.next_scan = 0
+        self.last_selection = None
         self.guard = threading.Lock()
+
+    def preview(self, name=None):
+        return self.server.wsl.preview(name)
 
     def refresh(self, force=False):
         # Listing installed Linux environments can be slow. Never hold the
         # connection-menu lock or wait on wsl.exe in the desktop HTTP handler.
         with self.guard:
-            if self.scanning or not force and time.monotonic() < self.next_scan:
+            selection = self.server.wsl.selection()
+            if self.scanning or (not force and selection == self.last_selection and time.monotonic() < self.next_scan):
                 return
+            self.last_selection = selection
             self.scanning = True
         threading.Thread(target=self._scan, name="wsl-devices", daemon=True).start()
 
@@ -51,7 +57,7 @@ class WslDevices:
         return [{**row, "kind": "wsl", "name": "WSL · " + row["distribution"],
                  "reload_required": row["distribution"] in pending,
                  "pending_settings": ["wsl"] if row["distribution"] in pending else []}
-                for row in rows]
+                for row in rows if self.server.wsl.selected(row["distribution"])]
 
     def _reconnect(self, identity):
         server = self.server

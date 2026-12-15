@@ -57,6 +57,7 @@ class ConnectionResumeTests(unittest.TestCase):
         if wsl:
             # Simulate an existing linked installation from before an entry-port change.
             server = self.server
+            server.save_settings({**server.settings, "server_targets": {"wsl": ["Ubuntu-Test"], "ssh": []}})
             endpoint = server.endpoint.replace(":" + str(server.public_port) + "/", ":12345/")
             self.assertTrue(server.wsl.apply(True, endpoint, server.settings["upstream"],
                 server.settings["provider_routes"], lambda routes: server.save_settings(

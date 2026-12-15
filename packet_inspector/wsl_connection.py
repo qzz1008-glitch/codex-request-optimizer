@@ -25,6 +25,7 @@ from .providers import ProviderManager
 from .network_diagnostics import safe_text
 from .remote_control import LINUX_IMAGE_SCRIPT, NATIVE_CODEX_SCRIPT
 from .router import atomic_json
+from .server_discovery import MAX_WSL
 from .session_summary import external_labels
 
 
@@ -171,7 +172,7 @@ class LocalWsl:
         text = self.run(["--list", "--running", "--quiet"])
         names = [line.strip().lstrip("\ufeff") for line in text.splitlines() if line.strip()]
         return [name for name in names if re.fullmatch(r"[\w .-]{1,128}", name)
-                and not name.lower().startswith(("docker", "rancher", "podman"))][:8]
+                and not name.lower().startswith(("docker", "rancher", "podman"))]
 
     def home(self, distribution):
         text = self.run(["-d", distribution, "--exec", "sh", "-lc",
@@ -272,9 +273,10 @@ class LocalWsl:
 
 
 class WslConnection:
-    def __init__(self, data_dir, backend=None, *, label_updates=None, image_settings=None):
+    def __init__(self, data_dir, backend=None, *, label_updates=None, image_settings=None, wsl_targets=None):
         self.directory = Path(data_dir) / "wsl-connections"
         self.backend = backend or LocalWsl()
+        self.wsl_targets = wsl_targets
         self.result = {"targets": [], "warnings": [], "changed": False, "reload_required": False}
         self._lock = threading.RLock()
         self._running_at, self._running = 0, []
@@ -289,7 +291,8 @@ class WslConnection:
         self.image_targets = {}
         self.device_rows = ()
         self.active_keys = set()
-        for directory, target in self._targets():
+        # Discovery preferences must not revoke a working provider route.
+        for directory, target in self._targets(include_hidden=True):
             try:
                 if ConfigLink(Path(target["config"]), directory / "link.json")._state():
                     self.active_keys.add(directory.name)
@@ -298,6 +301,9 @@ class WslConnection:
 
     def has_installations(self):
         return any((directory / "link.json").is_file() for directory, _ in self._targets())
+
+    def remembered_names(self):
+        return list(dict.fromkeys(target["distribution"] for _, target in self._targets(include_hidden=True)))[:MAX_WSL]
 
     def image_target(self, key, *, preview=False):
         target = self.image_targets.get(key)
@@ -373,29 +379,88 @@ class WslConnection:
                     changed.append({**current, "changed": True})
             return changed
 
+    def selection(self):
+        names = self.wsl_targets() if self.wsl_targets else None
+        return None if names is None else frozenset(name.casefold() for name in names)
+
+    def selected(self, distribution):
+        names = self.selection()
+        return names is None or distribution.casefold() in names
+
+    def visible_result(self):
+        result = dict(self.result)
+        names = self.selection()
+        if names is not None:
+            for key in ("warnings", "targets", "detected", "deferred"):
+                if key in result:
+                    result[key] = [row for row in result[key] if row["distribution"].casefold() in names]
+        return result
+
+    def running(self):
+        with self._lock:
+            return self._distributions(refresh=True)
+
     def _distributions(self, *, refresh=False):
+        names = self.selection()
+        if names is not None and not names:
+            return []
         if refresh or time.monotonic() - self._running_at > 15:
             self._running = self.backend.running()
             self._running_at = time.monotonic()
-        return self._running
+        return [name for name in self._running if names is None or name.casefold() in names][:MAX_WSL]
 
-    def _targets(self):
+    def _targets(self, *, include_hidden=False):
         for path in sorted(self.directory.glob("*/target.json")):
             try:
                 value = json.loads(path.read_text(encoding="utf8"))
                 validate_target(value["distribution"], value["home"])
-                yield path.parent, value
+                if include_hidden or self.selected(value["distribution"]):
+                    yield path.parent, value
             except (OSError, ValueError, KeyError, TypeError):
                 continue
+
+    def _locate(self, distribution):
+        home = self.backend.home(distribution)
+        config = self.backend.config(distribution, home)
+        return home, config
+
+    def preview(self, name=None):
+        """Only an explicit search may inspect a previously unknown distribution."""
+        try:
+            running = self.backend.running()
+        except (WslError, OSError) as exc:
+            if name:
+                raise ValueError("无法读取 WSL 发行版列表。") from exc
+            return []
+        if name:
+            running = [item for item in running if item.casefold() == name.casefold()]
+            if not running:
+                raise ValueError("WSL 未运行，请先启动该发行版。")
+        rows = []
+        for distribution in running[:MAX_WSL]:
+            try:
+                home, config = self._locate(distribution)
+            except (WslError, OSError) as exc:
+                if name:
+                    raise ValueError("无法读取该 WSL 用户的 Codex 配置。") from exc
+                continue
+            if config is None:
+                if name:
+                    raise ValueError("未找到该 WSL 用户的 Codex 配置。")
+                continue
+            rows.append({"id": "wsl:" + target_key(distribution, home), "kind": "wsl",
+                         "distribution": distribution, "name": "WSL · " + distribution})
+        return rows
 
     def _discover(self, running):
         """Remember read-only locations independently of successful routing."""
         detected, warnings = [], []
         self._discovered_at = time.monotonic()
         for distribution in running:
+            if not self.selected(distribution):
+                continue
             try:
-                home = self.backend.home(distribution)
-                config = self.backend.config(distribution, home)
+                home, config = self._locate(distribution)
                 if config is None:
                     warnings.append({"distribution": distribution, "home": home, "reason": "config_not_found"})
                     continue
@@ -627,6 +692,8 @@ class WslConnection:
 
         errors = {}
         for directory, target, config in targets:
+            if not self.selected(target["distribution"]):
+                continue
             batch = {request[0]: request for request in requests if request[1] in (None, directory.name)}
             if not batch:
                 continue
