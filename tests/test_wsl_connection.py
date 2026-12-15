@@ -166,16 +166,15 @@ class WslConnectionTests(unittest.TestCase):
         with closing(sqlite3.connect(database)) as db, db:
             db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY,model_provider TEXT)")
             db.execute("INSERT INTO threads VALUES ('linux-chat','openai')")
-        with patch.object(self.backend, "probe") as probe, patch.object(self.backend, "home") as home:
-            result = self.wsl.reconcile_sessions(ENDPOINT, UPSTREAM, self.routes)
+        with patch.object(self.backend, "probe") as probe:
+            result = self.wsl.reconcile_sessions(ENDPOINT, UPSTREAM, self.routes, lambda _: self.fail("No new routes"))
         probe.assert_not_called()
-        home.assert_not_called()
         self.assertEqual(result["targets"][0]["migrated_sessions"], 1)
         self.assertFalse(result["targets"][0]["active"])
         self.assertEqual(self.backend.config_path.read_bytes(), before)
         self.backend.distributions = []
         with patch.object(self.backend, "migrate_providers") as migration:
-            result = self.wsl.reconcile_sessions(ENDPOINT, UPSTREAM, self.routes)
+            result = self.wsl.reconcile_sessions(ENDPOINT, UPSTREAM, self.routes, lambda _: self.fail("No new routes"))
         migration.assert_not_called()
         self.assertEqual(result["targets"], [])
 
@@ -531,13 +530,20 @@ class WslConnectionTests(unittest.TestCase):
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             self.addCleanup(server.shutdown)
-            result = server.set_connection(True)
-            self.assertTrue(result["wsl"]["targets"])
+            before = self.backend.config_path.read_bytes()
+            server.set_connection(True)
+            self.assertEqual(self.backend.config_path.read_bytes(), before)
+            identity = server.wsl.devices(server.endpoint, server.settings["provider_routes"])[0]["id"]
+            server.connections.wsl.operate(identity, "activate")
             self.assertTrue(server.status()["wsl_connection"]["targets"])
             self.assertGreater(len(server.settings["provider_routes"]), 1)
             with urlopen(server.ui_url + "api/wsl-probe", timeout=3) as response:
                 self.assertEqual(json.load(response)["instance"], hashlib.sha256(server.endpoint.encode()).hexdigest())
-            self.assertTrue(server.set_connection(False)["wsl"]["targets"])
+            linked = self.backend.config_path.read_bytes()
+            server.set_connection(False)
+            self.assertEqual(self.backend.config_path.read_bytes(), linked)
+            server.connections.wsl.operate(identity, "restore")
+            self.assertNotIn(server.endpoint, self.backend.config_path.read_text(encoding="utf8"))
 
     def test_desktop_sidebar_loads_first_and_is_notified_when_wsl_title_is_ready(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -546,9 +552,12 @@ class WslConnectionTests(unittest.TestCase):
         from packet_inspector.desktop_ui import DesktopUI
         from packet_inspector.server import InspectorServer
 
+        encodings = []
+
         class Upstream(BaseHTTPRequestHandler):
             def do_POST(self):
                 self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                encodings.append(self.headers.get("Content-Encoding"))
                 body = b'{"status":"completed"}'
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -572,14 +581,18 @@ class WslConnectionTests(unittest.TestCase):
             server = InspectorServer(("127.0.0.1", 0), self.root / "server", config)
             self.addCleanup(server.server_close)
             server.wsl.backend = self.backend
+            server.save_settings({**server.settings, "auto_detect_providers": False, "auto_zstd_level_enabled": False})
             threading.Thread(target=server.serve_forever, daemon=True).start()
             self.addCleanup(server.shutdown)
-            self.assertTrue(server.set_connection(True)["wsl"]["targets"])
+            identity = server.wsl.devices(server.endpoint, server.settings["provider_routes"])[0]["id"]
+            server.connections.wsl.operate(identity, "activate")
 
         relay = tomllib.loads(self.backend.config_path.read_text(encoding="utf8"))["openai_base_url"]
-        with urlopen(Request(relay + "/responses", b'{"model":"test","input":[]}',
+        payload = json.dumps({"model": "test", "instructions": "test " * 2000, "input": []}).encode()
+        with urlopen(Request(relay + "/responses", payload,
                              {"Content-Type": "application/json", "session_id": THREAD}), timeout=3) as response:
             self.assertEqual(response.status, 200)
+        self.assertEqual(encodings, ["zstd"], "WSL compression is independent of the Windows switch")
         key = next(server.wsl._targets())[0].name
         self.assertEqual(server.store.list(thread=THREAD)[0]["wsl_connection_key"], key)
         desktop = DesktopUI(server.server_port).start()

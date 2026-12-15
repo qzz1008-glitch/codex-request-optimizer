@@ -40,15 +40,14 @@ class ConnectionResume:
             self.current = {"id": secrets.token_hex(12), "state": "pending", "result": {}, "error": ""}
             return deepcopy(self.current)
 
-    def cancel(self):
+    def cancel_local(self):
         with self.guard:
-            self.pending = False
+            retry_wsl = self.retry_at and self.current.get("result", {}).get("wsl", {}).get("warnings")
+            self.pending = bool(retry_wsl or self.pending and self.server.wsl.has_installations())
             self.retry_at = 0
             self.attempt = 0
-            self.deferred_wsl.clear()
-            self.waiting_wsl.clear()
             self.waiting_local = False
-            self.current = {"id": "", "state": "idle", "result": {}, "error": ""}
+            self.current = {"id": "", "state": "pending" if self.pending else "idle", "result": {}, "error": ""}
 
     def is_active(self):
         server = self.server
@@ -64,7 +63,8 @@ class ConnectionResume:
 
     def retry(self):
         with self.server.provider_guard:
-            if not self.server.settings["auto_detect_providers"] or not self.server.connection_profile()["active"]:
+            if not (self.server.settings["auto_detect_providers"] and self.server.connection_profile()["active"]
+                    or self.server.wsl.active_keys):
                 raise ValueError("当前未接入，无需同步。")
             return self.schedule()
 
@@ -155,19 +155,11 @@ class ConnectionResume:
             try:
                 if server.settings["auto_detect_providers"] and server.connection_profile()["active"]:
                     provider = server.sync_providers()
-                    if not server.sharing.remote:
-                        wsl = server.wsl.apply(True, server.endpoint, server.settings["upstream"],
-                            server.settings["provider_routes"],
-                            self._publish_routes,
-                            retry_limit=server.settings["capacity_retry_max_retries"]
-                            if server.settings["capacity_retry_enabled"] else None)
-                    reload_required = bool(provider.get("reload_required") or wsl.get("reload_required")
-                                           or server.connection_reload_required)
-                    result = {"active": True, "changed": bool(provider.get("changed") or wsl.get("changed")),
+                    reload_required = bool(provider.get("reload_required") or server.connection_reload_required)
+                    result = {"active": True, "changed": bool(provider.get("changed")),
                               "local_reload_required": bool(provider.get("reload_required")),
                               "reload_required": reload_required, "warnings": provider.get("warnings", [])[:16],
-                              "session_migration": provider.get("session_migration", {}),
-                              "wsl": self._wsl_result(wsl)}
+                              "session_migration": provider.get("session_migration", {})}
                     server.connection_reload_required |= reload_required
                     if not server.sharing.remote:
                         try:
@@ -194,17 +186,22 @@ class ConnectionResume:
                     server.connection_reload_required |= local_reload
                     if local_reload and (local_changed or not self.waiting_local):
                         server.restart_notices.mark("connection")
-                    wsl = server.wsl.reconcile_sessions(server.endpoint, server.settings["upstream"],
-                                                       server.settings["provider_routes"])
-                    result["changed"] |= bool(wsl.get("changed"))
-                    result["reload_required"] |= bool(wsl.get("reload_required"))
-                    result["wsl"] = self._wsl_result(wsl)
-                    server.connection_reload_required |= result["reload_required"]
+            except Exception as exc:
+                # A broken Windows profile must not prevent an independent WSL recovery.
+                error = safe_text(type(exc).__name__ + ": " + str(exc), (server.settings["relay_token"],), limit=1000)
+            try:
+                wsl = server.wsl.reconcile_sessions(server.endpoint, server.settings["upstream"],
+                    server.settings["provider_routes"], self._publish_routes,
+                    retry_limit=server.settings["capacity_retry_max_retries"]
+                    if server.settings["capacity_retry_enabled"] else None)
+                result["changed"] = bool(result.get("changed") or wsl.get("changed"))
+                result["reload_required"] |= bool(wsl.get("reload_required"))
+                result["wsl"] = self._wsl_result(wsl)
                 self.track_migrations(result.get("session_migration", {}), wsl)
             except Exception as exc:
                 # Keep serving already-published routes and report the repair.
-                error = safe_text(type(exc).__name__ + ": " + str(exc), (server.settings["relay_token"],), limit=1000)
-                self.deferred_wsl.clear()
+                error = safe_text(" ".join(filter(None, (error, "WSL " + type(exc).__name__ + ": " + str(exc)))),
+                                  (server.settings["relay_token"],), limit=1000)
             for target in result.get("wsl", {}).get("targets", []):
                 distribution = str(target.get("distribution", ""))
                 if (target.get("reload_required", target.get("changed"))

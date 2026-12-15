@@ -266,7 +266,8 @@ const localControls=[
       await page.locator('#devices-confirm-cancel').click();
       await page.locator('#compression-connect').click();
       await page.locator('#connect-confirm-dialog').waitFor({state:'visible'});
-      assert.match(await page.locator('#connect-confirm-description').textContent(),/本机.*WSL/);
+      assert.match(await page.locator('#connect-confirm-description').textContent(),/本机/);
+      assert.doesNotMatch(await page.locator('#connect-confirm-description').textContent(),/WSL/);
       const logoState=()=>page.locator('.brand').evaluate(el=>[getComputedStyle(el).filter,el.getAnimations({subtree:true}).length]);
       assert.deepEqual(await logoState(),['grayscale(0.45)',0],'A pending local connection leaves the logo muted and still');
       assert.equal(await page.evaluate(()=>fixture.localCalls.length),0,'The local pill still requires confirmation');
@@ -511,9 +512,33 @@ const localControls=[
       assert.equal(await trigger.isHidden(),true,'No redundant server button without SSH targets');
       assert.equal(await localConnect.isEnabled(),true);
       await page.mouse.move(0,page.viewportSize().height-1);
-      await page.evaluate(()=>fixture.rows.push({id:'new-device',name:'192.0.2.9',kind:'ssh',state:'connected'}));
+      await page.evaluate(()=>{
+        fixture.needsReload=true;
+        fixture.rows.push({id:'wsl:one',name:'WSL · Ubuntu',kind:'wsl',state:'disconnected'},
+          {id:'wsl:two',name:'WSL · Debian',kind:'wsl',state:'offline'});
+      });
       await localConnect.hover();await trigger.waitFor({state:'visible'});
       assert(await panel.isHidden(),'Discovery of a new server must not interrupt local controls');
+      await trigger.click();await panel.waitFor({state:'visible'});
+      const ubuntu=panel.locator('.connection-device').filter({hasText:'Ubuntu'});
+      const debian=panel.locator('.connection-device').filter({hasText:'Debian'});
+      assert.equal(await debian.locator('button:disabled').count(),3);
+      assert.equal(await debian.locator('strong').getAttribute('data-status'),'offline');
+      const localBefore=await page.evaluate(()=>fixture.localCalls.length);
+      await ubuntu.locator('.connection-device-actions button').last().click();
+      assert.match(await page.locator('#devices-confirm-title').textContent(),/WSL/);
+      await page.locator('#devices-confirm-apply').click();
+      await page.waitForFunction(()=>document.querySelector('#devices-confirm-apply').textContent==='Reconnect now');
+      await page.locator('#devices-confirm-apply').click();
+      await page.waitForFunction(()=>document.querySelector('#devices-confirm-apply').hidden);
+      assert.deepEqual(await page.evaluate(()=>fixture.calls.slice(-2).map(call=>[call.action,...call.targets])),
+        [['activate','wsl:one'],['reconnect','wsl:one']]);
+      assert.equal(await page.evaluate(()=>fixture.localCalls.length),localBefore);
+      await page.locator('#devices-confirm-cancel').click();
+      await page.evaluate(()=>fixture.rows.push({id:'new-device',name:'192.0.2.9',kind:'ssh',state:'connected'}));
+      await trigger.click();
+      await panel.locator('.connection-device').filter({hasText:'192.0.2.9'}).waitFor();
+      assert.equal(await panel.locator('.connection-device').count(),3);
       assert.deepEqual(errors,[]);
       await page.close();
     }

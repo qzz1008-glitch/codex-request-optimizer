@@ -16,7 +16,7 @@ A local request analysis and optimization tool for Codex on Windows x64 (64-bit)
 - **🔁 Request error retries**: the relay can retry a generic 400 containing only `Bad Request`. Set the limit from one to nine additional attempts, with a default of three on new installations. Field and parameter errors pass through unchanged.
 - **🔎 Analysis and trends** Inspect request sizes, token usage, and errors by session. Read conversations, expand tool calls, preview images, browse redacted JSON, and see trends and protection events.
 - **🤝 LAN sharing**: lend or borrow Codex quota and network exits independently. Manage credentials, expiry, reference spending limits, and weekly resets.
-- **🖥️ Device connections**: manage this computer, including WSL, and saved SSH servers. Route remote requests through the local optimizer over SSH, with separate connection controls for each server.
+- **🖥️ Device connections** let you connect or disconnect Windows, each WSL distribution, and saved SSH servers independently. WSL connects directly to the local optimizer. Remote servers forward requests over SSH.
 
 Capacity retries handle: `Selected model is at capacity. Please try a different model.`
 

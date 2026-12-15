@@ -170,7 +170,7 @@ class RestartNotices:
                 self.error = True
             return self.snapshot()
 
-    def acknowledge(self, target, revision, *, port_pending=False):
+    def acknowledge(self, target, revision, *, port_pending=False, scope=None):
         if target not in {"chatgpt", "wsl"} or type(revision) is not int:
             raise ValueError("invalid restart notice acknowledgement")
         with self.guard:
@@ -186,7 +186,8 @@ class RestartNotices:
                         raise ValueError("配置又有变更，请确认最新待生效项目后重试。")
                     if target == "chatgpt" and port_pending:
                         raise ValueError("请先重启请求优化器应用新端口，再重启 ChatGPT App。")
-                    data["items"] = {k: v for k, v in data["items"].items() if v["target"] != target}
+                    data["items"] = {k: v for k, v in data["items"].items()
+                                     if v["target"] != target or scope is not None and v.get("scope") != scope}
                     self._advance(data)
                     self._write(data)
                     self.memory, self.error = data, False

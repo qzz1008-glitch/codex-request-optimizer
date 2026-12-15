@@ -12,8 +12,9 @@ LINUX_IMAGE_SCRIPT = "\n".join(Path(__file__).with_name(name).read_text(encoding
                                for name in ("image_names.py", "linux_image_control.py"))
 PROVIDER_MIGRATION_WORKER = Path(__file__).with_name("provider_migration_worker.py").read_text(encoding="utf-8")
 
-SCRIPT = (f"PROVIDER_MIGRATION_WORKER = {PROVIDER_MIGRATION_WORKER!r}\n"
-          f"PROVIDER_TARGET = {PROVIDER!r}\n") + LABEL_READER + "\n" + LINUX_IMAGE_SCRIPT + r'''
+# Both WSL and SSH must verify the same Linux user, control socket and process
+# before reloading Codex. WSL needs none of the SSH tunnel or file operations.
+NATIVE_CODEX_SCRIPT = r'''
 from contextlib import contextmanager, suppress
 import base64, hashlib, json, os, pathlib, re, select, shutil, signal, socket, stat, struct, subprocess, tempfile, time
 from http.client import HTTPException, HTTPResponse
@@ -22,6 +23,8 @@ from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Requ
 from urllib.error import HTTPError
 
 RECONNECT_SOCKET_UNVERIFIED = "无法确认远程 Codex 控制套接字属于当前 SSH 账号和配置目录。"
+RECONNECT_USER_UNVERIFIED = "无法确认远程 Codex 后台进程属于当前 SSH 账号。"
+RECONNECT_CLI_MISSING = "本次 SSH 登录找不到 Codex 命令。"
 RECONNECT_PROCESS_CHANGED = "远程 Codex 后台进程刚发生变化，请等 ChatGPT 恢复连接后再试。"
 RECONNECT_STATUS_UNAVAILABLE = "无法读取远程 Codex 后台状态。"
 RECONNECT_NOT_READY = "远程 Codex 后台尚未就绪，请等 ChatGPT 恢复连接后再试。"
@@ -60,7 +63,7 @@ def socket_peer_pid(socket_path):
             peer.connect(str(socket_path.resolve(strict=True)))
             pid, uid, _ = struct.unpack("iII", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII")))
             if pid <= 0 or uid != os.getuid():
-                raise ReconnectProbeError("无法确认远程 Codex 后台进程属于当前 SSH 账号。")
+                raise ReconnectProbeError(RECONNECT_USER_UNVERIFIED)
             # Close normally so Codex does not report failed WebSocket handshakes on status checks.
             key = base64.b64encode(os.urandom(16))
             peer.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
@@ -119,7 +122,7 @@ def native_codex(home):
     search = str(pathlib.Path(os.environ.get("CODEX_INSTALL_DIR") or pathlib.Path.home() / ".local/bin")) + os.pathsep + os.environ.get("PATH", "")
     cli = shutil.which("codex", path=search)
     if not cli:
-        return {"supported": False, "reason": "本次 SSH 登录找不到 Codex 命令。"}, None
+        return {"supported": False, "reason": RECONNECT_CLI_MISSING}, None
     supported = {"supported": True, "reason": ""}
     env = dict(os.environ, CODEX_HOME=str(home))
     reason = RECONNECT_STATUS_UNAVAILABLE
@@ -235,6 +238,20 @@ def config_digest(config):
         raise ValueError("Codex 配置过大，无法确认重连范围。")
     return hashlib.sha256(value).digest()
 
+def reconnect_codex(home, after_exit=None):
+    config = home / "config.toml"
+    capability, context = native_codex(home)
+    try:
+        digest = config_digest(config)
+        restart_native(context, capability["reason"], after_exit=after_exit)
+        warning = "" if config_digest(config) == digest else "Codex 已重载，但配置又有变化，请再次重新连接。"
+        return {"state": "reloaded", "warning": warning, "codex_restart": capability}
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return {"state": "unconfirmed", "error": str(exc)[:1500], "codex_restart": capability}
+'''
+
+SCRIPT = (f"PROVIDER_MIGRATION_WORKER = {PROVIDER_MIGRATION_WORKER!r}\n"
+          f"PROVIDER_TARGET = {PROVIDER!r}\n") + LABEL_READER + "\n" + LINUX_IMAGE_SCRIPT + NATIVE_CODEX_SCRIPT + r'''
 def config_bytes(path):
     try:
         with path.open("rb") as source:
@@ -383,27 +400,17 @@ def tunnel_control(home, options):
     if action == "tunnel_write":
         return write_remote_files(home, options)
     if action == "tunnel_reconnect":
-        config = home / "config.toml"
-        capability, context = native_codex(home)
-        try:
-            digest = config_digest(config)
-            migration = None
+        migration = None
+        def finish_migration():
+            nonlocal migration
+            migration = write_remote_files(home, {**options, "updates": {}})["session_migration"]
 
-            def finish_migration():
-                nonlocal migration
-                migration = write_remote_files(home, {**options, "updates": {}})["session_migration"]
-
-            restart_native(context, capability["reason"],
-                           after_exit=finish_migration if options.get("provider_aliases") else None)
-            warning = "" if config_digest(config) == digest else "Codex 已重载，但配置又有变化，请再次重新连接。"
-            result = {"state": "reloaded", "warning": warning, "codex_restart": capability}
-            if migration is not None:
-                result["session_migration"] = migration
-                if not warning and (migration.get("warnings") or migration.get("waiting_for_reload")):
-                    result["warning"] = "远程会话的 provider 迁移尚未完成，已保留待生效提醒。"
-            return result
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            return {"state": "unconfirmed", "error": str(exc)[:1500], "codex_restart": capability}
+        result = reconnect_codex(home, finish_migration if options.get("provider_aliases") else None)
+        if migration is not None and result["state"] == "reloaded":
+            result["session_migration"] = migration
+            if not result["warning"] and (migration.get("warnings") or migration.get("waiting_for_reload")):
+                result["warning"] = "远程会话的 provider 迁移尚未完成，已保留待生效提醒。"
+        return result
     raise ValueError("无效的远程接入操作。")
 
 def control():

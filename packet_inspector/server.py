@@ -24,6 +24,7 @@ from .analyzer import (MAX_BODY, clean_text, describe_node, encode, inspect_requ
 from .config_link import ConfigLink, validate_upstream
 from .providers import ProviderManager, config_paths
 from .wsl_connection import WslConnection
+from .wsl_devices import WslDevices
 from .connection_resume import ConnectionResume
 from .remote_connections import Connections
 from .remote_relay import RemoteRelays
@@ -318,7 +319,7 @@ class InspectorServer(ThreadingHTTPServer):
             if os.name == "nt" else None
         )
         self.connections = Connections(self.link.config.parent, self.connection_profile, self.set_connection,
-                                       transport=self.remote_relays,
+                                       transport=self.remote_relays, wsl=WslDevices(self),
                                        cache_path=self.cache_dir / "remote-connections.json")
         ssh_labels = (SshSessionLabels(self.remote_relays, self.connections.codex_home, self.connections.ssh_config,
                                        updates=self.session_label_updates)
@@ -555,9 +556,9 @@ class InspectorServer(ThreadingHTTPServer):
         with self.provider_guard:
             if self.sharing_handover.pending:
                 raise ValueError("正在交接共享，请稍后修改接入设置。")
-            migrations_pending = (self.connection_resume.waiting_local or self.connection_resume.waiting_wsl
+            migrations_pending = (self.connection_resume.waiting_local
                                   or self.provider_sync_result.get("session_migration", {}).get("waiting_for_reload"))
-            self.connection_resume.cancel()
+            self.connection_resume.cancel_local()
             if self.sharing.remote:
                 self.sharing.disconnect()
             previous = self.settings["auto_detect_providers"]
@@ -570,17 +571,10 @@ class InspectorServer(ThreadingHTTPServer):
                     self.save_settings({**self.settings, "auto_detect_providers": True})
                     result = self.sync_providers(notify_restart=False)
                     result["local_reload_required"] = bool(result.get("reload_required") or proxy_repair["changed"])
-                    result = {**result, "wsl": self.wsl.apply(True, self.endpoint, self.settings["upstream"],
-                        self.settings["provider_routes"],
-                        lambda routes: self.save_settings({**self.settings, "provider_routes": routes}),
-                        retry_limit=self.settings["capacity_retry_max_retries"]
-                        if self.settings["capacity_retry_enabled"] else None)}
-                    result["changed"] = bool(result.get("changed") or result["wsl"]["changed"])
                     result["loopback_proxy"] = proxy_repair
-                    result["reload_required"] = bool(result.get("reload_required") or proxy_repair["changed"]
-                                                     or result["wsl"]["reload_required"])
+                    result["reload_required"] = result["local_reload_required"]
                     self.connection_reload_required |= result["reload_required"]
-                    self.connection_resume.track_migrations(result.get("session_migration", {}), result["wsl"])
+                    self.connection_resume.waiting_local = bool(result.get("session_migration", {}).get("waiting_for_reload"))
                     self.network_diagnostics.connection(before, self._diagnostic_profile(),
                         self.settings["provider_routes"], self.settings, result=result)
                     self._record_connection_notice(result)
@@ -596,10 +590,6 @@ class InspectorServer(ThreadingHTTPServer):
                         self.sync_providers(notify_restart=False)
                     result = self.link.restore()
                 result["local_reload_required"] = bool(result.get("reload_required"))
-                result["wsl"] = self.wsl.apply(False, self.endpoint, self.settings["upstream"],
-                    self.settings["provider_routes"],
-                    lambda routes: self.save_settings({**self.settings, "provider_routes": routes}))
-                result["reload_required"] = bool(result.get("reload_required") or result["wsl"]["reload_required"])
                 self.save_settings({**self.settings, "auto_detect_providers": False})
                 if migrations_pending or result["reload_required"]:
                     self.connection_resume.schedule()
@@ -1369,7 +1359,8 @@ class Handler(BaseHTTPRequestHandler):
                     retry_config_applied = False
                     try:
                         retry_keys = ("capacity_retry_enabled", "capacity_retry_max_retries")
-                        if any(candidate[key] != previous[key] for key in retry_keys) and self.server.connection_profile()["active"]:
+                        retry_changed = any(candidate[key] != previous[key] for key in retry_keys)
+                        if retry_changed and self.server.connection_profile()["active"]:
                             self.server.sync_providers(notify_restart=False)
                             retry_config_applied = True
                         if "start_on_login" in data and (
@@ -1393,8 +1384,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.restart_notices.change("capacity_retry",
                         previous["capacity_retry_max_retries"] if previous["capacity_retry_enabled"] else None,
                         candidate["capacity_retry_max_retries"] if candidate["capacity_retry_enabled"] else None)
-                    if not self.server.sharing.remote:
-                        self.server.connection_resume.schedule()
+                if retry_changed and (retry_config_applied or self.server.wsl.active_keys):
+                    self.server.connection_resume.schedule()
                 self.server.store.configure_limits(self.server.settings["max_storage_bytes"],
                                                    self.server.settings["max_packets"])
                 if candidate["auto_zstd_level_enabled"] != previous["auto_zstd_level_enabled"]:
@@ -1669,7 +1660,9 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.guard:
             # Disconnected clients may briefly retain an old relay URL until
             # ChatGPT restarts. Keep forwarding them without extra zstd work.
-            compression = "zstd" if self.server.settings["auto_detect_providers"] or shared_client or ssh_upstream else "off"
+            connected = (wsl_origin in self.server.wsl.active_keys if wsl_origin
+                         else self.server.settings["auto_detect_providers"])
+            compression = "zstd" if connected or shared_client or ssh_upstream else "off"
             json_image = is_json_image_request(suffix, self.headers)
             zstd_level = self.server.settings["image_zstd_level" if json_image else "zstd_level"]
             protection_enabled = self.server.settings["packet_size_protection_enabled"]

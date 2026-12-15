@@ -173,11 +173,10 @@ class RestartNoticeApiTests(unittest.TestCase):
             retry.assert_called_once()
 
     def test_wsl_only_change_does_not_ask_for_chatgpt_restart(self):
-        with patch.object(self.server, "sync_providers", return_value={"active": True, "reload_required": False}), \
-             patch.object(self.server.wsl, "apply", return_value={"changed": True, "reload_required": True,
-                 "targets": [{"distribution": "Ubuntu", "changed": True, "active": True}]}):
-            result = self.server.set_connection(True)
-        self.assertFalse(result["local_reload_required"])
+        with patch.object(self.server.wsl, "apply", return_value={"changed": True, "reload_required": True,
+                 "targets": [{"distribution": "Ubuntu", "changed": True, "active": True}], "warnings": []}):
+            self.server.connections.wsl.operate("wsl:ubuntu", "activate")
+        result = self.server.status()
         self.assertEqual(self.keys(result), {"wsl"})
         self.assertEqual(result["restart_notice"]["items"][0]["target"], "wsl")
 

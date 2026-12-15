@@ -1442,6 +1442,11 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 }
 .connection-device-info strong[data-status=warning]{color:var(--warn)}
 .connection-device-info strong[data-status=error]{color:var(--danger)}
+.connection-device-info strong[data-status=offline]{color:var(--muted)}
+.connection-device-info strong[data-status=offline]::before{
+  content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;vertical-align:2px;background:currentColor
+}
+.connection-device[data-state=offline] button:disabled{opacity:.45;cursor:default}
 /* Only a confirmed, reported state moves the selection. */
 :is(.compression-toggle,.connection-device-actions){
   display:inline-grid;grid-template-columns:repeat(2,1fr);gap:2px;flex:none;position:relative;

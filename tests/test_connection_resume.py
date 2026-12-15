@@ -47,9 +47,16 @@ class ConnectionResumeTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         return server
 
-    def connected(self):
+    def connected(self, *, wsl=True):
         self.server.save_settings({**self.server.settings, "zstd_level": 16, "budget_bytes": 812000})
         self.server.sync_providers()
+        if wsl:
+            # Simulate an existing linked installation from before an entry-port change.
+            server = self.server
+            endpoint = server.endpoint.replace(":" + str(server.public_port) + "/", ":12345/")
+            self.assertTrue(server.wsl.apply(True, endpoint, server.settings["upstream"],
+                server.settings["provider_routes"], lambda routes: server.save_settings(
+                    {**server.settings, "provider_routes": routes}))["targets"])
         self.server.connection_reload_required = False
 
     def test_connected_startup_synchronizes_wsl_without_disconnecting_or_external_probes(self):
@@ -181,8 +188,11 @@ class ConnectionResumeTests(unittest.TestCase):
 
     def test_disconnected_wsl_completes_pending_migration_when_distribution_returns(self):
         self.backend.old_writer = True
-        self.server.set_connection(True)
+        self.connected()
+        self.resume.step()
         self.assertEqual(self.resume.waiting_wsl, {"Ubuntu-Test"})
+        identity = self.server.wsl.result["targets"][0]["id"]
+        self.server.connections.wsl.operate(identity, "restore")
         self.server.set_connection(False)
         before = self.backend.config_path.read_bytes()
         database = self.backend.config_path.parent / "state_99.sqlite"
@@ -233,7 +243,7 @@ class ConnectionResumeTests(unittest.TestCase):
         self.server.restart_notices.acknowledge("wsl", result["restart_notice"]["revision"])
         self.resume.schedule()
         self.resume.step()
-        self.assertTrue(self.resume.status()["result"]["reload_required"], "Legacy flags may remain set")
+        self.assertFalse(self.resume.status()["result"]["reload_required"], "A WSL change must not set the Windows restart flag")
         self.assertEqual(self.resume.status()["result"]["restart_notice"]["items"], [])
 
     def test_probe_failure_is_reported_and_retry_recovers_without_toggling_connection(self):
@@ -286,16 +296,17 @@ class ConnectionResumeTests(unittest.TestCase):
         self.assertEqual(self.resume.retry_at, 0)
         self.assertTrue(self.server.connection_profile()["active"])
 
-    def test_manual_disconnect_cancels_scheduled_recovery(self):
+    def test_local_disconnect_preserves_scheduled_wsl_recovery(self):
         self.connected()
         self.backend.probe_error = "relay_unreachable"
         self.resume.step()
         self.assertGreater(self.resume.retry_at, 0)
         self.server.set_connection(False)
         self.assertEqual(self.resume.retry_at, 0)
-        with patch.object(self.server.wsl, "apply") as apply:
-            self.resume.step()
-        apply.assert_not_called()
+        self.backend.probe_error = None
+        self.resume.step()
+        self.assertTrue(self.resume.status()["result"]["wsl"]["targets"][0]["active"])
+        self.assertFalse(self.server.connection_profile()["active"])
 
     def test_unsupported_upstream_is_reported_without_repeating_the_same_change(self):
         self.connected()
@@ -365,7 +376,7 @@ class ConnectionResumeTests(unittest.TestCase):
         self.assertIn({"key": "wsl", "target": "wsl", "scope": "Ubuntu-Test"}, result["restart_notice"]["items"])
 
     def test_manual_disconnect_cancels_pending_automatic_work(self):
-        self.connected()
+        self.connected(wsl=False)
         self.resume.schedule()
         self.server.set_connection(False)
         self.resume.step()
@@ -402,8 +413,8 @@ class ConnectionResumeTests(unittest.TestCase):
         self.assertEqual(before, self.backend.config_path.read_bytes())
 
     def test_pending_wsl_migration_resumes_after_the_linux_writer_exits(self):
-        self.connected()
         self.backend.old_writer = True
+        self.connected()
         self.resume.step()
         self.assertEqual(self.resume.status()["state"], "awaiting_reload")
         self.assertEqual(self.resume.waiting_wsl, {"Ubuntu-Test"})

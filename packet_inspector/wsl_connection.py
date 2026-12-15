@@ -23,7 +23,7 @@ from .linux_images import LinuxImageTarget, linux_image_edits, probe_image_direc
 from .native_state import LABEL_READER
 from .providers import ProviderManager
 from .network_diagnostics import safe_text
-from .remote_control import LINUX_IMAGE_SCRIPT
+from .remote_control import LINUX_IMAGE_SCRIPT, NATIVE_CODEX_SCRIPT
 from .router import atomic_json
 from .session_summary import external_labels
 
@@ -39,6 +39,18 @@ printf '%s' "$response"
 
 LABEL_LAUNCH = 'cd "$1" && exec python3 -I -S -'
 LABEL_QUERY_LAUNCH = LABEL_LAUNCH + ' "${CODEX_HOME:-$HOME/.codex}"'
+
+RECONNECT_SCRIPT = NATIVE_CODEX_SCRIPT + r'''
+RECONNECT_SOCKET_UNVERIFIED = "无法确认 Codex 控制套接字属于当前 WSL 用户和配置目录。"
+RECONNECT_USER_UNVERIFIED = "无法确认 Codex 后台进程属于当前 WSL 用户。"
+RECONNECT_CLI_MISSING = "当前 WSL 用户的环境中找不到 Codex 命令。"
+home = pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex").resolve()
+if home != pathlib.Path(EXPECTED_HOME).resolve():
+    result = {"state":"unconfirmed", "error":"WSL 登录账号或 Codex 配置目录已变化，请重新确认操作。"}
+else:
+    result = reconnect_codex(home)
+print("CPI_RECONNECT=" + json.dumps(result))
+'''
 
 LABEL_SCRIPT = LABEL_READER + r'''
 import json,sys
@@ -128,6 +140,10 @@ def validate_target(distribution, home):
     return distribution, str(PurePosixPath(home))
 
 
+def target_key(distribution, home):
+    return hashlib.sha256((distribution + "\n" + home).encode()).hexdigest()[:24]
+
+
 class LocalWsl:
     def __init__(self):
         self.executable = shutil.which("wsl.exe") if os.name == "nt" else None
@@ -209,6 +225,17 @@ class LocalWsl:
             raise WslError("codex_home_changed")
         return result
 
+    def reconnect(self, distribution, home):
+        validate_target(distribution, home)
+        script = "EXPECTED_HOME = " + repr(home) + "\n" + RECONNECT_SCRIPT
+        text = self.run(["-d", distribution, "--exec", "sh", "-lc", "cd / && exec python3 -I -S -"],
+                        data=script.encode("utf-8"), timeout=155, output_limit=65536)
+        lines = [line.removeprefix("CPI_RECONNECT=") for line in text.splitlines() if line.startswith("CPI_RECONNECT=")]
+        result = json.loads(lines[0]) if len(lines) == 1 else None
+        if not isinstance(result, dict) or result.get("state") not in {"unconfirmed", "reloaded"}:
+            raise WslError("reconnect_unconfirmed")
+        return result
+
     def images(self, distribution, home, action, **options):
         validate_target(distribution, home)
         request = {"home": home, "action": action, **options}
@@ -260,6 +287,17 @@ class WslConnection:
         self._metadata_errors = {}
         self.image_settings = image_settings
         self.image_targets = {}
+        self.device_rows = ()
+        self.active_keys = set()
+        for directory, target in self._targets():
+            try:
+                if ConfigLink(Path(target["config"]), directory / "link.json")._state():
+                    self.active_keys.add(directory.name)
+            except (OSError, ValueError):
+                continue
+
+    def has_installations(self):
+        return any((directory / "link.json").is_file() for directory, _ in self._targets())
 
     def image_target(self, key, *, preview=False):
         target = self.image_targets.get(key)
@@ -312,9 +350,20 @@ class WslConnection:
         with self._lock:
             changed = []
             selections = {item.get("id"): item for item in self.result["targets"] if item.get("active")}
+            if not selections:
+                return changed
+            try:
+                running = self._distributions(refresh=True)
+            except WslError:
+                return changed
             for directory, target in self._targets():
                 identity = "wsl:" + directory.name
                 if identity not in selections or target_ids is not None and identity not in target_ids:
+                    continue
+                try:
+                    if target["distribution"] not in running or self.backend.home(target["distribution"]) != target["home"]:
+                        continue
+                except WslError:
                     continue
                 current = selections[identity]
                 storage, updated = self._images(directory, target,
@@ -350,7 +399,7 @@ class WslConnection:
                 if config is None:
                     warnings.append({"distribution": distribution, "home": home, "reason": "config_not_found"})
                     continue
-                identity = hashlib.sha256((distribution + "\n" + home).encode()).hexdigest()[:24]
+                identity = target_key(distribution, home)
                 directory = self.directory / identity
                 target = {"distribution": distribution, "home": home, "config": str(config)}
                 directory.mkdir(parents=True, exist_ok=True)
@@ -389,33 +438,96 @@ class WslConnection:
             staging.write_text(text, encoding="utf8")
             staging.replace(path)
 
-    def apply(self, connected, endpoint, upstream, routes, publish, *, retry_limit=None):
+    def resolve(self, identity):
+        """Revalidate the distribution and default Linux account after confirmation."""
+        with self._lock:
+            known = next(((directory, target) for directory, target in self._targets()
+                          if "wsl:" + directory.name == identity), None)
+            if not known:
+                raise ValueError("设备列表已变化，请重新确认影响范围。")
+            directory, target = known
+            distribution = target["distribution"]
+            if distribution not in self._distributions(refresh=True):
+                raise ValueError("WSL 未运行，请先启动该发行版。")
+            home = self.backend.home(distribution)
+            if home != target["home"] or directory.name != target_key(distribution, home):
+                raise ValueError("WSL 登录账号或 Codex 配置目录已变化，请重新确认操作。")
+            config = self.backend.config(distribution, home)
+            if config is None or config != Path(target["config"]):
+                raise ValueError("未找到该 WSL 用户的 Codex 配置。")
+            return directory, target, config
+
+    def devices(self, endpoint, routes):
+        """Only a running distribution can be accessed via UNC without starting it."""
+        with self._lock:
+            try:
+                running = self._distributions(refresh=True)
+            except WslError:
+                running = []
+            detected, _ = self._discover(running)
+            rows, online, deferred = [], [], []
+            for directory, target, config in detected:
+                identity = "wsl:" + directory.name
+                online.append({**target, "id": identity})
+                try:
+                    profile = ConfigLink(config, directory / "link.json").profile()
+                    url = profile.get("base_url")
+                    prefix = endpoint + "/p/"
+                    active = url == endpoint or (isinstance(url, str) and url.startswith(prefix)
+                                                  and url[len(prefix):] in routes)
+                    state = "connected" if active else "disconnected"
+                    error = ""
+                except (OSError, ValueError, TypeError, KeyError) as exc:
+                    state, error = "error", safe_text(str(exc), limit=240)
+                rows.append({"id": identity, "distribution": target["distribution"], "state": state, "error": error})
+            seen = {row["distribution"] for row in rows}
+            for directory, target in self._targets():
+                distribution = target["distribution"]
+                if distribution in seen:
+                    continue
+                seen.add(distribution)
+                identity = "wsl:" + directory.name
+                if distribution in running:
+                    rows.append({"id": identity, "distribution": distribution, "state": "error",
+                                 "error": "未找到该 WSL 用户的 Codex 配置。", "unavailable": True})
+                else:
+                    deferred.append({**target, "id": identity})
+                    rows.append({"id": identity, "distribution": distribution, "state": "offline", "error": ""})
+            self.result = {**self.result, "detected": online, "deferred": deferred}
+            self.device_rows = tuple(rows)
+            return rows
+
+    def apply(self, connected, endpoint, upstream, routes, publish, *, retry_limit=None,
+              target_id=None, managed_only=False):
         with self._lock:
             routes = dict(routes)
             result = {"targets": [], "warnings": [], "changed": False, "reload_required": False}
-            self.result = result
-            try:
-                running = self._distributions(refresh=True)
-            except WslError as exc:
-                # WSL's Windows stub is present even when WSL is not installed.
-                if list(self._targets()):
-                    result["warnings"].append(warning("WSL", exc))
-                return result
-            detected, warnings = self._discover(running)
-            result["detected"] = [{**target, "id": "wsl:" + directory.name} for directory, target, _ in detected]
-            result["warnings"].extend(warnings)
-            if connected:
-                candidates = detected
-                result["deferred"] = [{**target, "id": "wsl:" + directory.name}
-                                      for directory, target in self._targets() if target["distribution"] not in running][:16]
+            if target_id:
+                candidates = [self.resolve(target_id)]
             else:
-                candidates = []
-                for directory, target in self._targets():
-                    if target["distribution"] not in running:
-                        if (directory / "link.json").is_file():
-                            result["warnings"].append({"distribution": target["distribution"], "reason": "restore_pending"})
-                        continue
-                    candidates.append((directory, target, Path(target["config"])))
+                self.result = result
+                try:
+                    running = self._distributions(refresh=True)
+                except WslError as exc:
+                    # WSL's Windows stub is present even when WSL is not installed.
+                    if list(self._targets()):
+                        result["warnings"].append(warning("WSL", exc))
+                    return result
+                managed = {directory.name: target for directory, target in self._targets()
+                           if (directory / "link.json").is_file()}
+                if managed_only:
+                    names = {target["distribution"] for target in managed.values()}
+                    running = [name for name in running if name in names]
+                detected, warnings = self._discover(running)
+                result["detected"] = [{**target, "id": "wsl:" + directory.name} for directory, target, _ in detected]
+                result["warnings"].extend(warnings)
+                candidates = [row for row in detected if not managed_only or row[0].name in managed]
+                stopped = [(directory, target) for directory, target in self._targets()
+                           if target["distribution"] not in running and (not managed_only or directory.name in managed)]
+                result["deferred"] = [{**target, "id": "wsl:" + directory.name} for directory, target in stopped][:16]
+                if not connected:
+                    result["warnings"].extend({"distribution": target["distribution"], "reason": "restore_pending"}
+                        for directory, target in stopped if (directory / "link.json").is_file())
             for directory, target, config in candidates:
                 try:
                     link = ConfigLink(config, directory / "link.json")
@@ -424,16 +536,29 @@ class WslConnection:
                         nonlocal routes
                         publish(updated)
                         routes = updated
-                    if connected:
+
+                    def migrate(aliases, **guard):
+                        return self.backend.migrate_providers(target["distribution"], target["home"], aliases, **guard)
+
+                    if managed_only and not link._state():
+                        # An empty recovery file denotes a previous explicit disconnect.
+                        # Complete any pending metadata check without reactivating the provider.
+                        migration = manager.reconcile_sessions(routes, session_migrator=migrate)
+                        update = {"changed": migration["changed"], "session_migration": migration,
+                                  "warnings": migration["warnings"],
+                                  "reload_required": migration.get("waiting_for_reload")
+                                  or migration["changed"] and not migration.get("verified_after_reload")}
+                        storage, image_changed, active = {}, False, False
+                    elif connected:
+                        active = True
                         own = urlsplit(endpoint)
                         marker = hashlib.sha256(endpoint.encode()).hexdigest()
                         # Verify this exact Windows instance before any Linux write.
                         self.backend.probe(target["distribution"], own.port, marker)
-                        update = manager.sync(routes, publish_routes, retry_limit=retry_limit,
-                            session_migrator=lambda aliases, **guard: self.backend.migrate_providers(
-                                target["distribution"], target["home"], aliases, **guard))
+                        update = manager.sync(routes, publish_routes, retry_limit=retry_limit, session_migrator=migrate)
                         storage, image_changed = self._images(directory, target, link, True)
                     else:
+                        active = False
                         if not config.is_file() or any(not Path(name).is_file() for name in link._state().get("files", {})):
                             raise WslError("restore_pending")
                         if not link._state():
@@ -441,15 +566,21 @@ class WslConnection:
                                 continue
                             # Manually connected URLs still identify their saved
                             # upstream. Record/backup them before native restore.
-                            manager.sync(routes, publish_routes,
-                                session_migrator=lambda aliases, **guard: self.backend.migrate_providers(
-                                    target["distribution"], target["home"], aliases, **guard))
+                            manager.sync(routes, publish_routes, session_migrator=migrate)
                         storage, image_changed = self._images(directory, target, link, False)
                         update = link.restore()
+                    if active:
+                        self.active_keys.add(directory.name)
+                    else:
+                        self.active_keys.discard(directory.name)
+                    state = "connected" if active else "disconnected"
+                    self.device_rows = tuple({**row, "state": state, "error": ""}
+                                             if row["id"] == "wsl:" + directory.name else row
+                                             for row in self.device_rows)
                     changed = bool(update.get("changed", update.get("reload_required")) or image_changed)
                     reload_required = bool(update.get("reload_required") or image_changed)
                     migration = update.get("session_migration", {})
-                    result["targets"].append({**target, "id": "wsl:" + directory.name, "active": connected,
+                    result["targets"].append({**target, "id": "wsl:" + directory.name, "active": active,
                                                "changed": changed, "reload_required": reload_required,
                                                "image_storage": storage,
                                                "migrated_sessions": migration.get("changed", 0),
@@ -462,46 +593,23 @@ class WslConnection:
                 except (OSError, ValueError) as exc:
                     result["warnings"].append(warning(target["distribution"], exc))
             self.labels.clear()
-            if not connected:
+            if target_id:
+                distribution = candidates[0][1]["distribution"]
+                merged = dict(self.result)
+                for key in ("targets", "warnings"):
+                    others = [row for row in merged[key] if row["distribution"] != distribution]
+                    merged[key] = [*others, *result[key]]
+                self.result = {**merged, "changed": result["changed"], "reload_required": result["reload_required"]}
+            elif not connected:
                 self.image_targets.clear()
             return result
 
-    def reconcile_sessions(self, endpoint, upstream, routes):
-        """Check known installations as they become available without starting them."""
+    def reconcile_sessions(self, endpoint, upstream, routes, publish, *, retry_limit=None):
+        """Resume only prior installations. A target.json alone is read-only discovery."""
         with self._lock:
-            result = {"targets": [], "warnings": [], "deferred": [], "changed": False, "reload_required": False}
-            self.result = result
-            targets = list(self._targets())
-            if not targets:
-                return result
-            try:
-                running = self._distributions(refresh=True)
-            except WslError as exc:
-                result["warnings"].append(warning("WSL", exc))
-                return result
-            for directory, target in targets:
-                if target["distribution"] not in running:
-                    result["deferred"].append({**target, "id": "wsl:" + directory.name})
-                    continue
-                try:
-                    link = ConfigLink(Path(target["config"]), directory / "link.json")
-                    update = ProviderManager(link, endpoint, upstream).reconcile_sessions(routes,
-                        session_migrator=lambda aliases, **guard: self.backend.migrate_providers(
-                            target["distribution"], target["home"], aliases, **guard))
-                    changed = bool(update["changed"])
-                    reload_required = bool(update.get("waiting_for_reload")
-                                           or changed and not update.get("verified_after_reload"))
-                    result["targets"].append({**target, "active": False, "changed": changed,
-                                              "reload_required": reload_required,
-                                              "migrated_sessions": update["changed"],
-                                              "migration_waiting": bool(update.get("waiting_for_reload"))})
-                    result["changed"] |= changed
-                    result["reload_required"] |= reload_required
-                    result["warnings"].extend({"distribution": target["distribution"], **item}
-                                              for item in update["warnings"])
-                except (OSError, ValueError) as exc:
-                    result["warnings"].append(warning(target["distribution"], exc))
-            return result
+            if not self.has_installations():
+                return {"targets": [], "warnings": [], "changed": False, "reload_required": False}
+            return self.apply(True, endpoint, upstream, routes, publish, retry_limit=retry_limit, managed_only=True)
 
     def _find_labels(self, requests):
         matches = defaultdict(list)

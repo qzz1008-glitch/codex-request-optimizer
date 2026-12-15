@@ -1,4 +1,4 @@
-"""Discover and control Codex's saved SSH hosts off the UI request threads."""
+"""Discover and control Codex's SSH and WSL targets off the UI request threads."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -90,6 +90,8 @@ def saved_hosts(codex_home, ssh_config, *, config_hash=None):
         alias = row.get("alias")
         alias = alias.strip() if isinstance(alias, str) else ""
         destination = alias or row.get("hostname")
+        if identity == WSL_HOST_ID:
+            continue
         if not isinstance(identity, str) or not identity.startswith("remote-ssh-") or not _destination(destination):
             continue
         # Match Codex's SSH argv: an alias owns its OpenSSH options; only
@@ -186,11 +188,12 @@ class SshControl:
 
 
 class Connections:
-    def __init__(self, codex_home, local_profile, local_apply, *, transport=None, ssh_config=None, cache_path=None):
+    def __init__(self, codex_home, local_profile, local_apply, *, transport=None, ssh_config=None, cache_path=None, wsl=None):
         self.codex_home = Path(codex_home)
         self.ssh_config = Path(ssh_config) if ssh_config else Path.home() / ".ssh" / "config"
         self.local_profile, self.local_apply = local_profile, local_apply
         self.transport = transport or SshControl()
+        self.wsl = wsl
         self.guard = threading.RLock()
         self.slots = threading.Semaphore(4)
         self.entries = {}
@@ -258,8 +261,10 @@ class Connections:
         hosts = saved_hosts(self.codex_home, self.ssh_config, config_hash=config_hash)
         ssh_revision = config_hash.hexdigest()
         source = [(host.id, host.name, host.destination, host.port, host.identity) for host in hosts]
+        distributions = self.wsl.targets() if self.wsl else []
+        source.extend((row["id"], row["state"] == "offline", bool(row.get("unavailable"))) for row in distributions)
         self.revision = hashlib.sha256(json.dumps((source, ssh_revision)).encode()).hexdigest()
-        current = {host.id for host in hosts} | {"local"}
+        current = {host.id for host in hosts} | {row["id"] for row in distributions} | {"local"}
         for identity in list(self.entries):
             if identity not in current and not self.entries[identity].get("busy"):
                 del self.entries[identity]
@@ -275,6 +280,13 @@ class Connections:
             if host and isinstance(hint, dict) and hint.get("destination") == host.destination and hint.get("port") == host.port:
                 entry.setdefault("origin", hint.get("origin", ""))
             entry.update(host=host, ssh_revision=ssh_revision, name=host.name if host else "本机", kind="ssh" if host else "local")
+        for row in distributions:
+            entry = self.entries.setdefault(row["id"], {"host": None})
+            if not entry.get("busy"):
+                entry.update(row)
+                entry["unavailable"] = bool(row.get("unavailable"))
+                if entry.get("action_error") and row["state"] != "offline":
+                    entry["error"] = entry["action_error"]
 
     def _remember_origin(self, host, result):
         origin = result.get("origin")
@@ -314,11 +326,11 @@ class Connections:
                 with self.slots:
                     if self.closed:
                         return
-                    if host:
+                    if entry["kind"] == "wsl":
+                        result = self.wsl.operate(identity, action)
+                    elif host:
                         result = self.transport(host, action, origin)
                     else:
-                        # The existing connection flow owns idempotency, WSL
-                        # reconciliation and the saved auto-connect intent.
                         details = self.local_apply(action == "activate")
                         result = {**self._local(), "reload_required": bool(details.get("reload_required")),
                                   "local_result": details}
@@ -345,6 +357,9 @@ class Connections:
 
     def snapshot(self, *, refresh=False):
         with self.guard:
+            if self.wsl and not self.closed:
+                self.wsl.refresh(refresh)
+            discovering = bool(self.wsl and self.wsl.scanning)
             try:
                 self._discover()
                 catalog_error = ""
@@ -358,11 +373,12 @@ class Connections:
                         entry.update(self._local())
                         if entry.get("action_error"):
                             entry["error"] = entry["action_error"]
-                elif not entry.get("busy") and (refresh or time.monotonic() - entry.get("checked", 0) >= PROBE_TTL) and not self.closed:
+                elif entry.get("host") and not entry.get("busy") and (refresh or time.monotonic() - entry.get("checked", 0) >= PROBE_TTL) and not self.closed:
                     self._launch(entry)
                 rows.append({key: value for key, value in entry.items() if key not in {
                     "host", "origin", "checked", "local_result", "action_error", "ssh_revision", "account_key"}})
-            return {"targets": rows, "error": catalog_error, "revision": self.revision}
+            return {"targets": rows, "error": catalog_error, "revision": self.revision,
+                    "discovering": discovering}
 
     def apply(self, identities, action, *, revision=None):
         if action not in {"activate", "restore", "reconnect"} or not isinstance(identities, list) or not identities or len(identities) > MAX_TARGETS + 1:
@@ -377,6 +393,10 @@ class Connections:
                 raise ValueError("设备列表已变化，请重新确认影响范围。")
             if any(identity not in self.entries for identity in identities):
                 raise ValueError("设备列表已变化，请重新确认影响范围。")
+            if any(self.entries[key].get("state") == "offline" for key in identities):
+                raise ValueError("WSL 未运行，请先启动该发行版。")
+            if any(self.entries[key].get("unavailable") for key in identities):
+                raise ValueError("未找到该 WSL 用户的 Codex 配置。")
             if action == "reconnect" and (len(identities) != 1 or identities[0] == "local"):
                 raise ValueError("请选择一台服务器重新连接 Codex。")
             if any(self.entries[identity].get("busy") for identity in identities):

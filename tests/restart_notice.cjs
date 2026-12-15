@@ -269,8 +269,8 @@ async function run() {
       ?'重启 ChatGPT 并重新连接 WSL 后生效':'Restart ChatGPT and reconnect WSL to apply');
     const message=await page.locator('#restart-notice-message').textContent();
     assert.equal(message,language==='zh'
-      ?'检测到 ChatGPT 重启后自动清除提醒。未检测到时可手动确认 ChatGPT 已重启 · WSL 仍需手动确认'
-      :'Restart detection clears the reminder automatically. Select ChatGPT restarted if needed · Confirm WSL reconnections manually');
+      ?'检测到 ChatGPT 重启后自动清除提醒。未检测到时可手动确认 ChatGPT 已重启 · 通过本软件重连 WSL 后，自动清除对应提醒'
+      :'Restart detection clears the reminder automatically. Select ChatGPT restarted if needed · Reconnecting WSL here clears its reminder automatically');
     assert.equal(await page.locator('.restart-notice-heading #restart-notice-chatgpt').count(),0);
     assert.equal(await inlineConfirmation.isEnabled(),true);
     const appearance=await inlineConfirmation.evaluate(node=>{

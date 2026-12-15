@@ -13,7 +13,7 @@ globalThis.InspectorConnections = {
     const nativeHints=nativePopover&&"interestForElement" in HTMLButtonElement.prototype&&CSS.supports("position-area: right");
     let hintId=0;
     const nodes=new Map(), confirmNodes=new Map(), pending=new Map(), reconnectPrompts=new Map();
-    let rows=[],hasServers=false,loading=false,submitting=false,catalogError="",revision="",timer=null;
+    let rows=[],hasServers=false,discovering=false,loading=false,submitting=false,catalogError="",revision="",timer=null;
     let mode=null,openTimer=null,closeTimer=null,focusOnOpen=false;
     let plan=null,finished=false,disposed=false;
     const text=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
@@ -24,15 +24,17 @@ globalThis.InspectorConnections = {
     const desired=action=>action==="activate"?"connected":"disconnected";
     const operationError=(row,action)=>row.error||(action==="reconnect"?row.codex_reconnect?.error:"");
     const completed=(row,action)=>action==="reconnect"?row.codex_reconnect?.state==="reloaded":row.state===desired(action);
-    const needsReconnect=row=>row.reload_required&&!row.error;
-    const pendingLabels={connection:"Codex 接入",capacity_retry:"容量重试次数",image_analysis_mode:"图片解析",unrecorded:"设置项未记录"};
+    const unavailable=row=>row.state==="offline"||row.unavailable;
+    const needsReconnect=row=>row.reload_required&&!row.error&&!unavailable(row);
+    const pendingLabels={connection:"Codex 接入",capacity_retry:"容量重试次数",image_analysis_mode:"图片解析",wsl:"WSL 配置",unrecorded:"设置项未记录"};
     function pendingTooltip(row) {
-      if(!row.reload_required||row.id==="local")return "";
+      if(!row.reload_required||row.id==="local"||unavailable(row))return "";
       const pending=new Set(Array.isArray(row.pending_settings)?row.pending_settings:[]);
       const names=Object.entries(pendingLabels).filter(([key])=>pending.has(key)).map(([,label])=>tr(label));
       return [tr("待重连生效设置："),...(names.length?names:[tr("设置项未记录")]).map(name=>"• "+name)].join("\n");
     }
     function stateText(row) {
+      if(row.state==="offline")return tr("WSL 未运行，请先启动该发行版。");
       if(row.busy)return tr(row.action==="reconnect"?"正在重新连接…":row.action==="activate"?"正在接入…":row.action==="restore"?"正在断开…":"正在检查…");
       if(row.error||row.state==="error")return tr("接入异常");
       const value=tr(row.state==="connected"?"已接入":row.state==="disconnected"?"已断开":"待检查");
@@ -40,6 +42,7 @@ globalThis.InspectorConnections = {
       return value+(row.warning_count?" · "+tr("部分配置未完成，请检查此设备的接入详情。"):"");
     }
     function statusIndicator(row,pending) {
+      if(row.state==="offline")return {kind:"offline",message:stateText(row)};
       const reload=pending||(row.reload_required?tr("配置待生效，请重启 ChatGPT App。"):"");
       const error=row.error||row.codex_reconnect?.error;
       if(error||row.state==="error")return {kind:"error",message:[
@@ -128,10 +131,11 @@ globalThis.InspectorConnections = {
           button.setAttribute("aria-label",tr(action==="activate"?"接入":"断开"));
           button.title=tr(action==="activate"?"接入服务器":"断开服务器")+" · "+row.name;
           button.setAttribute("aria-pressed",String(row.state===desired(action)&&!row.error));
-          button.disabled=busy(row)||submitting||(row.state===desired(action)&&!row.error);
+          button.disabled=!!unavailable(row)||busy(row)||submitting||(row.state===desired(action)&&!row.error);
         }
+        value.reconnect.disabled=!!unavailable(row);
         const nativeHint=row.codex_reconnect?.error||row.codex_reconnect?.warning;
-        const description=[pending,tr(nativeHint||"")].filter(Boolean).join("\n")
+        const description=unavailable(row)?stateLabel:[pending,tr(nativeHint||"")].filter(Boolean).join("\n")
           ||tr("重载此服务器当前账号的 Codex 后台，使配置生效。");
         reconnectHint(value,pending,description);
       }
@@ -156,7 +160,7 @@ globalThis.InspectorConnections = {
       const failed=finished&&selected.some(row=>operationError(row,plan.action)||!completed(row,plan.action));
       const followup=plan.followup&&!plan.submitted;
       applyButton.hidden=finished&&!failed;
-      applyButton.disabled=submitting||running||selected.some(busy)||!!catalogError;
+      applyButton.disabled=submitting||running||selected.some(busy)||selected.some(unavailable)||!!catalogError;
       text(applyButton,tr(submitting||running?"正在执行…":failed?"重试":followup?"立即重连":
         plan.action==="reconnect"?"确认重新连接":plan.action==="activate"?"确认接入":"确认断开"));
       text(cancelButton,tr(finished?"完成":running?"关闭":followup?"稍后重连":"取消"));
@@ -220,7 +224,7 @@ globalThis.InspectorConnections = {
     function schedule() {
       clearTimeout(timer);
       if(disposed)return;
-      if(pending.size||rows.some(row=>row.busy))timer=setTimeout(poll,700);
+      if(discovering||pending.size||rows.some(row=>row.busy))timer=setTimeout(poll,700);
       else if(isOpen()||dialog.open)timer=setTimeout(poll,15000);
     }
     async function poll() {
@@ -231,7 +235,8 @@ globalThis.InspectorConnections = {
       try {
         const value=await request("/api/connections");
         if(!Array.isArray(value.targets))throw Error(tr("无法读取设备接入状态。"));
-        rows=value.targets.filter(row=>row.kind==="ssh");
+        discovering=!!value.discovering;
+        rows=value.targets.filter(row=>row.kind==="ssh"||row.kind==="wsl");
         hasServers=rows.length>0;catalogError=value.error||"";revision=value.revision;
         if(!hasServers)hide();
         for(const [id,{operationId,action}] of observed) {
@@ -245,6 +250,7 @@ globalThis.InspectorConnections = {
         }
         if(plan?.submitted&&!plan.targets.some(row=>pending.has(row.id)))finished=true;
       } catch(error) {
+        discovering=false;
         if(error.status===404){rows=[];catalogError=tr("当前运行版本不支持设备接入管理，请更新 EXE 后使用。");}
         else catalogError=error.message;
       }
@@ -274,11 +280,18 @@ globalThis.InspectorConnections = {
     function openConfirmation(action,target,followup=false) {
       hide();finished=false;plan={action,targets:[{id:target.id,name:target.name}],revision,submitted:false,followup,error:""};
       confirmNodes.clear();get("devices-confirm-targets").replaceChildren();
-      text(get("devices-confirm-title"),tr(followup?"现在重新连接 Codex？":action==="reconnect"?"重新连接 Codex":action==="activate"?"接入服务器":"断开服务器"));
-      text(get("devices-confirm-description"),tr(action==="reconnect"?"将重载所选服务器当前账号的 Codex 后台，使配置生效。该账号正在执行或排队的任务可能中断。":action==="activate"?
-        "软件会先验证连接，再备份并更新此服务器的 Codex 配置。":
-        "将恢复此服务器的原始出口并开启 Codex 原生压缩。中转服务保持运行。"));
-      text(get("devices-confirm-hint"),tr(action==="reconnect"?"ChatGPT 将短暂断开该服务器并尝试自动恢复连接。中转服务保持运行。":"配置变更后，请重新连接该服务器的 Codex。"));
+      const wsl=target.kind==="wsl",reconnect=action==="reconnect",activate=action==="activate";
+      const title=wsl?(activate?"接入 WSL":"断开 WSL"):(activate?"接入服务器":"断开服务器");
+      text(get("devices-confirm-title"),tr(followup?"现在重新连接 Codex？":reconnect?"重新连接 Codex":title));
+      const description=wsl
+        ?reconnect?"将重载该发行版当前用户的 Codex 后台，正在执行或排队的任务可能中断。":
+          activate?"将验证该发行版与本机中转的连接，备份并更新其 Codex 配置。":"该发行版的 Codex 请求将停止通过本软件转发，其他设备不受影响。"
+        :reconnect?"将重载所选服务器当前账号的 Codex 后台，使配置生效。该账号正在执行或排队的任务可能中断。":
+          activate?"软件会先验证连接，再备份并更新此服务器的 Codex 配置。":"将恢复此服务器的原始出口并开启 Codex 原生压缩。中转服务保持运行。";
+      text(get("devices-confirm-description"),tr(description));
+      text(get("devices-confirm-hint"),tr(wsl
+        ?reconnect?"仅重新连接该发行版的 Codex，中转服务保持运行。":"配置变更后，请重新连接该发行版的 Codex。"
+        :reconnect?"ChatGPT 将短暂断开该服务器并尝试自动恢复连接。中转服务保持运行。":"配置变更后，请重新连接该服务器的 Codex。"));
       renderConfirmation();
       if(dialog.open)cancelButton.focus();
       else dialog.showModal();
@@ -308,7 +321,7 @@ globalThis.InspectorConnections = {
     }
     if(!nativePopover){panel.hidden=true;panel.classList.add("connection-panel-fallback");}
     else panel.addEventListener("toggle",()=>{if(!isOpen()&&servers.getAttribute("aria-expanded")==="true")hide();});
-    // Discover a first SSH target without opening a popup over the local switch.
+    // Discover the first SSH or WSL target without covering the local switch.
     for(const event of ["pointerenter","focusin"])controls.addEventListener(event,()=>{
       if(!hasServers)poll();
     });
@@ -527,7 +540,7 @@ globalThis.InspectorRestartNotice = {
           :"重启后可选择 {confirm}，清除提醒").split("{confirm}")
         :[t(wsl?"完成上述操作后再确认；确认只清除提醒":optimizer?"重启本软件后，状态会自动更新":"暂无待生效项目；新请求使用已保存的配置")];
       $("restart-notice-message-start").textContent=failure?t(failure)+(chatgpt?" "+messageStart:""):messageStart;
-      $("restart-notice-message-end").textContent=messageEnd+(chatgpt&&wsl&&!failure?" · "+t("WSL 仍需手动确认"):"");
+      $("restart-notice-message-end").textContent=messageEnd+(chatgpt&&wsl&&!failure?" · "+t("通过本软件重连 WSL 后，自动清除对应提醒"):"");
       message.classList.toggle("error",!!failure);
       for(const target of ["chatgpt","wsl"]) {
         const button=$("restart-notice-"+target),needed=target==="chatgpt"?chatgpt:wsl;
@@ -2433,7 +2446,7 @@ function renderLinuxStorageTargets(remote) {
   const status=state.status;
   const wsl=status.wsl_connection||{},targets=new Map();
   for(const row of remote?.targets||[]) {
-    if(row.kind==="ssh")targets.set(row.id,{name:row.name,storage:row.image_storage});
+    if(row.kind==="ssh"||row.kind==="wsl")targets.set(row.id,{name:row.name,storage:row.image_storage});
   }
   for(const row of [...(wsl.deferred||[]),...(wsl.detected||[]),...(wsl.targets||[])]) {
     if(row.id)targets.set(row.id,{name:"WSL · "+row.distribution,storage:row.image_storage});
