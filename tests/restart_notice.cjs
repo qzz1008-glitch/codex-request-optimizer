@@ -115,7 +115,7 @@ async function run() {
   assert((await page.locator('#restart-notice-title').textContent()).includes('WSL'));
   assert.equal(await page.locator('#restart-notice-chatgpt').evaluate(node=>node.hidden),true);
   assert.equal(await page.locator('#restart-notice-open img').count(),0);
-  assert((await page.locator('#restart-notice-open').getAttribute('title')).includes('HTTPS required'));
+  assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('HTTPS required'));
   const problems=await page.evaluate(()=>InspectorRestartNotice.connectionProblems(statusData));
   assert.equal(problems.length,2);assert(problems.some(row=>row.detail.includes('connection refused')));
   await page.evaluate(()=>{notice.change('compact_tokens',null,200000);});
@@ -147,8 +147,8 @@ async function run() {
   assert.equal(await page.locator('dialog[open]').count(),0,'automatic synchronization must not open a result window');
   assert.equal(await page.locator('#connection-resume-dialog').count(),0);
   assert((await page.locator('#restart-notice-title').textContent()).includes('WSL'));
-  assert((await page.locator('#restart-notice-open').getAttribute('title')).includes('WSL'));
-  assert((await page.locator('#restart-notice-open').getAttribute('title')).includes('C:/fixture/logs'));
+  assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('WSL'));
+  assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('C:/fixture/logs'));
   assert.equal(await page.locator('a[href*="connection-diagnostics"]').count(),0);
   await page.evaluate(()=>{
     statusData.wsl_connection={targets:[],warnings:[]};statusData.connection_resume={id:'sync-2',state:'complete',result:{changed:false,reload_required:true}};
@@ -162,7 +162,7 @@ async function run() {
   await page.evaluate(()=>{
     statusData.connection_resume={id:'sync-3',state:'attention',attempt:3,error:'Synthetic sync failure',result:{}};renderConnectionResume();notice.ingest();
   });
-  assert((await page.locator('#restart-notice-open').getAttribute('title')).includes('Synthetic sync failure'));
+  assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('Synthetic sync failure'));
   assert.equal(await page.locator('#notice').evaluate(node=>node.hidden),true,'connection failures do not appear in the footer');
   assert.equal(await page.locator('dialog[open]').count(),0,'errors use the header without a window');
   assert.deepEqual(await rects(page,syncIds),syncReady);cases++;
@@ -267,7 +267,7 @@ async function run() {
   for(const language of ['zh','en'])for(const width of [320,420,1120]) {
     await page.setViewportSize({width,height:900});
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
-    assert.equal(await page.locator('#restart-notice-open').getAttribute('title'),language==='zh'
+    assert.equal(await page.locator('#restart-notice-open').getAttribute('data-hint'),language==='zh'
       ?'待重启 ChatGPT 生效设置：图片解析\nWSL：WSL 配置 · Ubuntu'
       :'Settings pending a ChatGPT restart: Image\nWSL: WSL configuration · Ubuntu');
     assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'
@@ -310,13 +310,13 @@ async function run() {
   assert.notEqual(await surface.evaluate(node=>getComputedStyle(node).backgroundColor),pendingColor,'errors have a distinct color');
   assert.equal(await page.locator('#restart-notice-open').getAttribute('data-state'),'error');
   assert.equal(await page.locator('#restart-notice-open').textContent(),'接入异常','errors take priority over a pending restart');
-  assert((await page.locator('#restart-notice-open').getAttribute('title')).includes('Synthetic connection warning'));
-  assert(!(await page.locator('#restart-notice-open').getAttribute('title')).includes('待重启'));
+  assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('Synthetic connection warning'));
+  assert(!(await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('待重启'));
   assert.equal(await page.locator('#notice').evaluate(node=>node.hidden),true);
   for(const language of ['zh','en']) {
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
     assert.equal(await page.locator('#restart-notice-open').textContent(),language==='en'?'Connection issue':'接入异常');
-    assert((await page.locator('#restart-notice-open').getAttribute('title')).includes(language==='en'?'Click to open the log folder':'点击打开日志目录'));
+    assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes(language==='en'?'Click to open the log folder':'点击打开日志目录'));
     await page.locator('#restart-notice-open').click();
     assert.deepEqual(await page.evaluate(()=>calls.at(-1)),['/api/open-directory',{path:'C:/fixture/active-logs'}],'open the active log folder, not a pending setting');
     assert.equal(await page.locator('dialog[open]').count(),0,'the warning badge opens logs instead of settings');

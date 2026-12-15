@@ -108,7 +108,7 @@ const localControls=[
         assert.equal(new Set(groups).size,1,'Same shape and size for local and remote switches');
         const pairs=await page.locator('#request-compression,.connection-device-actions').evaluateAll(nodes=>
           nodes.map(group=>[...group.querySelectorAll('button')].map(button=>({
-            label:button.getAttribute('aria-label'),title:button.title,text:button.textContent.trim(),
+            label:button.getAttribute('aria-label'),title:button.dataset.hint,text:button.textContent.trim(),
             icon:button.querySelector('svg[aria-hidden="true"] path')?.getAttribute('d')
           }))));
         for(const [index,pair] of pairs.entries()){
@@ -385,7 +385,7 @@ const localControls=[
         await hint.waitFor({state:'visible',timeout:2500});
         assert(await reconnect.evaluate(btn=>document.activeElement===btn),'Keyboard focus shows the hint without activating reconnect');
       }else{
-        assert.equal(await reconnect.getAttribute('title'),pendingHint);
+        assert.equal(await reconnect.getAttribute('data-hint'),pendingHint);
         assert.equal(await reconnect.getAttribute('aria-description'),pendingHint);
       }
       await reconnect.click();await page.locator('#devices-confirm-apply').click();
@@ -473,10 +473,10 @@ const localControls=[
       await reopenPanel();
       await page.waitForFunction(()=>document.querySelectorAll('.connection-device').length===2);
       assert.deepEqual(await reconnect.evaluateAll(buttons=>buttons.map(b=>b.classList.contains('needs-reconnect'))),[true,false]);
-      assert.match(await reconnect.first().evaluate(btn=>btn.interestForElement?.textContent||btn.title),/Settings requiring reconnection:/);
+      assert.match(await reconnect.first().evaluate(btn=>btn.interestForElement?.textContent||btn.dataset.hint),/Settings requiring reconnection:/);
       await serverAddress.last().hover();
       assert.equal(await serverAddress.last().getAttribute('data-status'),'warning');
-      assert.match(await serverAddress.last().getAttribute('title'),/Check configuration/);
+      assert.match(await serverAddress.last().getAttribute('data-hint'),/Check configuration/);
       await assertAlignment(true);
       const restartBadge=page.locator('#restart-notice-open');
       await restartBadge.evaluate(node=>{node.dataset.visible='true';node.dataset.state='pending';});

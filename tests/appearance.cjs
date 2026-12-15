@@ -27,7 +27,7 @@ async function checkLogoMotion(page){
   await page.bringToFront();
   await page.locator('#compression-connect[aria-pressed=true]').waitFor();
   const logo=page.locator('.brand');
-  assert.equal(await logo.locator('button,[role="button"],[tabindex],[title]').count(),0,'The mark has no toggle or tooltip');
+  assert.equal(await logo.locator('button,[role="button"],[tabindex],[title],[data-hint]').count(),0,'The mark has no toggle or tooltip');
   // Hit testing checks the clip outline, but does not see transparency inside it.
   const fade=await logo.evaluate(el=>{
     const flow=el.querySelector('.logo-flow'),mask=el.querySelector('#header-logo-opacity');
@@ -336,7 +336,7 @@ async function run(){
     assert.equal(await page.locator('.brand svg').isVisible(),true,'Logo renders even on a host serving only the original UI files');
     assert.equal(await page.locator('.brand img').count(),0);
     assert.deepEqual(await page.locator('#view-toggle button').evaluateAll(buttons=>buttons.map(button=>
-      [button.textContent.trim(),button.title,button.getAttribute('aria-label')])),
+      [button.textContent.trim(),button.dataset.hint,button.getAttribute('aria-label')])),
       ['记录','趋势','共享'].map(name=>['',name,name]));
     assert.equal(await page.locator('.app-header').evaluate(header=>{
       const views=header.querySelector('#view-toggle').getBoundingClientRect();

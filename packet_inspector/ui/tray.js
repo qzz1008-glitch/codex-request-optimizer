@@ -4,6 +4,7 @@
   let legacyScope=null,legacyScopeAt=0;
   const buttons=[document.getElementById("tray-open"),document.getElementById("tray-restart"),document.getElementById("tray-exit")];
   uiI18n.floatingFeedback();
+  uiI18n.hoverHints();
   const api=()=>window.pywebview?.api;
   const setText=(node,text)=>{if(node.textContent!==text)node.textContent=text;};
   const knownCount=value=>Number.isSafeInteger(value)&&value>=0;
@@ -56,8 +57,8 @@
       const start=new Date(first*1000),end=new Date(last*1000),pad=value=>String(value).padStart(2,"0");
       const short=date=>pad(date.getMonth()+1)+"/"+pad(date.getDate())+" "+pad(date.getHours())+":"+pad(date.getMinutes());
       setText(range,short(start)+(first===last?"":" – "+short(end)));
-      range.title=t("记录时间范围")+": "+start.toLocaleString()+" – "+end.toLocaleString();
-    } else {setText(range,"—");range.title=t("记录时间范围");}
+      range.dataset.hint=start.toLocaleString()+(first===last?"":" – "+end.toLocaleString());
+    } else {setText(range,"—");delete range.dataset.hint;}
     measure();
   }
   function measure() {
@@ -104,12 +105,12 @@
     const error=document.getElementById("tray-error");error.hidden=true;
     const bridge=api();
     if(typeof bridge?.[name]!=="function") {
-      setText(error,t("托盘窗口需要更新，请升级并重新打开本软件。"));error.title=error.textContent;error.hidden=false;
+      setText(error,t("托盘窗口需要更新，请升级并重新打开本软件。"));error.dataset.hintOverflow="";error.hidden=false;
       return;
     }
     busy=true;for(const button of buttons)button.disabled=true;
     try {const result=await bridge[name]();if(result?.ok===false)throw Error(result.error);}
-    catch(_) {setText(error,t("无法完成操作，请稍后重试。"));error.title=error.textContent;error.hidden=false;}
+    catch(_) {setText(error,t("无法完成操作，请稍后重试。"));error.dataset.hintOverflow="";error.hidden=false;}
     finally {busy=false;for(const button of buttons)button.disabled=false;}
   }
   buttons[0].addEventListener("click",()=>action("open_main"));buttons[1].addEventListener("click",()=>action("restart_service"));buttons[2].addEventListener("click",()=>action("exit_app"));

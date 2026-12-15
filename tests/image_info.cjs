@@ -65,10 +65,10 @@ const paths=[directory+filename,directory+"参考图 & icon.PNG","C:\\Other\\sec
     codex_inspector_image_source_path:temporary[0]}})),[],"Retired paths are also hidden in old image analysis records");
   const info=context.renderImagePaths(paths),actions=buttons(info);
   assert.equal(actions.length,8,"One folder action per directory and viewer/folder actions beside every image");
-  assert.deepEqual(actions.map(button=>button.title),["打开路径","查看图片","在文件夹中显示","查看图片","在文件夹中显示","打开路径","查看图片","在文件夹中显示"]);
+  assert.deepEqual(actions.map(button=>button.dataset.hint),["打开路径","查看图片","在文件夹中显示","查看图片","在文件夹中显示","打开路径","查看图片","在文件夹中显示"]);
   assert.deepEqual(descendants(info,"code").map(node=>node.textContent),[directory,filename,"参考图 & icon.PNG","C:\\Other\\","second.webp"]);
   for(const button of actions){
-    assert.equal(button.type,"button");assert.equal(button.attributes["aria-label"],button.title);
+    assert.equal(button.type,"button");assert.equal(button.attributes["aria-label"],button.dataset.hint);
     assert.equal(button.children[0].tagName,"svg");assert.equal(button.children[0].attributes["aria-hidden"],"true");
     assert.equal(button.disabled,false);assert.equal(button.textContent,"");
   }
@@ -102,7 +102,7 @@ const paths=[directory+filename,directory+"参考图 & icon.PNG","C:\\Other\\sec
   await click(unsupported[1]);assert.equal(errors.length,1);
   delete context.state.status.reveal_image_supported;
   const legacy=buttons(context.renderImagePaths(paths));
-  assert.equal(legacy[2].disabled,true);assert.equal(legacy[2].title,"更新桌面程序后可在文件夹中选中图片。");
+  assert.equal(legacy[2].disabled,true);assert.equal(legacy[2].dataset.hint,"更新桌面程序后可在文件夹中选中图片。");
   await click(legacy[2]);assert.equal(errors.length,1,"An old desktop must not silently open only the folder");
   assert.equal(buttons(context.renderImagePaths([])).length,0);
   const packetId="a".repeat(32),remotePath="/home/test/cache/images/73k3.jpg";
@@ -114,10 +114,10 @@ const paths=[directory+filename,directory+"参考图 & icon.PNG","C:\\Other\\sec
   const previews=[];context.openImagePreview=(id,path)=>previews.push([id,path]);
   const [localPreview,reveal]=buttons(context.renderImagePaths([paths[1]],{packetId,showDirectoryRow:false}));
   const remoteActions=buttons(context.renderImagePaths([remotePath],remoteOptions));
-  assert.deepEqual(remoteActions.map(button=>button.title),["快速预览"]);
+  assert.deepEqual(remoteActions.map(button=>button.dataset.hint),["快速预览"]);
   assert.equal(localPreview.attributes["aria-haspopup"],"dialog");
   assert.equal(remoteActions[0].className,localPreview.className);
-  assert.equal(reveal.title,"在文件夹中显示");
+  assert.equal(reveal.dataset.hint,"在文件夹中显示");
   await click(localPreview);await click(remoteActions[0]);
   assert.deepEqual(previews,[[packetId,paths[1]],[packetId,remotePath]]);
   console.log("image info actions passed");

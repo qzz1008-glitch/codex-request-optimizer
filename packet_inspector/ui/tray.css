@@ -22,6 +22,8 @@
 :root{--tray-placement-x:auto;--tray-placement-y:auto;--tray-offset-x:0px;--tray-offset-y:0px;--tray-topmost:1;--tray-activate:1;--tray-preserve-overflow-focus:1;--tray-dismiss-outside:1;--tray-dismiss-escape:1;--tray-dismiss-switch:1}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;overflow:hidden}
+.hover-hint{position:fixed;inset:auto;z-index:5;margin:0;padding:0;width:max-content;max-width:calc(100vw - 16px);border-radius:8px;border:1px solid var(--tray-line,#d8e0ed);background:var(--tray-surface,#fff);color:var(--tray-text);font:12px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;box-shadow:0 2px 5px #11274c0a,0 6px 18px #1932571c;overflow:visible;white-space:pre-wrap;overflow-wrap:anywhere}
+.hover-hint>div{max-height:calc(100dvh - 20px);padding:5px 9px;overflow:auto;scrollbar-width:thin}
 body{width:max(var(--tray-width),var(--tray-min-width,0px));background:var(--tray-surface,#fff)}
 .tray-panel{padding:8px;border:1px solid var(--tray-line,#e8ebef);border-radius:12px;background:var(--tray-surface,#fff);user-select:none}
 .tray-heading{display:flex;align-items:center;gap:8px;min-height:28px;padding:2px 12px;font-size:12px;font-weight:600;line-height:18px}

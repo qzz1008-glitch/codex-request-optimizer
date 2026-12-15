@@ -7,7 +7,7 @@ const helpers=source.match(/^const auxiliaryLabels=.*$/m)[0]+'\n'+
   source.match(/^function auxiliarySessionKind\(row\).*$/m)[0]+'\n'+
   source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('function cacheRequestPurpose('))+
   source.slice(source.indexOf('async function sessionPacketPage('),source.indexOf('async function compressedSortedPackets('))+
-  source.slice(source.indexOf('function hasModelTokenUsage('),source.indexOf('const filterLabels ='))+
+  source.slice(source.indexOf('function hasModelTokenUsage('),source.indexOf('function statusLabel('))+
   source.slice(source.indexOf('async function refreshFilters('),source.indexOf('\n}',source.indexOf('async function refreshFilters('))+2);
 const selected={};
 const context={t:value=>value,uiI18n:{labels:value=>value},

@@ -18,7 +18,7 @@ globalThis.InspectorSharing=(()=>{
   function connectionValue(value){
     const full=connectionTime(value);
     if(full==="—")return full;
-    return `<time class="sharing-connection-time" datetime="${new Date(value*1000).toISOString()}" title="${esc(full)}">${esc(full)}</time>`;
+    return `<time class="sharing-connection-time" datetime="${new Date(value*1000).toISOString()}" data-hint-overflow>${esc(full)}</time>`;
   }
   const minimumExpiry=()=>expiryDay((Date.now()+864e5)/1000);
   const defaultExpiry=()=>{const d=new Date();d.setDate(d.getDate()+7);return localDay(d.getTime());};
@@ -74,7 +74,7 @@ globalThis.InspectorSharing=(()=>{
     return `<div class="sharing-card" data-kind="${kind}">
       <form id="${kind}-issue" class="sharing-form"><label>${label("名称")}<input id="${kind}-label" maxlength="80" placeholder="${esc(defaultCredentialName(kind))}" autocomplete="off"></label>
         ${expiryField(kind+"-expiry")}
-        ${kind==="quota"?`<div class="sharing-budget-row"><span class="sharing-budget-label"><label id="quota-budget-label" for="quota-budget">${label("额度")}</label><button id="quota-reference-open" class="sharing-quota-help" type="button" aria-label="${label("额度换算参考")}" aria-haspopup="dialog" aria-controls="quota-reference-dialog">?</button></span><span class="sharing-amount-field"><input id="quota-budget" type="number" value="1" min="1" max="1000000" step="0.01" required aria-labelledby="quota-budget-label" aria-describedby="quota-budget-unit" title="${label("最低 1 美元。")}"><span id="quota-budget-unit" class="sharing-amount-unit">${label("美元")}</span></span></div><div class="sharing-weekly-row"><label for="quota-weekly">${label("每周刷新")}</label><select id="quota-weekly" class="sharing-weekly-select" title="${label("按提供方本机时间，在所选当天零点刷新。")}">${weeklyOptions()}</select></div>`:""}
+        ${kind==="quota"?`<div class="sharing-budget-row"><span class="sharing-budget-label"><label id="quota-budget-label" for="quota-budget">${label("额度")}</label><button id="quota-reference-open" class="sharing-quota-help" type="button" aria-label="${label("额度换算参考")}" aria-haspopup="dialog" aria-controls="quota-reference-dialog">?</button></span><span class="sharing-amount-field"><input id="quota-budget" type="number" value="1" min="1" max="1000000" step="0.01" required aria-labelledby="quota-budget-label" aria-describedby="quota-budget-unit" data-hint="${label("最低 1 美元。")}"><span id="quota-budget-unit" class="sharing-amount-unit">${label("美元")}</span></span></div><div class="sharing-weekly-row"><label for="quota-weekly">${label("每周刷新")}</label><select id="quota-weekly" class="sharing-weekly-select" data-hint="${label("按提供方本机时间，在所选当天零点刷新。")}">${weeklyOptions()}</select></div>`:""}
       </form>
       <form id="${kind}-borrow" class="sharing-form" hidden><label>${label("名称")}<input id="${kind}-borrow-label" maxlength="80" placeholder="${esc(defaultCredentialName(kind,"in"))}" autocomplete="off"></label><label>${label("凭据")}<input id="${kind}-borrow-link" type="password" autocomplete="off" spellcheck="false" required placeholder="${kind==="quota"?"codex-share":"codex-exit"}://…"></label></form>
       <div class="sharing-actions"><button class="primary sharing-copy-button" type="submit" form="${kind}-issue" id="${kind}-generate">${label("生成凭据")}</button><button class="primary" type="submit" form="${kind}-borrow" id="${kind}-activate" hidden>${label("保存凭据")}</button></div>
@@ -216,7 +216,7 @@ globalThis.InspectorSharing=(()=>{
   function statusControl(row){
     const out=row.direction==="out",enabled=out?lending(row):isActive(row);
     return `<button type="button" class="sharing-status-button" data-action="${out?"toggle":"use"}" data-id="${esc(row.id)}"
-      data-state="${statusState(row,enabled)}" aria-pressed="${enabled}" aria-label="${label("启用凭据")}" title="${label(enabled?"停用":"启用")}"></button>`;
+      data-state="${statusState(row,enabled)}" aria-pressed="${enabled}" aria-label="${label("启用凭据")}" data-hint="${label(enabled?"停用":"启用")}"></button>`;
   }
   function previewStatusChange(button,row,enabled){
     // Keep the confirmed snapshot intact until the server accepts the change.
@@ -224,7 +224,7 @@ globalThis.InspectorSharing=(()=>{
     function show(control,pressed){
       control.setAttribute("aria-pressed",String(pressed));
       control.dataset.state=statusState(row,pressed);
-      control.title=tr("正在切换…");
+      control.dataset.hint=tr("正在切换…");
       control.closest("td").dataset.state=pressed?"enabled":"disabled";
       if(borrowed)control.closest("tr").classList.toggle("current",pressed);
     }
@@ -235,24 +235,24 @@ globalThis.InspectorSharing=(()=>{
     show(button,enabled);
   }
   function fieldValue(row,field,text){
-    if(row.direction!=="out"&&field!=="label")return `<span title="${label("由提供方管理")}">${text}</span>`;
-    const handle=field==="label"?`<button type="button" class="sharing-drag-handle" draggable="true" data-drag-id="${row.id}" title="${label("拖动排序")}" aria-label="${label("拖动排序")} · ${esc(row.label)}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"><svg viewBox="0 0 12 18" aria-hidden="true"><circle cx="3" cy="4" r="1"/><circle cx="9" cy="4" r="1"/><circle cx="3" cy="9" r="1"/><circle cx="9" cy="9" r="1"/><circle cx="3" cy="14" r="1"/><circle cx="9" cy="14" r="1"/></svg></button>`:"";
-    return handle+`<button type="button" class="sharing-cell-value${field==="expires_at"?" sharing-expiry-trigger":""}" data-action="field" data-field="${field}" data-id="${row.id}" aria-controls="${field==="expires_at"?"sharing-inline-expiry-calendar":"sharing-inline-editor"}" aria-expanded="false" title="${label("点击修改")}">${text}</button>`;
+    if(row.direction!=="out"&&field!=="label")return `<span data-hint="${label("由提供方管理")}">${text}</span>`;
+    const handle=field==="label"?`<button type="button" class="sharing-drag-handle" draggable="true" data-drag-id="${row.id}" data-hint="${label("拖动排序")}" aria-label="${label("拖动排序")} · ${esc(row.label)}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"><svg viewBox="0 0 12 18" aria-hidden="true"><circle cx="3" cy="4" r="1"/><circle cx="9" cy="4" r="1"/><circle cx="3" cy="9" r="1"/><circle cx="9" cy="9" r="1"/><circle cx="3" cy="14" r="1"/><circle cx="9" cy="14" r="1"/></svg></button>`:"";
+    return handle+`<button type="button" class="sharing-cell-value${field==="expires_at"?" sharing-expiry-trigger":""}" data-action="field" data-field="${field}" data-id="${row.id}" aria-controls="${field==="expires_at"?"sharing-inline-expiry-calendar":"sharing-inline-editor"}" aria-expanded="false" data-hint="${label("点击修改")}">${text}</button>`;
   }
   function weeklyValue(row){
     const value=weeklyDay(row);
-    if(value===undefined)return `<small title="${label("由提供方管理")}">—</small>`;
-    return `<span class="sharing-weekly-control"><span class="sharing-weekly-value" aria-hidden="true">${esc(weeklyLabel(value))}</span><select class="sharing-weekly-select" data-action="weekly" data-id="${row.id}" aria-label="${label("每周刷新")}" title="${label(row.direction==="in"?"由提供方管理":"按提供方本机时间，在所选当天零点刷新。")}"${row.direction==="in"?" disabled":""}>${weeklyOptions(value,false)}</select></span>`;
+    if(value===undefined)return `<small data-hint="${label("由提供方管理")}">—</small>`;
+    return `<span class="sharing-weekly-control"><span class="sharing-weekly-value" aria-hidden="true">${esc(weeklyLabel(value))}</span><select class="sharing-weekly-select" data-action="weekly" data-id="${row.id}" aria-label="${label("每周刷新")}" data-hint="${label(row.direction==="in"?"由提供方管理":"按提供方本机时间，在所选当天零点刷新。")}"${row.direction==="in"?" disabled":""}>${weeklyOptions(value,false)}</select></span>`;
   }
   function quotaUsage(row){
     const d=data(row),used=d.period_cost_nanos,budget=d.budget_nanos,knownUsed=Number.isFinite(used)&&used>=0,knownBudget=Number.isFinite(budget)&&budget>=0;
     const amount=knownUsed?money(used,[row]):"—",limit=knownBudget?budget===0?tr("不限"):dollars(budget):"—",text=amount+" / "+limit;
-    const progress=knownUsed&&knownBudget&&budget>0?`<progress class="sharing-budget-progress" max="${budget}" value="${Math.min(used,budget)}" data-full="${used>=budget}" aria-label="${label("已用 / 额度")}" aria-valuetext="${esc(text)}" title="${esc(text)}"></progress>`:"";
+    const progress=knownUsed&&knownBudget&&budget>0?`<progress class="sharing-budget-progress" max="${budget}" value="${Math.min(used,budget)}" data-full="${used>=budget}" aria-label="${label("已用 / 额度")}" aria-valuetext="${esc(text)}"></progress>`:"";
     return `<div class="sharing-budget-cell"><span><span class="sharing-value sharing-used">${knownUsed?fieldValue(row,"used",esc(amount)):"—"}</span><span class="sharing-value-separator"> / </span><span class="sharing-value sharing-limit">${fieldValue(row,"budget",esc(limit))}</span></span>${progress}</div>`;
   }
   function credentialActions(row){
     const anchor="sharing-copy-"+row.id,copied=copiedButtons.has(anchor),id=esc(row.id);
-    const copyButton=row.direction==="out"?`<button type="button" id="${esc(anchor)}" class="sharing-copy-button" data-copied="${copied}" data-action="copy" data-id="${id}" title="${label(copied?"已复制，仅供一台机器使用":"复制凭据")}" aria-label="${label("复制凭据")}">
+    const copyButton=row.direction==="out"?`<button type="button" id="${esc(anchor)}" class="sharing-copy-button" data-copied="${copied}" data-action="copy" data-id="${id}" data-hint="${label(copied?"已复制，仅供一台机器使用":"复制凭据")}" aria-label="${label("复制凭据")}">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path class="sharing-copy-glyph" d="M9 9h11v11H9zM15 6V4H4v11h2"/>
         <path class="sharing-copy-check" d="M5 12l4 4L19 6"/>
@@ -260,7 +260,7 @@ globalThis.InspectorSharing=(()=>{
     </button>`:"";
     const deleteLabel=label("删除凭据");
     return `<div class="sharing-row-actions">${copyButton}
-      <button type="button" class="sharing-row-delete" data-action="delete" data-id="${id}" title="${deleteLabel}" aria-label="${deleteLabel}">
+      <button type="button" class="sharing-row-delete" data-action="delete" data-id="${id}" data-hint="${deleteLabel}" aria-label="${deleteLabel}">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M4 7h16M9 7V4h6v3M18 7l-1 13H7L6 7m4 3v6m4-6v6"/>
         </svg>
@@ -273,7 +273,7 @@ globalThis.InspectorSharing=(()=>{
     const headers=quota?["凭据名称","额度使用","累计用量","期限","每周刷新","状态","操作"]:["凭据名称","上传 / 下载流量","期限","最近连接","状态","操作"];
     get(kind+"-table-head").innerHTML=`<tr>${headers.map(value=>`<th>${label(value)}</th>`).join("")}</tr>`;
     get(kind+"-credential-rows").innerHTML=rows.map(row=>{const d=data(row),out=row.direction==="out";
-      return `<tr class="${[isActive(row)?"current":"",recentId===row.id?"sharing-recent":""].filter(Boolean).join(" ")}" data-credential-id="${esc(row.id)}"><td>${fieldValue(row,"label",`<strong title="${esc(row.label)}">${esc(row.label)}</strong>`)}</td><td>${quota?quotaUsage(row):`<span class="sharing-value sharing-upload" title="${esc(bytes(d.totals?.sent_bytes))}">${esc(bytes(d.totals?.sent_bytes))}</span><span class="sharing-value-separator"> / </span><span class="sharing-value sharing-download" title="${esc(bytes(d.totals?.received_bytes))}">${esc(bytes(d.totals?.received_bytes))}</span>`}</td>${quota?`<td>${esc(money(d.totals?.cost_nanos,[row]))}</td>`:""}<td><span class="sharing-expiry-cell" data-expired="${expired(row)}"${expired(row)?` title="${label("已过期")}"`:""}>${fieldValue(row,"expires_at",esc(d.expires_at===undefined?"—":date(d.expires_at)))}</span></td>${quota?`<td class="sharing-weekly-cell">${weeklyValue(row)}</td>`:`<td class="sharing-last-connected">${connectionValue(d.last_seen)}</td>`}<td class="sharing-row-status" data-state="${(out?lending(row):isActive(row))?"enabled":"disabled"}">${statusControl(row)}</td><td>${credentialActions(row)}</td></tr>`;
+      return `<tr class="${[isActive(row)?"current":"",recentId===row.id?"sharing-recent":""].filter(Boolean).join(" ")}" data-credential-id="${esc(row.id)}"><td>${fieldValue(row,"label",`<strong data-hint-overflow>${esc(row.label)}</strong>`)}</td><td>${quota?quotaUsage(row):`<span class="sharing-value sharing-upload" data-hint-overflow>${esc(bytes(d.totals?.sent_bytes))}</span><span class="sharing-value-separator"> / </span><span class="sharing-value sharing-download" data-hint-overflow>${esc(bytes(d.totals?.received_bytes))}</span>`}</td>${quota?`<td>${esc(money(d.totals?.cost_nanos,[row]))}</td>`:""}<td><span class="sharing-expiry-cell" data-expired="${expired(row)}"${expired(row)?` data-hint="${label("已过期")}"`:""}>${fieldValue(row,"expires_at",esc(d.expires_at===undefined?"—":date(d.expires_at)))}</span></td>${quota?`<td class="sharing-weekly-cell">${weeklyValue(row)}</td>`:`<td class="sharing-last-connected">${connectionValue(d.last_seen)}</td>`}<td class="sharing-row-status" data-state="${(out?lending(row):isActive(row))?"enabled":"disabled"}">${statusControl(row)}</td><td>${credentialActions(row)}</td></tr>`;
     }).join("");
     get(kind+"-empty").hidden=rows.length>0;
   }
@@ -481,16 +481,16 @@ globalThis.InspectorSharing=(()=>{
     const button=get(anchor);if(!button)return;
     const previous=copiedButtons.get(anchor);clearTimeout(previous?.timer);
     const rowCopy=anchor.startsWith("sharing-copy-");
-    const item={caption:rowCopy?null:"生成凭据",title:rowCopy?"复制凭据":previous?.title??button.title??""};
+    const item={caption:rowCopy?null:"生成凭据",title:rowCopy?"复制凭据":previous?.title??button.dataset.hint??""};
     copiedButtons.set(anchor,item);
     if(item.caption)button.textContent=tr("已复制");
-    button.dataset.copied="true";button.title=tr("已复制，仅供一台机器使用");
+    button.dataset.copied="true";button.dataset.hint=tr("已复制，仅供一台机器使用");
     item.timer=setTimeout(()=>{
       if(copiedButtons.get(anchor)!==item)return;
       copiedButtons.delete(anchor);
       const currentButton=get(anchor);if(!currentButton)return;
       if(item.caption)currentButton.textContent=tr(item.caption);
-      currentButton.title=tr(item.title);delete currentButton.dataset.copied;
+      currentButton.dataset.hint=tr(item.title);delete currentButton.dataset.copied;
     },2400);
   }
   async function copy(value,anchor){try{await navigator.clipboard.writeText(value);showCopied(anchor);}catch(_){message("复制失败，请点击凭据旁的复制按钮重试。",true);}}

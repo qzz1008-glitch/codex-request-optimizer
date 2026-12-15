@@ -99,8 +99,8 @@ function rows(){return protection().children.filter(child=>child.dataset.protect
 function headings(){return rows().map(row=>{
   const heading=row.children[0],status=heading.lastChild;
   assert.equal(heading.lastChild.text,row.dataset.triggered==='true'?'✓':'—');
-  assert.equal(status.title,context.t(row.dataset.triggered==='true'?'已触发':'未触发'));
-  assert.equal(status.attributes['aria-label'],status.title);
+  assert.equal(status.dataset.hint,context.t(row.dataset.triggered==='true'?'已触发':'未触发'));
+  assert.equal(status.attributes['aria-label'],status.dataset.hint);
   assert.equal(status.attributes.role,'img');
   assert.equal(row.dataset.mechanism,row.dataset.renderKey.replace('protection:',''));
   return {label:heading.children[0].text,value:status.text};
@@ -126,7 +126,7 @@ for(let mask=0;mask<16;mask++) {
     assert.equal(markers.attributes.role,'img');
     assert.deepEqual(Array.from(markers.children,child=>child.dataset.mechanism),active,'Simultaneous mechanisms must all remain visible');
     assert.equal(markers.attributes['aria-label'],active.map(key=>labels[mechanisms.indexOf(key)]).join(' · ')+' · 已触发');
-    for(const marker of markers.children)assert.equal(marker.title,labels[mechanisms.indexOf(marker.dataset.mechanism)]+' · 已触发');
+    for(const marker of markers.children)assert.equal(marker.dataset.hint,labels[mechanisms.indexOf(marker.dataset.mechanism)]+' · 已触发');
   }
   context.renderHeaders(meta);
   const [heading,...items]=protection().children;
@@ -161,11 +161,11 @@ context.renderHeaders({source:'live',native_retry_advised:true,capacity_retry_co
 assert.equal(headings()[2].value,'✓');
 const retryValue=()=>details('retry').children.at(-1).lastChild;
 assert.deepEqual(fields(details('retry')),{'重试时间':'355 秒'});
-assert.equal(retryValue().title,'未记录 · 本地设置\n未记录 · 上游要求（Retry-After）','A legacy delay cannot stand in for either input');
+assert.equal(retryValue().dataset.hint,'未记录 · 本地设置\n未记录 · 上游要求（Retry-After）','A legacy delay cannot stand in for either input');
 const retryMeta={native_retry_advised:true,native_retry_delay_ms:355000,configured_retry_delay_ms:30000,upstream_retry_delay_ms:355000};
 context.renderHeaders(retryMeta);
 assert.deepEqual(fields(details('retry')),{'重试时间':'355 秒'});
-assert.equal(retryValue().title,'max(30, 355)\n30 秒 · 本地设置\n355 秒 · 上游要求（Retry-After）');
+assert.equal(retryValue().dataset.hint,'max(30, 355)\n30 秒 · 本地设置\n355 秒 · 上游要求（Retry-After）');
 context.renderHeaders({...retryMeta,bad_request_retry_count:2});
 assert.deepEqual(fields(details('retry')),{'重试时间':'355 秒'});
 for(const upstream of [0,10000,null]) {
@@ -173,12 +173,12 @@ for(const upstream of [0,10000,null]) {
   assert.deepEqual(fields(details('retry')),{'重试时间':'30 秒'});
   const hint=upstream===null?'30 秒 · 本地设置\n未提供有效值 · 上游要求（Retry-After）':
     `max(30, ${upstream/1000})\n30 秒 · 本地设置\n${upstream/1000} 秒 · 上游要求（Retry-After）`;
-  assert.equal(retryValue().title,hint);
+  assert.equal(retryValue().dataset.hint,hint);
 }
 english=true;
 context.renderHeaders(retryMeta);
 assert.deepEqual(fields(details('retry')),{'Retry wait':'355 s'});
-assert.equal(retryValue().title,'max(30, 355)\n30 s · Local setting\n355 s · Upstream Retry-After');
+assert.equal(retryValue().dataset.hint,'max(30, 355)\n30 s · Local setting\n355 s · Upstream Retry-After');
 english=false;
 context.renderHeaders({});
 assert.deepEqual(Array.from(headings(),row=>row.value),labels.map(()=>'—'));
@@ -299,7 +299,7 @@ english=true;
 context.renderHeaders({id:previewPacketId,source:'live',request_kind:'image_analysis',ssh_connection_key:'server',image_paths:[remoteImage]});
 const remoteField=imagePathField('Image paths');
 assert.deepEqual(descendants(remoteField).filter(child=>child.tag==='code').map(child=>child.text),[remoteImage]);
-assert.deepEqual(descendants(remoteField).filter(child=>child.tag==='button').map(child=>child.title),['Quick preview']);
+assert.deepEqual(descendants(remoteField).filter(child=>child.tag==='button').map(child=>child.dataset.hint),['Quick preview']);
 english=false;
 context.renderHeaders({source:'live',request_kind:'image_analysis'});
 assert.equal(imagePathField().text,'—');
@@ -340,7 +340,7 @@ context.renderHeaders({source:'live',image_isolation_applied:true,image_paths:[i
 assert.equal(rows()[3].classList.contains('protection-inactive'),false);
 assert.equal(rows()[0].classList.contains('protection-inactive'),true);
 context.state.status.image_analysis_mode='native';context.renderProtectionPanelState();
-assert.equal(rows()[3].title,'可在设置中开启解图优化');
+assert.equal(rows()[3].dataset.hint,'可在设置中开启解图优化');
 assert.equal(descendants(details('optimization')).filter(child=>child.tag==='button').every(button=>!button.disabled),true,
   'Turning a feature off must not disable access to images saved in an earlier request');
 english=true;
@@ -375,7 +375,7 @@ assert.deepEqual(fields(details('retry')),{});
   assert.deepEqual(opened,[['/api/open-image',image],['/api/reveal-image',image]]);
   context.renderHeaders({id:previewPacketId,source:'live',image_isolation_applied:true,ssh_connection_key:'server',image_paths:[remoteImage]});
   const [preview,...extra]=descendants(details('optimization')).filter(child=>child.tag==='button');
-  assert.equal(preview.title,'快速预览');assert.equal(extra.length,0);
+  assert.equal(preview.dataset.hint,'快速预览');assert.equal(extra.length,0);
   const previews=[];context.openImagePreview=(id,path)=>previews.push([id,path]);
   await preview.onclick({currentTarget:preview});
   assert.deepEqual(previews,[[previewPacketId,remoteImage]]);

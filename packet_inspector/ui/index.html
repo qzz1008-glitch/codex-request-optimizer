@@ -158,15 +158,15 @@
     </div>
     <div id="connection-controls" class="header-compression" role="group" aria-label="接入管理">
       <div id="request-compression" class="language-toggle compression-toggle" role="group" aria-label="本机 Codex 接入" aria-describedby="compression-hint">
-        <button id="compression-disconnect" type="button" data-compression="disconnected" title="断开本机 Codex" aria-label="断开" aria-pressed="false" disabled>
+        <button id="compression-disconnect" type="button" data-compression="disconnected" data-hint="断开本机 Codex" aria-label="断开" aria-pressed="false" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3l18 18M9 3v1.5M15 3v5m-2.5 0H20m-2 0v3.5q0 .85-.23 1.65M4 8h4m-2 0v3.5a6 6 0 0 0 10 4.47M12 17.5V21"/></svg>
         </button>
-        <button id="compression-connect" type="button" data-compression="connected" title="接入本机 Codex" aria-label="接入" aria-pressed="false" disabled>
+        <button id="compression-connect" type="button" data-compression="connected" data-hint="接入本机 Codex" aria-label="接入" aria-pressed="false" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3v5m6-5v5M4 8h16M6 8v3.5a6 6 0 0 0 12 0V8M12 17.5V21"/></svg>
         </button>
       </div>
       <span id="compression-hint" hidden></span>
-      <button id="server-list-trigger" type="button" aria-label="服务器接入" title="服务器接入" aria-controls="connection-panel" aria-keyshortcuts="ArrowDown" popovertarget="connection-panel" aria-expanded="false" hidden>
+      <button id="server-list-trigger" type="button" aria-label="服务器接入" aria-controls="connection-panel" aria-keyshortcuts="ArrowDown" popovertarget="connection-panel" aria-expanded="false" hidden>
         <svg viewBox="0 0 18 18" aria-hidden="true" focusable="false">
           <rect x="2" y="1.9" width="14" height="5.7" rx="1.8"/>
           <rect x="2" y="10.4" width="14" height="5.7" rx="1.8"/>
@@ -183,22 +183,22 @@
       </div>
     </section>
     <div id="view-toggle" class="view-toggle" role="group" aria-label="视图">
-      <button id="view-records" type="button" title="记录" aria-label="记录" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
-      <button id="view-trends" type="button" title="趋势" aria-label="趋势" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18M6 16l5-6 4 3 6-8"/></svg></button>
-      <button id="view-sharing" type="button" title="共享" aria-label="共享" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/></svg></button>
+      <button id="view-records" type="button" data-hint="记录" aria-label="记录" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+      <button id="view-trends" type="button" data-hint="趋势" aria-label="趋势" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18M6 16l5-6 4 3 6-8"/></svg></button>
+      <button id="view-sharing" type="button" data-hint="共享" aria-label="共享" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/></svg></button>
     </div>
     <div class="header-actions">
       <button id="restart-notice-open" class="restart-notice-badge" type="button" data-visible="false"
         tabindex="-1" aria-label="查看待生效配置或接入错误"><span id="restart-notice-label">ChatGPT 待重启</span></button>
-      <button id="settings-open" class="settings-button" type="button" title="设置" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3-.6 2.3-1.7 1-2.3-.6-2.5 4.3 1.7 1.7v2l-1.7 1.7 2.5 4.3 2.3-.6 1.7 1 .6 2.3h5l.6-2.3 1.7-1 2.3.6 2.5-4.3-1.7-1.7v-2l1.7-1.7-2.5-4.3-2.3.6-1.7-1L14.5 3z"/><circle cx="12" cy="12.7" r="3"/></svg></button>
+      <button id="settings-open" class="settings-button" type="button" data-hint="设置" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3-.6 2.3-1.7 1-2.3-.6-2.5 4.3 1.7 1.7v2l-1.7 1.7 2.5 4.3 2.3-.6 1.7 1 .6 2.3h5l.6-2.3 1.7-1 2.3.6 2.5-4.3-1.7-1.7v-2l1.7-1.7-2.5-4.3-2.3.6-1.7-1L14.5 3z"/><circle cx="12" cy="12.7" r="3"/></svg></button>
     </div>
     <div id="window-controls" class="window-controls" role="group" aria-label="窗口操作" hidden>
-      <button id="window-minimize" type="button" title="最小化" aria-label="最小化"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/></svg></button>
-      <button id="window-maximize" type="button" title="最大化" aria-label="最大化"><svg viewBox="0 0 12 12" aria-hidden="true"><path class="maximize-icon" d="M1.5 1.5h9v9h-9z"/><path class="restore-icon" d="M3.5 3.5v-2h7v7h-2m-7-5h7v7h-7z"/></svg></button>
-      <button id="window-close" type="button" title="关闭" aria-label="关闭"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9"/></svg></button>
+      <button id="window-minimize" type="button" data-hint="最小化" aria-label="最小化"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/></svg></button>
+      <button id="window-maximize" type="button" data-hint="最大化" aria-label="最大化"><svg viewBox="0 0 12 12" aria-hidden="true"><path class="maximize-icon" d="M1.5 1.5h9v9h-9z"/><path class="restore-icon" d="M3.5 3.5v-2h7v7h-2m-7-5h7v7h-7z"/></svg></button>
+      <button id="window-close" type="button" data-hint="关闭" aria-label="关闭"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9"/></svg></button>
     </div>
   </header>
-  <div id="notice" data-feedback-source data-feedback-target="app-inline-feedback" class="notice" role="alert" hidden><span id="notice-text"></span><button id="notice-dismiss" data-notice-dismiss type="button" aria-label="关闭提示" title="关闭提示">×</button></div>
+  <div id="notice" data-feedback-source data-feedback-target="app-inline-feedback" class="notice" role="alert" hidden><span id="notice-text"></span><button id="notice-dismiss" data-notice-dismiss type="button" aria-label="关闭提示" data-hint="关闭提示">×</button></div>
   <main class="workspace-stage">
   <div id="records-view" class="workspace" data-view="records">
     <aside class="sessions-sidebar" aria-label="会话">
@@ -217,10 +217,10 @@
           <colgroup><col class="col-time"><col class="col-kind"><col class="col-size"><col class="col-size"><col class="col-tokens"></colgroup>
           <thead><tr>
             <th scope="col" aria-sort="descending"><button data-sort="created"><span>时间</span><span class="sort-arrow" aria-hidden="true"> ↓</span></button></th>
-            <th scope="col"><label class="column-filter"><span class="column-filter-label" aria-hidden="true">类型</span><select id="filter-kind" data-filter="kind" aria-label="筛选类型" title="筛选类型"><option value="">全部类型</option></select></label></th>
-            <th scope="col" aria-sort="none"><button data-sort="decoded_bytes" title="原始请求大小（图片处理、传输压缩前）"><span>原始请求</span><span class="sort-arrow" aria-hidden="true"></span></button></th>
-            <th scope="col" aria-sort="none"><button data-sort="compressed_bytes" title="转发请求大小（图片处理、传输压缩后，超限摘要处理前）"><span>转发请求</span><span class="sort-arrow" aria-hidden="true"></span></button></th>
-          <th scope="col" aria-sort="none" title="本次请求的真实输入 Token"><button data-sort="input_tokens"><span>Token</span><span class="sort-arrow" aria-hidden="true"></span></button></th>
+            <th scope="col"><label class="column-filter"><span class="column-filter-label" aria-hidden="true">类型</span><select id="filter-kind" data-filter="kind" aria-label="筛选类型"><option value="">全部类型</option></select></label></th>
+            <th scope="col" aria-sort="none"><button data-sort="decoded_bytes" data-hint="图片处理和传输压缩前"><span>原始请求</span><span class="sort-arrow" aria-hidden="true"></span></button></th>
+            <th scope="col" aria-sort="none"><button data-sort="compressed_bytes" data-hint="传输压缩后，超限摘要前"><span>转发请求</span><span class="sort-arrow" aria-hidden="true"></span></button></th>
+          <th scope="col" aria-sort="none" data-hint="输入 Token"><button data-sort="input_tokens"><span>Token</span><span class="sort-arrow" aria-hidden="true"></span></button></th>
           </tr></thead>
           <tbody id="packet-rows"></tbody>
         </table>
@@ -249,7 +249,7 @@
           <div id="tab-overview" class="tab-panel" role="tabpanel" aria-labelledby="request-tab-overview" tabindex="0" hidden><div id="overview"></div></div>
           <div id="tab-tree" class="tab-panel" role="tabpanel" aria-labelledby="request-tab-tree" hidden>
             <div class="tree-tools">
-              <input id="tree-query" type="search" placeholder="搜索关键词或路径" aria-label="搜索内容或定位路径" title="输入后自动定位；支持关键词或 / 开头的 JSON 路径" autocomplete="off" spellcheck="false">
+              <input id="tree-query" type="search" placeholder="搜索关键词或路径" aria-label="搜索内容或定位路径" data-hint="输入后自动定位；支持关键词或 / 开头的 JSON 路径" autocomplete="off" spellcheck="false">
               <div id="request-body-modes" class="request-body-modes" role="radiogroup" aria-label="正文视图">
                 <input id="request-body-chat-mode" class="sr-only" type="radio" name="request-body-mode" value="chat" aria-controls="request-body-text" checked disabled>
                 <label for="request-body-chat-mode"><span>聊天视图</span></label>
@@ -260,14 +260,14 @@
             <div id="body-results" class="search-results" hidden></div>
             <div id="request-body-view" class="json-viewer">
               <div id="json-actions" class="json-actions" hidden>
-                <button id="json-copy" class="json-action" type="button" title="复制 JSON" aria-label="复制 JSON">
+                <button id="json-copy" class="json-action" type="button" data-hint="复制 JSON" aria-label="复制 JSON">
                   <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                     <path d="M9 9h11v11H9zM15 6V4H4v11h2"/>
                     <path class="json-copy-check" d="M5 12l4 4L19 6"/>
                   </svg>
                 </button>
                 <span id="json-copy-feedback" class="json-copy-feedback" role="status"></span>
-                <a id="json-export" class="json-action" title="导出 JSON" aria-label="导出 JSON" download>
+                <a id="json-export" class="json-action" data-hint="导出 JSON" aria-label="导出 JSON" download>
                   <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                     <path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>
                   </svg>
@@ -283,7 +283,7 @@
     <section id="token-trend-view" class="trend-main" aria-label="会话请求趋势" inert>
       <div class="trend-toolbar">
         <div class="trend-event-legend" aria-label="机制标记"><button id="trend-event-predictive" type="button" class="trend-predictive"><svg class="trend-legend-marker" data-trend-marker="predictive" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>大小预测</span></button><button id="trend-event-overflow" type="button" class="trend-overflow"><svg class="trend-legend-marker" data-trend-marker="overflow" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>超限压缩</span></button><button id="trend-event-retry" type="button" class="trend-retry"><svg class="trend-legend-marker" data-trend-marker="retry" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>容量重试</span></button><button id="trend-event-compact" type="button" class="trend-compact"><svg class="trend-legend-marker" data-trend-marker="compact" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>上下文压缩</span></button></div>
-        <div id="trend-range" class="trend-range-control"><input id="trend-range-slider" type="range" min="0" max="1" step="any" value="1" disabled aria-label="时间位置" title="拖动浏览时间；滚轮前后移动，Ctrl + 滚轮缩放，最短 1 小时，最长 12 小时"></div>
+        <div id="trend-range" class="trend-range-control"><input id="trend-range-slider" type="range" min="0" max="1" step="any" value="1" disabled aria-label="时间位置" data-hint="拖动浏览时间；滚轮前后移动，Ctrl + 滚轮缩放，最短 1 小时，最长 12 小时"></div>
       </div>
       <div id="trend-charts" class="trend-charts">
         <div id="trend-size-plot" class="trend-plot"><svg id="trend-size-chart" preserveAspectRatio="none" role="img" focusable="false" aria-label="转发请求大小随时间变化；悬停查看请求"></svg><div id="trend-size-empty" class="trend-empty" hidden></div></div>
@@ -345,7 +345,7 @@
     <span id="desktop-startup-status" data-feedback-source data-feedback-target="app-inline-feedback" hidden></span>
     <div id="app-inline-feedback" class="inline-feedback app-inline-feedback" data-feedback-inline role="status" aria-live="polite"></div>
     <div class="footer-summaries">
-      <div class="record-summary" id="record-summary"><span id="recorded-time-range" title="记录时间范围">—</span><span id="recorded-session-count">—</span></div>
+      <div class="record-summary" id="record-summary"><span id="recorded-time-range">—</span><span id="recorded-session-count">—</span></div>
       <div class="record-summary" id="trend-summary" inert>
         <span>保护次数 <span id="trend-protection-count">—</span></span>
         <span>平均上下文 <span id="trend-average-context">—</span> Token</span>
@@ -450,17 +450,17 @@
         <div class="settings-controls">
           <div class="updates-controls">
             <p id="updates-versions" class="muted help"></p>
-            <a id="updates-repository" class="repository-link" href="https://github.com/qzz1008-glitch/codex-request-optimizer" target="_blank" rel="noopener noreferrer" title="GitHub 仓库" aria-label="GitHub 仓库">
+            <a id="updates-repository" class="repository-link" href="https://github.com/qzz1008-glitch/codex-request-optimizer" target="_blank" rel="noopener noreferrer" data-hint="GitHub 仓库" aria-label="GitHub 仓库">
               <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
                 <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
               </svg>
             </a>
-            <button id="updates-check" class="updates-icon-button" type="button" title="检查更新" aria-label="检查更新" aria-busy="false">
+            <button id="updates-check" class="updates-icon-button" type="button" data-hint="检查更新" aria-label="检查更新" aria-busy="false">
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5"/></svg>
               <span class="update-spinner" aria-hidden="true"></span>
             </button>
             <span id="updates-message" data-feedback-inline class="help updates-status" role="status" aria-atomic="true" hidden></span>
-            <button id="updates-install" class="updates-icon-button" type="button" title="立即升级" aria-label="立即升级" aria-describedby="updates-continuity-hint" aria-busy="false" hidden>
+            <button id="updates-install" class="updates-icon-button" type="button" data-hint="立即升级" aria-label="立即升级" aria-describedby="updates-continuity-hint" aria-busy="false" hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M6 9l6-6 6 6M12 3v12M5 21h14"/>
               </svg>
@@ -503,7 +503,7 @@
       <div class="settings-row">
         <span id="capacity-retry-label" class="settings-key">容量重试</span>
         <div class="settings-controls settings-compound-controls">
-          <div class="settings-switch" data-settings-field="capacity_retry_enabled" title="模型容量不足时自动重试"><input id="capacity-retry" type="checkbox" switch role="switch" aria-labelledby="capacity-retry-label" aria-controls="capacity-retry-count capacity-retry-delay" aria-describedby="capacity-retry-hint"></div>
+          <div class="settings-switch" data-settings-field="capacity_retry_enabled"><input id="capacity-retry" type="checkbox" switch role="switch" aria-labelledby="capacity-retry-label" aria-controls="capacity-retry-count capacity-retry-delay" aria-describedby="capacity-retry-hint"></div>
           <div class="settings-inline-fields">
             <div class="settings-inline-field" data-settings-field="capacity_retry_max_retries">
               <label id="capacity-retry-count-label" for="capacity-retry-count">重试次数</label>
@@ -526,7 +526,7 @@
       <div class="settings-row">
         <span id="bad-request-retry-label" class="settings-key">异常重试</span>
         <div class="settings-controls settings-compound-controls">
-          <div class="settings-switch" data-settings-field="bad_request_retry_enabled" title="仅重试通用 Bad Request；字段或参数错误保持原样"><input id="bad-request-retry" type="checkbox" switch role="switch" aria-labelledby="bad-request-retry-label" aria-controls="bad-request-retry-count" aria-describedby="bad-request-retry-hint"></div>
+          <div class="settings-switch" data-settings-field="bad_request_retry_enabled" data-hint="仅重试通用 Bad Request；字段或参数错误保持原样"><input id="bad-request-retry" type="checkbox" switch role="switch" aria-labelledby="bad-request-retry-label" aria-controls="bad-request-retry-count" aria-describedby="bad-request-retry-hint"></div>
           <div class="settings-inline-fields">
             <div class="settings-inline-field" data-settings-field="bad_request_retry_max_retries">
               <label id="bad-request-retry-count-label" for="bad-request-retry-count">重试次数</label>
@@ -647,7 +647,7 @@
               <label class="sr-only" for="proxy-address">代理地址</label><input id="proxy-address" name="proxy-address" type="text" inputmode="url" maxlength="2048" placeholder="http://proxy:8080" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" required disabled>
             </div>
             <div class="proxy-test-actions">
-              <button id="proxy-test" type="button" title="测试当前配置，不保存；不发送对话或 Codex 登录凭据">测试</button>
+              <button id="proxy-test" type="button" data-hint="测试当前配置，不保存；不发送对话或 Codex 登录凭据">测试</button>
               <output id="proxy-test-result" class="proxy-test-result" role="status" aria-live="polite" aria-atomic="true">
                 <span id="proxy-test-state"></span>
                 <span id="proxy-test-elapsed" hidden></span>

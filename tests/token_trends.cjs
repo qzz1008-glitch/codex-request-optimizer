@@ -196,7 +196,7 @@ function eventRows(){return [
  await test('list sorting and token chart only show the input before summary replacement',()=>{
   const row=packet(51,{overflow_compaction_calls:1,usage_override_applied:true,upstream_usage:{input_tokens:81292},request_token_estimate:estimate(248652),outbound_wire_bytes:525140});
   vm.runInContext(source.slice(source.indexOf('function listTokens('),source.indexOf('function tokenDataLifetime(')),context);
-  context.listTokenCells=new Map([[row.id,{textContent:'',title:''}]]);context.setText=(node,text)=>{node.textContent=text;};
+  context.listTokenCells=new Map([[row.id,{textContent:'',dataset:{}}]]);context.setText=(node,text)=>{node.textContent=text;};
   context.renderListTokens(row);
   assert.equal(context.listTokenCells.get(row.id).textContent,'≈ 248,652');
   assert.equal(context.sortInputTokens(context.listTokens(row)),248652);
@@ -588,7 +588,7 @@ function eventRows(){return [
   const {result}=rendered(idleRows());result.seek(.5);result.render();const [size,token]=result.charts,axis=size.bounds.axis;
   assert.equal(axis,token.bounds.axis);assert.equal(axis.gaps.length,1);
   const breaks=chartNodes({svg:result.timeAxis},'trend-time-break');assert.equal(breaks.length,1);
-  assert.ok(nodeText(breaks[0]).includes(result.time(Number(breaks[0].dataset.start),true)));
+  assert.ok(breaks[0].attrs['data-hint'].includes(result.time(Number(breaks[0].dataset.start),true)));
   for(const chart of result.charts){
    assert.equal(chartNodes(chart,'trend-idle-gap').length,0);
     const folds=chartNodes(chart,'trend-time-fold');assert.equal(folds.length,1);assert.equal(folds[0].dataset.start,breaks[0].dataset.start);assert.equal(folds[0].dataset.end,breaks[0].dataset.end);

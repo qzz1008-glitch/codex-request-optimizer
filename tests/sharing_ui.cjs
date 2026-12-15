@@ -35,7 +35,7 @@ const submit=id=>node(id).handlers.submit({preventDefault(){}});
 const borrowedStatus=(kind,id,enabled)=>{
  const row=node(kind+"-credential-rows").innerHTML.match(new RegExp('<tr[^>]*data-credential-id="'+id+'">([\\s\\S]*?)</tr>'))?.[1];assert.ok(row,"Borrowed credential must be shown");
  const status=row.match(/<td class="sharing-row-status"[^>]*>([\s\S]*?)<\/td>/)?.[1];assert.ok(status,"Borrowed credential must have a status cell");
- assert.match(status,new RegExp(`<button[^>]*class="sharing-status-button" data-action="use" data-id="${id}"[^>]*aria-pressed="${enabled}" aria-label="启用凭据" title="${enabled?"停用":"启用"}"></button>`));
+ assert.match(status,new RegExp(`<button[^>]*class="sharing-status-button" data-action="use" data-id="${id}"[^>]*aria-pressed="${enabled}" aria-label="启用凭据" data-hint="${enabled?"停用":"启用"}"></button>`));
  assert.doesNotMatch(status,/\sdisabled(?:\s|>)/,"Active borrowed credentials must still be clickable");
  const actions=row.match(/<div class="sharing-row-actions">([\s\S]*?)<\/div>/)?.[1];assert.ok(actions);assert.doesNotMatch(actions,/data-action="use"|>使用中<|>使用</,"Actions must not repeat the status control");assert.match(actions,/data-action="delete"/);
 };
@@ -215,7 +215,7 @@ const visualOrder=kind=>node(kind+"-credential-rows").rows.map(row=>row.querySel
  edit("q1","used");node("sharing-inline-value").value="0";pending.push({status:200,data:{...host,credentials:[{...outgoing,period_cost_nanos:0},incoming,exitIncoming]}});await save();assert.equal(requests.at(-1).data.used,"0");assert.match(node("quota-credential-rows").innerHTML,/<progress[^>]*value="0"/);
  pending.push({status:200,data:{...host,used_quota_edit_supported:undefined}});await interval();const beforeLegacyUsed=requests.length;edit("q1","used");assert.equal(requests.length,beforeLegacyUsed);assert.equal(node("sharing-inline-editor").hidden,true);assert.match(node("sharing-message").textContent,/不支持修改已用额度/);
  pending.push({status:200,data:host});await interval();
- pending.push({status:200,data:{...host,host:{active:false,running:false}}});await interval();assert.match(node("quota-credential-rows").innerHTML,/data-action="toggle"[^>]*title="启用"/,"A stopped channel is shown as disabled even if its saved flag is true");pending.push({status:200,data:{...host,reload_required:true}});await click("sharing-cards",{action:"toggle",id:"q1"});assert.equal(requests.at(-1).data.enabled,true,"Enable opens the channel even if its saved flag was already true");assert.equal(node("sharing-message").hidden,true,"Enabling does not show a success or reload toast");
+ pending.push({status:200,data:{...host,host:{active:false,running:false}}});await interval();assert.match(node("quota-credential-rows").innerHTML,/data-action="toggle"[^>]*data-hint="启用"/,"A stopped channel is shown as disabled even if its saved flag is true");pending.push({status:200,data:{...host,reload_required:true}});await click("sharing-cards",{action:"toggle",id:"q1"});assert.equal(requests.at(-1).data.enabled,true,"Enable opens the channel even if its saved flag was already true");assert.equal(node("sharing-message").hidden,true,"Enabling does not show a success or reload toast");
  const lendingSwitch=new Element();
  pending.push(new Promise(resolve=>{release=resolve;}));
  const stopLending=click("sharing-cards",{action:"toggle",id:"q1"},lendingSwitch);

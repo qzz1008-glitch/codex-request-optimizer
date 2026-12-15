@@ -58,13 +58,7 @@ globalThis.InspectorConnections = {
       if(nodes.has(row.id))return nodes.get(row.id);
       const root=element("div","connection-device"),info=element("div","connection-device-info");
       const label=element("strong");
-      label.addEventListener("pointerenter", () => {
-        const name=label.scrollWidth>label.clientWidth?label.textContent:"";
-        const note=label.dataset.notice||"";
-        if(name||note)label.title=[name,note].filter(Boolean).join("\n");
-        else label.removeAttribute("title");
-      });
-      label.addEventListener("pointerleave", () => label.removeAttribute("title"));
+      label.dataset.hintOverflow="";
       const buttons=element("div","language-toggle connection-device-actions");buttons.setAttribute("role","group");
       const actions={};
       for(const action of ["restore","activate"]) {
@@ -98,7 +92,7 @@ globalThis.InspectorConnections = {
           hint.setAttribute("popover","hint");
           hint.setAttribute("role","tooltip");
           root.append(hint);value.hint=hint;
-          reconnect.removeAttribute("title");
+          delete reconnect.dataset.hint;
           reconnect.removeAttribute("aria-description");
           reconnect.setAttribute("aria-describedby",hint.id);
           reconnect.setAttribute("interestfor",hint.id);
@@ -111,7 +105,7 @@ globalThis.InspectorConnections = {
         reconnect.removeAttribute("aria-describedby");
         value.hint.remove();value.hint=null;
       }
-      reconnect.title=pending?description:tr("重连")+" Codex\n"+description;
+      reconnect.dataset.hint=pending?description:tr("重连")+" Codex\n"+description;
       reconnect.setAttribute("aria-description",description);
     }
     function render() {
@@ -122,14 +116,14 @@ globalThis.InspectorConnections = {
         const pending=pendingTooltip(row),indicator=statusIndicator(row,pending);
         const stateLabel=row.busy?stateText(row):indicator.message;
         value.label.dataset.status=indicator.kind;
-        value.label.dataset.notice=row.busy||indicator.kind?stateLabel:"";
+        value.label.dataset.hint=row.busy||indicator.kind?stateLabel:"";
         value.root.dataset.state=row.error?"error":row.state;
         value.root.setAttribute("aria-busy",String(!!row.busy));
         value.buttons.setAttribute("aria-label",row.name);
         value.buttons.setAttribute("aria-description",stateLabel);
         for(const [action,button] of Object.entries(value.actions)) {
           button.setAttribute("aria-label",tr(action==="activate"?"接入":"断开"));
-          button.title=tr(action==="activate"?"接入服务器":"断开服务器")+" · "+row.name;
+          button.dataset.hint=tr(action==="activate"?"接入服务器":"断开服务器")+" · "+row.name;
           button.setAttribute("aria-pressed",String(row.state===desired(action)&&!row.error));
           button.disabled=!!unavailable(row)||busy(row)||submitting||(row.state===desired(action)&&!row.error);
         }
@@ -524,10 +518,10 @@ globalThis.InspectorRestartNotice = {
         chatgpt&&wsl?"重启 ChatGPT 并重新连接 WSL 后生效":
         chatgpt?"待重启ChatGPT生效设置":
         wsl?"重新连接 WSL 会话后生效":failure?"待生效状态暂不可用":"配置生效状态");
-      badge.title=warning||failure?[...problems.map(row=>[row.scope,t(row.reason),row.detail].filter(Boolean).join(" · ")),
+      badge.dataset.hint=warning||failure?[...problems.map(row=>[row.scope,t(row.reason),row.detail].filter(Boolean).join(" · ")),
         failure?t(failure):"",log?t("日志目录：{path}").replace("{path}",()=>log):"",t("点击打开日志目录")].filter(Boolean).join("\n"):
         (items.length?pendingTooltip(items,portPending):"");
-      badge.setAttribute("aria-label",[badgeLabel,badge.title,t(warning||failure?"打开日志目录":"查看待生效配置或接入错误")].filter(Boolean).join(" · "));
+      badge.setAttribute("aria-label",[badgeLabel,badge.dataset.hint,t(warning||failure?"打开日志目录":"查看待生效配置或接入错误")].filter(Boolean).join(" · "));
       $("restart-notice-items").replaceChildren(...items.map(row=>{
         const item=document.createElement("li");
         item.textContent=pendingLabel(row);
@@ -599,7 +593,7 @@ function renderWindowState(value) {
   document.documentElement.classList.toggle("desktop-maximized",maximized);
   $("window-controls").hidden=!enabled;
   const button=$("window-maximize"),label=t(maximized?"还原":"最大化");
-  button.title=label;button.setAttribute("aria-label",label);
+  button.dataset.hint=label;button.setAttribute("aria-label",label);
 }
 async function initializeWindowControls() {
   const api=window.pywebview?.api;
@@ -992,14 +986,14 @@ function renderRecordScope() {
   const title = t("记录时间范围");
   if (!Number.isFinite(first) || !Number.isFinite(last) || first < 0 || last < first || last > 8.64e12) {
     setText(range, "—");
-    range.title = title;
+    delete range.dataset.hint;
     return;
   }
   const start = new Date(first * 1000), end = new Date(last * 1000);
   const startLabel = dateFormat.format(start) + " " + minuteFormat.format(start);
   const endLabel = dateFormat.format(end) + " " + minuteFormat.format(end);
   setText(range, startLabel === endLabel ? startLabel : startLabel + " – " + endLabel);
-  range.title = title + " · " + timestampFormat.format(start) + (first === last ? "" : " – " + timestampFormat.format(end));
+  range.dataset.hint = title + " · " + timestampFormat.format(start) + (first === last ? "" : " – " + timestampFormat.format(end));
 }
 async function refreshRecordScope(storage) {
   const revision = storage?.revision;
@@ -1049,7 +1043,6 @@ function requestFilterKind(packet) {
   const label=requestKind(packet);
   return Object.keys(requestKinds).find(value=>value!=="other"&&requestKinds[value]===label)||"other";
 }
-const filterLabels = uiI18n.labels({kind:"类型",status:"状态"});
 function statusLabel(value) { return value.startsWith("http:") ? "HTTP "+value.slice(5) : states[value.slice(6)] || t("未知状态"); }
 function setFilterOptions(key, options) {
   const select=$("filter-"+key), current=state.filters[key];
@@ -1059,11 +1052,11 @@ function setFilterOptions(key, options) {
   if(select.dataset.optionsVersion===signature || document.activeElement===select)return;
   select.dataset.optionsVersion=signature;
   const entries=[{value:"",label:key==="kind"?t("全部类型"):t("全部")},...options];
-  select.replaceChildren(...entries.map(entry=>{const option=el("option","",entry.label);option.value=entry.value;option.title=entry.title||entry.label;return option;}));
+  select.replaceChildren(...entries.map(entry=>{const option=el("option","",entry.label);option.value=entry.value;return option;}));
   select.value=current;
   select.classList.toggle("filtered",!!current);
   const chosen=options.find(o=>o.value===current);
-  select.title=t("筛选")+filterLabels[key]+"："+(chosen?(chosen.title||chosen.label):t("全部"));
+  select.dataset.hint=chosen?chosen.title||chosen.label:"";
 }
 async function refreshFilters() {
   const revision=state.status?.storage.revision;
@@ -1259,8 +1252,10 @@ function bindSessionTitleTooltip(list,popup) {
     hide();
     title=label;
     timer=setTimeout(()=>{
-      if(!label.dataset.fullTitle||!label.getClientRects().length){hide();return;}
-      popup.textContent=label.dataset.fullTitle;
+      const full=label.dataset.fullTitle;
+      if(!full||!label.getClientRects().length||
+          (label.textContent===full.replace(/\s+/g," ").trim()&&label.scrollWidth<=label.clientWidth)){hide();return;}
+      popup.textContent=full;
       popup.hidden=false;
       if(popover)popup.showPopover();
       const margin=8;
@@ -1441,6 +1436,14 @@ async function api(path, data, signal) {
 function action(id, fn) { $(id).addEventListener("click", () => Promise.resolve().then(fn).catch(fail)); }
 action("notice-dismiss",()=>{$("notice").hidden=true;});
 uiI18n.floatingFeedback();
+uiI18n.hoverHints((node,hint)=>{
+  // The same byte count is already visible for the selected request in Request info.
+  if(!node.matches(".packet-size,.packet-compressed"))return hint;
+  const row=node.closest("[data-packet-id]");
+  if(!row||row.dataset.packetId!==state.detail?.id||!$("tab-headers").getClientRects().length)return hint;
+  const value=node.closest(".packet-compressed")?compressedBytes(state.detail):originalBytes(state.detail);
+  return hint===bytes(value)?"":hint;
+});
 function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.request_token_estimate?.state,packet.request_token_estimate?.input_tokens].join(":"); }
 function cancelTokenRead() {
   clearTimeout(tokenTimer);tokenTimer=null;
@@ -1558,7 +1561,7 @@ function renderProtectionMarkers(flags) {
   const markers=el("span","packet-protection-markers"),labels=[];
   for(const [key,label] of Object.entries(protectionLabels))if(flags[key]) {
     const marker=el("span","packet-protection-marker");marker.dataset.mechanism=key;marker.dataset.renderKey="protection-marker:"+key;
-    marker.title=t(label)+" · "+t("已触发");marker.setAttribute("aria-hidden","true");markers.append(marker);labels.push(t(label));
+    marker.dataset.hint=t(label)+" · "+t("已触发");marker.setAttribute("aria-hidden","true");markers.append(marker);labels.push(t(label));
   }
   if(!labels.length)return null;
   markers.setAttribute("role","img");markers.setAttribute("aria-label",labels.join(" · ")+" · "+t("已触发"));return markers;
@@ -1606,7 +1609,7 @@ function renderListTokens(p) {
   const cell=listTokenCells.get(p.id);if(!cell)return;
   const data=listTokens(p), value=sortInputTokens(data), available=value!==null;
   setText(cell,available?(data.estimated?"≈ ":"")+nf.format(value):"—");
-  cell.title=available?t(data.estimated?"超限摘要前输入 Token（估算）":"本次请求的真实输入 Token"):!data || ["loading","pending"].includes(data.state)?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
+  cell.dataset.hint=available?(data.estimated?t("超限摘要前输入 Token（估算）"):""):!data || ["loading","pending"].includes(data.state)?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
 }
 function tokenDataLifetime(data) {
   return data?.state==="available"?300000:["loading","pending"].includes(data?.state)?1500:30000;
@@ -1784,28 +1787,30 @@ function renderList() {
   listTokenObserver.disconnect();visibleTokenRows.clear();listTokenCells.clear();
   const optimizedImages=imageOptimizationRows(state.packets);
   for (const p of state.packets) {
-    const flags={...packetProtection(p),optimization:optimizedImages.has(p.id)},protection=Object.entries(protectionLabels).filter(([key])=>flags[key]).map(([,label])=>t(label));
+    const flags={...packetProtection(p),optimization:optimizedImages.has(p.id)};
     const row=el("tr",["request-"+packetStatus(p),state.selected===p.id?"selected":""].filter(Boolean).join(" ")), date=new Date(p.created*1000);
     const time=el("button","packet-open");
     time.append(el("span","packet-date",dateFormat.format(date)),el("span","packet-clock",clockFormat.format(date)));
-    time.title=timestampFormat.format(date);
-    time.setAttribute("aria-label",t("查看 ")+time.title+t(" 的请求"));
+    time.dataset.hint="";
+    time.setAttribute("aria-label",t("查看 ")+timestampFormat.format(date)+t(" 的请求"));
     const type=requestKind(p);
     const original=originalBytes(p), upload=compressedBytes(p);
     const before=el("span","packet-size",compact(original));
-    before.title=original===null?t("原始请求大小未记录"):t("原始请求：")+bytes(original);
+    before.dataset.hint=original===null?t("原始请求大小未记录"):bytes(original);
     const after=el("span","packet-size",compact(upload));
-    after.title=upload===null?t("转发请求大小未记录"):t("转发请求：")+bytes(upload);
-    row.dataset.packetId=p.id;row.dataset.session=p.thread_id||"";row.title=(states[p.state]||p.state)+(p.status?" · HTTP "+p.status:"")+"\n"+(p.thread_id?"session_id: "+p.thread_id:t("会话未识别"));
-    if(flags.retry)row.title+="\n"+(p.native_retry_advised===true?t("已向 Codex 发送重试提示"):t("自动重试：{count} 次").replace("{count}",nf.format(autoRetryCount(p))));
-    if(protection.length)after.title+=t("\n已触发请求保护：")+protection.join(" · ");
+    after.dataset.hint=upload===null?t("转发请求大小未记录"):bytes(upload);
+    row.dataset.packetId=p.id;row.dataset.session=p.thread_id||"";
+    const hints=[];
+    if(packetStatus(p)!=="complete")hints.push((states[p.state]||p.state)+(p.status?" · HTTP "+p.status:""));
+    if(flags.retry)hints.push(p.native_retry_advised===true?t("已向 Codex 发送重试提示"):t("自动重试：{count} 次").replace("{count}",nf.format(autoRetryCount(p))));
+    if(hints.length)row.dataset.hint=hints.join("\n");
     for (const [index,value] of [time,type,before].entries()) {
       const td=el("td",index===1?"packet-kind":"");
       if(value instanceof Node)td.append(value);else td.textContent=value;
       row.append(td);
     }
     const compressed=el("td","packet-compressed"),markers=renderProtectionMarkers(flags);
-    compressed.title=after.title;compressed.append(after);if(markers)compressed.append(markers);row.append(compressed);
+    compressed.dataset.hint=after.dataset.hint;compressed.append(after);if(markers)compressed.append(markers);row.append(compressed);
     const tokens=el("td","packet-tokens");listTokenCells.set(p.id,tokens);renderListTokens(p);row.append(tokens);
     bindSelectableRow(row,current=>selectPacket(current.dataset.packetId));fragment.append(row);
   }
@@ -2012,7 +2017,7 @@ function fillProxySettings(force=false) {
   const scheme=s.profile?.upstream?.toLowerCase().startsWith("http://")?"http":"https";
   const value=detected[scheme]??detected.https??detected.http;
   const address=value?.invalid?t("代理地址无效"):value?.address||t("直接连接");
-  $("proxy-detected-address").value=address;$("proxy-detected-address").title=address;
+  $("proxy-detected-address").value=address;$("proxy-detected-address").dataset.hintOverflow=address;
   const warnings=[];
   if(detected.pac_url||detected.auto_discovery)warnings.push(t("检测到 PAC/自动发现。转发依照 HTTP/HTTPS 代理配置")+(detected.pac_url?" "+detected.pac_url:""));
   if(detected.unsupported_all_proxy)warnings.push(t("ALL_PROXY 未用于转发，请配置 HTTP/HTTPS 代理"));
@@ -2356,7 +2361,7 @@ function renderExitRequest() {
   dialog.setAttribute("aria-busy",String(exitSaving));
   for(const key of ["cancel","direct","restore"])$("exit-confirm-"+key).disabled=exitSaving;
   $("exit-confirm-restore").disabled=exitSaving||unknown||connected&&!p.can_restore;
-  $("exit-confirm-restore").title=unknown||connected&&!p.can_restore?t("无法自动恢复原出口，请检查接入配置。"):"";
+  $("exit-confirm-restore").dataset.hint=unknown||connected&&!p.can_restore?t("无法自动恢复原出口，请检查接入配置。"):"";
   if(fresh)$("exit-confirm-message").hidden=true;
   if(fresh&&!connected&&!unknown){confirmExit("disconnected");return;}
   if(!dialog.open)dialog.showModal();
@@ -2473,7 +2478,7 @@ function renderLinuxStorageTargets(remote) {
   for(const [identity,{name,storage}] of targets) {
     const input=el("input"),label=el("label","",name),row=el("div","storage-directory-row");
     input.id="linux-data-dir-"+rows.length;input.name=input.id;label.htmlFor=input.id;
-    label.title=name;
+    label.dataset.hintOverflow="";
     input.type="text";input.maxLength=1024;input.spellcheck=false;input.autocomplete="off";
     input.setAttribute("autocapitalize","none");input.setAttribute("autocorrect","off");
     input.dataset.linuxStorageTarget=identity;
@@ -2532,8 +2537,8 @@ function renderEntryPortStatus() {
   else if(port.pending){label="先重启优化器，再重启 ChatGPT App";kind="pending";}
   else if(s.profile?.active){label="";kind="active";}
   node.textContent=t(label);node.dataset.state=kind;node.hidden=!label;
-  node.title=supported?t("当前端口：{port}").replace("{port}",port.current_port)+(port.pending?" · "+t("待生效端口：{port}").replace("{port}",port.configured_port)+"\n"+t("入口服务重新启动后应用新端口，重启 ChatGPT App 生效"):""):"";
-  if(kind==="error")node.title=t(label)+(node.title?"\n"+node.title:"");
+  node.dataset.hint=supported&&port.pending
+    ?t("当前端口：{port}").replace("{port}",port.current_port)+" · "+t("待生效端口：{port}").replace("{port}",port.configured_port):"";
 }
 function contextMessage(text,error=false) { const node=$("context-message");uiI18n.text(node,text);node.className="help"+(error?" error":"");node.hidden=!node.textContent; }
 function syncContextControls() {
@@ -2881,7 +2886,7 @@ function renderUpdates() {
     :showLatest?t("最新版本：{version}").replace("{version}",u.latest_version)
     :t(labels[displayedState]||labels.idle);
   setText(message,statusText);
-  message.title=message.textContent;
+  message.dataset.hintOverflow="";
   message.classList.toggle("error",supported&&displayedState==="error");
 }
 let seenUpdateKey="";
@@ -3110,7 +3115,7 @@ function renderProtectionPanelState() {
     const inactive=!enabled[row.dataset.protection];
     row.classList.toggle("protection-inactive",inactive);
     const hint={retry:"可在设置中开启自动重试",optimization:"可在设置中开启解图优化"};
-    row.title=inactive?t(hint[row.dataset.protection]||"可在设置中开启请求大小保护"):"";
+    row.dataset.hint=inactive?t(hint[row.dataset.protection]||"可在设置中开启请求大小保护"):"";
   }
 }
 function requestBasicsPanel(m) {
@@ -3150,8 +3155,8 @@ function requestBasicsPanel(m) {
 function requestForwardingPanel(m) {
   const section=panel(t("转发处理"),{headingTag:"h2"}),facts=el("dl","request-overview-facts");
   const compressed=compressedBytes(m),summaryTriggered=overflowApplied(m);
-  fact(facts,t("原始请求"),bytes(originalBytes(m))).title=t("原始请求大小（图片处理、传输压缩前）");
-  fact(facts,t("转发请求"),bytes(compressed)).title=t("转发请求大小（图片处理、传输压缩后，超限摘要处理前）");
+  fact(facts,t("原始请求"),bytes(originalBytes(m)));
+  fact(facts,t("转发请求"),bytes(compressed));
   const hasTransport=typeof m.transport_content_encoding==="string";
   // Older summary records only retain the final body's encoding and grade.
   // Those values cannot describe the pre-summary packet shown beside them.
@@ -3197,7 +3202,7 @@ function requestForwardingPanel(m) {
   if(summaryTriggered) {
     const estimate=requestTokenUsage(m);
     const actual=m.upstream_usage?.input_tokens;
-    fact(facts,t("输入 Token（估算）"),sortInputTokens(estimate)!==null?"≈ "+nf.format(estimate.input_tokens):"—").title=t("超限摘要前输入 Token（估算）");
+    fact(facts,t("输入 Token（估算）"),sortInputTokens(estimate)!==null?"≈ "+nf.format(estimate.input_tokens):"—").dataset.hint=t("超限摘要前输入 Token（估算）");
     fact(facts,t("上游实际输入 Token"),Number.isSafeInteger(actual)&&actual>=0?nf.format(actual):"—");
   }
   section.append(facts);
@@ -3214,7 +3219,7 @@ function renderRetryTime(details,m) {
   const upstreamText=valid(upstream)?duration(upstream):t(upstream===null?"未提供有效值":"未记录");
   hint.push(`${upstreamText} · ${t("上游要求（Retry-After）")}`);
   const value=fact(details,t("重试时间"),duration(wait)).lastChild;
-  value.title=hint.join("\n");
+  value.dataset.hint=hint.join("\n");
 }
 function requestProtectionPanel(m) {
   const flags=packetProtection(m);
@@ -3227,7 +3232,7 @@ function requestProtectionPanel(m) {
     section.dataset.protection=category;section.dataset.mechanism=key;section.dataset.triggered=String(triggered);
     const heading=fact(section,t(protectionLabels[key]),triggered?"✓":"—"),status=heading.lastChild;
     heading.classList.add("protection-heading");status.classList.add("protection-status");
-    status.title=t(triggered?"已触发":"未触发");status.setAttribute("role","img");status.setAttribute("aria-label",status.title);steps.append(section);
+    status.dataset.hint=t(triggered?"已触发":"未触发");status.setAttribute("role","img");status.setAttribute("aria-label",status.dataset.hint);steps.append(section);
     if(!triggered)return null;
     const details=el("div","protection-details");details.dataset.renderKey="protection-details";section.append(details);return details;
   };
@@ -3263,7 +3268,7 @@ function bars(section, title, rows, total, bodyAvailable, detailsFor) {
     row.dataset.renderKey="bar:"+r.key;
     const label=bodyAvailable&&r.path!==null?link(r.name,()=>goPath(r.path)):el("span","",r.name);
     label.classList.add("bar-label");
-    label.title=r.name;
+    label.dataset.hintOverflow="";
     const size=el("span","bar-value",bytes(r.bytes));
     const progress=el("progress");
     progress.max=max;
@@ -3274,7 +3279,7 @@ function bars(section, title, rows, total, bodyAvailable, detailsFor) {
     const renderDetails=value?detailsFor?.(r):null;
     const tone=r.delta>0?" bar-delta-increase":r.delta<0?" bar-delta-decrease":"";
     const delta=el(renderDetails?"button":"span","bar-value bar-delta"+tone,value);
-    if(value)delta.title=t("相对上条请求");
+    if(value)delta.dataset.hint=t("相对上条请求");
     row.append(label,size,delta,progress,percentage);
     if(renderDetails) {
       const key=section+":"+r.key, expanded=expandedBreakdownRows.has(key);
@@ -3576,7 +3581,7 @@ function renderRequestEntryTime(created) {
     ?el("time","request-message-time",dateFormat.format(date)+" "+clockFormat.format(date))
     :el("span","request-message-time","—");
   if(hasTime)time.setAttribute("datetime",date.toISOString());
-  time.title=hasTime?timestampFormat.format(date):t("未记录消息时间");
+  if(!hasTime)time.dataset.hint=t("未记录消息时间");
   return time;
 }
 function renderRequestTextEntry(entry) {
@@ -3676,8 +3681,8 @@ function setRequestBodyActions(view,showText) {
   clearRequestBodyExport();
   const copy=$("json-copy"),exportLink=$("json-export");
   const copyLabel=t(showText?"复制文本":"复制 JSON"),exportLabel=t(showText?"导出文本":"导出 JSON");
-  copy.title=copyLabel;copy.setAttribute("aria-label",copyLabel);copy.disabled=!text;
-  exportLink.title=exportLabel;exportLink.setAttribute("aria-label",exportLabel);
+  copy.dataset.hint=copyLabel;copy.setAttribute("aria-label",copyLabel);copy.disabled=!text;
+  exportLink.dataset.hint=exportLabel;exportLink.setAttribute("aria-label",exportLabel);
   exportLink.setAttribute("aria-disabled",String(!text));
   if(!text)return;
   const type=showText?"text/plain;charset=utf-8":"application/json;charset=utf-8";
@@ -4155,7 +4160,7 @@ function bindImagePreview(dialog) {
   return (packetId,path)=>{
     clear();
     const filename=path.split(/[\\/]/).at(-1);
-    title.textContent=filename;title.title=filename;
+    title.textContent=filename;title.dataset.hintOverflow="";
     status.hidden=false;status.textContent=t("正在加载图片…");
     const next=el("img");next.alt=filename;next.hidden=true;next.draggable=false;
     function showResult(message) {
@@ -4183,9 +4188,9 @@ function imagePathAction(kind,path,{packetId,remote}={}) {
   const available=()=>preview||!remote&&!!state.status?.[capability];
   const route=directory?"/api/open-directory":reveal?"/api/reveal-image":"/api/open-image";
   const key=kind+":"+path,button=el("button","image-path-action");
-  button.type="button";button.title=label;button.setAttribute("aria-label",label);button.dataset.renderKey="image-action:"+key;
-  if(reveal&&state.status&&!state.status.reveal_image_supported)button.title=t("更新桌面程序后可在文件夹中选中图片。");
-  if(remote&&!preview)button.title=t("更新应用后可快速预览远端图片。");
+  button.type="button";button.dataset.hint=label;button.setAttribute("aria-label",label);button.dataset.renderKey="image-action:"+key;
+  if(reveal&&state.status&&!state.status.reveal_image_supported)button.dataset.hint=t("更新桌面程序后可在文件夹中选中图片。");
+  if(remote&&!preview)button.dataset.hint=t("更新应用后可快速预览远端图片。");
   if(preview) {
     button.setAttribute("aria-haspopup","dialog");
     button.setAttribute("aria-controls","image-preview-dialog");
@@ -4212,7 +4217,7 @@ function renderImagePaths(paths,{showDirectoryRow=true,remote=false,packetId}={}
     const section=el("section","image-path-group");section.dataset.renderKey="image-folder:"+group.directory;
     if(showDirectoryRow&&!singlePath) {
       section.setAttribute("aria-label",t("图片目录")+"："+group.directory);
-      const directory=el("code","image-path-directory",group.directory);directory.title=group.directory;
+      const directory=el("code","image-path-directory",group.directory);directory.dataset.hintOverflow="";
       const heading=el("div","image-path-directory-row");
       heading.append(directory);
       if(!remote)heading.append(imagePathAction("directory",group.directory));
@@ -4222,7 +4227,7 @@ function renderImagePaths(paths,{showDirectoryRow=true,remote=false,packetId}={}
     for(const {name,path} of group.files) {
       const item=el("li","image-path-item"),filename=el("code","image-path-name",singlePath?path:name);
       item.dataset.renderKey="image:"+path;
-      filename.title=path;
+      filename.dataset.hintOverflow=path;
       item.append(filename);
       if(!remote&&singlePath)item.append(imagePathAction("directory",group.directory));
       if(!remote||packetId)item.append(imagePathAction("image",path,{packetId,remote}));
@@ -4442,7 +4447,7 @@ for(const b of document.querySelectorAll("[data-sort]")) b.addEventListener("cli
 function syncPacketFilter(select) {
   state.filters[select.dataset.filter]=select.value;
   select.classList.toggle("filtered",!!select.value);
-  select.title=t("筛选")+filterLabels[select.dataset.filter]+"："+(select.value?(select.selectedOptions[0]?.title||select.value):t("全部"));
+  select.dataset.hint=select.value?select.selectedOptions[0]?.textContent||select.value:"";
 }
 for(const select of document.querySelectorAll("[data-filter]")) select.addEventListener("change",()=>{
   syncPacketFilter(select);
@@ -5220,7 +5225,8 @@ class TokenTrendView {
         const a=x(Math.max(start,gap.start)),b=x(Math.min(end,gap.end)),center=(a+b)/2,span=Math.max(12,b-a);
         const from=Math.max(left,center-span/2),to=Math.min(width-right,center+span/2);
         const band=this.svgNode("g",{class:"trend-time-fold","data-start":gap.start,"data-end":gap.end});
-        band.append(this.svgNode("title",{},t("无请求时间段：{start} – {end}").replace("{start}",this.time(gap.start,true)).replace("{end}",this.time(gap.end,true))),
+        band.setAttribute("data-hint",t("无请求时间段：{start} – {end}").replace("{start}",this.time(gap.start,true)).replace("{end}",this.time(gap.end,true)));
+        band.append(
           this.svgNode("rect",{x:from,y:top,width:to-from,height:plotHeight,class:"trend-fold-shade"}),
           this.svgNode("rect",{x:from,y:top,width:to-from,height:plotHeight,fill:`url(#${id})`}),
           this.svgNode("path",{d:`M${from},${top}V${height-bottom}M${to},${top}V${height-bottom}`,class:"trend-fold-edge"}));root.append(band);
@@ -5343,7 +5349,8 @@ class TokenTrendView {
       for(const gap of axis.gaps) {
         const a=x(Math.max(start,gap.start)),b=x(Math.min(end,gap.end)),center=(a+b)/2,offset=3;
         const mark=this.svgNode("g",{class:"trend-time-break","data-start":gap.start,"data-end":gap.end});
-        mark.append(this.svgNode("title",{},t("无请求时间段：{start} – {end}").replace("{start}",this.time(gap.start,true)).replace("{end}",this.time(gap.end,true))),
+        mark.setAttribute("data-hint",t("无请求时间段：{start} – {end}").replace("{start}",this.time(gap.start,true)).replace("{end}",this.time(gap.end,true)));
+        mark.append(
           this.svgNode("rect",{x:center-11,y:0,width:22,height:13,rx:3}),this.svgNode("path",{d:`M${center-offset+1},2l-2,7M${center+offset+1},2l-2,7`}));root.append(mark);
       }
     }

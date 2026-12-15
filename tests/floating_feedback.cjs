@@ -29,6 +29,27 @@ const geometry=(page,ids)=>page.evaluate(ids=>ids.map(id=>{const r=document.getE
 async function noPopup(page){await settle(page);assert.equal(await page.locator('.floating-feedback').evaluate(node=>node.hidden),true,'reviewed feedback must not open a floating notification');}
 async function run(){
  browser=await chromium.launch({executablePath,headless:true});
+ const hints=await load();
+ hints.setDefaultTimeout(3500);
+ await hints.evaluate(()=>{
+  uiI18n.hoverHints();
+  const label=document.createElement('span');
+  label.id='clipped-feedback';label.textContent='Short';label.dataset.hintOverflow='';
+  label.style.cssText='position:fixed;right:20px;bottom:20px;z-index:200;width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+  document.body.append(label);
+ });
+ const popup=hints.locator('.hover-hint'),field=hints.locator('#clipped-feedback');
+ await hints.locator('#view-trends').hover();await popup.waitFor({state:'visible'});
+ assert.equal(await popup.textContent(),'趋势');
+ await hints.keyboard.press('Escape');await popup.waitFor({state:'hidden'});
+ await field.hover();await hints.waitForTimeout(400);
+ assert(await popup.isHidden(),'Fully visible text should not repeat');
+ await hints.mouse.move(20,20);
+ await field.evaluate(node=>node.textContent='This long label does not fit in the available space');
+ await field.hover();await popup.waitFor({state:'visible'});
+ assert.equal(await popup.textContent(),await field.textContent());
+ await field.evaluate(node=>node.textContent='Short');
+ await popup.waitFor({state:'hidden'});await hints.close();cases++;
  const page=await load();
  await page.addScriptTag({content:[
   "window.$=id=>document.getElementById(id);window.state={status:{version:'1.0.0',entry_port:{pending:false}}};",
@@ -72,7 +93,7 @@ async function run(){
   assert.equal(await continuityHint.isVisible(),false);
   for(const [button,label] of [[checkButton,updateLabels[language].check],[installButton,updateLabels[language].install]]){
    assert.equal((await button.textContent()).trim(),'','The controls use icons only');
-   assert.equal(await button.getAttribute('title'),label);
+   assert.equal(await button.getAttribute('data-hint'),label);
    assert.equal(await button.getAttribute('aria-label'),label);
    assert.equal(await button.locator('svg').getAttribute('aria-hidden'),'true');
   }
@@ -115,7 +136,8 @@ async function run(){
    const hasFeedback=status!=='complete';
    assert.equal(await feedback.isVisible(),hasFeedback);
    const feedbackText=await feedback.textContent();
-   assert.equal(await feedback.getAttribute('title'),feedbackText);
+   assert.equal(await feedback.getAttribute('title'),null);
+   assert.equal(await feedback.getAttribute('data-hint-overflow'),'','Only clipped feedback needs a hint');
    const [version,result]=await geometry(page,hasFeedback?['updates-versions','updates-message']:['updates-versions']);
    assert.deepEqual(version,current,'The version stays left-aligned when feedback appears');
    if(!hasFeedback){

@@ -821,8 +821,8 @@ const uiI18n = (() => {
     "断开后，本软件将停止转发、记录和优化本机的 Codex 请求。":"Once disconnected, this app will stop forwarding, logging, and optimizing Codex requests from this computer.",
     "已断开并开启 Codex 原生压缩。重启 ChatGPT App 生效。":"Disconnected and enabled native Codex compression. Restart ChatGPT App to apply.",
     "接入后关闭原生压缩，由本软件管理 zstd。配置变更后需重启 ChatGPT App。":"Connecting disables native compression and lets this app manage zstd. Restart ChatGPT App after configuration changes.",
-    "原始请求大小（图片处理、传输压缩前）":"Original request size before image processing and transport compression",
-    "转发请求大小（图片处理、传输压缩后，超限摘要处理前）":"Forwarded request size after image processing and transport compression, before overflow summarization",
+    "图片处理和传输压缩前":"Before image processing and transport compression",
+    "传输压缩后，超限摘要前":"After transport compression, before overflow summarization",
     "原始请求大小未记录":"Original request size not recorded",
     "转发请求大小未记录":"Forwarded request size not recorded",
     "原始请求：":"Original request: ",
@@ -1412,8 +1412,8 @@ const uiI18n = (() => {
       textNodes.push({node,key,original,before:original.slice(0,original.indexOf(content)),after:original.slice(original.indexOf(content)+content.length)});
     }
   }
-  for(const node of document.querySelectorAll("[title],[placeholder],[aria-label]")) {
-    for(const name of ["title","placeholder","aria-label"]) {
+  for(const node of document.querySelectorAll("[data-hint],[placeholder],[aria-label]")) {
+    for(const name of ["data-hint","placeholder","aria-label"]) {
       const value=node.getAttribute(name);
       if(value && /[\u4e00-\u9fff]/.test(value))attributes.push({node,name,value});
     }
@@ -1572,7 +1572,8 @@ const uiI18n = (() => {
         host.replaceChildren(...(selected?[cleanClone(selected.value.clone)]:[]));
         host.classList.toggle("error",!!selected?.value.error);
         host.setAttribute("role",selected?.value.error?"alert":"status");
-        host.title=selected?.value.clone.textContent.trim()||"";
+        if(selected)host.dataset.hintOverflow="";
+        else delete host.dataset.hintOverflow;
         for(const log of host.querySelectorAll(".settings-save-log"))log.scrollTop=log.scrollHeight;
       }
       if(active&&(!snapshot(active.entry)||active.entry.node.dataset.feedbackTarget))hide();
@@ -1640,9 +1641,79 @@ const uiI18n = (() => {
     refresh();
     return {dismiss,refresh};
   }
+  // Only former title targets opt in. Never derive a hint from an arbitrary
+  // label, accessible name or a descendant of a request body.
+  function hoverHints(filter=(_node,text)=>text) {
+    const selector="[data-hint],[data-hint-overflow]";
+    const popup=document.createElement("div"),content=document.createElement("div");
+    popup.className="hover-hint";popup.hidden=true;popup.setAttribute("role","tooltip");
+    if(typeof popup.showPopover==="function")popup.setAttribute("popover","manual");
+    popup.append(content);
+    let anchor=null,openTimer,closeTimer;
+    function hide() {
+      clearTimeout(openTimer);clearTimeout(closeTimer);anchor=null;
+      observer.disconnect();
+      if(popup.hasAttribute("popover")&&popup.matches(":popover-open"))popup.hidePopover();
+      popup.hidden=true;
+    }
+    function read(node) {
+      const parts=[],data=node.dataset;
+      const clipped=data.hintOverflow!==undefined&&(node.scrollWidth>node.clientWidth||node.scrollHeight>node.clientHeight);
+      if(clipped)parts.push(data.hintOverflow||node.textContent.trim());
+      if(data.hint)parts.push(data.hint);
+      const text=parts.filter(Boolean).join("\n");
+      return text&&(clipped||text!==node.textContent.trim())?filter(node,text):"";
+    }
+    function show() {
+      if(!anchor?.isConnected||!anchor.getClientRects().length)return hide();
+      const text=read(anchor);
+      if(!text)return hide();
+      const rect=anchor.getBoundingClientRect(),margin=8,gap=9;
+      const parent=anchor.closest("dialog[open]")||document.body;
+      if(popup.parentNode!==parent)parent.append(popup);
+      content.textContent=text;
+      popup.hidden=false;
+      if(popup.hasAttribute("popover")&&!popup.matches(":popover-open")){
+        try {popup.showPopover();} catch {popup.removeAttribute("popover");}
+      }
+      const width=popup.offsetWidth,height=popup.offsetHeight;
+      const center=rect.left+rect.width/2;
+      const left=Math.max(margin,Math.min(center-width/2,innerWidth-width-margin));
+      const above=rect.top-gap-height>=margin||
+        (rect.bottom+gap+height>innerHeight-margin&&rect.top>innerHeight-rect.bottom);
+      const top=above?rect.top-gap-height:rect.bottom+gap;
+      popup.dataset.side=above?"above":"below";
+      popup.style.setProperty("--hint-pointer",Math.max(11,Math.min(width-11,center-left))+"px");
+      popup.style.left=Math.round(left)+"px";
+      popup.style.top=Math.round(Math.max(margin,Math.min(top,innerHeight-height-margin)))+"px";
+      observer.observe(anchor,{attributes:true,attributeFilter:["data-hint","data-hint-overflow"],childList:true,characterData:true,subtree:true});
+    }
+    // Observe only the currently visible source, never the whole request list.
+    const observer=new MutationObserver(()=>{if(anchor&&read(anchor)!==content.textContent)hide();});
+    document.addEventListener("pointerover",event=>{
+      if(event.pointerType==="touch"||event.buttons)return;
+      if(popup.contains(event.target)){clearTimeout(closeTimer);return;}
+      const node=event.target.closest(selector);
+      if(!node)return;
+      if(node===anchor){clearTimeout(closeTimer);return;}
+      hide();anchor=node;openTimer=setTimeout(show,320);
+    });
+    document.addEventListener("pointerout",event=>{
+      if(!anchor||(!anchor.contains(event.target)&&!popup.contains(event.target)))return;
+      const next=event.relatedTarget;
+      if(next&&(next.closest?.(selector)===anchor||popup.contains(next)))return;
+      clearTimeout(openTimer);clearTimeout(closeTimer);
+      if(popup.hidden||!next)hide();
+      else closeTimer=setTimeout(hide,150);
+    });
+    document.addEventListener("keydown",event=>{if(anchor&&event.key==="Escape")hide();},true);
+    document.addEventListener("pointerdown",event=>{if(anchor&&!popup.contains(event.target))hide();},true);
+    document.addEventListener("scroll",event=>{if(anchor&&!popup.contains(event.target))hide();},true);
+    window.addEventListener("resize",hide);window.addEventListener("blur",hide);
+  }
   function labels(values) {return new Proxy(values,{get:(target,key)=>typeof target[key]==="string"?t(target[key]):target[key]});}
   apply();
-  return {t,text,apply,setLanguage,labels,floatingFeedback,get language(){return language;}};
+  return {t,text,apply,setLanguage,labels,floatingFeedback,hoverHints,get language(){return language;}};
 })();
 
 function t(value) {return uiI18n.t(value);}

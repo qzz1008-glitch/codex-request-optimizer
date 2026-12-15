@@ -67,7 +67,6 @@
   --chart-thumb:#9ab0cf;
   --chart-thumb-hover:#b5c9e4;
   --chart-wash:#1b232ee3;
-  --theme-tooltip-ink:var(--ink);
   --theme-line:var(--line);
   --theme-warn:var(--warn);
   --theme-green:var(--green);
@@ -419,15 +418,38 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 @keyframes trend-loading{from{opacity:0}to{opacity:1}}
 @container style(--ui-motion:reduce){.trend-charts[aria-busy="true"] .trend-empty{animation:none}}
 .trend-tooltip,.trend-time-tooltip{position:absolute;z-index:2;width:max-content;max-width:calc(100% - 16px);pointer-events:none;white-space:nowrap;font-variant-numeric:tabular-nums}
-.trend-tooltip{display:flex;align-items:baseline;gap:7px;background:var(--surface-popover,#fffffffa);border:1px solid var(--line-control,#cdd7e4);border-radius:7px;box-shadow:0 3px 12px var(--shadow-edge,#16284214);padding:5px 9px;font-size:11px;line-height:18px;color:var(--muted)}
+.hover-hint,.session-title-tooltip,.connection-reconnect-hint,.trend-tooltip,.trend-time-tooltip{
+  --hint-border:var(--line-control,#d8e0ed);
+  background:var(--panel);color:var(--ink);border:1px solid var(--hint-border);border-radius:9px;
+  box-shadow:0 2px 5px var(--shadow-edge,#11274c0a),0 6px 18px var(--shadow-edge,#19325714);
+  font:400 12px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;
+  padding:6px 10px;text-align:start;overflow-wrap:anywhere
+}
+.hover-hint{
+  position:fixed;inset:auto;z-index:100;margin:0;padding:0;overflow:visible;
+  width:max-content;max-width:min(340px,calc(100vw - 16px));white-space:pre-wrap;
+  -webkit-app-region:no-drag;user-select:text
+}
+.hover-hint>div{max-height:calc(100dvh - 20px);overflow:auto;padding:6px 10px;scrollbar-width:thin}
+.hover-hint::after{
+  content:"";position:absolute;pointer-events:none;left:var(--hint-pointer);width:7px;height:7px;
+  background:var(--panel);border:solid var(--hint-border);border-width:0 1px 1px 0
+}
+.hover-hint[data-side=above]::after{bottom:-5px;transform:translateX(-50%) rotate(45deg)}
+.hover-hint[data-side=below]::after{top:-5px;transform:translateX(-50%) rotate(225deg)}
+@media (prefers-reduced-motion:no-preference){
+  .hover-hint,.session-title-tooltip,.connection-reconnect-hint{animation:hint-in .12s ease-out}
+  @keyframes hint-in{from{opacity:0}to{opacity:1}}
+}
+.trend-tooltip{display:flex;align-items:baseline;gap:9px;padding:5px 10px;color:var(--muted)}
 .trend-tooltip strong{font-size:13px;font-weight:600;color:var(--ink)}
-.trend-time-tooltip{background:var(--surface-popover,#394c67);border:1px solid var(--theme-line,#30425c);border-radius:5px;padding:3px 8px;color:var(--theme-tooltip-ink,white);font:11px/16px "Segoe UI",sans-serif;box-shadow:0 2px 6px var(--shadow-edge,#16284214)}
+.trend-time-tooltip{border-radius:7px;padding:3px 8px;font-size:11px;line-height:16px}
 .image-path-item{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:4px 0}
 .image-path-item+.image-path-item{border-block-start:1px solid var(--line)}
 .image-path-name{flex:1;min-width:0;color:var(--ink);font:12px/1.6 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .session-title,.session-meta>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .session-title{font-size:13px;font-weight:600;line-height:1.35}
-.session-title-tooltip{position:fixed;z-index:20;inset:auto;margin:0;width:max-content;max-width:min(440px,calc(100% - 16px));max-height:calc(100dvh - 16px);overflow:auto;padding:7px 10px;border:1px solid var(--line-control,#cdd7e4);border-radius:7px;background:var(--panel);color:var(--ink);box-shadow:0 2px 10px var(--shadow-edge,#16284214);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.session-title-tooltip{position:fixed;z-index:20;inset:auto;margin:0;width:max-content;max-width:min(440px,calc(100% - 16px));max-height:calc(100dvh - 16px);overflow:auto;padding:8px 11px;white-space:pre-wrap}
 .session-id{min-width:0;overflow-wrap:anywhere;font:calc(11rem / 14)/1.35 Consolas,"Cascadia Mono",monospace;color:var(--muted)}
 .session-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.35em;margin-block-start:2px;overflow:hidden;transition:block-size var(--workspace-switch-time) var(--workspace-switch-easing),margin-block-start var(--workspace-switch-time) var(--workspace-switch-easing),opacity .16s,visibility 0s}
 .workspace[data-view="trends"] .session-meta{block-size:0;margin-block-start:0;opacity:0;visibility:hidden;transition-delay:0s,0s,0s,var(--workspace-switch-time)}
@@ -1502,9 +1524,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 .connection-reconnect-hint{
   position:fixed;inset:auto;position-area:right;position-try-fallbacks:flip-inline;margin:0 12px;
   width:max-content;max-width:min(300px,calc(100vw - 24px));max-height:calc(100dvh - 24px);
-  padding:8px 11px;border:1px solid var(--line);border-radius:8px;box-shadow:0 3px 12px var(--shadow-edge,#1628421f);
-  background:var(--panel);color:var(--ink);font-size:12px;line-height:1.6;text-align:start;
-  white-space:pre-line;overflow-wrap:anywhere
+  padding:8px 11px;white-space:pre-line
 }
 .connection-device-reconnect:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .connection-error{font-size:12px;color:var(--danger);overflow-wrap:anywhere;white-space:pre-wrap}

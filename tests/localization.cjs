@@ -44,7 +44,7 @@ const dictionary=vm.runInNewContext(translations.slice(dictionaryStart,dictionar
 for(const file of ['index.html','tray.html']) {
   const html=fs.readFileSync('packet_inspector/ui/'+file,'utf8');
   const texts=[...html.matchAll(/>([^<>]+)</g)].map(match=>match[1].trim());
-  const attributes=[...html.matchAll(/(?:title|placeholder|aria-label)="([^"]+)"/g)].map(match=>match[1]);
+  const attributes=[...html.matchAll(/(?:data-hint|title|placeholder|aria-label)="([^"]+)"/g)].map(match=>match[1]);
   for(const text of [...texts,...attributes])if(/[\u4e00-\u9fff]/u.test(text)&&text!=='中文')
     assert(Object.hasOwn(dictionary,text),`${file}: missing translation for ${text}`);
 }
