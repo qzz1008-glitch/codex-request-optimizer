@@ -146,31 +146,58 @@ const localControls=[
       assert(await panel.isHidden(),'Hovering a local action never opens the server picker');
       await trigger.focus();
       assert(await panel.isHidden(),'Tab focus is independent of activation');
-      await menuBody.evaluate(node=>node.addEventListener('animationstart',()=>{
-        node.getAnimations().find(a=>a.animationName==='connection-drop').pause();
-      },{once:true}));
-      await trigger.hover();await panel.waitFor({state:'visible'});
-      const motion=await menuBody.evaluate(node=>{
-        const drop=node.getAnimations().find(a=>a.animationName==='connection-drop');
-        const row=node.querySelector('.connection-device-actions'),frame=node.parentElement.getBoundingClientRect();
-        const samples=[0,.3,.6,1].map(fraction=>{
-          drop.currentTime=drop.effect.getTiming().duration*fraction;
-          return {y:row.getBoundingClientRect().top,clipped:!node.contains(document.elementFromPoint(frame.x+12,frame.y-2))};
+      const checkSlide=async (target,opening)=>{
+        await menuBody.evaluate(node=>{
+          window.menuMotion=null;
+          node.addEventListener('transitionrun',function sample(event){
+            if(event.target!==node||event.propertyName!=='transform')return;
+            const slide=node.getAnimations().find(a=>a.transitionProperty==='transform');
+            if(!slide)return; // A previously finished reversal can still have a queued event.
+            node.removeEventListener('transitionrun',sample);
+            const panel=node.parentElement,frame=panel.getBoundingClientRect(),row=node.querySelector('.connection-device-actions');
+            const duration=slide.effect.getTiming().duration;
+            slide.pause();
+            const samples=[0,.3,.6,1].map(fraction=>{
+              slide.currentTime=duration*fraction;
+              return {y:row.getBoundingClientRect().top,clipped:!node.contains(document.elementFromPoint(frame.x+12,frame.y-2))};
+            });
+            window.menuMotion={samples,height:frame.height,duration,interactive:getComputedStyle(panel).pointerEvents!=='none'};
+            slide.finish();
+          });
         });
-        drop.finish();
-        return {samples,height:frame.height};
-      });
-      const positions=motion.samples.map(sample=>sample.y);
-      assert(motion.samples.every(sample=>sample.clipped),'The menu never draws over the header controls');
-      assert(positions.every((y,i)=>!i||y>positions[i-1])&&Math.abs(positions.at(-1)-positions[0]-motion.height)<.1,
-        'Server buttons slide down a full menu height instead of appearing in place');
+        await target.hover();
+        await page.waitForFunction(()=>window.menuMotion!==null,null,{timeout:2500});
+        const motion=await page.evaluate(()=>window.menuMotion);
+        const positions=motion.samples.map(sample=>sample.y);
+        assert.equal(motion.duration,opening?300:200);
+        assert.equal(motion.interactive,opening,'The closing panel no longer intercepts clicks');
+        assert(motion.samples.every(sample=>sample.clipped),'The menu never draws over the header controls');
+        assert(positions.every((y,i)=>!i||(opening?y>positions[i-1]:y<positions[i-1]))&&
+          Math.abs(Math.abs(positions.at(-1)-positions[0])-motion.height)<.1,'The menu slides its full height in both directions');
+        await panel.waitFor({state:opening?'visible':'hidden'});
+      };
+      await checkSlide(trigger,true);
       await assertDropdownFrame();
       assert.deepEqual(await menuBody.evaluate(menu=>{
         const style=getComputedStyle(menu);
         return [style.borderTopWidth,style.borderTopLeftRadius,style.borderTopRightRadius];
       }),['0px','0px','0px'],'No second line or rounded gap at the top edge');
       assert(await trigger.evaluate(btn=>btn===document.activeElement),'Preview does not steal focus');
-      await localConnect.hover();await panel.waitFor({state:'hidden'});
+      const reverse=await menuBody.evaluate(node=>{
+        const frame=node.parentElement,trigger=document.getElementById('server-list-trigger');
+        const offset=()=>node.getBoundingClientRect().top-frame.getBoundingClientRect().top;
+        document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+        const slide=node.getAnimations().find(a=>a.transitionProperty==='transform');
+        slide.pause();slide.currentTime=100;
+        const before=offset();
+        trigger.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
+        const after=offset();
+        node.getAnimations().forEach(a=>a.finish());
+        return {before,after,end:offset(),expanded:trigger.getAttribute('aria-expanded')};
+      });
+      assert(reverse.before<0&&Math.abs(reverse.before-reverse.after)<.1&&reverse.end===0&&reverse.expanded==='true',
+        'Returning to the trigger mid-exit reverses the slide without jumping');
+      await checkSlide(localConnect,false);
       await trigger.hover();await panel.waitFor({state:'visible'});
       await trigger.click();
       await localConnect.hover();await page.waitForTimeout(250);
@@ -178,14 +205,14 @@ const localControls=[
       await trigger.click();await panel.waitFor({state:'hidden'});
       assert.equal(await trigger.getAttribute('aria-expanded'),'false','Second click closes the list');
       await trigger.click();await panel.waitFor({state:'visible'});
-      assert.equal(await menuBody.evaluate(menu=>getComputedStyle(menu).animationName),'connection-drop','A direct click also drops the menu');
+      assert.equal(await menuBody.evaluate(menu=>getComputedStyle(menu).transitionProperty),'transform','A direct click also drops the menu');
       await page.locator('#view-records').click();await panel.waitFor({state:'hidden'});
       assert.deepEqual(await localToggle.boundingBox(),pinnedBounds,'Opening the list never moves the switch');
       await page.emulateMedia({reducedMotion:'reduce'});
       await page.evaluate(()=>document.documentElement.classList.remove('desktop-titlebar'));
       await reopenPanel();
       await assertDropdownFrame();
-      assert.equal(await menuBody.evaluate(menu=>getComputedStyle(menu).animationName),'none','Reduced motion opens the dropdown immediately');
+      assert.equal(await menuBody.evaluate(menu=>getComputedStyle(menu).transitionDuration),'0s','Reduced motion opens the dropdown immediately');
       await page.evaluate(()=>document.documentElement.classList.add('desktop-titlebar'));
       await page.emulateMedia({reducedMotion:'no-preference'});
       const waitForReconnectPrompt=async()=>{

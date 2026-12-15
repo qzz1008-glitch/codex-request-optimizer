@@ -1398,9 +1398,29 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 }
 #connection-devices-status:not([hidden]){margin:6px 8px}
 @container style(--ui-motion:full){
-  .connection-panel[data-animate]>.connection-panel-body{animation:connection-drop 300ms cubic-bezier(.28,.12,.25,1) backwards}
+  /* Keep the clipping frame in the top layer while its contents slide back up. */
+  .connection-panel[data-animate]{--menu-exit:200ms}
+  @supports (overlay:auto){
+    .connection-panel[data-animate]:not(.connection-panel-fallback){
+      transition-property:display,overlay;
+      transition-duration:var(--menu-exit);
+      transition-behavior:allow-discrete
+    }
+  }
+  .connection-panel[data-animate]>.connection-panel-body{
+    transition:transform 300ms cubic-bezier(.28,.12,.25,1)
+  }
+  .connection-panel[data-animate]:is([inert],:not(:is(:popover-open,.connection-panel-fallback))){
+    pointer-events:none;
+    &>.connection-panel-body{
+      transform:translateY(-100%);
+      transition:transform var(--menu-exit) cubic-bezier(.42,0,.7,.55)
+    }
+  }
+  @starting-style{
+    .connection-panel[data-animate]>.connection-panel-body{transform:translateY(-100%)}
+  }
 }
-@keyframes connection-drop{from{transform:translateY(-100%)}to{transform:translateY(0)}}
 .connection-device{display:flex;align-items:center;gap:6px;padding:6px var(--menu-padding);border-radius:8px}
 .connection-device:focus-within{background:var(--surface-hover,#f6f8fc)}
 @media(hover:hover){.connection-device:hover{background:var(--surface-hover,#f6f8fc)}}

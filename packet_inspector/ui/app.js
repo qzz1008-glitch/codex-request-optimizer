@@ -9,6 +9,7 @@ globalThis.InspectorConnections = {
     const dialog=get("devices-confirm-dialog"), list=get("connection-devices-list");
     const applyButton=get("devices-confirm-apply"), cancelButton=get("devices-confirm-cancel");
     const nativePopover="popover" in HTMLElement.prototype;
+    const nativeExit=nativePopover&&CSS.supports("overlay: auto")&&CSS.supports("transition-behavior: allow-discrete");
     const nativeHints=nativePopover&&"interestForElement" in HTMLButtonElement.prototype&&CSS.supports("position-area: right");
     let hintId=0;
     const nodes=new Map(), confirmNodes=new Map(), pending=new Map(), reconnectPrompts=new Map();
@@ -17,6 +18,7 @@ globalThis.InspectorConnections = {
     let plan=null,finished=false,disposed=false;
     const text=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
     const isOpen=()=>nativePopover?panel.matches(":popover-open"):!panel.hidden;
+    const isClosing=()=>panel.inert||panel.getAnimations?.().some(animation=>animation.transitionProperty==="display");
     const inDropdown=node=>servers.contains(node)||panel.contains(node);
     const busy=row=>!!row.busy;
     const desired=action=>action==="activate"?"connected":"disconnected";
@@ -168,18 +170,28 @@ globalThis.InspectorConnections = {
       panel.style.setProperty("--connection-panel-top",top+"px");
       panel.style.setProperty("--connection-panel-left",left+"px");
     }
-    function hide() {
+    async function hide() {
       clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=closeTimer=null;
       mode=null;focusOnOpen=false;
       servers.removeAttribute("aria-busy");
       servers.setAttribute("aria-expanded","false");
+      // Without a top-layer exit transition, wait for the moving body before hiding its frame.
+      if(!nativeExit&&isOpen()&&!disposed){
+        if(panel.inert)return;
+        panel.inert=true;
+        const slide=panel.querySelector(".connection-panel-body").getAnimations?.().find(a=>a.transitionProperty==="transform");
+        if(slide)await slide.finished.catch(()=>{});
+        if(!panel.inert)return; // Reopened while sliding up.
+        panel.inert=false;
+      }
       if(nativePopover){if(isOpen())panel.hidePopover();}else panel.hidden=true;
     }
     function show(nextMode="pinned",focus=false) {
       if(disposed||!hasServers||document.querySelector("dialog[open]"))return;
       clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=closeTimer=null;
       mode=nextMode;focusOnOpen ||= focus;
-      if(isOpen())openAfterPoll();
+      // Reverse an unfinished slide using the rows already on screen.
+      if(isOpen()||isClosing())openAfterPoll();
       else {
         servers.setAttribute("aria-busy","true");
         poll();
@@ -189,10 +201,11 @@ globalThis.InspectorConnections = {
       if(!mode||disposed)return;
       if(!hasServers||document.querySelector("dialog[open]")){hide();return;}
       servers.removeAttribute("aria-busy");
+      panel.inert=false;
+      servers.setAttribute("aria-expanded","true");
       if(!isOpen()){
         panel.toggleAttribute("data-animate",!focusOnOpen);
         if(nativePopover)panel.showPopover({source:servers});else panel.hidden=false;
-        servers.setAttribute("aria-expanded","true");
         place();
       }
       if(focusOnOpen){
@@ -302,7 +315,10 @@ globalThis.InspectorConnections = {
     servers.addEventListener("pointerenter",event=>{
       if(event.pointerType==="touch")return;
       clearTimeout(closeTimer);clearTimeout(openTimer);
-      if(!mode)openTimer=setTimeout(()=>show("hover"),160);
+      if(!mode){
+        if(isClosing())show("hover");
+        else openTimer=setTimeout(()=>show("hover"),160);
+      }
     });
     servers.addEventListener("pointerleave",leave);
     panel.addEventListener("pointerenter",()=>clearTimeout(closeTimer));

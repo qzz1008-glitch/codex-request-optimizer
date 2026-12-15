@@ -145,7 +145,7 @@ async function checkSessionMotion(page){
       const slide=target=>target.getAnimations().some(a=>a.transitionProperty==='transform');
       const panel=document.querySelector('.connection-panel');
       panel.setAttribute('data-animate','');
-      const drop=getComputedStyle(panel.querySelector('.connection-panel-body')).animationName;
+      const drop=getComputedStyle(panel.querySelector('.connection-panel-body')).transitionProperty==='transform';
       panel.removeAttribute('data-animate');
       const logo=document.querySelector('.logo-wave').getAnimations().length>0;
       document.getElementById('view-trends').click();
@@ -156,7 +156,7 @@ async function checkSessionMotion(page){
       sharing.getAnimations().forEach(a=>a.finish());
       document.getElementById('view-records').click();
       sharing.getAnimations().forEach(a=>a.finish());
-      return [motionEnabled(),first,second,logo,drop==='connection-drop'];
+      return [motionEnabled(),first,second,logo,drop];
     });
     assert.deepEqual(result,Array(5).fill(enabled),'Windows session preference applies to scripts, both slides, the logo and the server menu');
   }
