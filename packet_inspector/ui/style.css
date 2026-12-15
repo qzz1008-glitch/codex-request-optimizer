@@ -1371,7 +1371,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 #server-list-trigger[aria-expanded=true]{background:var(--soft);color:var(--accent)}
 #server-list-trigger[aria-busy=true]{cursor:progress;color:var(--accent)}
 .connection-panel{
-  --menu-width:min(264px,calc(100vw - 24px));
+  --menu-width:min(244px,calc(100vw - 24px));
   --menu-padding:4px;
   --switch-left:var(--connection-panel-left,12px);
   /* Align the switches inside the panel border, panel padding and row padding. */
@@ -1392,18 +1392,13 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 .connection-device{display:flex;align-items:center;gap:6px;padding:6px var(--menu-padding);border-radius:8px}
 .connection-device:focus-within{background:var(--surface-hover,#f6f8fc)}
 @media(hover:hover){.connection-device:hover{background:var(--surface-hover,#f6f8fc)}}
-.connection-device-info{display:flex;flex:1;align-items:center;gap:4px;min-width:0}
+.connection-device-info{display:flex;flex:1;align-items:center;min-width:0}
 .connection-device-info strong{
   min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   color:var(--ink);font-size:13px;font-weight:500;line-height:20px;font-variant-numeric:tabular-nums
 }
-.connection-device-state{display:inline-flex;align-items:center;justify-content:center;flex:0 0 16px;width:16px;height:20px;color:var(--muted)}
-.connection-device-state::before{content:"";box-sizing:border-box;width:8px;height:8px;border:1.5px solid currentColor;border-radius:50%;background:currentColor}
-.connection-device-state[data-status=connected]{color:var(--green)}
-.connection-device-state:is([data-status=disconnected],[data-status=unknown])::before{background:transparent}
-.connection-device-state:is([data-status=pending],[data-status=warning]){color:var(--warn)}
-.connection-device-state[data-status=error]{color:var(--danger)}
-.connection-device-state[data-status=error]::before{border-radius:2px;transform:rotate(45deg)}
+.connection-device-info strong[data-status=warning]{color:var(--warn)}
+.connection-device-info strong[data-status=error]{color:var(--danger)}
 /* Only a confirmed, reported state moves the selection. */
 :is(.compression-toggle,.connection-device-actions){
   display:inline-grid;grid-template-columns:repeat(2,1fr);gap:2px;flex:none;position:relative;
@@ -1435,7 +1430,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   :is(.compression-toggle,.connection-device-actions,.view-toggle) button[aria-pressed=true]{outline:1px solid Highlight;outline-offset:-1px}
 }
 .connection-device-reconnect{
-  --reconnect-rim:var(--theme-line,#b4c7ec);display:inline-flex;flex:none;align-items:center;justify-content:center;
+  position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;
   min-width:30px;min-height:30px;padding:2px 5px;border:1px solid transparent;
   border-radius:7px;background:transparent;color:var(--ink-secondary,#546379)
 }
@@ -1448,36 +1443,21 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.connection-device-reconnect:hover{border-color:var(--reconnect-rim);background:var(--soft);color:var(--accent)}
-.connection-device-reconnect.needs-reconnect {
-  --reconnect-face: var(--soft);
-  border-color: var(--reconnect-rim);
-  background: var(--reconnect-face);
-  color: var(--accent);
+.connection-device-reconnect:hover{border-color:var(--theme-line,#b4c7ec);background:var(--soft);color:var(--accent)}
+.connection-device-reconnect.needs-reconnect{interest-delay-start:200ms;interest-delay-end:150ms}
+.connection-device-reconnect.needs-reconnect::after{
+  content:"";position:absolute;top:1px;right:1px;width:7px;height:7px;border-radius:50%;
+  background:#e49a25;pointer-events:none
 }
-.connection-device-reconnect.needs-reconnect:hover {
-  --reconnect-face: var(--surface-info,#e7eeff);
+@media(forced-colors:active){
+  .connection-device-reconnect.needs-reconnect::after{background:ButtonText}
 }
-@property --reconnect-sweep-angle {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0turn;
-}
-@keyframes reconnect-sweep {
-  to { --reconnect-sweep-angle: 1turn; }
-}
-@supports (background-image: repeating-conic-gradient(in oklab, white 0deg, black 180deg)) {
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    .connection-device-reconnect.needs-reconnect {
-      border-color: transparent;
-      background:
-        linear-gradient(var(--reconnect-face), var(--reconnect-face)) padding-box,
-        repeating-conic-gradient(from var(--reconnect-sweep-angle, 0turn) in oklab,
-          var(--reconnect-rim) 0deg 65deg, var(--theme-line,#cadbf8) 112deg, var(--link-connector,#9eb8e6) 144deg, var(--surface-info-hover,#e3ecfb) 169deg,
-          var(--reconnect-rim) 180deg) border-box;
-      animation: reconnect-sweep 2.4s linear 2;
-    }
-  }
+.connection-reconnect-hint{
+  position:fixed;inset:auto;position-area:right;position-try-fallbacks:flip-inline;margin:0 12px;
+  width:max-content;max-width:min(300px,calc(100vw - 24px));max-height:calc(100dvh - 24px);
+  padding:8px 11px;border:1px solid var(--line);border-radius:8px;box-shadow:0 3px 12px var(--shadow-edge,#1628421f);
+  background:var(--panel);color:var(--ink);font-size:12px;line-height:1.6;text-align:start;
+  white-space:pre-line;overflow-wrap:anywhere
 }
 .connection-device-reconnect:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .connection-error{font-size:12px;color:var(--danger);overflow-wrap:anywhere;white-space:pre-wrap}

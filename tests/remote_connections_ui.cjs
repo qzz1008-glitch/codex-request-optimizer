@@ -175,7 +175,9 @@ const localControls=[
         'The server address sits between the switch and reconnect');
       assert.equal(await actions.locator('[aria-pressed="true"]').evaluate(button=>getComputedStyle(button).opacity),'1');
       const bounds=await panel.boundingBox();assert(bounds.x>=0&&bounds.x+bounds.width<=1201&&bounds.y>=0&&bounds.y+bounds.height<=801);
-      assert(bounds.width<=264&&bounds.height<=56,'One server fits in a compact single row');
+      assert(bounds.width===244&&bounds.height<=56,'Removing the indicator reclaims its 20px without shrinking the address');
+      assert.equal(await panel.locator('.connection-device-state').count(),0);
+      assert.equal(await reconnect.evaluate(btn=>getComputedStyle(btn,'::after').content),'none');
       assert.equal(await page.evaluate(()=>document.activeElement.id),'server-list-trigger','Hover must not move keyboard focus');
       await page.locator('.connection-device').last().getByRole('button',{name:'接入',exact:true}).click();
       await page.locator('#devices-confirm-dialog').waitFor({state:'visible'});
@@ -194,6 +196,7 @@ const localControls=[
       await page.evaluate(()=>{fixture.rows[1].busy=true;});
       await reopenPanel();
       await page.locator('.connection-device[aria-busy="true"]').waitFor({state:'visible'});
+      assert(await reconnect.evaluate(btn=>btn.classList.contains('needs-reconnect')),'Checking does not clear a pending change');
       await reconnect.click();
       await page.getByRole('dialog',{name:'重新连接 Codex',exact:true}).waitFor({state:'visible'});
       assert.equal(await page.locator('#devices-confirm-apply').isDisabled(),true,'The dialog opens during a device check without allowing an overlapping operation');
@@ -290,17 +293,38 @@ const localControls=[
         Object.assign(fixture.rows[1],{reload_required:true,pending_settings:['capacity_retry','image_analysis_mode']});
       });
       await reopenPanel();
-      const pendingDot=panel.locator('.connection-device-state[data-status="pending"]');
       const pendingHint='待重连生效设置：\n• 容量重试次数\n• 图片解析';
-      assert.equal(await pendingDot.getAttribute('title'),pendingHint);
-      assert.equal(await reconnect.getAttribute('title'),pendingHint);
-      assert.equal(await reconnect.getAttribute('aria-description'),pendingHint);
-      assert.equal(await pendingDot.evaluate(node=>getComputedStyle(node,'::before').outlineStyle),'none',
-        'The pending server dot has no outer ring');
+      assert.deepEqual(await reconnect.evaluate(btn=>{
+        const badge=getComputedStyle(btn,'::after');
+        return [badge.position,badge.top,badge.right,badge.width,badge.height,badge.outlineStyle,badge.pointerEvents];
+      }),['absolute','1px','1px','7px','7px','none','none']);
+      const markedBox=await reconnect.boundingBox();
+      for(const key of ['x','width','height'])assert(Math.abs(markedBox[key]-reconnectBox[key])<0.01,'The marker does not change the layout');
+      if(!fallback&&await page.evaluate(()=>'interestForElement' in HTMLButtonElement.prototype&&CSS.supports('position-area: right'))){
+        const hint=panel.getByRole('tooltip');
+        await reconnect.hover();
+        await hint.waitFor({state:'visible',timeout:2500});
+        assert.equal(await hint.textContent(),pendingHint);
+        assert.equal(await reconnect.getAttribute('aria-describedby'),await hint.getAttribute('id'));
+        assert.equal(await reconnect.getAttribute('title'),null,'No duplicate native title');
+        const hintBox=await hint.boundingBox();
+        assert(hintBox.x>=bounds.x+bounds.width&&hintBox.y>=0,'Hint sits beside the menu');
+        await page.keyboard.press('Escape');
+        await hint.waitFor({state:'hidden',timeout:1500});
+        assert(await panel.isVisible(),'Escape dismisses the hint first');
+        await actions.locator('button:enabled').focus();
+        await page.keyboard.press('Tab');
+        await hint.waitFor({state:'visible',timeout:2500});
+        assert(await reconnect.evaluate(btn=>document.activeElement===btn),'Keyboard focus shows the hint without activating reconnect');
+      }else{
+        assert.equal(await reconnect.getAttribute('title'),pendingHint);
+        assert.equal(await reconnect.getAttribute('aria-description'),pendingHint);
+      }
       await reconnect.click();await page.locator('#devices-confirm-apply').click();
       await page.waitForFunction(()=>document.querySelector('#devices-confirm-apply').textContent==='重试');
       assert.match(await page.locator('#devices-confirm-targets').textContent(),/Native restart timed out/);
       assert.equal(await page.evaluate(()=>fixture.rows[1].reload_required),true,'Unconfirmed restart preserves the reload reminder');
+      assert(await reconnect.evaluate(btn=>btn.classList.contains('needs-reconnect')));
       const failedCalls=await page.evaluate(()=>fixture.calls.length);
       await page.evaluate(()=>fixture.reconnectError='');
       assert.equal(await page.evaluate(()=>fixture.calls.length),failedCalls,'Retry requires another explicit click');
@@ -311,6 +335,7 @@ const localControls=[
       await page.locator('#devices-confirm-cancel').click();
       await page.evaluate(()=>fixture.needsReload=false);
       await reopenPanel();
+      assert.equal(await panel.locator('.needs-reconnect,.connection-reconnect-hint').count(),0,'Successful reconnect clears the marker and hint');
       await page.locator('.connection-device').getByRole('button',{name:'接入',exact:true}).click();
       await page.locator('#devices-confirm-apply').click();
       await page.waitForFunction(()=>document.querySelector('#devices-confirm-apply').hidden);
@@ -374,10 +399,16 @@ const localControls=[
       assert.equal((await localToggle.boundingBox()).width,pinnedBounds.width,'Language changes do not resize the switch');
       await assertDropdownFrame();
       await page.evaluate(()=>{
-        fixture.rows.push({id:'remote-b',name:'10.0.0.1',kind:'ssh',state:'connected'});
+        Object.assign(fixture.rows[1],{reload_required:true,pending_settings:['connection']});
+        fixture.rows.push({id:'remote-b',name:'10.0.0.1',kind:'ssh',state:'connected',codex_reconnect:{warning:'Check configuration'}});
       });
       await reopenPanel();
       await page.waitForFunction(()=>document.querySelectorAll('.connection-device').length===2);
+      assert.deepEqual(await reconnect.evaluateAll(buttons=>buttons.map(b=>b.classList.contains('needs-reconnect'))),[true,false]);
+      assert.match(await reconnect.first().evaluate(btn=>btn.interestForElement?.textContent||btn.title),/Settings requiring reconnection:/);
+      await serverAddress.last().hover();
+      assert.equal(await serverAddress.last().getAttribute('data-status'),'warning');
+      assert.match(await serverAddress.last().getAttribute('title'),/Check configuration/);
       await assertAlignment(true);
       const restartBadge=page.locator('#restart-notice-open');
       await restartBadge.evaluate(node=>{node.dataset.visible='true';node.dataset.state='pending';});

@@ -8,6 +8,8 @@ globalThis.InspectorConnections = {
     const dialog=get("devices-confirm-dialog"), list=get("connection-devices-list");
     const applyButton=get("devices-confirm-apply"), cancelButton=get("devices-confirm-cancel");
     const nativePopover="popover" in HTMLElement.prototype;
+    const nativeHints=nativePopover&&"interestForElement" in HTMLButtonElement.prototype&&CSS.supports("position-area: right");
+    let hintId=0;
     const nodes=new Map(), confirmNodes=new Map(), pending=new Map(), reconnectPrompts=new Map();
     let rows=[],hasServers=false,loading=false,submitting=false,catalogError="",revision="",timer=null;
     let mode=null,openTimer=null,closeTimer=null,focusOnOpen=false;
@@ -42,21 +44,21 @@ globalThis.InspectorConnections = {
       let message=reload||stateText(row);
       if(reload&&row.warning_count)message+="\n"+tr("部分配置未完成，请检查此设备的接入详情。");
       if(row.codex_reconnect?.warning)message+="\n"+tr(row.codex_reconnect.warning);
-      const kind=reload?"pending":row.warning_count||row.codex_reconnect?.warning?"warning":
-        row.state==="connected"?"connected":row.state==="disconnected"?"disconnected":"unknown";
+      const kind=row.warning_count||row.codex_reconnect?.warning?"warning":"";
       return {kind,message};
     }
     function element(tag,cls="") {const node=document.createElement(tag);node.className=cls;return node;}
     function rowNodes(row) {
       if(nodes.has(row.id))return nodes.get(row.id);
       const root=element("div","connection-device"),info=element("div","connection-device-info");
-      const label=element("strong"),state=element("span","connection-device-state");
+      const label=element("strong");
       label.addEventListener("pointerenter", () => {
-        if (label.scrollWidth > label.clientWidth) label.title = label.textContent;
+        const name=label.scrollWidth>label.clientWidth?label.textContent:"";
+        const note=label.dataset.notice||"";
+        if(name||note)label.title=[name,note].filter(Boolean).join("\n");
         else label.removeAttribute("title");
       });
       label.addEventListener("pointerleave", () => label.removeAttribute("title"));
-      state.setAttribute("role","img");
       const buttons=element("div","language-toggle connection-device-actions");buttons.setAttribute("role","group");
       const actions={};
       for(const action of ["restore","activate"]) {
@@ -76,8 +78,35 @@ globalThis.InspectorConnections = {
       icon.append(links);
       reconnect.append(icon);
       reconnect.addEventListener("click",()=>confirm("reconnect",row.id));
-      info.append(state,label);root.append(buttons,info,reconnect);list.append(root);
-      const value={root,label,state,buttons,actions,reconnect};nodes.set(row.id,value);return value;
+      info.append(label);root.append(buttons,info,reconnect);list.append(root);
+      const value={root,label,buttons,actions,reconnect};nodes.set(row.id,value);return value;
+    }
+    function reconnectHint(value,pending,description) {
+      const {reconnect,root}=value;
+      reconnect.classList.toggle("needs-reconnect",!!pending);
+      reconnect.setAttribute("aria-label",tr("重连")+" Codex · "+value.label.textContent);
+      if(pending&&nativeHints){
+        if(!value.hint){
+          const hint=element("div","connection-reconnect-hint");
+          hint.id="reconnect-hint-"+(++hintId);
+          hint.setAttribute("popover","hint");
+          hint.setAttribute("role","tooltip");
+          root.append(hint);value.hint=hint;
+          reconnect.removeAttribute("title");
+          reconnect.removeAttribute("aria-description");
+          reconnect.setAttribute("aria-describedby",hint.id);
+          reconnect.setAttribute("interestfor",hint.id);
+        }
+        text(value.hint,description);
+        return;
+      }
+      if(value.hint){
+        reconnect.removeAttribute("interestfor");
+        reconnect.removeAttribute("aria-describedby");
+        value.hint.remove();value.hint=null;
+      }
+      reconnect.title=pending?description:tr("重连")+" Codex\n"+description;
+      reconnect.setAttribute("aria-description",description);
     }
     function render() {
       servers.hidden=!hasServers;
@@ -85,9 +114,9 @@ globalThis.InspectorConnections = {
       for(const row of rows) {
         const value=rowNodes(row);text(value.label,row.name);
         const pending=pendingTooltip(row),indicator=statusIndicator(row,pending);
-        value.state.dataset.status=indicator.kind;
         const stateLabel=row.busy?stateText(row):indicator.message;
-        value.state.title=stateLabel;value.state.setAttribute("aria-label",stateLabel);
+        value.label.dataset.status=indicator.kind;
+        value.label.dataset.notice=row.busy||indicator.kind?stateLabel:"";
         value.root.dataset.state=row.error?"error":row.state;
         value.root.setAttribute("aria-busy",String(!!row.busy));
         value.buttons.setAttribute("aria-label",row.name);
@@ -98,14 +127,10 @@ globalThis.InspectorConnections = {
           button.setAttribute("aria-pressed",String(row.state===desired(action)&&!row.error));
           button.disabled=busy(row)||submitting||(row.state===desired(action)&&!row.error);
         }
-        value.reconnect.classList.toggle("needs-reconnect",!!row.reload_required&&!busy(row)&&!submitting);
-        const reconnectLabel=tr("重连")+" Codex";
         const nativeHint=row.codex_reconnect?.error||row.codex_reconnect?.warning;
         const description=[pending,tr(nativeHint||"")].filter(Boolean).join("\n")
           ||tr("重载此服务器当前账号的 Codex 后台，使配置生效。");
-        value.reconnect.title=pending?description:reconnectLabel+"\n"+description;
-        value.reconnect.setAttribute("aria-label",reconnectLabel+" · "+row.name);
-        value.reconnect.setAttribute("aria-description",description);
+        reconnectHint(value,pending,description);
       }
       const note=get("connection-devices-status");
       text(note,tr(catalogError));note.hidden=!catalogError;
@@ -294,6 +319,10 @@ globalThis.InspectorConnections = {
     });
     document.addEventListener("keydown",event=>{
       if(event.key!=="Escape"||(!mode&&!openTimer))return;
+      const hint=nativeHints&&panel.querySelector(".connection-reconnect-hint:popover-open");
+      if(hint){
+        event.preventDefault();event.stopPropagation();hint.hidePopover();return;
+      }
       const returnFocus=panel.contains(document.activeElement);
       hide();
       if(returnFocus)servers.focus();
