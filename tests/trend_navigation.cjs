@@ -55,7 +55,7 @@ async function run(){
    tokenTrendView.loadedBounds={since:now-3500,before:null};tokenTrendView.boundsReady=true;tokenTrendView.oldestCreated=now-3500;
  });
  await page.evaluate(()=>refreshRecordScope(state.status.storage));
- const footer=page.locator('.record-summary:visible > span');
+ const footer=page.locator('.record-summary:not([inert]):visible > span');
  const recordsFooter=await footer.allTextContents();
  assert.equal(recordsFooter[1],'2 个会话');
  async function clickPoint(key,n){

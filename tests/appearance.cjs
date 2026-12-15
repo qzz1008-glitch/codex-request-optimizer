@@ -129,6 +129,8 @@ async function checkViewMotion(page){
   await page.locator('#view-sharing').waitFor({state:'visible'});
   const switches=await page.evaluate(()=>{
     const group=document.getElementById('view-toggle'),buttons=[...group.querySelectorAll('button')];
+    const footer=document.querySelector('.footer-summaries'),summaries=[...footer.children];
+    const feedback=document.getElementById('app-inline-feedback'),feedbackWidth=feedback.offsetWidth;
     const anchored=CSS.supports('(position-anchor:--active-view) and (width:anchor-size(width))');
     const center=()=>{
       const style=getComputedStyle(group,'::before');
@@ -152,7 +154,21 @@ async function checkViewMotion(page){
         const distance=(center()-from)/(to-from);
         checks.push(distance>0&&distance<1&&Math.abs(distance-(next>current?1-dx:dx))<.002);
       }
-      for(const effect of [...group.getAnimations({subtree:true}),...panel.getAnimations()])effect.finish();
+      const effects=footer.getAnimations({subtree:true});
+      for(const index of [current,next]){
+        const summary=summaries[index];
+        if(!summary)continue; // Sharing has no summary.
+        const move=effects.find(a=>a.effect.target===summary&&a.transitionProperty==='transform');
+        if(!move||!slide)throw Error('Missing footer slide '+current+' -> '+next);
+        const timing=slide.effect.getTiming(),motion=move.effect.getTiming();
+        checks.push(timing.duration===motion.duration&&timing.easing===motion.easing);
+        move.currentTime=timing.duration/4;
+        const offset=new DOMMatrixReadOnly(getComputedStyle(summary).transform).m41;
+        checks.push(Math.sign(offset)===Math.sign(index===next?next-current:current-next)&&Math.abs(offset)<footer.offsetWidth);
+      }
+      for(const effect of [...group.getAnimations({subtree:true}),...panel.getAnimations(),...effects])effect.finish();
+      checks.push(summaries.every((node,index)=>(getComputedStyle(node).visibility==='visible')===(index===next)));
+      checks.push(feedback.offsetWidth===feedbackWidth);
       checks.push(buttons[next].getAttribute('aria-pressed')==='true'&&(!anchored||Math.abs(center()-to)<.1));
       checks.push([group,buttons[next]].every(node=>getComputedStyle(node,'::after').content==='none'));
       const face=getComputedStyle(anchored?group:buttons[next],'::before');
@@ -161,12 +177,13 @@ async function checkViewMotion(page){
     }
     return checks;
   });
-  assert.ok(switches.every(Boolean),'The selected background tracks all six view changes without an underline');
+  assert.ok(switches.every(Boolean),'The selected tab and footer follow all six view changes without shifting feedback');
   await page.emulateMedia({reducedMotion:'reduce'});
   const immediate=await page.evaluate(()=>{
     const group=document.getElementById('view-toggle');
     document.getElementById('view-trends').click();
-    const moving=group.getAnimations({subtree:true}).length||document.getElementById('token-trend-view').getAnimations().length;
+    const moving=group.getAnimations({subtree:true}).length||document.getElementById('token-trend-view').getAnimations().length
+      ||document.querySelector('.footer-summaries').getAnimations({subtree:true}).length;
     document.getElementById('view-records').click();
     return !moving;
   });

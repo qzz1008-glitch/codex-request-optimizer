@@ -449,7 +449,6 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .requests-sidebar{position:relative;height:auto;max-height:none;min-height:0;border-bottom:0;gap:var(--records-heading-gap);padding:var(--view-inset)}
 .requests-sidebar .packet-list{margin-inline:0}
 .sessions-sidebar .sidebar-footer,.requests-sidebar .sidebar-footer{padding-top:6px;flex-shrink:0}
-.record-summary{display:flex;align-items:center;flex:none;gap:12px;margin-left:auto;color:var(--muted);font-size:10px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .packet-table{min-width:345px}
 .detail{
   --detail-frame-line:var(--line-control,#d7e0ec);
@@ -1568,6 +1567,15 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 .input-invalid,#settings-dialog .settings-value-unit:has(.input-invalid){border-color:var(--danger)!important;outline:1px solid var(--danger);outline-offset:0}
 .app-footer{--muted:var(--ink-secondary,#526176);--danger:var(--theme-danger,#b23630);display:flex;align-items:center;flex:none;gap:12px;height:18px;padding:0 var(--view-inset,12px);background:var(--surface-footer,#e5eaf1)}
 .app-inline-feedback{flex:1;height:18px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.footer-summaries{display:grid;flex:none;margin-inline-start:auto;overflow:clip}
+.record-summary{grid-area:1/1;display:flex;align-items:center;justify-content:flex-end;gap:12px;padding-inline-start:12px;color:var(--muted);font-size:10px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* The empty sharing view sits to the right of both summaries. */
+.record-summary[inert]{transform:translateX(-100%);opacity:0;visibility:hidden}
+#record-summary:not([inert]) + #trend-summary{transform:translateX(100%)}
+@container style(--ui-motion:full){
+  .record-summary{transition:transform var(--workspace-switch-time) var(--workspace-switch-easing),opacity var(--workspace-switch-time) var(--workspace-switch-easing),visibility 0s}
+  .record-summary[inert]{transition-delay:0s,0s,var(--workspace-switch-time)}
+}
 body[data-desktop-startup] #record-count{visibility:hidden}
 .inline-feedback>p,.inline-feedback .sharing-message{margin:0;padding:0;border:0;background:none}
 /* Keep list feedback at the bottom without reserving an empty footer row. */

@@ -5478,8 +5478,8 @@ function setWorkspaceView(view,packet=null) {
   }
   if(workspaceView==="records"&&state.tab==="tree")scrollRequestTextOnFirstShow();
   $("token-trend-view").inert=!trends;
-  $("record-summary").hidden=workspaceView!=="records";
-  $("trend-summary").hidden=!trends;
+  $("record-summary").inert=workspaceView!=="records";
+  $("trend-summary").inert=!trends;
   for(const pane of workspace.querySelectorAll(":scope > .requests-sidebar, :scope > .detail"))pane.inert=trends;
   if($("sharing-view"))$("sharing-view").inert=!sharing;
   $("view-records").setAttribute("aria-pressed",String(workspaceView==="records"));$("view-trends").setAttribute("aria-pressed",String(workspaceView==="trends"));

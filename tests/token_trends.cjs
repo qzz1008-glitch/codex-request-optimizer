@@ -1196,7 +1196,7 @@ function eventRows(){return [
   });
   setWorkspaceView('trends');setWorkspaceView('trends');
   assert.equal(elements.get('view-trends').attrs['aria-pressed'],'true');
-  const visibleSummary=()=>['record-summary','trend-summary'].filter(id=>!elements.get(id).hidden);
+  const visibleSummary=()=>['record-summary','trend-summary'].filter(id=>!elements.get(id).inert);
   assert.deepEqual(visibleSummary(),['trend-summary']);
   assert.deepEqual(activations,[true]);
   setWorkspaceView('sharing');
