@@ -1364,7 +1364,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   color:var(--ink-secondary,#546379);background:transparent
 }
 #server-list-trigger svg{
-  width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;
+  width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;
   stroke-linecap:round;stroke-linejoin:round;pointer-events:none;flex:none
 }
 @media(hover:hover){#server-list-trigger:hover{background:var(--surface-hover,#eef2f7);color:var(--ink)}}
