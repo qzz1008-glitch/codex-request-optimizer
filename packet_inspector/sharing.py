@@ -699,7 +699,6 @@ class Sharing:
                 self.owns_provider_state = True
                 self.recovered = False
                 if not replacing:
-                    self.server.connection_reload_required = True
                     if notices := getattr(self.server, "restart_notices", None):
                         notices.mark("sharing")
                 return {**self.status(), "reload_required": not replacing}
@@ -731,7 +730,6 @@ class Sharing:
             if borrowing:
                 self.role.close()
             if had_remote:
-                self.server.connection_reload_required = True
                 if notices := getattr(self.server, "restart_notices", None):
                     notices.mark("sharing")
             return {**self.status(), "reload_required": had_remote}

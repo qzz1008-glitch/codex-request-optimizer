@@ -28,6 +28,29 @@ def config_paths(config):
                       if path.resolve() != config.resolve())]
 
 
+def connection_digest(config):
+    """Compare native routing settings without persisting paths, URLs or credentials."""
+    def routing(layer):
+        values = {key: layer[key] for key in ("profile", "model_provider", "openai_base_url", "model_providers")
+                  if key in layer}
+        features = layer.get("features", {})
+        if "enable_request_compression" in features:
+            values["enable_request_compression"] = features["enable_request_compression"]
+        return values
+
+    try:
+        files = {}
+        for path in config_paths(config):
+            data = tomllib.loads(ConfigSnapshot.read(path).text)
+            profiles = {name: values for name, profile in data.get("profiles", {}).items()
+                        if isinstance(profile, dict) and (values := routing(profile))}
+            files[path.name] = (routing(data), profiles)
+        return hashlib.sha256(json.dumps(files, sort_keys=True, default=str).encode()).hexdigest()
+    except (OSError, ValueError, TypeError, AttributeError):
+        # An unreadable snapshot cannot prove that the loaded settings were restored.
+        return None
+
+
 def native_switch(text, data, native):
     """Offer a reversible switch, never a protocol rewrite of a third-party server."""
     selected = data.get("model_provider", "openai")

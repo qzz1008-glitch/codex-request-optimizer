@@ -22,7 +22,7 @@ from .build_info import build_info
 from .analyzer import (MAX_BODY, clean_text, describe_node, encode, inspect_request,
                        classify_request, decode_body, thread_identity, resolve, safe_path, search_body)
 from .config_link import ConfigLink, validate_upstream
-from .providers import ProviderManager, config_paths
+from .providers import ProviderManager, config_paths, connection_digest
 from .wsl_connection import WslConnection
 from .wsl_devices import WslDevices
 from .connection_resume import ConnectionResume
@@ -245,7 +245,6 @@ class InspectorServer(ThreadingHTTPServer):
         self.provider_fingerprint = None
         self.provider_sync_error = ""
         self.provider_sync_result = {}
-        self.connection_reload_required = bool(self.sharing.recovered)
         if self.sharing.recovered:
             self.restart_notices.mark("sharing")
         self.provider_next_scan = 0
@@ -506,6 +505,10 @@ class InspectorServer(ThreadingHTTPServer):
                 raise ValueError("invalid worker action")
         return {"worker_id": self.worker_id, "state": self.worker_state}
 
+    @property
+    def connection_reload_required(self):
+        return self.restart_notices.connection_pending(self.restart_notices.snapshot())
+
     def _provider_fingerprint(self):
         paths = config_paths(self.link.config)
         paths.append(self.link.config.parent / "auth.json")
@@ -523,7 +526,6 @@ class InspectorServer(ThreadingHTTPServer):
             if self.sharing.remote:
                 changed = self.sharing.provider.set_retry(self.settings["capacity_retry_max_retries"]
                     if self.settings["capacity_retry_enabled"] else None)
-                self.connection_reload_required |= changed
                 if changed and notify_restart:
                     self.restart_notices.mark("connection")
                 self.provider_fingerprint = self._provider_fingerprint()
@@ -551,7 +553,6 @@ class InspectorServer(ThreadingHTTPServer):
             self.provider_sync_error = ""
             previously_waiting = self.provider_sync_result.get("session_migration", {}).get("waiting_for_reload")
             self.provider_sync_result = result
-            self.connection_reload_required |= result.get("reload_required", False)
             if result.get("reload_required") and notify_restart and (result["changed"] or not previously_waiting):
                 self.restart_notices.mark("connection")
             self.provider_next_scan = time.monotonic() + 30
@@ -565,6 +566,9 @@ class InspectorServer(ThreadingHTTPServer):
         with self.provider_guard:
             if self.sharing_handover.pending:
                 raise ValueError("正在交接共享，请稍后修改接入设置。")
+            # Check for a restart before replacing the config's modification time.
+            port = port_status(self.data_dir, self.public_port)
+            self.restart_notices.snapshot(port_pending=bool(port["pending"] or port.get("error")), force_detection=True)
             migrations_pending = (self.connection_resume.waiting_local
                                   or self.provider_sync_result.get("session_migration", {}).get("waiting_for_reload"))
             self.connection_resume.cancel_local()
@@ -572,6 +576,7 @@ class InspectorServer(ThreadingHTTPServer):
                 self.sharing.disconnect()
             previous = self.settings["auto_detect_providers"]
             before = self._diagnostic_profile() if connected else {}
+            prior_routes = connection_digest(self.link.config)
             proxy_repair = None
             result = None
             try:
@@ -590,11 +595,10 @@ class InspectorServer(ThreadingHTTPServer):
                     result["local_reload_required"] = bool(result.get("reload_required") or proxy_repair["changed"])
                     result["loopback_proxy"] = proxy_repair
                     result["reload_required"] = result["local_reload_required"]
-                    self.connection_reload_required |= result["reload_required"]
                     self.connection_resume.waiting_local = bool(result.get("session_migration", {}).get("waiting_for_reload"))
                     self.network_diagnostics.connection(before, self._diagnostic_profile(),
                         self.settings["provider_routes"], self.settings, result=result)
-                    self._record_connection_notice(result)
+                    self._record_connection_notice(result, prior_routes=prior_routes)
                     return result
                 state = self.link._state()
                 if not state:
@@ -610,8 +614,7 @@ class InspectorServer(ThreadingHTTPServer):
                 self.save_settings({**self.settings, "auto_detect_providers": False})
                 if migrations_pending or result["reload_required"]:
                     self.connection_resume.schedule()
-                self.connection_reload_required |= result.get("reload_required", False)
-                self._record_connection_notice(result)
+                self._record_connection_notice(result, prior_routes=prior_routes)
                 return result
             except Exception as exc:
                 if result and result.get("local_reload_required"):
@@ -631,9 +634,17 @@ class InspectorServer(ThreadingHTTPServer):
                 self.save_settings({**self.settings, "auto_detect_providers": keep_active})
                 raise
 
-    def _record_connection_notice(self, result):
+    def _record_connection_notice(self, result, *, prior_routes=None):
         if result.get("local_reload_required"):
-            self.restart_notices.mark("connection")
+            migration = result.get("session_migration", {})
+            if (prior_routes is None or result.get("loopback_proxy", {}).get("changed")
+                    or migration.get("waiting_for_reload")
+                    or migration.get("changed") and not migration.get("verified_after_reload")):
+                self.restart_notices.mark("connection")
+            else:
+                notice = self.restart_notices.connection_change(prior_routes, connection_digest(self.link.config))
+                pending = self.restart_notices.connection_pending(notice)
+                result.update(local_reload_required=pending, reload_required=pending)
         for target in result.get("wsl", {}).get("targets", []):
             if target.get("reload_required", target.get("changed")):
                 self.restart_notices.mark("wsl", target="wsl", scope=str(target.get("distribution", ""))[:160])
@@ -745,11 +756,12 @@ class InspectorServer(ThreadingHTTPServer):
             profile = {"config_path": str(self.link.config), "active": False, "config_error": type(exc).__name__}
         storage = self.store.stats()
         entry_port = port_status(self.data_dir, self.public_port)
+        notice = self.restart_notices.snapshot(port_pending=bool(entry_port["pending"] or entry_port.get("error")))
         return {"version": VERSION, "ui_version": VERSION, "ui_build": build_info(),
                 "capture_enabled": self.settings["capture_enabled"],
                 "connection_state": "connected" if profile.get("active") else "disconnected",
-                "connection_policy": 1, "connection_reload_required": self.connection_reload_required,
-                "restart_notice": self.restart_notices.snapshot(port_pending=bool(entry_port["pending"] or entry_port.get("error"))),
+                "connection_policy": 1, "connection_reload_required": self.restart_notices.connection_pending(notice),
+                "restart_notice": notice,
                 "trend_packets_supported": True,
                 "zstd_level": self.settings["zstd_level"],
                 "image_zstd_level": self.settings["image_zstd_level"],

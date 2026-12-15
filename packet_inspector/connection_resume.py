@@ -160,7 +160,6 @@ class ConnectionResume:
                               "local_reload_required": bool(provider.get("reload_required")),
                               "reload_required": reload_required, "warnings": provider.get("warnings", [])[:16],
                               "session_migration": provider.get("session_migration", {})}
-                    server.connection_reload_required |= reload_required
                     if not server.sharing.remote:
                         try:
                             loopback = server.repair_local_loopback(codex_only=True)
@@ -171,7 +170,6 @@ class ConnectionResume:
                             result["loopback_proxy"] = loopback
                         if loopback["changed"]:
                             result.update(changed=True, local_reload_required=True, reload_required=True)
-                            server.connection_reload_required = True
                             server.restart_notices.mark("connection")
                 elif not server.settings["auto_detect_providers"] and not server.sharing.remote:
                     migration = ProviderManager(server.link, server.endpoint, server.settings["upstream"]).reconcile_sessions(
@@ -183,7 +181,6 @@ class ConnectionResume:
                     result.update(changed=local_changed, local_reload_required=local_reload,
                                   reload_required=local_reload, warnings=migration["warnings"][:16],
                                   session_migration=migration)
-                    server.connection_reload_required |= local_reload
                     if local_reload and (local_changed or not self.waiting_local):
                         server.restart_notices.mark("connection")
             except Exception as exc:

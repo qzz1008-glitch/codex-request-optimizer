@@ -47,6 +47,10 @@ class ConnectionResumeTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         return server
 
+    def acknowledge_local(self):
+        notices = self.server.restart_notices
+        notices.acknowledge("chatgpt", notices.snapshot()["revision"])
+
     def connected(self, *, wsl=True):
         self.server.save_settings({**self.server.settings, "zstd_level": 16, "budget_bytes": 812000})
         self.server.sync_providers()
@@ -57,7 +61,7 @@ class ConnectionResumeTests(unittest.TestCase):
             self.assertTrue(server.wsl.apply(True, endpoint, server.settings["upstream"],
                 server.settings["provider_routes"], lambda routes: server.save_settings(
                     {**server.settings, "provider_routes": routes}))["targets"])
-        self.server.connection_reload_required = False
+        self.acknowledge_local()
 
     def test_connected_startup_synchronizes_wsl_without_disconnecting_or_external_probes(self):
         self.connected()
@@ -92,7 +96,7 @@ class ConnectionResumeTests(unittest.TestCase):
     def test_repeated_activation_needs_no_restart_when_configuration_is_unchanged(self):
         self.connected()
         self.resume.step()
-        self.server.connection_reload_required = False
+        self.acknowledge_local()
         self.resume.schedule()
         before = self.config.read_bytes(), self.backend.config_path.read_bytes()
         self.resume.step()
@@ -129,7 +133,7 @@ class ConnectionResumeTests(unittest.TestCase):
         dotenv.write_bytes(b"HTTP_PROXY=http://corp-proxy.invalid:8080\nNO_PROXY=localhost\n")
         windows = FakeWindows()
         self.repair_mock.side_effect = lambda **kwargs: repair_loopback_proxy(windows, **kwargs)
-        self.server.connection_reload_required = False
+        self.acknowledge_local()
         self.resume.schedule()
         self.resume.step()
         result = self.resume.status()["result"]
@@ -389,7 +393,7 @@ class ConnectionResumeTests(unittest.TestCase):
     def test_previously_known_wsl_is_synchronized_when_it_starts_later(self):
         self.connected()
         self.resume.step()
-        self.server.connection_reload_required = False
+        self.acknowledge_local()
         self.backend.distributions = []
         self.resume.schedule()
         self.resume.step()

@@ -59,7 +59,7 @@ class RestartNotices:
                                  else "capacity_retry_max_retries")
         return item
 
-    def snapshot(self, *, port_pending=None):
+    def snapshot(self, *, port_pending=None, force_detection=False):
         with self.guard:
             if not self.pending:
                 try:
@@ -68,6 +68,8 @@ class RestartNotices:
                 except (OSError, ValueError, TypeError):
                     self.error = True
             if port_pending is False and not self.error and not self.pending:
+                if force_detection:
+                    self.next_detection = 0
                 self._detect_restart()
             return {"revision": self.memory["revision"],
                     "auto_detect_supported": os.name == "nt",
@@ -117,6 +119,10 @@ class RestartNotices:
         key, target, scope, changed, before, after, changed_at = operation
         identity = target + ":" + key + ":" + scope
         previous = data["items"].get(identity)
+        if key == "connection" and previous and "before" not in previous:
+            # An earlier proxy repair, migration or legacy notice cannot be
+            # undone by changing TOML routes back to their previous values.
+            changed = False
         if changed and before == after:
             return
         baseline = previous.get("before", before) if previous else before
@@ -140,6 +146,16 @@ class RestartNotices:
 
     def mark(self, key, *, target="chatgpt", scope=""):
         return self._change(key, target, scope, False, None, None)
+
+    def connection_change(self, before, after):
+        if before is None or after is None:
+            return self.mark("connection")
+        return self._change("connection", "chatgpt", "", True, before, after)
+
+    @staticmethod
+    def connection_pending(notice):
+        return any(row["target"] == "chatgpt" and row["key"] in {"connection", "sharing"}
+                   for row in notice["items"])
 
     def _flush(self):
         with file_lock(self.path.with_suffix(".lock"), blocking=False):

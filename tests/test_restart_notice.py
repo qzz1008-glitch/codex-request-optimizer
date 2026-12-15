@@ -121,6 +121,85 @@ class RestartNoticeApiTests(unittest.TestCase):
     def keys(self, result):
         return {row["key"] for row in result["restart_notice"]["items"]}
 
+    def establish_connection(self):
+        result = self.server.set_connection(True)
+        self.assertTrue(result["local_reload_required"])
+        self.server.restart_notices.acknowledge("chatgpt", result["restart_notice"]["revision"])
+
+    def test_reconnecting_to_identical_routes_clears_only_connection(self):
+        vision = self.config.with_name("isolated-vision.config.toml")
+        vision.write_text('model="vision"\n', encoding="utf8")
+        self.establish_connection()
+        before = [path.read_bytes() for path in (self.config, vision)]
+        self.assertFalse(self.server.status()["connection_reload_required"])
+        self.assertTrue(self.server.set_connection(False)["local_reload_required"])
+        self.assertNotIn(self.server.endpoint, self.server.restart_notices.path.read_text(encoding="utf8"))
+        self.server.restart_notices.change("context_tokens", None, 240000)
+        self.server.restart_notices.change("image_analysis_mode", "native", "optimized")
+        self.server.restart_notices.mark("wsl", target="wsl", scope="Ubuntu")
+        # Reopening the optimizer must not forget the last loaded routes.
+        notices = self.server.restart_notices
+        self.server.restart_notices = RestartNotices(notices.path.parent, self.config)
+        code, result = self.api("/api/link", {"action": "activate"})
+        self.assertEqual(code, 200)
+        self.assertEqual(before, [path.read_bytes() for path in (self.config, vision)])
+        self.assertFalse(result["local_reload_required"])
+        self.assertFalse(result["reload_required"])
+        self.assertEqual(self.keys(result), {"context_tokens", "image_analysis_mode", "wsl"})
+        self.assertFalse(self.server.status()["connection_reload_required"])
+        self.assertNotIn("connection", self.keys(self.server.status()))
+
+    def test_existing_unscoped_notice_is_not_lost_on_a_round_trip(self):
+        self.establish_connection()
+        self.server.restart_notices.mark("connection")
+        self.server.set_connection(False)
+        self.assertIn("connection", self.keys(self.server.set_connection(True)))
+
+    def test_unknown_config_snapshot_never_claims_the_previous_routes_were_restored(self):
+        self.establish_connection()
+        self.server.set_connection(False)
+        with patch("packet_inspector.server.connection_digest", return_value=None):
+            result = self.server.set_connection(True)
+        self.assertTrue(result["local_reload_required"])
+        self.assertIn("connection", self.keys(result))
+
+    def test_disconnected_round_trip_and_unrelated_edits(self):
+        self.establish_connection()
+        off = self.server.set_connection(False)
+        self.server.restart_notices.acknowledge("chatgpt", off["restart_notice"]["revision"])
+        self.assertTrue(self.server.set_connection(True)["local_reload_required"])
+        with self.config.open("a", encoding="utf8") as config:
+            config.write('\n# unrelated desktop edit\n[desktop]\nlayout="compact"\n')
+        result = self.server.set_connection(False)
+        self.assertFalse(result["reload_required"])
+        self.assertNotIn("connection", self.keys(result))
+        self.assertFalse(self.server.connection_reload_required)
+
+    def test_reconnect_preserves_real_provider_or_proxy_changes(self):
+        self.establish_connection()
+        self.server.set_connection(False)
+        with patch.object(self.server, "repair_local_loopback", return_value={"changed": True}):
+            result = self.server.set_connection(True)
+        self.assertTrue(result["local_reload_required"])
+        self.server.set_connection(False)
+        result = self.server.set_connection(True)
+        self.assertIn("connection", self.keys(result))
+        self.server.restart_notices.acknowledge("chatgpt", result["restart_notice"]["revision"])
+        self.server.set_connection(False)
+        self.config.with_name("extra.config.toml").write_text('model="other"\n', encoding="utf8")
+        result = self.server.set_connection(True)
+        self.assertIn("connection", self.keys(result))
+        self.assertTrue(result["local_reload_required"])
+
+    def test_restart_between_toggles_starts_a_new_connection_baseline(self):
+        self.establish_connection()
+        self.server.set_connection(False)
+        started = time.time_ns()
+        with patch("packet_inspector.restart_notice.desktop_started_at_ns", return_value=started):
+            result = self.server.set_connection(True)
+        self.assertEqual(self.keys(result), {"connection"})
+        self.assertTrue(result["local_reload_required"])
+
     def test_context_acknowledgement_via_desktop_does_not_modify_native_config(self):
         code, result = self.api("/api/context-settings", {"context_tokens": 250000, "compact_tokens": 200000})
         self.assertEqual(code, 200)
