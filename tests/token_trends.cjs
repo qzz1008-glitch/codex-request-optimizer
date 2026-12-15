@@ -1200,7 +1200,7 @@ function eventRows(){return [
   assert.deepEqual(visibleSummary(),['trend-summary']);
   assert.deepEqual(activations,[true]);
   setWorkspaceView('sharing');
-  assert.deepEqual(visibleSummary(),['record-summary']);
+  assert.deepEqual(visibleSummary(),[]);
   setWorkspaceView('trends');setWorkspaceView('records');
   assert.deepEqual(visibleSummary(),['record-summary']);
   assert.deepEqual(activations,[true,false,true,false]);

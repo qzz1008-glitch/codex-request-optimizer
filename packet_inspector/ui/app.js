@@ -5478,7 +5478,7 @@ function setWorkspaceView(view,packet=null) {
   }
   if(workspaceView==="records"&&state.tab==="tree")scrollRequestTextOnFirstShow();
   $("token-trend-view").inert=!trends;
-  $("record-summary").hidden=trends;
+  $("record-summary").hidden=workspaceView!=="records";
   $("trend-summary").hidden=!trends;
   for(const pane of workspace.querySelectorAll(":scope > .requests-sidebar, :scope > .detail"))pane.inert=trends;
   if($("sharing-view"))$("sharing-view").inert=!sharing;
