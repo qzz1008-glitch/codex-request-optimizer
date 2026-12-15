@@ -1380,15 +1380,17 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   left:clamp(12px,var(--switch-left) - var(--switch-inset),calc(100vw - var(--menu-width) - 12px));
   width:var(--menu-width);max-height:min(440px,calc(100dvh - var(--connection-panel-top,52px) - 12px));
   margin:0;padding:var(--menu-padding);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
-  border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);
+  border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;background:var(--panel);color:var(--ink);
   box-shadow:0 10px 32px -6px var(--shadow-edge,#14284829),0 2px 6px var(--shadow-edge,#1428480a);
+  /* Keep the shadow below the header as the menu opens. */
+  clip-path:inset(0 -40px -40px);
   text-align:start;z-index:40
 }
 #connection-devices-status:not([hidden]){margin:6px 8px}
 @media(prefers-reduced-motion:no-preference){
-  .connection-panel[data-preview]{animation:connection-drop 140ms ease-out}
+  .connection-panel[data-animate]{animation:connection-drop 180ms ease-out}
 }
-@keyframes connection-drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@keyframes connection-drop{from{clip-path:inset(0 -40px 100%);opacity:.6}}
 .connection-device{display:flex;align-items:center;gap:6px;padding:6px var(--menu-padding);border-radius:8px}
 .connection-device:focus-within{background:var(--surface-hover,#f6f8fc)}
 @media(hover:hover){.connection-device:hover{background:var(--surface-hover,#f6f8fc)}}
@@ -1469,7 +1471,6 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 @supports (top: anchor(bottom)) {
   .connection-panel {
     position-anchor: --connection-controls;
-    top: calc(anchor(bottom) + 12px);
     --switch-left:anchor(left);
   }
 }

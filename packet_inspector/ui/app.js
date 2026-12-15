@@ -4,6 +4,7 @@ globalThis.InspectorConnections = {
   create({request}) {
     const get=id=>document.getElementById(id), tr=value=>uiI18n.t(value);
     const panel=get("connection-panel"), controls=get("connection-controls");
+    const header=controls.closest(".app-header");
     const servers=get("server-list-trigger");
     const dialog=get("devices-confirm-dialog"), list=get("connection-devices-list");
     const applyButton=get("devices-confirm-apply"), cancelButton=get("devices-confirm-cancel");
@@ -162,9 +163,8 @@ globalThis.InspectorConnections = {
     }
     function place() {
       if(!isOpen())return;
-      const trigger=controls.getBoundingClientRect();
-      panel.style.setProperty("--connection-panel-top",trigger.bottom+12+"px");
-      panel.style.setProperty("--connection-panel-left",trigger.left+"px");
+      panel.style.setProperty("--connection-panel-top",header.getBoundingClientRect().bottom+"px");
+      panel.style.setProperty("--connection-panel-left",controls.getBoundingClientRect().left+"px");
     }
     function hide() {
       clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=closeTimer=null;
@@ -188,7 +188,7 @@ globalThis.InspectorConnections = {
       if(!hasServers||document.querySelector("dialog[open]")){hide();return;}
       servers.removeAttribute("aria-busy");
       if(!isOpen()){
-        panel.toggleAttribute("data-preview",mode==="hover");
+        panel.toggleAttribute("data-animate",!focusOnOpen);
         if(nativePopover)panel.showPopover({source:servers});else panel.hidden=false;
         servers.setAttribute("aria-expanded","true");
         place();

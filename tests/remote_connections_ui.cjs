@@ -86,7 +86,7 @@ const localControls=[
         return refreshStatus();
       },address);
       await page.waitForFunction(()=>document.querySelectorAll('.connection-device').length===1);
-      const controls=page.locator('#connection-controls'),panel=page.locator('#connection-panel');
+      const header=page.locator('.app-header'),panel=page.locator('#connection-panel');
       const trigger=page.locator('#server-list-trigger'),localConnect=page.locator('#compression-connect');
       const localToggle=page.locator('#request-compression'),serverAddress=panel.locator('.connection-device-info strong');
       const actions=panel.locator('.connection-device-actions'),reconnect=panel.locator('.connection-device-reconnect');
@@ -119,12 +119,13 @@ const localControls=[
         }
       };
       const assertDropdownFrame=async()=>{
-        const [group,menu]=await Promise.all([controls.boundingBox(),panel.boundingBox()]);
+        const [bar,menu]=await Promise.all([header.boundingBox(),panel.boundingBox()]);
         const [local,...remote]=await page.locator('#request-compression,.connection-device-actions').evaluateAll(groups=>
           groups.map(group=>[...group.querySelectorAll('button')].map(button=>button.getBoundingClientRect().left)));
         assert(remote.length&&remote.every(row=>local.every((x,i)=>Math.abs(x-row[i])<1)),
           'Both buttons in every server row align with their counterparts in the header');
-        assert(menu.y>group.y+group.height&&menu.x+menu.width<page.viewportSize().width);
+        assert(Math.abs(menu.y-(bar.y+bar.height))<0.01,'The menu opens flush with the bottom of the header');
+        assert(menu.x+menu.width<page.viewportSize().width);
         assert.equal(await trigger.getAttribute('aria-expanded'),'true');
       };
       const pinnedBounds=await localToggle.boundingBox();
@@ -137,6 +138,11 @@ const localControls=[
       assert(await panel.isHidden(),'Tab focus is independent of activation');
       await trigger.hover();await panel.waitFor({state:'visible'});
       assert.equal(await panel.evaluate(menu=>getComputedStyle(menu).animationName),'connection-drop');
+      await assertDropdownFrame();
+      assert.deepEqual(await panel.evaluate(menu=>{
+        const style=getComputedStyle(menu);
+        return [style.borderTopWidth,style.borderTopLeftRadius,style.borderTopRightRadius,style.transform];
+      }),['0px','0px','0px','none'],'The top edge stays square and stationary during the drop');
       assert(await trigger.evaluate(btn=>btn===document.activeElement),'Preview does not steal focus');
       await localConnect.hover();await panel.waitFor({state:'hidden'});
       await trigger.hover();await panel.waitFor({state:'visible'});
@@ -146,11 +152,15 @@ const localControls=[
       await trigger.click();await panel.waitFor({state:'hidden'});
       assert.equal(await trigger.getAttribute('aria-expanded'),'false','Second click closes the list');
       await trigger.click();await panel.waitFor({state:'visible'});
+      assert.equal(await panel.evaluate(menu=>getComputedStyle(menu).animationName),'connection-drop','A direct click also drops the menu');
       await page.locator('#view-records').click();await panel.waitFor({state:'hidden'});
       assert.deepEqual(await localToggle.boundingBox(),pinnedBounds,'Opening the list never moves the switch');
       await page.emulateMedia({reducedMotion:'reduce'});
+      await page.evaluate(()=>document.documentElement.classList.remove('desktop-titlebar'));
       await reopenPanel();
+      await assertDropdownFrame();
       assert.equal(await panel.evaluate(menu=>getComputedStyle(menu).animationName),'none','Reduced motion opens the dropdown immediately');
+      await page.evaluate(()=>document.documentElement.classList.add('desktop-titlebar'));
       await page.emulateMedia({reducedMotion:'no-preference'});
       const waitForReconnectPrompt=async()=>{
         await page.getByRole('dialog',{name:'现在重新连接 Codex？'}).waitFor({state:'visible'});
