@@ -293,7 +293,7 @@ class BadRequestSettingsBrowserTests(unittest.TestCase):
         if "skipped" in summary:
             self.skipTest(summary["skipped"])
         self.assertEqual(summary["bad_request_settings"], "passed")
-        self.assertEqual(summary["browser_cases"], 5)
+        self.assertEqual(summary["browser_cases"], 22)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ globalThis.InspectorConnections = {
     const servers=get("server-list-trigger");
     const dialog=get("devices-confirm-dialog"), list=get("connection-devices-list");
     const applyButton=get("devices-confirm-apply"), cancelButton=get("devices-confirm-cancel");
+    const wslDone=get("devices-confirm-wsl-done");
     const nativePopover="popover" in HTMLElement.prototype;
     const nativeExit=nativePopover&&CSS.supports("overlay: auto")&&CSS.supports("transition-behavior: allow-discrete");
     const nativeHints=nativePopover&&"interestForElement" in HTMLButtonElement.prototype&&CSS.supports("position-area: right");
@@ -41,9 +42,8 @@ globalThis.InspectorConnections = {
       if(row.reload_required)return value+" · "+tr("请重新连接远程 Codex");
       return value+(row.warning_count?" · "+tr("部分配置未完成，请检查此设备的接入详情。"):"");
     }
-    function statusIndicator(row,pending) {
+    function statusIndicator(row,reload) {
       if(row.state==="offline")return {kind:"offline",message:stateText(row)};
-      const reload=pending||(row.reload_required?tr("配置待生效，请重启 ChatGPT App。"):"");
       const error=row.error||row.codex_reconnect?.error;
       if(error||row.state==="error")return {kind:"error",message:[
         tr(row.error||row.state==="error"?"接入异常":"重连结果未确认"),error?tr(error):"",reload].filter(Boolean).join("\n")};
@@ -110,6 +110,10 @@ globalThis.InspectorConnections = {
     }
     function render() {
       servers.hidden=!hasServers;
+      const pendingRemote=rows.some(row=>row.reload_required&&!unavailable(row));
+      servers.classList.toggle("needs-reconnect",pendingRemote);
+      if(pendingRemote)servers.setAttribute("aria-description",tr("有设备需要重新连接 Codex"));
+      else servers.removeAttribute("aria-description");
       for(const [id,value] of nodes)if(!rows.some(row=>row.id===id)){value.root.remove();nodes.delete(id);}
       for(const row of rows) {
         const value=rowNodes(row);text(value.label,row.name);
@@ -153,6 +157,8 @@ globalThis.InspectorConnections = {
       const running=selected.some(row=>pending.has(row.id));
       const failed=finished&&selected.some(row=>operationError(row,plan.action)||!completed(row,plan.action));
       const followup=plan.followup&&!plan.submitted;
+      wslDone.hidden=!plan.wslNotice||!!plan.submitted||!selected[0].reload_required;
+      wslDone.disabled=submitting||running||selected.some(busy)||!!catalogError;
       applyButton.hidden=finished&&!failed;
       applyButton.disabled=submitting||running||selected.some(busy)||selected.some(unavailable)||!!catalogError;
       text(applyButton,tr(submitting||running?"正在执行…":failed?"重试":followup?"立即重连":
@@ -188,8 +194,9 @@ globalThis.InspectorConnections = {
       if(disposed||!hasServers||document.querySelector("dialog[open]"))return;
       clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=closeTimer=null;
       mode=nextMode;focusOnOpen ||= focus;
-      // Reverse an unfinished slide using the rows already on screen.
-      if(isOpen()||isClosing())openAfterPoll();
+      // Reverse a slide immediately, then refresh changes made while closing.
+      if(isClosing()){openAfterPoll();poll();}
+      else if(isOpen())openAfterPoll();
       else {
         servers.setAttribute("aria-busy","true");
         poll();
@@ -275,6 +282,9 @@ globalThis.InspectorConnections = {
       hide();finished=false;plan={action,targets:[{id:target.id,name:target.name}],revision,submitted:false,followup,error:""};
       confirmNodes.clear();get("devices-confirm-targets").replaceChildren();
       const wsl=target.kind==="wsl",reconnect=action==="reconnect",activate=action==="activate";
+      if(wsl&&reconnect&&target.reload_required&&target.distribution&&Number.isInteger(target.notice_revision)){
+        plan.wslNotice={target:"wsl-device",scope:target.distribution,revision:target.notice_revision};
+      }
       const title=wsl?(activate?"接入 WSL":"断开 WSL"):(activate?"接入服务器":"断开服务器");
       text(get("devices-confirm-title"),tr(followup?"现在重新连接 Codex？":reconnect?"重新连接 Codex":title));
       const description=wsl
@@ -337,7 +347,7 @@ globalThis.InspectorConnections = {
       else show("pinned",event.detail===0);
     });
     controls.addEventListener("keydown",event=>{
-      if(event.key==="ArrowDown"&&hasServers){event.preventDefault();show("pinned",true);}
+      if(event.key==="ArrowDown"&&hasServers&&!event.target.closest(".restart-popover,.restart-dot")){event.preventDefault();show("pinned",true);}
     });
     for(const event of ["pointerdown","focusin"])document.addEventListener(event,ev=>{
       if((mode||openTimer)&&!inDropdown(ev.target))hide();
@@ -355,6 +365,17 @@ globalThis.InspectorConnections = {
     });
     globalThis.addEventListener("resize",place);
     applyButton.addEventListener("click",apply);
+    wslDone.addEventListener("click",async()=>{
+      const current=plan;
+      if(!current?.wslNotice||submitting||wslDone.disabled)return;
+      submitting=true;current.error="";render();
+      try {
+        const notice=await request("/api/restart-notice",current.wslNotice);
+        globalThis.inspectorRestartNotices?.adopt(notice);
+        if(plan===current)dialog.close();
+      } catch(error) {current.error=error.message;}
+      finally {submitting=false;render();poll();}
+    });
     cancelButton.addEventListener("click",()=>dialog.close());
     document.addEventListener("close",event=>{
       if(event.target instanceof HTMLDialogElement)offerReconnect();
@@ -386,25 +407,96 @@ globalThis.InspectorRestartNotice = {
     if(!rows.length&&event?.state==="attention")add("","接入配置同步失败");
     return rows.slice(0,32);
   },
-  create({status, request, openSettings, busy=()=>false, openLogs=()=>{}}) {
+  create({status, request, busy=()=>false, openLogs=()=>{}}) {
     const $=id=>document.getElementById(id), labels={connection:"Codex 接入",context_tokens:"有效上下文",
       compact_tokens:"自动压缩阈值",capacity_retry:"容量不足重试",image_analysis_mode:"图片解析",
       entry_port:"入口端口",sharing:"共享额度来源",wsl:"WSL 配置",storage_dir:"数据目录"};
     const card=$("restart-notice"),badge=$("restart-notice-open");
-    let ledger={revision:0,items:[]},storageKey="",authoritative=false,ackLegacy=false,details=null,working=false,error="",storageError="",backendError="",renderKey="";
+    let ledger={revision:0,items:[]},storageKey="",authoritative=false,ackLegacy=false,legacyDismissed=null,details=null,working=false,error="",storageError="",backendError="",renderKey="";
+    const groupOf=row=>row.target==="chatgpt"
+      ?row.group||(["connection","sharing"].includes(row.key)?"connection":"settings"):row.target;
+    function indicator(group) {
+      const anchor=$(group+"-restart"),dot=$(group+"-restart-dot"),panel=$(group+"-restart-panel");
+      const control=anchor.firstElementChild,title=panel.querySelector("strong"),body=panel.querySelector("p"),clear=panel.querySelector("button");
+      const native="popover" in HTMLElement.prototype;
+      const open=()=>native?panel.matches(":popover-open"):!panel.hidden;
+      const sync=()=>dot.setAttribute("aria-expanded",String(open()));
+      let timer;
+      function place(){
+        if(CSS.supports("top:anchor(bottom)"))return;
+        const box=anchor.getBoundingClientRect();
+        panel.style.setProperty("--restart-top",box.bottom+7+"px");
+        panel.style.setProperty("--restart-left",(group==="settings"?box.right-panel.offsetWidth:box.left)+"px");
+      }
+      function hide(){
+        clearTimeout(timer);
+        if(native){if(open())panel.hidePopover();}
+        else {panel.hidden=true;sync();}
+      }
+      function show(){
+        clearTimeout(timer);
+        if(dot.hidden||open()||document.querySelector("dialog[open]"))return;
+        globalThis.InspectorConnectionControls?.hide();
+        if(native)panel.showPopover({source:dot});
+        else {panel.hidden=false;place();sync();}
+      }
+      if(native){
+        panel.hidden=false;
+        panel.addEventListener("toggle",()=>{sync();if(open())place();});
+      }else{
+        panel.removeAttribute("popover");
+        dot.removeAttribute("popovertarget");
+        dot.addEventListener("click",show);
+        document.addEventListener("pointerdown",event=>{if(!anchor.contains(event.target))hide();});
+        document.addEventListener("keydown",event=>{
+          if(event.key==="Escape"&&open()){
+            if(panel.contains(document.activeElement))dot.focus();
+            hide();
+          }
+        });
+      }
+      globalThis.addEventListener("resize",()=>{if(open())place();});
+      anchor.addEventListener("pointerenter",event=>{
+        clearTimeout(timer);
+        if(event.pointerType!=="touch"&&!dot.hidden&&!open())timer=setTimeout(show,180);
+      });
+      anchor.addEventListener("pointerleave",()=>{
+        clearTimeout(timer);
+        if(!anchor.querySelector(":focus-visible"))timer=setTimeout(hide,200);
+      });
+      anchor.addEventListener("focusout",event=>{if(!anchor.contains(event.relatedTarget))hide();});
+      dot.addEventListener("focus",()=>{if(dot.matches(":focus-visible"))show();});
+      control.addEventListener("click",hide);
+      clear.addEventListener("click",()=>acknowledge(group));
+      return (items,portPending=false)=>{
+        const active=items.length>0;
+        dot.hidden=!active;
+        control.classList.toggle("has-restart",active);
+        if(!active)hide();
+        const label=active?(portPending?t("先重启本软件，再重启 ChatGPT App"):restartLabel(items)):"";
+        title.textContent=label;
+        body.textContent=pendingDescription(items);
+        dot.setAttribute("aria-label",[label,body.textContent].filter(Boolean).join(" · "));
+        clear.hidden=!items.some(row=>row.target==="chatgpt");
+        clear.disabled=working||busy()||portPending;
+        clear.setAttribute("aria-label",t(group==="connection"?"清除接入提醒":"清除设置提醒"));
+        if(group==="settings")renderSettingsIndicator(control,label);
+      };
+    }
+    const connectionIndicator=indicator("connection"),settingsIndicator=indicator("settings");
     function save() {
-      try {localStorage.setItem(storageKey,JSON.stringify({ledger,ackLegacy,details}));storageError="";}
+      try {localStorage.setItem(storageKey,JSON.stringify({ledger,ackLegacy,legacyDismissed,details}));storageError="";}
       catch(_) {storageError="待生效记录无法保存或读取，请勿据此判断配置已生效。";}
     }
     function identify(s) {
       const key="inspector.restart-notice.v1:"+(s?.data_dir||"")+":"+(s?.profile?.config_path||"");
       if(key===storageKey)return;
-      storageKey=key;ledger={revision:0,items:[]};ackLegacy=false;details=null;error="";backendError="";storageError="";renderKey="";
+      storageKey=key;ledger={revision:0,items:[]};ackLegacy=false;legacyDismissed=null;details=null;error="";backendError="";storageError="";renderKey="";
       try {
         const saved=JSON.parse(localStorage.getItem(key)||"null");
         if(saved?.ledger&&Array.isArray(saved.ledger.items)) {
           ledger={revision:Number(saved.ledger.revision)||0,items:saved.ledger.items.filter(row=>row&&Object.hasOwn(labels,row.key)&&["chatgpt","wsl"].includes(row.target))};
-          ackLegacy=!!saved.ackLegacy;details=saved.details||null;
+          ackLegacy=!!saved.ackLegacy;legacyDismissed=saved.legacyDismissed||null;details=saved.details||null;
         }
       } catch(_) {storageError="待生效记录无法保存或读取，请勿据此判断配置已生效。";}
     }
@@ -477,51 +569,62 @@ globalThis.InspectorRestartNotice = {
       if(settings?.capacity_retry_enabled===true&&Number.isInteger(settings.capacity_retry_max_retries))return "capacity_retry_max_retries";
       return null;
     }
-    function restartLabel(items,portPending=false) {
-      const chatgpt=portPending||items.some(row=>row.target==="chatgpt"),optimizer=portPending||items.some(row=>row.target==="optimizer");
-      return t(chatgpt&&optimizer?"ChatGPT 与本软件待重启":chatgpt?"ChatGPT 待重启":optimizer?"本软件待重启":"WSL 待重新连接");
+    function restartLabel(items) {
+      const chatgpt=items.some(row=>row.target==="chatgpt"),optimizer=items.some(row=>row.target==="optimizer");
+      return t(chatgpt&&optimizer?"ChatGPT 与本软件待重启":chatgpt?"ChatGPT 待重启":"本软件待重启");
     }
-    function pendingTooltip(items,portPending) {
-      const groups=new Map(),targets={chatgpt:"待重启 ChatGPT 生效设置：{items}",optimizer:"本软件：{items}",wsl:"WSL：{items}",port:"本软件 → ChatGPT App：{items}"};
-      for(const row of items) {
-        const target=row.key==="entry_port"&&portPending?"port":row.target;
-        if(!groups.has(target))groups.set(target,new Set());
-        groups.get(target).add(pendingLabel(row));
-      }
+    function pendingDescription(items) {
       const separator=uiI18n.language==="en"?", ":"、";
-      return Array.from(groups,([target,names])=>t(targets[target]).replace("{items}",()=>[...names].join(separator))).join("\n");
+      const byTarget=new Map();
+      for(const row of items){
+        if(!byTarget.has(row.target))byTarget.set(row.target,[]);
+        byTarget.get(row.target).push(pendingLabel(row));
+      }
+      return [...byTarget].map(([target,names])=>{
+        const list=names.join(separator);
+        if(byTarget.size===1)return list;
+        return target==="chatgpt"?"ChatGPT · "+list:t("本软件：{items}").replace("{items}",()=>list);
+      }).join("\n");
+    }
+    function visibleItems() {
+      // Older relays accept only an all-ChatGPT acknowledgement. A partial
+      // dismissal is valid solely for the revision the user actually saw.
+      return ledger.items.filter(row=>row.target==="chatgpt"&&
+        (row.group||legacyDismissed?.revision!==ledger.revision||legacyDismissed.group!==groupOf(row)));
     }
     function render() {
-      const items=[...ledger.items],s=status();
+      const local=visibleItems(),s=status();
+      const connectionItems=local.filter(row=>groupOf(row)==="connection");
+      const items=local.filter(row=>groupOf(row)==="settings");
       if(s?.storage_paths_pending)items.push({key:"storage_dir",target:"optimizer",scope:""});
-      const chatgpt=items.some(row=>row.target==="chatgpt"),wsl=items.some(row=>row.target==="wsl"),optimizer=items.some(row=>row.target==="optimizer");
+      const chatgpt=items.some(row=>row.target==="chatgpt"),optimizer=items.some(row=>row.target==="optimizer");
       const portPending=!!s?.entry_port?.pending,problems=InspectorRestartNotice.connectionProblems(s,details),warning=problems.length>0;
       const log=s?.active_log_dir||s?.log_dir||s?.data_dir||"";
       const failure=error||backendError||storageError,active=items.length>0||!!failure;
       const autoDetect=!!s?.restart_notice?.auto_detect_supported;
       const pendingFields=new Set(items.map(row=>pendingField(row,s)));
       const nextKey=JSON.stringify([
-        ledger.revision,items,[...pendingFields],details,s?.provider_warnings,s?.profile?.active,
+        ledger.revision,connectionItems,items,[...pendingFields],details,s?.provider_warnings,s?.profile?.active,
         s?.wsl_connection,s?.connection_resume,autoDetect,portPending,problems,log,failure,working,!!busy(),uiI18n.language
       ]);
       if(nextKey===renderKey)return;renderKey=nextKey;
+      connectionIndicator(connectionItems);
+      settingsIndicator(items,portPending);
+      // Keep diagnostics accessible even when one or both restart dots are visible.
+      badge.dataset.visible=String(warning||!!failure);badge.tabIndex=warning||failure?0:-1;
+      badge.dataset.state=warning||failure?"error":"ready";
+      const badgeLabel=warning?t("接入异常"):failure?t("状态异常"):"";
+      $("restart-notice-label").textContent=badgeLabel;
+      badge.dataset.hint=warning||failure?[...problems.map(row=>[row.scope,t(row.reason),row.detail].filter(Boolean).join(" · ")),
+        failure?t(failure):"",log?t("日志目录：{path}").replace("{path}",()=>log):"",t("点击打开日志目录")].filter(Boolean).join("\n"):"";
+      badge.setAttribute("aria-label",[badgeLabel,badge.dataset.hint,t("打开日志目录")].filter(Boolean).join(" · "));
       card.hidden=!active;
       card.dataset.state=active?"pending":"ready";
-      badge.dataset.visible=String(active||warning);badge.tabIndex=active||warning?0:-1;
-      badge.dataset.state=warning||failure?"error":"pending";
-      const badgeLabel=warning?t("接入异常"):failure?t("状态异常"):items.length?restartLabel(items,portPending):"";
-      $("restart-notice-label").textContent=badgeLabel;
       $("restart-notice-title").textContent=t(
         portPending?"先重启本软件，再重启 ChatGPT App":
         optimizer&&chatgpt?"重启本软件与 ChatGPT App 后生效":
         optimizer?"重启本软件后生效":
-        chatgpt&&wsl?"重启 ChatGPT 并重新连接 WSL 后生效":
-        chatgpt?"待重启ChatGPT生效设置":
-        wsl?"重新连接 WSL 会话后生效":failure?"待生效状态暂不可用":"配置生效状态");
-      badge.dataset.hint=warning||failure?[...problems.map(row=>[row.scope,t(row.reason),row.detail].filter(Boolean).join(" · ")),
-        failure?t(failure):"",log?t("日志目录：{path}").replace("{path}",()=>log):"",t("点击打开日志目录")].filter(Boolean).join("\n"):
-        (items.length?pendingTooltip(items,portPending):"");
-      badge.setAttribute("aria-label",[badgeLabel,badge.dataset.hint,t(warning||failure?"打开日志目录":"查看待生效配置或接入错误")].filter(Boolean).join(" · "));
+        chatgpt?"待重启ChatGPT生效设置":failure?"待生效状态暂不可用":"配置生效状态");
       $("restart-notice-items").replaceChildren(...items.map(row=>{
         const item=document.createElement("li");
         item.textContent=pendingLabel(row);
@@ -532,35 +635,37 @@ globalThis.InspectorRestartNotice = {
         ?t(autoDetect&&!portPending&&!failure
           ?"检测到 ChatGPT 重启后自动清除提醒。未检测到时可手动确认 {confirm}"
           :"重启后可选择 {confirm}，清除提醒").split("{confirm}")
-        :[t(wsl?"完成上述操作后再确认；确认只清除提醒":optimizer?"重启本软件后，状态会自动更新":"暂无待生效项目；新请求使用已保存的配置")];
+        :[optimizer?t("重启本软件后，状态会自动更新"):""];
       $("restart-notice-message-start").textContent=failure?t(failure)+(chatgpt?" "+messageStart:""):messageStart;
-      $("restart-notice-message-end").textContent=messageEnd+(chatgpt&&wsl&&!failure?" · "+t("通过本软件重连 WSL 后，自动清除对应提醒"):"");
+      $("restart-notice-message-end").textContent=messageEnd;
       message.classList.toggle("error",!!failure);
-      for(const target of ["chatgpt","wsl"]) {
-        const button=$("restart-notice-"+target),needed=target==="chatgpt"?chatgpt:wsl;
-        button.hidden=!needed;button.disabled=working||busy()||target==="chatgpt"&&portPending;
-      }
-      const pendingKeys=new Set(items.map(row=>row.key));
+      const button=$("restart-notice-chatgpt");
+      button.hidden=!chatgpt;button.disabled=working||busy()||portPending;
       for(const wrapper of document.querySelectorAll("[data-settings-field]")) {
         wrapper.classList.toggle("restart-pending-field",pendingFields.has(wrapper.dataset.settingsField));
       }
-      $("capacity-retry-label").classList.toggle("restart-pending-label",pendingKeys.has("capacity_retry"));
-      $("connection-settings").classList.toggle("restart-pending-field",["connection","sharing","wsl"].some(key=>pendingKeys.has(key)));
+      $("capacity-retry-label").classList.toggle("restart-pending-label",items.some(row=>row.key==="capacity_retry"));
     }
-    async function acknowledge(target) {
-      if(working||busy()||target==="chatgpt"&&status()?.entry_port?.pending)return;
+    async function acknowledge(group) {
+      if(working||busy()||group==="settings"&&status()?.entry_port?.pending)return;
+      const local=visibleItems(),selected=local.filter(row=>groupOf(row)===group);
+      if(!selected.length)return;
       working=true;error="";render();
       try {
-        if(authoritative)adopt(await request("/api/restart-notice",{target,revision:ledger.revision}));
-        else {ledger.items=ledger.items.filter(row=>row.target!==target);ledger.revision++;ackLegacy=true;save();}
+        if(!authoritative) {
+          ledger.items=ledger.items.filter(row=>groupOf(row)!==group);
+          ledger.revision++;if(group==="connection")ackLegacy=true;save();
+        } else if(!selected[0].group&&local.length!==selected.length) {
+          legacyDismissed={group,revision:ledger.revision};save();
+        } else {
+          const target=selected[0].group||"chatgpt";
+          adopt(await request("/api/restart-notice",{target,revision:ledger.revision}));
+        }
       } catch(failure) {error=failure.message||String(failure);}
       finally {working=false;render();}
     }
-    badge.addEventListener("click",async()=>{
-      if(InspectorRestartNotice.connectionProblems(status(),details).length||error||backendError||storageError){await openLogs();return;}
-      await openSettings();render();
-      card.focus();
-    });
+    badge.addEventListener("click",openLogs);
+    $("restart-notice-chatgpt").addEventListener("click",()=>acknowledge("settings"));
     const settings = $("settings-open"), viewToggle = $("view-toggle");
     const badgeSizeObserver = new ResizeObserver(() => {
       const gap = parseFloat(getComputedStyle(badge.parentElement).columnGap) || 0;
@@ -571,11 +676,15 @@ globalThis.InspectorRestartNotice = {
       badgeSizeObserver.observe(element);
     }
     globalThis.addEventListener("pagehide", () => badgeSizeObserver.disconnect(), {once:true});
-    for(const target of ["chatgpt","wsl"])$("restart-notice-"+target).addEventListener("click",()=>acknowledge(target));
     return {ingest,adopt,change,connection,sharing,render,acknowledge};
   }
 };
 
+function renderSettingsIndicator(button,label=document.getElementById("settings-restart-title").textContent) {
+  const description=label||(button.classList.contains("has-update")?t("发现新版本，可以升级。"):"");
+  if(description)button.setAttribute("aria-description",description);
+  else button.removeAttribute("aria-description");
+}
 const $ = (id) => document.getElementById(id);
 function motionEnabled() {
   const native=document.documentElement?.dataset?.clientAnimations;
@@ -611,7 +720,7 @@ for(const [id,method] of [["window-minimize","minimize_window"],["window-maximiz
   });
 }
 document.querySelector(".app-header").addEventListener("dblclick",async event=>{
-  if(!document.documentElement.classList.contains("desktop-titlebar")||event.target.closest("button,input,select,a,label"))return;
+  if(!document.documentElement.classList.contains("desktop-titlebar")||event.target.closest("button,input,select,a,label,.restart-popover"))return;
   try {renderWindowState(await window.pywebview.api.toggle_maximize());} catch(_) {}
 });
 initializeWindowControls();
@@ -687,7 +796,7 @@ const imageZstdLevelEstimates = [
   [22,72.1248,25.0689,150.028]
 ];
 let compressionTarget = null, compressionSaving = false, compressionRevision = 0;
-const restartNotices = InspectorRestartNotice.create({status:()=>state.status,request:api,openSettings:()=>openSettings(),
+const restartNotices = InspectorRestartNotice.create({status:()=>state.status,request:api,
   busy:()=>settingsSaving||linkSaving||compressionSaving||exitSaving||connectSaving||connectionResumeBusy(),
   openLogs:()=>openLogDirectory().catch(fail)});
 globalThis.inspectorRestartNotices=restartNotices;
@@ -1009,6 +1118,8 @@ async function refreshRecordScope(storage) {
     // Keep the last known scope during brief relay outages.
   } finally {
     recordScopePending = false;
+    const latest=state.status?.storage;
+    if(!document.hidden&&latest?.revision!==revision)void refreshRecordScope(latest);
   }
 }
 function renderStorageInfo() {
@@ -1087,12 +1198,17 @@ async function watchSessionLabels(revision) {
   if(changed)await refreshSessionSummaries(true);
 }
 async function refreshSessionSummaries(fromLabels=false) {
-  if(!state.status||(!fromLabels&&Date.now()-sessionMetadataAt<5000))return;
+  if(!state.status)return;
+  const revision=state.status.storage?.revision;
+  const changed=revision!==state.sessionRevision;
+  // Names and native token lookups can change without a packet write.
+  if(!fromLabels&&!changed&&Date.now()-sessionMetadataAt<5000)return;
   if(sessionMetadataLoading) {
-    if(fromLabels)sessionMetadataRefreshQueued=true;
+    if(fromLabels||changed)sessionMetadataRefreshQueued=true;
     return;
   }
-  const membership=()=>JSON.stringify(sessionGroups().map(group=>[group.thread_id,group.members.map(row=>row.thread_id).sort()]));
+  state.sessionRevision=revision;
+  const membership=()=>JSON.stringify(selectedSessionGroup()?.members.map(row=>row.thread_id).sort());
   const previousMembers=membership();
   sessionMetadataLoading=true;
   try {
@@ -1387,7 +1503,8 @@ function renderSessions() {
   $("session-metadata-note").hidden=sessionMetadataSupported!==false;
   if(nextFocus&&nextFocus!==document.activeElement)nextFocus.focus({preventScroll:true});
   const currentScroll=list.scrollTop;
-  const restoredScroll=nextAnchor
+  // Follow new requests at the top. Keep the reading position further down.
+  const restoredScroll=scrollTop<1?0:nextAnchor
     ?currentScroll+nextAnchor.getBoundingClientRect().top-list.getBoundingClientRect().top-anchorOffset
     :scrollTop;
   // Keep an in-progress smooth scroll when the refreshed rows have the same position.
@@ -1437,6 +1554,7 @@ function action(id, fn) { $(id).addEventListener("click", () => Promise.resolve(
 action("notice-dismiss",()=>{$("notice").hidden=true;});
 uiI18n.floatingFeedback();
 uiI18n.hoverHints((node,hint)=>{
+  if(node.closest("#request-compression.has-restart"))return "";
   // The same byte count is already visible for the selected request in Request info.
   if(!node.matches(".packet-size,.packet-compressed"))return hint;
   const row=node.closest("[data-packet-id]");
@@ -1444,7 +1562,7 @@ uiI18n.hoverHints((node,hint)=>{
   const value=node.closest(".packet-compressed")?compressedBytes(state.detail):originalBytes(state.detail);
   return hint===bytes(value)?"":hint;
 });
-function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.request_token_estimate?.state,packet.request_token_estimate?.input_tokens].join(":"); }
+function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.request_token_estimate?.state,packet.request_token_estimate?.input_tokens,packet.upstream_usage?.input_tokens].join(":"); }
 function cancelTokenRead() {
   clearTimeout(tokenTimer);tokenTimer=null;
   tokenController?.abort();tokenController=null;
@@ -1821,9 +1939,14 @@ function renderList() {
   }
 }
 const packetPageSize=100;
+function followsLatestPackets() {
+  return !state.older||(!state.canLoadPrevious&&$("packet-list").scrollTop<1);
+}
 function loadMorePackets() {
   if(state.listController || document.hidden)return;
   const list=$("packet-list");
+  if(followsLatestPackets()&&state.listRevision!==state.status?.storage.revision)
+    return loadPackets({background:true}).catch(fail);
   if(state.canLoadPrevious&&list.scrollTop<180)return loadPackets({page:"previous"}).catch(fail);
   if(state.canLoadMore&&list.scrollHeight-list.scrollTop-list.clientHeight<=180)return loadPackets({page:"next"}).catch(fail);
 }
@@ -1876,7 +1999,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     const values=await read(q,previous);
     controller.signal.throwIfAborted();
     if(requestId!==state.listRequest)return;
-    state.listRevision=revision;
+    if(!append)state.listRevision=revision;
     const anchor=previous?$("packet-rows").firstElementChild:null;
     const anchorTop=anchor?.getBoundingClientRect().top;
     if(previous){
@@ -2885,6 +3008,8 @@ async function saveSettings() {
           globalThis.InspectorConnectionControls?.poll?.();
         }
         restartNotices.ingest();
+        if(entries.some(([field])=>["image_analysis_mode","capacity_retry_enabled","capacity_retry_max_retries","linux_data_directories"].includes(field)))
+          globalThis.InspectorConnectionControls?.poll?.();
         for(const [field] of entries)settingsBaseline[field]=draft[field];
         if(entries.some(([field])=>field==="image_analysis_mode"))
           trackSettingsRestart("image_analysis_mode",imageAnalysisMode(s),imageAnalysisMode(result));
@@ -2997,12 +3122,11 @@ function renderUpdateDot(supported) {
   }
   const unread=!!available&&u.seen_version!==u.latest_version&&seenUpdateKey!==updateKey(u);
   button.classList.toggle("has-update",unread);
-  if(unread)button.setAttribute("aria-description",t("发现新版本，可以升级。"));
-  else button.removeAttribute("aria-description");
+  renderSettingsIndicator(button);
 }
 function acknowledgeUpdateDot() {
   const u=updateStatus;
-  if(!u?.latest_version||!$("settings-open").classList.contains("has-update"))return;
+  if(!u?.latest_version||$("settings-open").classList.contains("has-restart")||!$("settings-open").classList.contains("has-update"))return;
   seenUpdateKey=updateKey(u);
   renderUpdateDot(true);
   if(u.seen_version===undefined) {
@@ -5059,6 +5183,7 @@ class TokenTrendView {
           if(direction&&!this.error)this.slideToSession(direction);
           else this.render();
           this.hydrate();
+          if(!this.error&&revision!==this.services.status()?.storage?.revision)void this.refresh();
         }
       }
     }
@@ -5603,6 +5728,7 @@ function setWorkspaceView(view,packet=null) {
   try {localStorage.setItem("packet-inspector-view",workspaceView);} catch(_) {}
   if(tokenTrendView.active!==trends)tokenTrendView.setActive(trends);
   globalThis.InspectorSharing?.setActive(sharing);
+  if(wasSharing&&!sharing&&state.status)void poll(true);
   if(sharing&&!globalThis.InspectorSharing&&$("sharing-message")) {
     $("sharing-message").textContent=t("当前后台不支持共享，请更新软件后使用。");$("sharing-message").hidden=false;
     if($("sharing-cards"))$("sharing-cards").hidden=true;
@@ -5618,26 +5744,68 @@ try {
   restoreSharingView=saved==="sharing";
   if(saved==="trends")setWorkspaceView(saved);
 } catch(_) {}
-async function poll() {
-  if(state.polling || document.hidden)return;
+// Keep at most one outstanding wait. A write during a refresh is picked up by
+// the next wait against the revision actually read by /api/status.
+let packetWatch=null,packetWatchTimer=null,pollQueued=false;
+function stopPacketWatch() {
+  clearTimeout(packetWatchTimer);packetWatchTimer=null;
+  packetWatch?.abort();packetWatch=null;
+}
+async function watchPackets() {
+  const status=state.status,after=status?.storage?.revision;
+  if(document.hidden||state.polling||packetWatch||packetWatchTimer!==null||!Number.isSafeInteger(after))return;
+  if(!status.packet_updates_supported)return;
+  const controller=new AbortController();packetWatch=controller;
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(17000)]);
+  let delay=150;
+  try {
+    const update=await api("/api/packets/wait?after="+after,undefined,signal);
+    if(!Number.isSafeInteger(update?.revision))throw Error("invalid packet revision");
+    if(!signal.aborted&&update.revision!==after&&update.revision!==state.status?.storage?.revision)await poll(true);
+  } catch {
+    // The independent status check also covers restarts and writes by a draining worker.
+    delay=statusPollInterval;
+  } finally {
+    if(packetWatch===controller) {
+      packetWatch=null;
+      packetWatchTimer=setTimeout(()=>{packetWatchTimer=null;void watchPackets();},delay);
+    }
+  }
+}
+function finishPoll() {
+  state.polling=false;
+  if(pollQueued){pollQueued=false;void poll(true);}
+  else void watchPackets();
+}
+async function poll(urgent=false) {
+  if(document.hidden)return;
+  if(state.polling){if(urgent)pollQueued=true;return;}
   state.polling=true;
   try {
+    const previous=state.status?.storage.revision;
     await refreshStatus();
-    if(workspaceView==="sharing")return;
-    if(workspaceView==="trends") {
-      if(state.filterRevision!==state.status.storage.revision)await refreshFilters();
-      await refreshSessionSummaries();await tokenTrendView.refresh();return;
+    if(document.hidden||!state.status)return;
+    if(workspaceView==="sharing") {
+      if(urgent||previous!==state.status.storage.revision)globalThis.InspectorSharing?.refreshUsage?.();
+      return;
     }
-    const revision=state.status.storage.revision, pending=[];
-    if(state.filterRevision!==revision)pending.push(refreshFilters());
-    if(!state.older && (state.listRevision!==revision || state.sort==="input_tokens" && (tokenSortCache?.dirty || tokenSortCache?.expires<=Date.now())))pending.push(loadPackets({background:true}));
-    await Promise.all(pending);
-    await Promise.all([refreshSessionSummaries(),loadTokenWindow()]);loadListTokens();
-  } catch(e) {fail(e);} finally {state.polling=false;}
+    const revision=state.status.storage.revision;
+    const filters=state.filterRevision!==revision?refreshFilters():null;
+    if(sessionMetadataSupported===false)await filters;
+    if(workspaceView==="trends")void tokenTrendView.refresh().catch(fail);
+    await Promise.all([filters,refreshSessionSummaries()]);
+    if(workspaceView!=="records"||document.hidden)return;
+    if(followsLatestPackets() && (state.listRevision!==revision || state.sort==="input_tokens" && (tokenSortCache?.dirty || tokenSortCache?.expires<=Date.now())))void loadPackets({background:true}).catch(fail);
+    void loadTokenWindow();loadListTokens();
+  } catch(e) {fail(e);} finally {finishPoll();}
 }
 const pollTimer=setInterval(poll,statusPollInterval);
 globalThis.addEventListener("inspector-appearance-change",()=>tokenTrendView.render());
-document.addEventListener("visibilitychange",()=>{if(document.hidden){tokenTrendView.cancelPending();return;}if(workspaceView==="trends")tokenTrendView.refresh();else if(workspaceView==="records"){loadTokenWindow();loadMorePackets();loadListTokens();}});
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){stopPacketWatch();tokenTrendView.cancelPending();return;}
+  void poll(true);
+  if(workspaceView==="records")loadMorePackets();
+});
 globalThis.InspectorConnectionControls=InspectorConnections.create({request:api});
 async function initializePage() {
   const startup=document.body.dataset.desktopStartup;
@@ -5666,7 +5834,7 @@ async function initializePage() {
       delete document.body.dataset.desktopStartup;
       for(const control of controls)control.inert=false;
     }
-    state.polling=false;
+    finishPoll();
   }
 }
 initializePage().catch(fail);

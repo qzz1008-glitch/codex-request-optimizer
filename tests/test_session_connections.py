@@ -1,4 +1,4 @@
-"""Check sidebar grouping and confirmed subagent relationships."""
+"""Check sidebar grouping, confirmed subagent relationships and live packet updates."""
 from pathlib import Path
 import json
 import shutil
@@ -14,3 +14,14 @@ class SessionConnectionContracts(unittest.TestCase):
                                 text=True, encoding="utf8", timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["passed"], 28)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed for browser contracts")
+    def test_packet_notifications_refresh_views_without_the_status_timer(self):
+        result = subprocess.run([shutil.which("node"), "tests/live_packets.cjs"],
+                                cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                                text=True, encoding="utf8", timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        if "skipped" in summary:
+            self.skipTest(summary["skipped"])
+        self.assertEqual(summary["livePackets"], "passed")

@@ -20,11 +20,18 @@ async function assertPendingOutline(field) {
   });
   assert.deepEqual(appearance,['solid','rgb(234, 200, 131)','none',null]);
 }
-async function load(page,initial={}) {
+async function load(page,initial={},fallback=false) {
   await page.goto('http://restart.test/');
-  await page.addStyleTag({content:read('style.css')});
+  if(fallback)await page.evaluate(()=>{
+    delete HTMLElement.prototype.popover;
+    const supports=CSS.supports.bind(CSS);
+    CSS.supports=(...args)=>!String(args[0]).includes('anchor(')&&supports(...args);
+  });
+  const style=read('style.css');
+  await page.addStyleTag({content:fallback?style.replace('@supports (top:anchor(bottom))','@supports (top: unsupported-anchor)'):style});
   await page.addScriptTag({content:read('i18n.js')});
   await page.addScriptTag({content:moduleSource});
+  await page.addScriptTag({content:'let updateStatus;\n'+app.slice(app.indexOf('let seenUpdateKey='),app.indexOf('function wireUpdateNotesNavigation('))});
   await page.evaluate(initial=>{
     window.t=value=>uiI18n.t(value);window.calls=[];window.noticeBusy=false;window.requestFailure='';
     window.statusData={data_dir:'test',log_dir:'C:/fixture/logs',connection_diagnostics_supported:true,profile:{active:true,config_path:'config.toml'},entry_port:{pending:false,current_port:47844,configured_port:47844},...initial};
@@ -34,9 +41,9 @@ async function load(page,initial={}) {
     window.settingsSaving=false;window.linkSaving='';window.renderConnectionActions=()=>{};
     window.notice=InspectorRestartNotice.create({status:()=>statusData,busy:()=>noticeBusy,
       openLogs:()=>openLogDirectory(),
-      openSettings:async()=>document.getElementById('settings-dialog').showModal(),
       request:async(path,body)=>{calls.push([path,body]);if(requestFailure)throw Error(requestFailure);
-        return {revision:statusData.restart_notice.revision+1,items:statusData.restart_notice.items.filter(row=>row.target!==body.target)};}});
+        return {revision:statusData.restart_notice.revision+1,items:statusData.restart_notice.items.filter(row=>row.target!==body.target&&row.group!==body.target)};}});
+    $('settings-open').addEventListener('click',()=>{$('settings-dialog').showModal();acknowledgeUpdateDot();});
     notice.ingest();
     window.restartNotices=notice;
   },initial);
@@ -57,20 +64,27 @@ async function run() {
   assert.equal(await page.locator('#restart-notice').evaluate(node=>node.getBoundingClientRect().height),0,'ready status reserves no blank space');
   await page.evaluate(()=>document.getElementById('settings-dialog').close());
   await page.evaluate(()=>{statusData.connection_reload_required=true;notice.ingest();});
-  assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'true');
-  assert.equal(await page.locator('#restart-notice-open').textContent(),'ChatGPT 待重启');
-  assert.deepEqual(await rects(page,headerIds),header,'pending badges reserve space');
-  assert.equal(await page.locator('#connection-inline-feedback').count(),0,'raw text must not return below the connection controls');
-  await page.locator('#restart-notice-open').click();
+  const connection=page.locator('#connection-restart-dot'),settingsDot=page.locator('#settings-restart-dot');
+  const connectionPanel=page.locator('#connection-restart-panel'),settingsPanel=page.locator('#settings-restart-panel');
+  assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false');
+  assert(await connection.isVisible());assert(await settingsDot.isHidden());
+  assert.deepEqual(await rects(page,headerIds),header,'pending dots do not move the controls');
+  assert.equal(await page.locator('#connection-inline-feedback').count(),0);
+  await page.locator('#request-compression').hover();
+  await connectionPanel.waitFor({state:'visible',timeout:2000});
+  assert.match(await connectionPanel.textContent(),/Codex 接入/);
+  await page.locator('#settings-open').click();
   assert.equal(await page.locator('#settings-dialog').evaluate(node=>node.open),true);
-  assert.equal(await page.locator('#restart-notice').isVisible(),true,'unapplied settings reveal the status card');
+  assert(await page.locator('#restart-notice').isHidden(),'local connection does not appear in settings');
+  await page.evaluate(()=>notice.change('context_tokens',null,250000));
+  assert(await page.locator('#restart-notice').isVisible());
   assert.equal(await page.locator('#restart-notice-title').textContent(),'待重启ChatGPT生效设置');
   const settingsIds=['settings-dialog','restart-notice','settings-save','settings-restore','context-settings'];
   const settings=await rects(page,settingsIds);
-  await page.evaluate(()=>{notice.change('context_tokens',null,250000);notice.change('compact_tokens',null,200000);});
+  await page.evaluate(()=>notice.change('compact_tokens',null,200000));
   assert.deepEqual(await rects(page,settingsIds),settings,'adding pending settings must not move the form');
   const pendingItems=page.locator('#restart-notice-items').getByRole('listitem');
-  assert.equal(await pendingItems.count(),3);
+  assert.equal(await pendingItems.count(),2);
   const itemStyles=await pendingItems.evaluateAll(nodes=>nodes.map(node=>{
     const {listStyleType,listStylePosition,borderTopWidth,backgroundColor}=getComputedStyle(node);
     return [listStyleType,listStylePosition,borderTopWidth,backgroundColor];
@@ -78,7 +92,7 @@ async function run() {
   for(const style of itemStyles)assert.deepEqual(style,['disc','inside','0px','rgba(0, 0, 0, 0)']);
   await assertPendingOutline(page.locator('[data-settings-field="context_tokens"]'));
   await assertPendingOutline(page.locator('[data-settings-field="compact_tokens"]'));
-  await assertPendingOutline(page.locator('#connection-settings'));
+  assert.equal(await page.locator('#connection-settings.restart-pending-field').count(),0);
   assert.equal(await page.locator('#connection-settings h3').textContent(),'网络连接');
   assert.equal(await page.locator('[data-settings-field="entry_port"].restart-pending-field').count(),0);
   const top=(await rects(page,['restart-notice']))[0];
@@ -90,16 +104,17 @@ async function run() {
   assert((await page.locator('#restart-notice-items').textContent()).includes('自动压缩阈值'));
   await page.evaluate(()=>notice.change('context_tokens',250000,null));
   assert(!(await page.locator('#restart-notice-items').textContent()).includes('有效上下文'));
-  await page.evaluate(()=>notice.acknowledge('chatgpt'));
+  await page.evaluate(()=>notice.acknowledge('settings'));
   await page.evaluate(()=>notice.ingest());
-  assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false');
+  assert(await connection.isVisible());assert(await settingsDot.isHidden());
+  await connection.click();await connectionPanel.locator('button').click();
   await load(page,{connection_reload_required:true});
-  assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false','legacy sticky flags stay acknowledged after refresh');cases++;
+  assert(await connection.isHidden(),'legacy sticky flags stay acknowledged after refresh');cases++;
   await page.evaluate(()=>notice.connection('activate',{reload_required:true,backups:['config.toml.bak'],
     wsl:{targets:[{distribution:'Ubuntu',changed:true,active:true}]}}));
-  assert((await page.locator('#restart-notice-title').textContent()).includes('ChatGPT'));
-  await page.evaluate(()=>notice.acknowledge('chatgpt'));
-  assert.equal(await page.locator('#restart-notice-open').textContent(),'WSL 待重新连接','old workers can report simultaneous Windows and WSL changes');cases++;
+  assert(await connection.isVisible());assert(await settingsDot.isHidden());
+  await page.evaluate(()=>notice.acknowledge('connection'));
+  assert(await connection.isHidden());assert(await settingsDot.isHidden(),'WSL does not create local dots');cases++;
 
   await load(page,{data_dir:'wsl-index'});
   await page.evaluate(()=>notice.connection('activate',{local_reload_required:false,
@@ -112,27 +127,26 @@ async function run() {
       warnings:[{distribution:'HCE',reason:'relay_unreachable',detail:'bash: connection refused'}]},warnings:[{provider:'<img onerror=alert(1)>',file:'custom/config.toml',reason:'unsupported_upstream',detail:'HTTPS required'}]};
     statusData.wsl_connection=result.wsl;statusData.provider_warnings=result.warnings;notice.connection('activate',result);renderConnectionResume();
   });
-  assert((await page.locator('#restart-notice-title').textContent()).includes('WSL'));
+  assert(await settingsDot.isHidden()&&await connection.isHidden(),'WSL alone does not require a local restart');
   assert.equal(await page.locator('#restart-notice-chatgpt').evaluate(node=>node.hidden),true);
   assert.equal(await page.locator('#restart-notice-open img').count(),0);
   assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('HTTPS required'));
   const problems=await page.evaluate(()=>InspectorRestartNotice.connectionProblems(statusData));
   assert.equal(problems.length,2);assert(problems.some(row=>row.detail.includes('connection refused')));
   await page.evaluate(()=>{notice.change('compact_tokens',null,200000);});
-  await page.evaluate(()=>notice.acknowledge('wsl'));
   assert((await page.locator('#restart-notice-items').textContent()).includes('自动压缩阈值'));
   assert(!(await page.locator('#restart-notice-items').textContent()).includes('Ubuntu'));cases++;
 
   await load(page,{data_dir:'paths',storage_paths_pending:true,log_dir:'new-log',active_log_dir:'old-log',cache_dir:'cache',active_cache_dir:'cache'});
-  assert.equal(await page.locator('#restart-notice-open').textContent(),'本软件待重启');
+  assert.equal(await page.locator('#settings-restart-title').textContent(),'本软件待重启');
   assert.equal(await page.locator('#restart-notice-title').textContent(),'重启本软件后生效');
   assert.equal(await page.locator('#restart-notice-chatgpt').evaluate(node=>node.hidden),true);
   await assertPendingOutline(page.locator('[data-settings-field="storage_dir"]'));
   await page.evaluate(()=>notice.change('compact_tokens',null,250000));
-  assert.equal(await page.locator('#restart-notice-open').textContent(),'ChatGPT 与本软件待重启');
+  assert.equal(await page.locator('#settings-restart-title').textContent(),'ChatGPT 与本软件待重启');
   assert.equal(await page.locator('#restart-notice-title').textContent(),'重启本软件与 ChatGPT App 后生效');
   await page.evaluate(()=>notice.change('compact_tokens',250000,null));
-  assert.equal(await page.locator('#restart-notice-open').textContent(),'本软件待重启');
+  assert.equal(await page.locator('#settings-restart-title').textContent(),'本软件待重启');
   await page.evaluate(()=>{statusData.storage_paths_pending=false;notice.ingest();});
   assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false');cases++;
 
@@ -146,7 +160,7 @@ async function run() {
   await page.evaluate(()=>{statusData.connection_resume.state='attention';statusData.connection_resume.attempt=3;renderConnectionResume();notice.ingest();});
   assert.equal(await page.locator('dialog[open]').count(),0,'automatic synchronization must not open a result window');
   assert.equal(await page.locator('#connection-resume-dialog').count(),0);
-  assert((await page.locator('#restart-notice-title').textContent()).includes('WSL'));
+  assert(await settingsDot.isHidden()&&await connection.isHidden(),'WSL alone does not require a local restart');
   assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('WSL'));
   assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('C:/fixture/logs'));
   assert.equal(await page.locator('a[href*="connection-diagnostics"]').count(),0);
@@ -154,7 +168,6 @@ async function run() {
     statusData.wsl_connection={targets:[],warnings:[]};statusData.connection_resume={id:'sync-2',state:'complete',result:{changed:false,reload_required:true}};
     renderConnectionResume();notice.ingest();
   });
-  await page.evaluate(()=>notice.acknowledge('wsl'));
   assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false','old native flags must not resurrect a WSL notice');
   assert.equal(await page.locator('#restart-notice').isVisible(),false);
   assert.equal(await page.locator('#notice').evaluate(node=>node.hidden),true,'successful recovery clears its own notification');
@@ -170,14 +183,14 @@ async function run() {
   await load(page,{data_dir:'backend',connection_reload_required:true,restart_notice:{revision:40,items:[{key:'entry_port',target:'chatgpt',scope:''},{key:'wsl',target:'wsl',scope:'Ubuntu'}]},
     entry_port:{pending:true,current_port:47844,configured_port:47848}});
   await page.evaluate(()=>document.getElementById('settings-dialog').showModal());
-  assert.equal(await page.locator('#restart-notice-open').textContent(),'ChatGPT 与本软件待重启');
+  assert.equal(await page.locator('#settings-restart-title').textContent(),'先重启本软件，再重启 ChatGPT App');
   assert((await page.locator('#restart-notice-title').textContent()).includes('先重启本软件'));
   await assertPendingOutline(page.locator('[data-settings-field="entry_port"]'));
   assert.equal(await page.locator('#restart-notice-chatgpt').isDisabled(),true);
-  await page.evaluate(()=>notice.acknowledge('chatgpt'));
+  await page.evaluate(()=>notice.acknowledge('settings'));
   assert.equal(await page.evaluate(()=>calls.length),0,'port changes cannot be acknowledged before applying the port');
   await page.evaluate(()=>{statusData.entry_port.pending=false;notice.ingest();});
-  assert.equal(await page.locator('#restart-notice-open').textContent(),'ChatGPT 待重启');
+  assert.equal(await page.locator('#settings-restart-title').textContent(),'ChatGPT 待重启');
   assert.equal(await page.locator('#restart-notice-chatgpt').isDisabled(),false);
   await page.evaluate(()=>{requestFailure='配置又有变更，请确认最新待生效项目后重试。';});
   await page.locator('#restart-notice-chatgpt').click();
@@ -193,8 +206,7 @@ async function run() {
     const before=await rects(page,ids);
     await page.evaluate(()=>{statusData.restart_notice={revision:41,items:['connection','context_tokens','compact_tokens','capacity_retry','image_analysis_mode','entry_port','sharing'].map(key=>({key,target:'chatgpt',scope:''})).concat([{key:'wsl',target:'wsl',scope:'Ubuntu'}])};notice.ingest();});
     assert.deepEqual(await rects(page,ids),before);
-    const [title,wslAction]=await rects(page,['restart-notice-title','restart-notice-wsl']);
-    assert(title[0]+title[2]<=wslAction[0],'the title and WSL confirmation must not overlap');
+    assert(!/Codex|Ubuntu|WSL/.test(await page.locator('#restart-notice-items').textContent()),'no remote or connection rows in the settings card');
     const overflow=await page.locator('#restart-notice').evaluate(node=>node.scrollHeight>node.clientHeight);
     assert.equal(overflow,false,'the card contains all of its rows');
     await page.locator('.settings-content').evaluate(node=>node.scrollTop=0);
@@ -206,76 +218,101 @@ async function run() {
   assert.equal(await page.locator('#restart-notice-chatgpt').isDisabled(),true);
   await page.evaluate(()=>{noticeBusy=false;notice.render();});
   await page.locator('#restart-notice-chatgpt').press('Space');
-  assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'true','the separate WSL acknowledgement remains pending');
-  assert.equal(await page.locator('#restart-notice-chatgpt').isVisible(),false,'confirming by keyboard clears the ChatGPT action');
-  await page.locator('#restart-notice-wsl').click();
-  await page.evaluate(()=>notice.ingest());
-  assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false');
-  assert.equal(await page.locator('#restart-notice').getAttribute('data-state'),'ready');cases++;
-  assert.equal(await page.locator('#restart-notice').isVisible(),false,'clearing every pending item hides the entire card');
-  assert.equal(await page.locator('#settings-dialog .restart-pending-field').count(),0,'clearing the notice removes the field outlines');
-  assert.equal(await page.locator('#restart-notice').evaluate(node=>node.getBoundingClientRect().height),0);
-  await page.evaluate(()=>{document.getElementById('settings-dialog').close();document.documentElement.classList.add('desktop-titlebar');document.getElementById('window-controls').hidden=false;});
+  assert.equal(await page.locator('#restart-notice-chatgpt').isVisible(),false,'confirming by keyboard clears only settings');
+  assert(await settingsDot.isHidden()&&await connection.isVisible());
+  assert(await page.locator('#restart-notice').isHidden());
+  assert.equal(await page.locator('#settings-dialog .restart-pending-field').count(),0);
+  await page.evaluate(()=>document.getElementById('settings-dialog').close());
+  await connection.click();await connectionPanel.locator('button').click();
+  assert.deepEqual(await page.evaluate(()=>statusData.restart_notice.items.map(row=>row.target)),['wsl']);cases++;
+
+  const mixed={revision:73,items:[
+    {target:'chatgpt',group:'connection',key:'connection',scope:''},
+    {target:'chatgpt',group:'connection',key:'sharing',scope:''},
+    {target:'chatgpt',group:'settings',key:'compact_tokens',scope:''},
+    {target:'wsl',key:'wsl',scope:'Ubuntu'}]};
   for(const language of ['zh','en']) {
-    await page.setViewportSize({width:1120,height:900});
-    await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});statusData.restart_notice={revision:50,items:[{key:'connection',target:'chatgpt',scope:''}]};notice.ingest();},language);
-    const [views,badge,connect,settings,controls]=await rects(page,['view-toggle','restart-notice-open','request-compression','settings-open','window-controls']);
-    assert(connect[0]+connect[2]<=views[0]&&views[0]+views[2]<=badge[0]&&badge[0]+badge[2]<=settings[0]&&settings[0]+settings[2]<=controls[0],
-      'header controls must fit beside the view switch: '+JSON.stringify({language,views,badge,connect,settings,controls}));
-  }cases++;
-  const pendingCases=[
-    {name:'chatgpt-target',status:{restart_notice:{revision:1,items:[{key:'connection',target:'chatgpt',scope:''}]}},
-      zh:'ChatGPT 待重启',en:'ChatGPT needs a restart'},
-    {name:'optimizer-target',status:{storage_paths_pending:true,cache_dir:'new-cache',active_cache_dir:'old-cache'},
-      zh:'本软件待重启',en:'This app needs a restart'},
-    {name:'both-targets',status:{restart_notice:{revision:1,items:[{key:'context_tokens',target:'chatgpt',scope:''}]},
-      storage_paths_pending:true,cache_dir:'new-cache',active_cache_dir:'old-cache'},
-      zh:'ChatGPT 与本软件待重启',en:'ChatGPT + this app: restart'},
-    {name:'port-targets',status:{restart_notice:{revision:1,items:[{key:'entry_port',target:'chatgpt',scope:''}]},
-      entry_port:{pending:true,current_port:47844,configured_port:47848}},
-      zh:'ChatGPT 与本软件待重启',en:'ChatGPT + this app: restart'},
-    {name:'legacy-wsl-target',status:{restart_notice:{revision:1,items:[{key:'wsl',target:'wsl',scope:'Ubuntu'}]}},
-      zh:'WSL 待重新连接',en:'WSL reconnect pending'},
-  ];
-  for(const example of pendingCases) {
-    await load(page,{data_dir:example.name,...example.status});
-    await page.evaluate(()=>{document.documentElement.classList.add('desktop-titlebar');document.getElementById('window-controls').hidden=false;});
-    for(const language of ['zh','en']) {
-      await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
-      assert.equal(await page.locator('#restart-notice-open').textContent(),example[language]);
-      assert((await page.locator('#restart-notice-open').getAttribute('aria-label')).startsWith(example[language]));
-      assert.equal(await page.locator('#restart-notice-open').evaluate(node=>node.scrollWidth>node.clientWidth),false,
-        'Restart targets must fit in the badge: '+example.name+' / '+language);
-      assert.equal(await page.locator('#restart-notice-label').evaluate(node=>getComputedStyle(node).whiteSpace),'nowrap');
-      const [views,badge,connect]=await rects(page,['view-toggle','restart-notice-open','request-compression']);
-      assert(connect[0]+connect[2]<=views[0]&&views[0]+views[2]<=badge[0],'Named targets must fit the header');
-      const [header]=await page.locator('.app-header').evaluate(node=>{const box=node.getBoundingClientRect();return [[box.y,box.height]];});
-      assert(badge[1]>=header[0]&&badge[1]+badge[3]<=header[0]+header[1],'The restart badge must stay inside the title bar');
-      await page.locator('#restart-notice-open').click();
-      assert.equal(await page.locator('#settings-dialog').evaluate(node=>node.open),true);
-      assert.equal(await page.evaluate(()=>calls.length),0,'Opening the reminder must not restart or acknowledge either app');
-      assert.equal(await page.locator('#restart-notice-chatgpt').textContent(),language==='zh'?'ChatGPT 已重启':'ChatGPT restarted');
-      assert.equal(await page.locator('#restart-notice-wsl').textContent(),language==='zh'?'WSL 已重新连接':'WSL reconnected');
-      await page.evaluate(()=>document.getElementById('settings-dialog').close());
-      cases++;
+    await load(page,{data_dir:'grouped-'+language,restart_notice:mixed});
+    await page.evaluate(language=>{
+      document.documentElement.classList.add('desktop-titlebar');$('window-controls').hidden=false;
+      uiI18n.setLanguage(language,{persist:false});notice.render();
+      updateStatus={state:'available',repository:'a/b',current_version:'1',latest_version:'2',seen_version:''};renderUpdateDot(true);
+    },language);
+    const gear=page.locator('#settings-open');
+    const updateVisible=()=>gear.evaluate(node=>getComputedStyle(node,'::after').content!=='none');
+    const headerIds=['request-compression','view-toggle','settings-open','window-controls'];
+    const bounds=await rects(page,headerIds);
+    assert.equal(await updateVisible(),false,'yellow dot takes priority over the green update dot');
+    assert.equal(await gear.getAttribute('aria-description'),language==='zh'?'ChatGPT 待重启':'ChatGPT needs a restart');
+    for(const [target,dot,panel] of [[page.locator('#request-compression'),connection,connectionPanel],[gear,settingsDot,settingsPanel]]){
+      const outer=await target.boundingBox(),box=await dot.boundingBox();
+      assert(Math.abs(box.x+box.width/2-outer.x-outer.width)<=7&&Math.abs(box.y+box.height/2-outer.y)<=7);
+      assert.equal(await dot.evaluate(node=>getComputedStyle(node,'::after').backgroundColor),'rgb(228, 154, 37)');
+      await target.hover();await panel.waitFor({state:'visible',timeout:2000});
+      const rect=await panel.boundingBox();
+      assert(rect.y>=outer.y+outer.height&&rect.y-outer.y-outer.height<16&&rect.x>=0&&rect.x+rect.width<=page.viewportSize().width,
+        JSON.stringify({rect,outer}));
+      assert(!/Ubuntu|WSL/.test(await panel.textContent()));
+      await panel.locator('button').hover();
+      assert(await panel.isVisible(),'pointer moves to the dismiss button without closing the panel');
+      await page.keyboard.press('Escape');await panel.waitFor({state:'hidden',timeout:1500});
     }
+    assert.match(await connectionPanel.textContent(),/Codex/);
+    assert(!/Codex/.test(await settingsPanel.textContent()));
+    assert.equal(await page.evaluate(()=>calls.length),0,'hover never acknowledges a reminder');
+    await gear.click();await page.evaluate(()=>$('settings-dialog').close());
+    assert.deepEqual(await page.evaluate(()=>calls),[],'opening settings does not consume a hidden update dot');
+    const first=language==='zh'?'connection':'settings',last=language==='zh'?'settings':'connection';
+    for(const group of [first,last]){
+      const dot=page.locator('#'+group+'-restart-dot'),panel=page.locator('#'+group+'-restart-panel');
+      await dot.press('Enter');await panel.locator('button').press('Space');
+      assert(await dot.isHidden());assert(await panel.isHidden());
+      if(group===first)assert(await page.locator('#'+last+'-restart-dot').isVisible());
+      assert.deepEqual(await rects(page,headerIds),bounds);
+    }
+    assert.deepEqual(await page.evaluate(()=>calls.map(call=>call[1])),[{target:first,revision:73},{target:last,revision:74}]);
+    assert.deepEqual(await page.evaluate(()=>statusData.restart_notice.items.map(item=>item.scope)),['Ubuntu']);
+    assert(await updateVisible(),'unread update reappears after settings are dismissed');
+    await gear.click();assert.equal(await updateVisible(),false);
+    assert.equal(await page.evaluate(()=>calls.at(-1)[1].action),'acknowledge');cases++;
   }
+
+  const old={revision:13,items:mixed.items.map(({group,...row})=>row)};
+  await load(page,{data_dir:'old-both',restart_notice:old});
+  await page.evaluate(()=>notice.acknowledge('settings'));
+  assert.deepEqual(await page.evaluate(()=>calls),[],'never send a broad acknowledgement for a partial dismissal');
+  await load(page,{data_dir:'old-both',restart_notice:old});
+  assert(await connection.isVisible()&&await settingsDot.isHidden());
+  await page.evaluate(()=>{statusData.restart_notice.revision++;notice.ingest();});
+  assert(await settingsDot.isVisible(),'a newer change must not be hidden by a legacy dismissal');cases++;
+
+  await page.setViewportSize({width:760,height:520});
+  await load(page,{data_dir:'fallback',restart_notice:mixed},true);
+  await page.locator('#compression-connect').hover();
+  await connectionPanel.waitFor({state:'visible',timeout:2000});
+  await connectionPanel.locator('button').click();
+  assert(await connection.isHidden()&&await settingsDot.isVisible());
+  await page.locator('#settings-open').hover();
+  await settingsPanel.waitFor({state:'visible',timeout:2000});
+  const fallbackPanel=await settingsPanel.boundingBox();
+  assert(fallbackPanel.x>=0&&fallbackPanel.x+fallbackPanel.width<=760);
+  await page.keyboard.press('Escape');assert(await settingsPanel.isHidden());
+  await settingsDot.click();await settingsPanel.locator('button').click();
+  assert.deepEqual(await page.evaluate(()=>calls.map(call=>call[1].target)),['connection','settings']);cases++;
+
   await load(page,{data_dir:'automatic-restart',connection_reload_required:true,restart_notice:{revision:1,auto_detect_supported:true,
     items:[{key:'image_analysis_mode',target:'chatgpt',scope:''},{key:'wsl',target:'wsl',scope:'Ubuntu'}]}});
-  await page.locator('#restart-notice-open').click();
+  await page.locator('#settings-open').click();
   const inlineConfirmation=page.locator('#restart-notice-message #restart-notice-chatgpt');
   for(const language of ['zh','en'])for(const width of [320,420,1120]) {
     await page.setViewportSize({width,height:900});
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
-    assert.equal(await page.locator('#restart-notice-open').getAttribute('data-hint'),language==='zh'
-      ?'待重启 ChatGPT 生效设置：图片解析\nWSL：WSL 配置 · Ubuntu'
-      :'Settings pending a ChatGPT restart: Image\nWSL: WSL configuration · Ubuntu');
-    assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'
-      ?'重启 ChatGPT 并重新连接 WSL 后生效':'Restart ChatGPT and reconnect WSL to apply');
+    assert.equal(await settingsPanel.locator('p').textContent(),language==='zh'?'图片解析':'Image');
+    assert(!(await page.locator('#restart-notice-title').textContent()).includes('WSL'));
     const message=await page.locator('#restart-notice-message').textContent();
     assert.equal(message,language==='zh'
-      ?'检测到 ChatGPT 重启后自动清除提醒。未检测到时可手动确认 ChatGPT 已重启 · 通过本软件重连 WSL 后，自动清除对应提醒'
-      :'Restart detection clears the reminder automatically. Select ChatGPT restarted if needed · Reconnecting WSL here clears its reminder automatically');
+      ?'检测到 ChatGPT 重启后自动清除提醒。未检测到时可手动确认 ChatGPT 已重启'
+      :'Restart detection clears the reminder automatically. Select ChatGPT restarted if needed');
     assert.equal(await page.locator('.restart-notice-heading #restart-notice-chatgpt').count(),0);
     assert.equal(await inlineConfirmation.isEnabled(),true);
     const appearance=await inlineConfirmation.evaluate(node=>{
@@ -293,7 +330,7 @@ async function run() {
   }
   await page.evaluate(()=>{statusData.restart_notice={revision:2,auto_detect_supported:true,items:[{key:'wsl',target:'wsl',scope:'Ubuntu'}]};notice.ingest();});
   assert.equal(await page.locator('#restart-notice-chatgpt').evaluate(node=>node.hidden),true);
-  assert.equal(await page.locator('#restart-notice-wsl').isVisible(),true);
+  assert(await settingsDot.isHidden()&&await connection.isHidden());
   await page.evaluate(()=>{statusData.restart_notice={revision:3,auto_detect_supported:true,items:[]};notice.ingest();});
   assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false','backend restart detection removes the badge despite legacy sticky flags');
   assert.equal(await page.locator('#restart-notice').isVisible(),false);
@@ -324,11 +361,8 @@ async function run() {
     cases++;
   }
   await page.evaluate(()=>{uiI18n.setLanguage('zh',{persist:false});statusData.provider_warnings=[];renderConnectionResume();notice.ingest();});
-  assert.equal(await page.locator('#restart-notice-open').textContent(),'ChatGPT 待重启','clearing an error restores the existing pending reminder');
-  assert.equal(await page.locator('#restart-notice-open').getAttribute('data-state'),'pending');
-  await page.locator('#restart-notice-open').click();
-  assert.equal(await page.locator('#settings-dialog').evaluate(node=>node.open),true);
-  await page.evaluate(()=>{notice.acknowledge('chatgpt');document.getElementById('settings-dialog').close();});
+  assert(await connection.isVisible()&&await page.locator('#restart-notice-open').isHidden(),'pending dot survives the error');
+  await page.evaluate(()=>notice.acknowledge('connection'));
   assert.equal(await page.locator('#notice').evaluate(node=>node.hidden),true);
   assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false');cases++;
   await load(page,{data_dir:'warning-only',restart_notice:{revision:1,items:[]},provider_warnings:[{provider:'fixture',detail:'Warning with no pending restart'}]});

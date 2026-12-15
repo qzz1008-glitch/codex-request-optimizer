@@ -16,6 +16,7 @@ from .locking import file_lock
 KEYS = {"connection", "context_tokens", "compact_tokens", "capacity_retry",
         "image_analysis_mode", "entry_port", "sharing", "wsl"}
 VALUE_KEYS = {"context_tokens", "compact_tokens", "capacity_retry", "image_analysis_mode", "entry_port"}
+CONNECTION_KEYS = {"connection", "sharing"}
 
 
 class RestartNotices:
@@ -49,8 +50,16 @@ class RestartNotices:
         return data
 
     @staticmethod
+    def _group(row):
+        if row["target"] == "wsl":
+            return "wsl"
+        return "connection" if row["key"] in CONNECTION_KEYS else "settings"
+
+    @staticmethod
     def _snapshot_item(row):
         item = {key: row[key] for key in ("key", "target", "scope")}
+        if row["target"] == "chatgpt":
+            item["group"] = RestartNotices._group(row)
         if row["key"] == "capacity_retry" and {"before", "after"} <= row.keys():
             # The native retry setting is a limit when enabled and absent when disabled.
             before, after = row["before"], row["after"]
@@ -154,8 +163,7 @@ class RestartNotices:
 
     @staticmethod
     def connection_pending(notice):
-        return any(row["target"] == "chatgpt" and row["key"] in {"connection", "sharing"}
-                   for row in notice["items"])
+        return any(RestartNotices._group(row) == "connection" for row in notice["items"])
 
     def _flush(self):
         with file_lock(self.path.with_suffix(".lock"), blocking=False):
@@ -187,8 +195,18 @@ class RestartNotices:
             return self.snapshot()
 
     def acknowledge(self, target, revision, *, port_pending=False, scope=None):
-        if target not in {"chatgpt", "wsl"} or type(revision) is not int:
+        # A detected app restart covers both local groups. Use distinct targets
+        # for manual dismissal so older servers cannot silently clear both.
+        if target not in ("chatgpt", "connection", "settings", "wsl") or type(revision) is not int:
             raise ValueError("invalid restart notice acknowledgement")
+        if scope is not None and (target != "wsl" or not isinstance(scope, str) or not 0 < len(scope) <= 160):
+            raise ValueError("invalid restart notice scope")
+
+        def matches(row):
+            if target == "chatgpt":
+                return row["target"] == "chatgpt"
+            return self._group(row) == target and (scope is None or row["scope"] == scope)
+
         with self.guard:
             if self.pending:
                 try:
@@ -200,10 +218,9 @@ class RestartNotices:
                     data = self._read()
                     if revision != data["revision"]:
                         raise ValueError("配置又有变更，请确认最新待生效项目后重试。")
-                    if target == "chatgpt" and port_pending:
+                    if target in ("chatgpt", "settings") and port_pending:
                         raise ValueError("请先重启请求优化器应用新端口，再重启 ChatGPT App。")
-                    data["items"] = {k: v for k, v in data["items"].items()
-                                     if v["target"] != target or scope is not None and v.get("scope") != scope}
+                    data["items"] = {k: v for k, v in data["items"].items() if not matches(v)}
                     self._advance(data)
                     self._write(data)
                     self.memory, self.error = data, False

@@ -46,7 +46,8 @@ class RestartNoticeTests(unittest.TestCase):
         self.assertNotIn(str(self.config), json.dumps(stored))
         with self.assertRaises(ValueError):
             other.mark("request_body")
-        self.assertEqual(set(other.snapshot()["items"][0]), {"key", "target", "scope"})
+        self.assertEqual(set(other.snapshot()["items"][0]), {"key", "target", "scope", "group"})
+        self.assertNotIn('"group"', json.dumps(stored))
 
     def test_reverting_to_original_value_clears_only_that_setting(self):
         self.notices.change("context_tokens", None, 250000)
@@ -73,6 +74,22 @@ class RestartNoticeTests(unittest.TestCase):
         self.assertEqual(self.keys(), {"connection"})
         self.notices.acknowledge("chatgpt", after["revision"])
         self.assertEqual(self.keys(), set())
+
+    def test_clear_local_groups_in_either_order_without_touching_other_devices(self):
+        for first, last in [("connection", "settings"), ("settings", "connection")]:
+            for key in ("connection", "sharing", "context_tokens", "compact_tokens", "capacity_retry",
+                        "image_analysis_mode", "entry_port"):
+                self.notices.mark(key)
+            current = self.notices.mark("wsl", target="wsl", scope="Ubuntu")
+            groups = {item["key"]: item["group"] for item in current["items"] if item["target"] == "chatgpt"}
+            self.assertEqual({key for key, group in groups.items() if group == "connection"}, {"connection", "sharing"})
+            remaining = self.notices.acknowledge(first, current["revision"])
+            self.assertEqual(self.keys(), {"wsl"} | {key for key, group in groups.items() if group == last})
+            self.assertEqual(self.notices.connection_pending(remaining), last == "connection")
+            with self.assertRaisesRegex(ValueError, "配置又有变更"):
+                self.notices.acknowledge(last, current["revision"])
+            self.notices.acknowledge(last, remaining["revision"])
+            self.assertEqual(self.keys(), {"wsl"})
 
     def test_storage_failure_keeps_memory_reminder_and_retries_on_next_save(self):
         with patch.object(self.notices, "_write", side_effect=PermissionError):
@@ -213,6 +230,25 @@ class RestartNoticeApiTests(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), before)
         self.assertEqual(self.api("/api/status")[1]["restart_notice"]["items"], [])
 
+    def test_desktop_group_actions_never_clear_a_different_restart(self):
+        notices = self.server.restart_notices
+        notices.mark("connection")
+        notices.change("context_tokens", None, 250000)
+        notices.mark("wsl", target="wsl", scope="Ubuntu")
+        current = notices.mark("wsl", target="wsl", scope="Debian")
+        path = "/api/restart-notice"
+        for body in [{"target": "wsl-device"}, {"target": "wsl-device", "scope": ""},
+                     {"target": "settings", "scope": "Ubuntu"}, {"target": "unknown"}]:
+            self.assertEqual(self.api(path, {**body, "revision": current["revision"]}, port=self.ui.port)[0], 400)
+        for body, expected in [
+            ({"target": "settings"}, ["Debian", "Ubuntu", "connection"]),
+            ({"target": "wsl-device", "scope": "Ubuntu"}, ["Debian", "connection"]),
+            ({"target": "connection"}, ["Debian"]),
+        ]:
+            code, current = self.api(path, {**body, "revision": current["revision"]}, port=self.ui.port)
+            self.assertEqual(code, 200)
+            self.assertEqual(sorted(item["scope"] or item["key"] for item in current["items"]), expected)
+
     def test_failed_notice_storage_does_not_roll_back_saved_context(self):
         with patch.object(self.server.restart_notices, "_write", side_effect=PermissionError):
             code, result = self.api("/api/context-settings", {"context_tokens": 250000, "compact_tokens": None})
@@ -242,6 +278,12 @@ class RestartNoticeApiTests(unittest.TestCase):
         code, error = self.api("/api/restart-notice", {"target": "chatgpt", "revision": notice["revision"]}, port=self.ui.port)
         self.assertEqual(code, 400)
         self.assertIn("请先重启", error["error"])
+        notice = self.server.restart_notices.mark("connection")
+        code, remaining = self.api("/api/restart-notice", {"target": "connection", "revision": notice["revision"]}, port=self.ui.port)
+        self.assertEqual(code, 200)
+        self.assertEqual([item["key"] for item in remaining["items"]], ["entry_port"])
+        code, _ = self.api("/api/restart-notice", {"target": "settings", "revision": remaining["revision"]}, port=self.ui.port)
+        self.assertEqual(code, 400)
 
     def test_desktop_can_retry_connection_sync_and_rejects_foreign_origin(self):
         with patch.object(self.server.connection_resume, "retry", return_value={"id": "sync", "state": "pending"}) as retry:
@@ -270,7 +312,7 @@ class RestartNoticeApiTests(unittest.TestCase):
         code, result = self.api("/api/settings", {"capacity_retry_max_retries": 5})
         self.assertEqual(code, 200)
         self.assertEqual(result["restart_notice"]["items"], [{"key": "capacity_retry", "target": "chatgpt", "scope": "",
-                                                           "field": "capacity_retry_max_retries"}])
+                                                           "group": "settings", "field": "capacity_retry_max_retries"}])
         code, result = self.api("/api/settings", {"capacity_retry_max_retries": 4})
         self.assertEqual(code, 200)
         self.assertEqual(self.keys(result), set())

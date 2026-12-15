@@ -188,13 +188,21 @@
       </svg>
     </div>
     <div id="connection-controls" class="header-compression" role="group" aria-label="接入管理">
-      <div id="request-compression" class="language-toggle compression-toggle" role="group" aria-label="本机 Codex 接入" aria-describedby="compression-hint">
-        <button id="compression-disconnect" type="button" data-compression="disconnected" data-hint="断开本机 Codex" aria-label="断开" aria-pressed="false" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3l18 18M9 3v1.5M15 3v5m-2.5 0H20m-2 0v3.5q0 .85-.23 1.65M4 8h4m-2 0v3.5a6 6 0 0 0 10 4.47M12 17.5V21"/></svg>
-        </button>
-        <button id="compression-connect" type="button" data-compression="connected" data-hint="接入本机 Codex" aria-label="接入" aria-pressed="false" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3v5m6-5v5M4 8h16M6 8v3.5a6 6 0 0 0 12 0V8M12 17.5V21"/></svg>
-        </button>
+      <div class="restart-anchor" id="connection-restart">
+        <div id="request-compression" class="language-toggle compression-toggle" role="group" aria-label="本机 Codex 接入" aria-describedby="compression-hint">
+          <button id="compression-disconnect" type="button" data-compression="disconnected" data-hint="断开本机 Codex" aria-label="断开" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3l18 18M9 3v1.5M15 3v5m-2.5 0H20m-2 0v3.5q0 .85-.23 1.65M4 8h4m-2 0v3.5a6 6 0 0 0 10 4.47M12 17.5V21"/></svg>
+          </button>
+          <button id="compression-connect" type="button" data-compression="connected" data-hint="接入本机 Codex" aria-label="接入" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3v5m6-5v5M4 8h16M6 8v3.5a6 6 0 0 0 12 0V8M12 17.5V21"/></svg>
+          </button>
+        </div>
+        <button id="connection-restart-dot" type="button" class="restart-dot" aria-expanded="false" popovertarget="connection-restart-panel" popovertargetaction="show" hidden></button>
+        <section id="connection-restart-panel" class="restart-popover" popover="auto" aria-labelledby="connection-restart-title" hidden>
+          <strong id="connection-restart-title"></strong>
+          <p></p>
+          <button type="button">清除提醒</button>
+        </section>
       </div>
       <span id="compression-hint" hidden></span>
       <button id="server-list-trigger" type="button" aria-label="服务器接入" aria-controls="connection-panel" aria-keyshortcuts="ArrowDown" popovertarget="connection-panel" aria-expanded="false" hidden>
@@ -220,8 +228,16 @@
     </div>
     <div class="header-actions">
       <button id="restart-notice-open" class="restart-notice-badge" type="button" data-visible="false"
-        tabindex="-1" aria-label="查看待生效配置或接入错误"><span id="restart-notice-label">ChatGPT 待重启</span></button>
-      <button id="settings-open" class="settings-button" type="button" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3-.6 2.3-1.7 1-2.3-.6-2.5 4.3 1.7 1.7v2l-1.7 1.7 2.5 4.3 2.3-.6 1.7 1 .6 2.3h5l.6-2.3 1.7-1 2.3.6 2.5-4.3-1.7-1.7v-2l1.7-1.7-2.5-4.3-2.3.6-1.7-1L14.5 3z"/><circle cx="12" cy="12.7" r="3"/></svg></button>
+        tabindex="-1" aria-label="打开日志目录"><span id="restart-notice-label">接入异常</span></button>
+      <div class="restart-anchor" id="settings-restart">
+        <button id="settings-open" class="settings-button" type="button" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3-.6 2.3-1.7 1-2.3-.6-2.5 4.3 1.7 1.7v2l-1.7 1.7 2.5 4.3 2.3-.6 1.7 1 .6 2.3h5l.6-2.3 1.7-1 2.3.6 2.5-4.3-1.7-1.7v-2l1.7-1.7-2.5-4.3-2.3.6-1.7-1L14.5 3z"/><circle cx="12" cy="12.7" r="3"/></svg></button>
+        <button id="settings-restart-dot" type="button" class="restart-dot" aria-expanded="false" popovertarget="settings-restart-panel" popovertargetaction="show" hidden></button>
+        <section id="settings-restart-panel" class="restart-popover" popover="auto" aria-labelledby="settings-restart-title" hidden>
+          <strong id="settings-restart-title"></strong>
+          <p></p>
+          <button type="button">清除提醒</button>
+        </section>
+      </div>
     </div>
     <div id="window-controls" class="window-controls" role="group" aria-label="窗口操作" hidden>
       <button id="window-minimize" type="button" aria-label="最小化"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/></svg></button>
@@ -404,7 +420,7 @@
     <h2 id="devices-confirm-title">确认接入范围</h2><p id="devices-confirm-description"></p>
     <ul id="devices-confirm-targets" class="connection-confirm-targets"></ul>
     <p id="devices-confirm-hint" class="hint"></p><p id="devices-confirm-error" class="connection-error" role="status" hidden></p>
-    <div class="button-row"><button id="devices-confirm-cancel" type="button" autofocus>取消</button><button id="devices-confirm-apply" class="primary" type="button">确认接入</button></div>
+    <div class="button-row"><button id="devices-confirm-wsl-done" type="button" hidden>已手动重连</button><button id="devices-confirm-cancel" type="button" autofocus>取消</button><button id="devices-confirm-apply" class="primary" type="button">确认接入</button></div>
   </dialog>
   <dialog id="compression-confirm-dialog" aria-labelledby="compression-confirm-title" aria-describedby="compression-confirm-description compression-confirm-hint">
     <h2 id="compression-confirm-title">取消接入</h2>
@@ -437,9 +453,9 @@
   <dialog id="settings-dialog" data-validation-feedback="settings-message" aria-labelledby="settings-title">
     <div class="dialog-heading"><div><h2 id="settings-title">设置</h2></div><button id="settings-close" type="button" aria-label="关闭设置">✕</button></div>
     <section id="restart-notice" class="restart-notice" data-state="ready" data-feedback-inline tabindex="-1" aria-live="polite" aria-labelledby="restart-notice-title" hidden>
-      <div class="restart-notice-heading"><strong id="restart-notice-title">配置生效状态</strong><button id="restart-notice-wsl" type="button" hidden>WSL 已重新连接</button></div>
+      <div class="restart-notice-heading"><strong id="restart-notice-title">配置生效状态</strong></div>
       <ul id="restart-notice-items" class="restart-notice-items" aria-label="待生效项目"></ul>
-      <p id="restart-notice-message" class="restart-notice-message"><span id="restart-notice-message-start">暂无待生效项目；新请求使用已保存的配置</span><button id="restart-notice-chatgpt" type="button" hidden>ChatGPT 已重启</button><span id="restart-notice-message-end"></span></p>
+      <p id="restart-notice-message" class="restart-notice-message"><span id="restart-notice-message-start"></span><button id="restart-notice-chatgpt" type="button" hidden>ChatGPT 已重启</button><span id="restart-notice-message-end"></span></p>
     </section>
     <div class="settings-content">
     <section id="general-settings" aria-labelledby="general-settings-title">

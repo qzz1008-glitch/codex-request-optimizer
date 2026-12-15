@@ -388,7 +388,7 @@ async function run(){
  assert(await page.locator('#restart-notice').isVisible());
  assert.deepEqual(await geometry(page,settingsIds.slice(0,3)),beforeSave.slice(0,3),'showing pending items keeps the dialog and footer stable');
  await page.evaluate(()=>closeSettings());await noPopup(page);
- assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'true');
+ assert(await page.locator('#settings-restart-dot').isVisible());
  assert.equal(await page.locator('#connection-inline-feedback').count(),0);cases++;
  for(const id of ['compression-confirm-dialog','connect-confirm-dialog','exit-confirm-dialog']){
   await page.evaluate(id=>document.getElementById(id).showModal(),id);const before=await geometry(page,[id]),messageId=id.replace('-dialog','-message');

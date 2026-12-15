@@ -904,7 +904,7 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
 }
 @media(hover:hover){.settings-button:hover{background:var(--surface-hover,#eef2f7);color:var(--ink)}}
 .settings-button svg{display:block;width:20px;height:20px}
-.settings-button.has-update::after{
+.settings-button.has-update:not(.has-restart)::after{
   content:"";position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;
   background:var(--green);box-shadow:0 0 0 1.5px var(--panel);pointer-events:none
 }
@@ -1427,7 +1427,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 /* Keep local switching separate from the server picker. */
 .header-compression{display:flex;align-items:center;gap:6px;flex:none;anchor-name:--connection-controls}
 #server-list-trigger{
-  display:inline-flex;align-items:center;justify-content:center;
+  display:inline-flex;align-items:center;justify-content:center;position:relative;
   width:32px;height:32px;padding:0;border:0;border-radius:8px;
   color:var(--ink-secondary,#546379);background:transparent
 }
@@ -1543,12 +1543,13 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 }
 .connection-device-reconnect:hover{border-color:var(--theme-line,#b4c7ec);background:var(--soft);color:var(--accent)}
 .connection-device-reconnect.needs-reconnect{interest-delay-start:200ms;interest-delay-end:150ms}
-.connection-device-reconnect.needs-reconnect::after{
+.needs-reconnect::after,.restart-dot::after{
   content:"";position:absolute;top:1px;right:1px;width:7px;height:7px;border-radius:50%;
   background:#e49a25;pointer-events:none
 }
+#server-list-trigger.needs-reconnect::after{top:2px;right:2px}
 @media(forced-colors:active){
-  .connection-device-reconnect.needs-reconnect::after{background:ButtonText}
+  .needs-reconnect::after,.restart-dot::after{background:ButtonText}
 }
 .connection-reconnect-hint{
   position:fixed;inset:auto;position-area:right;position-try-fallbacks:flip-inline;margin:0 12px;
@@ -1635,6 +1636,38 @@ body[data-desktop-startup] #record-count{visibility:hidden}
 #settings-dialog .settings-inline-feedback .settings-feedback:has(.settings-save-log:not([hidden]))>.help{max-height:18px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #settings-dialog .settings-inline-feedback .settings-save-log{max-height:18px;margin:0;gap:0;scrollbar-width:none;overscroll-behavior:contain}
 #settings-dialog .settings-inline-feedback .settings-step-label{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.restart-anchor{position:relative;display:flex;flex:none}
+.restart-anchor .restart-dot{
+  position:absolute;z-index:1;inset:-7px -6px auto auto;width:18px;height:18px;
+  padding:0;border:none;background:transparent;border-radius:50%
+}
+#settings-restart .restart-dot{top:-3px;right:-3px}
+.restart-dot::after{top:5.5px;right:5.5px;box-shadow:0 0 0 1.5px var(--panel)}
+.restart-popover{
+  --card-width:min(236px,100vw - 16px);
+  position:fixed;inset:auto;top:var(--restart-top,49px);
+  left:clamp(8px,var(--restart-left,8px),100vw - var(--card-width) - 8px);
+  width:var(--card-width);max-height:calc(100vh - 72px);overflow:auto;z-index:90;
+  margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:11px;
+  background:var(--panel);color:var(--ink);
+  box-shadow:0 2px 5px var(--shadow-edge,#11274c0a),0 6px 18px var(--shadow-edge,#19325714);
+  font-size:12px;line-height:1.5;overflow-wrap:anywhere
+}
+.restart-popover strong{font-size:13px;font-weight:600}
+.restart-popover p{margin:4px 0 0;color:var(--ink-secondary,#546379);white-space:pre-line}
+.restart-popover button{display:block;margin:10px 0 0 auto;padding:4px 10px;font-size:12px;line-height:18px}
+@supports (top:anchor(bottom)){
+  #connection-restart{anchor-name:--connection-restart}
+  #settings-restart{anchor-name:--settings-restart}
+  .restart-popover{
+    position-anchor:--connection-restart;top:calc(anchor(bottom) + 7px);
+    left:clamp(8px,anchor(left),100vw - var(--card-width) - 8px)
+  }
+  #settings-restart-panel{
+    position-anchor:--settings-restart;left:auto;
+    right:clamp(8px,anchor(right),100vw - var(--card-width) - 8px)
+  }
+}
 button.restart-notice-badge{
   --restart-badge-fill:var(--surface-warning,#fff7e7);
   --restart-badge-stroke:var(--line-warning,#e6c178);
@@ -1659,7 +1692,6 @@ button.restart-notice-badge{
 #settings-dialog>.restart-notice[data-state="pending"]{background:var(--surface-warning,#fff8eb);border-color:var(--line-warning,#eac883);color:var(--theme-warn,#875309)}
 .restart-notice-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;min-width:0}
 .restart-notice-heading strong{min-width:0;font-size:var(--settings-label-size);font-weight:600}
-#settings-dialog #restart-notice-wsl{border-color:var(--line-warning,#dfba75);background:var(--panel);color:var(--theme-warn,#875309)}
 .restart-notice-items{
   display:flex;align-items:center;gap:12px;margin:0;padding:0;min-inline-size:0;
   /* Keep room for a thin scrollbar when more pending items appear. */
