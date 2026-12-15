@@ -57,36 +57,47 @@ async function checkLogoMotion(page){
     const stable=lights.every(a=>el.getAnimations({subtree:true}).includes(a));
     const flow=el.querySelector('.logo-flow'),waves=[...flow.querySelectorAll('.logo-wave')];
     const strips=waves.map(wave=>{
-      const [loop]=wave.getAnimations(),{duration,delay,easing}=loop.effect.getTiming();
-      const tile=wave.querySelector('rect'),width=tile.width.baseVal.value;
+      const loop=wave.getAnimations().find(a=>a.animationName==='logo-flow');
+      const {duration,delay,easing}=loop.effect.getTiming();
+      const [sequence,copy]=wave.children,span=sequence.getBBox().width;
+      const tile=sequence.querySelector('rect'),width=tile.width.baseVal.value;
+      const tiles=[...sequence.children].map(node=>({
+        inverse:node.getCTM().inverse().multiply(sequence.getCTM()),strength:+getComputedStyle(node).opacity
+      }));
       const gradient=el.querySelector(tile.getAttribute('fill').slice(4,-1));
       const [cx,cy,r]=[gradient.cx,gradient.cy,gradient.r].map(v=>v.baseVal.value);
       const stops=[...gradient.querySelectorAll('stop')].map(s=>[s.offset.baseVal,+getComputedStyle(s).stopOpacity]);
       // Interpolate between the SVG stops, including the translucent shoulders.
-      const opacity=({x,y})=>{
-        const distance=Math.hypot(x%width-cx,y-cy)/r;
+      const arc=({x,y})=>{
+        if(x<0||x>width)return 0;
+        const distance=Math.hypot(x-cx,y-cy)/r;
         const i=stops.findIndex(([offset])=>offset>=distance);
         if(i<=0)return 0;
         const [a,from]=stops[i-1],[b,to]=stops[i];
         return from+(to-from)*(distance-a)/(b-a);
+      };
+      const opacity=({x,y})=>{
+        if(x<0||x>=2*span)return 0;
+        const local=new DOMPoint(x%span,y);
+        return tiles.reduce((alpha,{inverse,strength})=>alpha+(1-alpha)*strength*arc(local.matrixTransform(inverse)),0);
       };
       // The arc fades out before either vertical edge, so adjacent copies have no seam.
       const edge=Math.min(Math.abs(cx),Math.abs(width-cx));
       const soft=stops[0][1]===0&&stops.at(-1)[1]===0&&
         Math.hypot(edge,Math.max(cy,tile.height.baseVal.value-cy))<=r*stops[0][0]&&
         Math.max(Math.abs(cx),Math.abs(width-cx))>=r*stops.at(-1)[0];
-      const copies=[...wave.querySelectorAll('use')];
-      const tiled=copies.length===2&&copies.every((use,i)=>use.href.baseVal==='#'+tile.id&&use.x.baseVal.value===(i+1)*width);
+      const tiled=copy.href.baseVal==='#'+sequence.id&&copy.x.baseVal.value===span;
       const shifts=[0,.5,.99999].map(fraction=>{
         loop.currentTime=delay+duration*(1+fraction);
         return new DOMMatrix(getComputedStyle(wave).transform).e;
       });
-      const seamless=tiled&&soft&&shifts.every((x,i)=>Math.abs(x-width*(i/2-1))<.01);
-      return {wave,opacity,seamless,easing,speed:width/duration};
+      const seamless=tiled&&soft&&shifts.every((x,i)=>Math.abs(x-span*(i/2-1))<.02);
+      return {wave,opacity,seamless,easing,span,speed:span/duration,steps:[]};
     });
     const screen=svg.getScreenCTM();
     const points=coords=>coords.map(([x,y])=>new DOMPoint(x,y).matrixTransform(screen));
-    const parts=points([[68,100],[76,212],[72,40],[212,112],[95,124],[198,136],[143,128],[181,81],[185,173]]);
+    const parts=points([[45,124],[68,100],[76,212],[72,40],[95,124],[116,80],[143,128],
+      [181,81],[185,173],[198,136],[212,112],[231,121]]);
     const gaps=points([[20,72],[40,180],[184,32],[205,207]]);
     const original=svg.style.pointerEvents;
     svg.style.pointerEvents='visiblePainted';
@@ -94,12 +105,17 @@ async function checkLogoMotion(page){
     let clipped=true,alwaysLit=true;
     const lit=new Set();
     // Check multiple wraps, including times when the crest overtakes the swell.
-    for(let t=0;t<=9000;t+=100){
+    for(let t=0;t<=16000;t+=100){
       lights.forEach(a=>a.currentTime=t);
       clipped&&=!gaps.some(inside);
       const light=parts.map(()=>0);
-      for(const {wave,opacity} of strips){
-        const inverse=wave.getScreenCTM().inverse();
+      for(const strip of strips){
+        const {wave,opacity,span,steps}=strip,ctm=wave.getScreenCTM();
+        const x=new DOMPoint(0,128).matrixTransform(screen.inverse().multiply(ctm)).x;
+        // Unwrap the travel by one sequence at the loop boundary.
+        if(t)steps.push(x-strip.lastX+(x<strip.lastX-span/2?span:0));
+        strip.lastX=x;
+        const inverse=ctm.inverse();
         parts.forEach((point,i)=>{
           light[i]+=(1-light[i])*opacity(point.matrixTransform(inverse));
         });
@@ -110,11 +126,13 @@ async function checkLogoMotion(page){
     }
     svg.style.pointerEvents=original;
     return {continuous,stable,fixedColors,speeds:strips.map(s=>s.speed),clipped,alwaysLit,
+      varied:strips.every(({steps})=>Math.min(...steps)>0&&Math.max(...steps)>1.5*Math.min(...steps)),
       seamless:strips.every(s=>s.seamless&&s.easing==='linear'),allPartsLit:parts.every(p=>lit.has(p))};
   });
   assert.ok(motion.continuous&&motion.stable,'Clicks and polling leave the current running');
   assert.ok(motion.fixedColors,'The underlying logo colors stay fixed');
   assert.ok(motion.speeds.length===2&&motion.speeds[1]>motion.speeds[0],'The crest overtakes the wider swell');
+  assert.ok(motion.varied,'Both layers vary their pace without stopping or reversing');
   assert.ok(motion.seamless&&motion.alwaysLit,'The light loops without a hard edge or an empty interval');
   assert.ok(motion.allPartsLit&&motion.clipped,'The light reaches both arrows and both ribbons without filling the gaps');
   const disconnected=await logo.evaluate(el=>{

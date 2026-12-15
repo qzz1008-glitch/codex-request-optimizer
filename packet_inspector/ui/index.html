@@ -164,14 +164,23 @@
         <g class="logo-flow" display="none" clip-path="url(#header-logo-window)" mask="url(#header-logo-opacity)">
           <g class="logo-current">
             <g class="logo-wave">
-              <rect id="header-logo-swell-tile" width="224" height="256" fill="url(#header-logo-swell)" />
-              <use href="#header-logo-swell-tile" x="224" />
-              <use href="#header-logo-swell-tile" x="448" />
+              <g id="header-logo-swells">
+                <rect id="header-logo-swell-tile" width="224" height="256" fill="url(#header-logo-swell)" />
+                <use href="#header-logo-swell-tile" transform="translate(200 256) scale(.625 -1)" opacity=".72" />
+                <use href="#header-logo-swell-tile" transform="translate(334 0) scale(1.125 1)" opacity=".96" />
+                <use href="#header-logo-swell-tile" transform="translate(560 256) scale(.875 -1)" opacity=".81" />
+              </g>
+              <use href="#header-logo-swells" x="756" />
             </g>
             <g class="logo-wave logo-ripple">
-              <rect id="header-logo-crest-tile" width="192" height="256" fill="url(#header-logo-crest)" />
-              <use href="#header-logo-crest-tile" x="192" />
-              <use href="#header-logo-crest-tile" x="384" />
+              <g id="header-logo-crests">
+                <rect id="header-logo-crest-tile" width="192" height="256" fill="url(#header-logo-crest)" />
+                <use href="#header-logo-crest-tile" transform="translate(168 0) scale(.75 1)" opacity=".64" />
+                <use href="#header-logo-crest-tile" transform="translate(284 256) scale(1.25 -1)" opacity=".94" />
+                <use href="#header-logo-crest-tile" transform="translate(524 0) scale(.625 1)" opacity=".76" />
+                <use href="#header-logo-crest-tile" transform="translate(626 256) scale(.875 -1)" opacity=".88" />
+              </g>
+              <use href="#header-logo-crests" x="794" />
             </g>
           </g>
         </g>

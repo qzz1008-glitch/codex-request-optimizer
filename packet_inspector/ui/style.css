@@ -194,14 +194,16 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 @media (forced-colors:none){
   @container style(--ui-motion:full){
     .logo-flow{display:inline}
-    .logo-current{animation:logo-current 3.2s ease-in-out -1.6s infinite alternate}
-    .logo-wave{transform-box:fill-box;animation:logo-flow 2.25s linear -1.5s infinite}
-    .logo-ripple{animation-duration:1.4s;animation-delay:-.12s}
+    .logo-current{animation:logo-current 13.7s ease-in-out -2.1s infinite}
+    .logo-wave{transform-box:fill-box;animation:logo-flow 7.6s linear -4.2s infinite,logo-drift 10.3s ease-in-out -1.3s infinite}
+    .logo-ripple{animation-duration:5.9s,7.9s;animation-delay:-.7s,-3.9s;animation-direction:normal,reverse}
   }
 }
-/* The current bends slowly while the two strips advance by one tile per loop. */
-@keyframes logo-current{from{transform:skewX(-10deg)}to{transform:skewX(-23deg)}}
-@keyframes logo-flow{from{transform:translateX(calc(-100% / 3))}to{transform:translateX(0)}}
+/* Each strip has two copies of one uneven sequence. Advance one copy per loop.
+   Independent, slower offsets vary the pace without reversing the flow. */
+@keyframes logo-flow{from{transform:translateX(-50%)}to{transform:translateX(0)}}
+@keyframes logo-drift{0%,100%{translate:-56px 0}16%{translate:-8px 0}40%{translate:-73px 0}49%{translate:-49px 0}65%{translate:-80px 0}88%{translate:-20px 0}}
+@keyframes logo-current{0%,100%{transform:skewX(-14deg)}24%{transform:skewX(-23deg)}42%{transform:skewX(-17deg)}61%{transform:skewX(-20deg)}84%{transform:skewX(-9deg)}}
 .header-actions{display:flex;flex:none;align-items:center;position:relative;margin-inline-start:auto;gap:12px}
 
 /* Only the details pane takes the remaining window width. */
