@@ -980,6 +980,11 @@ let recordScope = null, recordScopePending = false;
 function renderRecordScope() {
   const empty = state.status?.storage?.count === 0;
   const scope = empty ? null : recordScope;
+  const protectedCount = empty ? 0 : scope?.protected_requests;
+  const samples = scope?.compaction_samples, average = scope?.average_compact_input_tokens;
+  setText($("trend-protection-count"), Number.isSafeInteger(protectedCount) && protectedCount >= 0 ? nf.format(protectedCount) : "—");
+  setText($("trend-average-context"), Number.isSafeInteger(samples) && samples > 0 && Number.isFinite(average) && average >= 0
+    ? nf.format(Math.round(average)) : "—");
   const count = empty ? 0 : scope?.recorded_sessions;
   setText($("recorded-session-count"), count === undefined ? "—" : t("{count} 个会话").replace("{count}", nf.format(count)));
   const range = $("recorded-time-range");
@@ -1002,9 +1007,9 @@ async function refreshRecordScope(storage) {
   recordScopePending = true;
   try {
     const summary = await api("/api/tray-status", undefined, AbortSignal.timeout(2500));
-    const {recorded_sessions, first_recorded_at, last_recorded_at} = summary;
+    const {recorded_sessions} = summary;
     if (!Number.isSafeInteger(recorded_sessions) || recorded_sessions < 0) return;
-    recordScope = {revision, recorded_sessions, first_recorded_at, last_recorded_at};
+    recordScope = {...summary, revision};
     renderRecordScope();
   } catch {
     // Keep the last known scope during brief relay outages.
@@ -5473,6 +5478,8 @@ function setWorkspaceView(view,packet=null) {
   }
   if(workspaceView==="records"&&state.tab==="tree")scrollRequestTextOnFirstShow();
   $("token-trend-view").inert=!trends;
+  $("record-summary").hidden=trends;
+  $("trend-summary").hidden=!trends;
   for(const pane of workspace.querySelectorAll(":scope > .requests-sidebar, :scope > .detail"))pane.inert=trends;
   if($("sharing-view"))$("sharing-view").inert=!sharing;
   $("view-records").setAttribute("aria-pressed",String(workspaceView==="records"));$("view-trends").setAttribute("aria-pressed",String(workspaceView==="trends"));

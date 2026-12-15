@@ -1186,7 +1186,8 @@ function eventRows(){return [
   result.setActive(true);assert.equal(reads,0);frames.shift()();await new Promise(resolve=>setTimeout(resolve,5));assert.equal(reads,1);
  });
  await test('the trend view starts with the slide and repeated or obsolete switches cannot reactivate it',()=>{
-  const elements=new Map(['records-view','token-trend-view','sharing-view','view-records','view-trends','view-sharing'].map(id=>[id,new Node('div')]));
+  const elements=new Map(['records-view','token-trend-view','sharing-view','view-records','view-trends','view-sharing',
+   'record-summary','trend-summary'].map(id=>[id,new Node('div')]));
   elements.get('view-sharing').hidden=false;
   const activations=[],start=source.indexOf('function setWorkspaceView(');
   const {setWorkspaceView}=vm.runInNewContext(source.slice(start,source.indexOf('$("view-records").onclick=',start))+'\nthis;',{
@@ -1195,8 +1196,13 @@ function eventRows(){return [
   });
   setWorkspaceView('trends');setWorkspaceView('trends');
   assert.equal(elements.get('view-trends').attrs['aria-pressed'],'true');
+  const visibleSummary=()=>['record-summary','trend-summary'].filter(id=>!elements.get(id).hidden);
+  assert.deepEqual(visibleSummary(),['trend-summary']);
   assert.deepEqual(activations,[true]);
-  setWorkspaceView('sharing');setWorkspaceView('trends');setWorkspaceView('records');
+  setWorkspaceView('sharing');
+  assert.deepEqual(visibleSummary(),['record-summary']);
+  setWorkspaceView('trends');setWorkspaceView('records');
+  assert.deepEqual(visibleSummary(),['record-summary']);
   assert.deepEqual(activations,[true,false,true,false]);
  });
  await test('a partial page cannot flash the right two thirds before the left third arrives',async()=>{

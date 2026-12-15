@@ -344,7 +344,11 @@
   <footer class="app-footer">
     <span id="desktop-startup-status" data-feedback-source data-feedback-target="app-inline-feedback" hidden></span>
     <div id="app-inline-feedback" class="inline-feedback app-inline-feedback" data-feedback-inline role="status" aria-live="polite"></div>
-    <div class="record-summary"><span id="recorded-time-range" title="记录时间范围">—</span><span id="recorded-session-count">—</span></div>
+    <div class="record-summary" id="record-summary"><span id="recorded-time-range" title="记录时间范围">—</span><span id="recorded-session-count">—</span></div>
+    <div class="record-summary" id="trend-summary" hidden>
+      <span>保护次数 <span id="trend-protection-count">—</span></span>
+      <span>平均上下文 <span id="trend-average-context">—</span> Token</span>
+    </div>
   </footer>
   <dialog id="quota-reference-dialog" aria-labelledby="quota-reference-title">
     <form method="dialog">

@@ -30,9 +30,14 @@ async function run(){
    sessionSummaries=[{thread_id:thread,title:'A',packet_count:rows.length,updated_at:now},{thread_id:other,title:'B',packet_count:1,updated_at:now}];
    state.filters.thread='thread:'+other;state.filters.kind='generation';
    setFilterOptions('kind',[{value:'generation',label:'Generation'}]);
-   window.fixture={rows,opened:[],queries:[]};
+   window.fixture={rows,opened:[],queries:[],summaryCalls:0};
    api=tokenTrendView.services.api=async path=>{
      const {pathname,searchParams:q}=new URL(path,location.href);
+     if(pathname==='/api/tray-status'){
+       fixture.summaryCalls++;
+       return {recorded_sessions:2,first_recorded_at:now-3500,last_recorded_at:now,
+         protected_requests:1234,compaction_samples:3,average_compact_input_tokens:146789.75};
+     }
      if(pathname==='/api/packets'){
        fixture.queries.push(q.toString());
        const sorted=q.get('direction')==='asc'?rows.slice().reverse():rows;
@@ -49,9 +54,14 @@ async function run(){
    tokenTrendView.packets=new Map(rows.map(p=>[p.id,p]));
    tokenTrendView.loadedBounds={since:now-3500,before:null};tokenTrendView.boundsReady=true;tokenTrendView.oldestCreated=now-3500;
  });
+ await page.evaluate(()=>refreshRecordScope(state.status.storage));
+ const footer=page.locator('.record-summary:visible > span');
+ const recordsFooter=await footer.allTextContents();
+ assert.equal(recordsFooter[1],'2 个会话');
  async function clickPoint(key,n){
    await page.click('#view-trends');
    await page.waitForFunction(()=>workspaceView==='trends'&&$('token-trend-view').getBoundingClientRect().right<=innerWidth+1);
+   assert.deepEqual(await footer.allTextContents(),['保护次数 1,234','平均上下文 146,790 Token']);
    const {x,y}=await page.evaluate(({key,n})=>{
      tokenTrendView.render();
      const chart=tokenTrendView.charts.find(c=>c.key===key),p=chart.points.find(p=>p.packet.id===fixture.rows[n].id);
@@ -61,6 +71,7 @@ async function run(){
    },{key,n});
    await page.mouse.click(x,y);
    await page.waitForFunction(n=>workspaceView==='records'&&state.detail?.id===fixture.rows[n].id&&!state.listController,n);
+   assert.deepEqual(await footer.allTextContents(),recordsFooter);
    assert.deepEqual(await page.evaluate(()=>{
      const list=$('packet-list').getBoundingClientRect(),row=$('packet-rows').querySelector('tr.selected'),r=row.getBoundingClientRect();
      return [row.dataset.packetId===state.detail.id,r.top>=list.top&&r.bottom<=list.bottom,!$('packet-detail').hidden,
@@ -84,6 +95,14 @@ async function run(){
  await page.waitForFunction(()=>!state.listController&&state.packets.length===151);
  assert.equal(await page.evaluate(()=>state.packets.at(-1).id===state.selected&&state.packets[0].id===fixture.rows[179].id),true);
  assert.deepEqual(await page.evaluate(()=>fixture.opened),['test-180','test-22']);
+ assert.equal(await page.evaluate(()=>fixture.summaryCalls),1);
+ await page.evaluate(()=>{
+   uiI18n.setLanguage('en',{persist:false});
+   state.status.storage.count=0;
+   renderRecordScope();
+   setWorkspaceView('trends');
+ });
+ assert.deepEqual(await footer.allTextContents(),['Protection triggers 0','Average context — Token']);
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({navigation:'passed'}));
 }
