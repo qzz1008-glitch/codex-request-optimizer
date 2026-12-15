@@ -797,7 +797,7 @@ const uiI18n = (() => {
     "Codex 接入与原生压缩":"Codex connection and native compression",
     "由本软件管理 zstd 压缩，保留完整内容。":"This app manages lossless zstd compression.",
     "直连原上游，由 Codex 管理原生压缩。":"Connect directly to the original upstream; Codex manages native compression.",
-    "将恢复本机及已接入 WSL 的原始出口，并开启 Codex 原生压缩。":"Restore the original endpoints on this computer and connected WSL instances, and enable native Codex compression.",
+    "断开后，本软件将停止转发、记录和优化本机的 Codex 请求。":"Once disconnected, this app will stop forwarding, logging, and optimizing Codex requests from this computer.",
     "已断开并开启 Codex 原生压缩。重启 ChatGPT App 生效。":"Disconnected and enabled native Codex compression. Restart ChatGPT App to apply.",
     "接入后关闭原生压缩，由本软件管理 zstd。配置变更后需重启 ChatGPT App。":"Connecting disables native compression and lets this app manage zstd. Restart ChatGPT App after configuration changes.",
     "原始请求大小（图片处理、传输压缩前）":"Original request size before image processing and transport compression",

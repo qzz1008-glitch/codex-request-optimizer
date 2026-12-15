@@ -2122,7 +2122,7 @@ function requestCompressionChange(mode) {
   if(!disconnect||s.profile.config_error)return;
   compressionTarget=mode;
   $("compression-confirm-title").textContent=t("取消接入");
-  $("compression-confirm-description").textContent=t("将恢复本机及已接入 WSL 的原始出口，并开启 Codex 原生压缩。");
+  $("compression-confirm-description").textContent=t("断开后，本软件将停止转发、记录和优化本机的 Codex 请求。");
   $("compression-confirm-hint").textContent=t("重启 ChatGPT App 生效。");
   renderCompressionMode();
   $("compression-confirm-message").hidden=true;

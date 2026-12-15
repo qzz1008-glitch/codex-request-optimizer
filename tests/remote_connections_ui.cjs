@@ -248,7 +248,7 @@ const localControls=[
       await page.evaluate(async()=>{fixture.local.profile.can_restore=false;await refreshStatus();});
       await page.locator('#compression-disconnect').click();
       await page.locator('#compression-confirm-dialog').waitFor({state:'visible'});
-      assert.match(await page.locator('#compression-confirm-description').textContent(),/本机.*WSL/);
+      assert.equal(await page.locator('#compression-confirm-description').textContent(),'断开后，本软件将停止转发、记录和优化本机的 Codex 请求。');
       await page.locator('#compression-confirm-apply').click();
       await page.locator('#compression-confirm-dialog').waitFor({state:'hidden'});
       assert.deepEqual(await page.evaluate(()=>fixture.localCalls),['activate','restore']);
