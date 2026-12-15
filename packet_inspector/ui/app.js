@@ -3236,13 +3236,10 @@ function requestProtectionPanel(m) {
     if(!triggered)return null;
     const details=el("div","protection-details");details.dataset.renderKey="protection-details";section.append(details);return details;
   };
-  const number=value=>Number.isSafeInteger(value)&&value>=0?nf.format(value):"—";
+  const tokens=value=>Number.isSafeInteger(value)&&value>=0?nf.format(value)+" Token":"—";
   const size=value=>Number.isSafeInteger(value)&&value>=0?bytes(value):"—";
   const predictive=item("predictive","size");
-  if(predictive) {
-    fact(predictive,t("原始 Token"),number(m.upstream_usage?.input_tokens));
-    fact(predictive,t("改写 Token"),number(m.reported_usage?.input_tokens));
-  }
+  if(predictive)fact(predictive,t("上下文占用"),tokens(m.upstream_usage?.input_tokens));
   const overflow=item("overflow","size");
   if(overflow) {
     fact(overflow,t("处理前大小"),size(m.overflow_original_wire_bytes));
