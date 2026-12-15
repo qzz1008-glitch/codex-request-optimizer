@@ -120,7 +120,10 @@ const localControls=[
       };
       const assertDropdownFrame=async()=>{
         const [group,menu]=await Promise.all([controls.boundingBox(),panel.boundingBox()]);
-        assert(Math.abs(group.x-menu.x)<1,'Panel opens below the local switch');
+        const [local,...remote]=await page.locator('#request-compression,.connection-device-actions').evaluateAll(groups=>
+          groups.map(group=>[...group.querySelectorAll('button')].map(button=>button.getBoundingClientRect().left)));
+        assert(remote.length&&remote.every(row=>local.every((x,i)=>Math.abs(x-row[i])<1)),
+          'Both buttons in every server row align with their counterparts in the header');
         assert(menu.y>group.y+group.height&&menu.x+menu.width<page.viewportSize().width);
         assert.equal(await trigger.getAttribute('aria-expanded'),'true');
       };
@@ -158,15 +161,18 @@ const localControls=[
       };
       await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
       await trigger.press('Enter');await panel.waitFor({state:'visible'});
-      assert.equal(await reconnect.evaluate(btn=>document.activeElement===btn),true,'Keyboard activation enters the list');
+      assert(await actions.locator('button:enabled').evaluate(btn=>document.activeElement===btn),'Keyboard activation enters the switch');
+      await page.keyboard.press('Tab');
+      assert(await reconnect.evaluate(btn=>document.activeElement===btn),'Tab moves right to reconnect');
       await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
       assert.equal(await trigger.evaluate(btn=>document.activeElement===btn),true,'Escape restores the server trigger');
       await reopenPanel();
       assert.doesNotMatch(await panel.textContent(),/本机/);
       await assertAlignment();
       await assertDropdownFrame();
-      const actionsBox=await actions.boundingBox(),reconnectBox=await reconnect.boundingBox();
-      assert(reconnectBox.x+reconnectBox.width<actionsBox.x,'Reconnect sits before the server connection controls');
+      const [actionsBox,addressBox,reconnectBox]=await Promise.all([actions.boundingBox(),serverAddress.boundingBox(),reconnect.boundingBox()]);
+      assert(actionsBox.x+actionsBox.width<addressBox.x&&addressBox.x+addressBox.width<reconnectBox.x,
+        'The server address sits between the switch and reconnect');
       assert.equal(await actions.locator('[aria-pressed="true"]').evaluate(button=>getComputedStyle(button).opacity),'1');
       const bounds=await panel.boundingBox();assert(bounds.x>=0&&bounds.x+bounds.width<=1201&&bounds.y>=0&&bounds.y+bounds.height<=801);
       assert(bounds.width<=264&&bounds.height<=56,'One server fits in a compact single row');
@@ -238,7 +244,8 @@ const localControls=[
       await page.locator('#devices-confirm-cancel').click();
       await page.setViewportSize({width:700,height:700});
       await trigger.focus();await page.keyboard.press('ArrowDown');await panel.waitFor({state:'visible'});
-      assert.equal(await reconnect.evaluate(button=>button===document.activeElement),true,'ArrowDown focuses the first available server action');
+      assert(await actions.locator('button:enabled').evaluate(btn=>document.activeElement===btn),'ArrowDown focuses the first available server action');
+      await assertDropdownFrame();
       assert.equal(await panel.evaluate(menu=>getComputedStyle(menu).animationName),'none','Keyboard navigation gets an immediately visible focus target');
       const narrow=await panel.boundingBox();assert(narrow.x>=0&&narrow.x+narrow.width<=701&&narrow.y>=0&&narrow.y+narrow.height<=701);
       await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});

@@ -65,7 +65,7 @@ globalThis.InspectorConnections = {
         button.append(local.querySelector("svg").cloneNode(true));
         button.addEventListener("click",()=>confirm(action,row.id));buttons.append(button);actions[action]=button;
       }
-      const tools=element("div","connection-device-controls"),reconnect=element("button","connection-device-reconnect");
+      const reconnect=element("button","connection-device-reconnect");
       reconnect.type="button";
       const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");
       const links=document.createElementNS(icon.namespaceURI,"path");
@@ -76,7 +76,7 @@ globalThis.InspectorConnections = {
       icon.append(links);
       reconnect.append(icon);
       reconnect.addEventListener("click",()=>confirm("reconnect",row.id));
-      tools.append(reconnect,buttons);info.append(state,label);root.append(info,tools);list.append(root);
+      info.append(state,label);root.append(buttons,info,reconnect);list.append(root);
       const value={root,label,state,buttons,actions,reconnect};nodes.set(row.id,value);return value;
     }
     function render() {

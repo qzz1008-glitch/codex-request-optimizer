@@ -1372,10 +1372,14 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 #server-list-trigger[aria-busy=true]{cursor:progress;color:var(--accent)}
 .connection-panel{
   --menu-width:min(264px,calc(100vw - 24px));
+  --menu-padding:4px;
+  --switch-left:var(--connection-panel-left,12px);
+  /* Align the switches inside the panel border, panel padding and row padding. */
+  --switch-inset:calc(1px + 2 * var(--menu-padding));
   position:fixed;inset:auto;top:var(--connection-panel-top,52px);
-  left:clamp(12px,var(--connection-panel-left,12px),calc(100vw - var(--menu-width) - 12px));
+  left:clamp(12px,var(--switch-left) - var(--switch-inset),calc(100vw - var(--menu-width) - 12px));
   width:var(--menu-width);max-height:min(440px,calc(100dvh - var(--connection-panel-top,52px) - 12px));
-  margin:0;padding:4px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  margin:0;padding:var(--menu-padding);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
   border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);
   box-shadow:0 10px 32px -6px var(--shadow-edge,#14284829),0 2px 6px var(--shadow-edge,#1428480a);
   text-align:start;z-index:40
@@ -1385,7 +1389,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   .connection-panel[data-preview]{animation:connection-drop 140ms ease-out}
 }
 @keyframes connection-drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
-.connection-device{display:flex;align-items:center;gap:6px;padding:6px 4px;border-radius:8px}
+.connection-device{display:flex;align-items:center;gap:6px;padding:6px var(--menu-padding);border-radius:8px}
 .connection-device:focus-within{background:var(--surface-hover,#f6f8fc)}
 @media(hover:hover){.connection-device:hover{background:var(--surface-hover,#f6f8fc)}}
 .connection-device-info{display:flex;flex:1;align-items:center;gap:4px;min-width:0}
@@ -1430,9 +1434,8 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 @media(forced-colors:active){
   :is(.compression-toggle,.connection-device-actions,.view-toggle) button[aria-pressed=true]{outline:1px solid Highlight;outline-offset:-1px}
 }
-.connection-device-controls{flex:none;display:flex;align-items:center;gap:6px}
 .connection-device-reconnect{
-  --reconnect-rim:var(--theme-line,#b4c7ec);display:inline-flex;align-items:center;justify-content:center;
+  --reconnect-rim:var(--theme-line,#b4c7ec);display:inline-flex;flex:none;align-items:center;justify-content:center;
   min-width:30px;min-height:30px;padding:2px 5px;border:1px solid transparent;
   border-radius:7px;background:transparent;color:var(--ink-secondary,#546379)
 }
@@ -1487,7 +1490,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   .connection-panel {
     position-anchor: --connection-controls;
     top: calc(anchor(bottom) + 12px);
-    left: clamp(12px,anchor(left),calc(100vw - var(--menu-width) - 12px));
+    --switch-left:anchor(left);
   }
 }
 .connection-panel-fallback:not([hidden]){display:block}
