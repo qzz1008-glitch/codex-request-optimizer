@@ -1073,8 +1073,12 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self._body(8192))
             if not isinstance(data, dict):
                 raise ValueError("invalid restart notice acknowledgement")
+            target = data.get("target")
+            if target == "wsl-device" and not data.get("scope"):
+                raise ValueError("invalid restart notice scope")
             with self.server.provider_guard, self.server.guard:
-                result = self.server.restart_notices.acknowledge(data.get("target"), data.get("revision"),
+                result = self.server.restart_notices.acknowledge(
+                    "wsl" if target == "wsl-device" else target, data.get("revision"), scope=data.get("scope"),
                     port_pending=port_status(self.server.data_dir, self.server.public_port)["pending"])
             self._json(200, result)
         elif path == "/api/sharing" and self.command == "GET":

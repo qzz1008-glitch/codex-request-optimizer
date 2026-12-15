@@ -50,6 +50,7 @@ class WslDevices:
         pending = {item["scope"] for item in notices["items"] if item["target"] == "wsl"}
         return [{**row, "kind": "wsl", "name": "WSL · " + row["distribution"],
                  "reload_required": row["distribution"] in pending,
+                 "notice_revision": notices["revision"] if row["distribution"] in pending else None,
                  "pending_settings": ["wsl"] if row["distribution"] in pending else []}
                 for row in rows]
 

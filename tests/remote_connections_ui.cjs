@@ -49,6 +49,11 @@ const localControls=[
           needsReload:true,holdRemote:false,completeRemote:null};
         window.api=async(path,data)=>{
             if(path==='/api/status')return structuredClone(fixture.local);
+            if(path==='/api/restart-notice'){
+              fixture.confirmed=structuredClone(data);
+              fixture.rows.find(row=>row.distribution===data.scope).reload_required=false;
+              return {revision:data.revision+1,items:[]};
+            }
             if(path==='/api/link') {
               fixture.localCalls.push(data.action);
               const active=data.action==='activate';
@@ -264,6 +269,8 @@ const localControls=[
       assert.equal(await page.locator('#compression-disconnect').getAttribute('aria-pressed'),'true','A connected server does not affect the local pill');
       await reopenPanel();
       await page.locator('.connection-device-reconnect.needs-reconnect').waitFor({state:'visible'});
+      assert(await trigger.evaluate(node=>node.classList.contains('needs-reconnect')),'Server picker indicates a pending device');
+      assert.equal(await page.locator('.restart-dot:visible').count(),0,'SSH changes never turn on local restart dots');
       await page.evaluate(()=>{fixture.rows[1].busy=true;});
       await reopenPanel();
       await page.locator('.connection-device[aria-busy="true"]').waitFor({state:'visible'});
@@ -417,6 +424,7 @@ const localControls=[
       await page.evaluate(()=>fixture.needsReload=false);
       await reopenPanel();
       assert.equal(await panel.locator('.needs-reconnect,.connection-reconnect-hint').count(),0,'Successful reconnect clears the marker and hint');
+      assert.equal(await trigger.getAttribute('aria-description'),null,'The last successful reconnect also clears the server indicator');
       await page.locator('.connection-device').getByRole('button',{name:'接入',exact:true}).click();
       await page.locator('#devices-confirm-apply').click();
       await page.waitForFunction(()=>document.querySelector('#devices-confirm-apply').hidden);
@@ -492,17 +500,14 @@ const localControls=[
       assert.match(await serverAddress.last().getAttribute('data-hint'),/Check configuration/);
       await assertAlignment(true);
       const restartBadge=page.locator('#restart-notice-open');
-      await restartBadge.evaluate(node=>{node.dataset.visible='true';node.dataset.state='pending';});
+      await restartBadge.evaluate(node=>{node.dataset.visible='true';node.dataset.state='error';});
       await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
       const stableBadge=await restartBadge.boundingBox();
       await reopenPanel();
-      assert.deepEqual(await restartBadge.boundingBox(),stableBadge,'Restart notice stays visible and stationary beside Settings');
+      assert.deepEqual(await restartBadge.boundingBox(),stableBadge,'The error badge stays visible and stationary beside Settings');
       const [views,settings]=await Promise.all([page.locator('#view-toggle').boundingBox(),page.locator('#settings-open').boundingBox()]);
       assert(views.x+views.width<stableBadge.x&&stableBadge.x+stableBadge.width<settings.x);
-      const badgeColor=()=>restartBadge.evaluate(node=>getComputedStyle(node).backgroundColor);
-      const pendingColor=await badgeColor();
-      await restartBadge.evaluate(node=>{node.dataset.state='error';});
-      assert.notEqual(await badgeColor(),pendingColor,'A connection error retains its own color');
+      assert(await trigger.evaluate(node=>node.classList.contains('needs-reconnect')),'Connection errors do not suppress pending server changes');
       await restartBadge.evaluate(node=>node.addEventListener('click',()=>fixture.badgeClicked=true,{once:true}));
       await restartBadge.click();assert.equal(await page.evaluate(()=>fixture.badgeClicked),true);
       await panel.waitFor({state:'hidden'});
@@ -548,6 +553,17 @@ const localControls=[
         [['activate','wsl:one'],['reconnect','wsl:one']]);
       assert.equal(await page.evaluate(()=>fixture.localCalls.length),localBefore);
       await page.locator('#devices-confirm-cancel').click();
+      await page.evaluate(()=>{
+        Object.assign(fixture.rows[1],{distribution:'Ubuntu',reload_required:true,notice_revision:43,pending_settings:['wsl']});
+        Object.assign(fixture.rows[2],{reload_required:true,pending_settings:['wsl']});
+      });
+      await reopenPanel();
+      await ubuntu.locator('.connection-device-reconnect').click();
+      await page.locator('#devices-confirm-wsl-done').click();
+      await page.locator('#devices-confirm-dialog').waitFor({state:'hidden'});
+      assert.deepEqual(await page.evaluate(()=>fixture.confirmed),{target:'wsl-device',revision:43,scope:'Ubuntu'});
+      assert(await page.evaluate(()=>fixture.rows[2].reload_required),'Manually confirming one WSL distribution preserves the other');
+      assert.equal(await trigger.getAttribute('aria-description'),null,'Offline devices do not request a reconnect');
       await page.evaluate(()=>fixture.rows.push({id:'new-device',name:'192.0.2.9',kind:'ssh',state:'connected'}));
       await trigger.click();
       await panel.locator('.connection-device').filter({hasText:'192.0.2.9'}).waitFor();
