@@ -206,15 +206,15 @@ let browser,cases=0;
       if(width>=600){
         const portLabel=await page.locator('#entry-port-label').boundingBox();
         const port=await page.locator('#entry-port').boundingBox();
-        const localDevice=await page.locator('label[for="storage-dir"]').boundingBox();
+        const localFolder=await page.locator('#storage-dir').boundingBox();
         assert.equal(controls[0].x,portLabel.x,'The proxy label aligns with settings labels');
         assert.equal(controls[1].x,port.x,'The proxy controls start in the same column as the port input');
-        assert.equal(controls[1].x,localDevice.x,'The proxy and directory controls start in the same column');
+        assert.equal(controls[1].x,localFolder.x,'The proxy and directory controls start in the same column');
       }
       const openDirectory=await page.locator('#storage-dir-open').boundingBox();
       assert.equal(controls[3].width,openDirectory.width,'The test and open buttons share a width');
       if(width>=1120){
-        const directories=await page.locator('#record-storage-settings .storage-directory-controls').boundingBox();
+        const directories=await page.locator('[data-settings-field="storage_dir"]').boundingBox();
         assert.equal(openDirectory.x+openDirectory.width,directories.x+directories.width,'The open button only reserves its own width');
       }
       const rowBox=await proxyRow.boundingBox();

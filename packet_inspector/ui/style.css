@@ -1199,6 +1199,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   #settings-dialog #server-editor{grid-template-columns:minmax(0,1fr) max-content}
   #settings-dialog #server-editor .image-mode-pills{grid-column:1/-1}
 }
+#settings-dialog #storage-dir{flex:1;min-inline-size:0}
+#settings-dialog :is(#storage-dir-message,#storage-paths-hint){flex-basis:100%;margin:0}
 #settings-dialog .storage-directory-controls{
   --storage-directory-columns:fit-content(42%) minmax(0,1fr) max-content;
   display:grid;grid-template-columns:var(--storage-directory-columns);row-gap:var(--settings-row-gap)
@@ -1410,7 +1412,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   #settings-dialog>.settings-content{--settings-section-indent:12px}
   #settings-dialog .settings-compound-controls{grid-template-columns:minmax(0,1fr);row-gap:0}
   #settings-dialog .storage-directory-controls{--storage-directory-columns:fit-content(42%) minmax(0,1fr)}
-  #settings-dialog #storage-dir-open{grid-column:2}
   #settings-dialog .settings-inline-field{inline-size:min(180px,100%);grid-template-columns:min(var(--settings-inline-label-width),40%) minmax(0,1fr)}
   #settings-dialog .settings-feedback{grid-column:1/-1}
   #settings-dialog #settings-restore{grid-column:2}

@@ -112,9 +112,9 @@ let browser,cases=0;
       image_storage:{data_dir:'~/saved',directory:'/home/test/saved/images',error:'Storage error'}}]});
     fillImageAnalysisMode();settingsBaseline=readSettingsDraft();settingsEditing=true;updateSettingsSaveState();
   });
-  const folderGroup={name:'Data folder',exact:true};
-  const directories=page.locator('#linux-settings').getByRole('group',folderGroup);
-  const localFolder=page.locator('#record-storage-settings').getByRole('group',folderGroup).getByRole('textbox',{name:'Local',exact:true});
+  const folderName={name:'Data folder',exact:true};
+  const directories=page.locator('#linux-settings').getByRole('group',folderName);
+  const localFolder=page.locator('#record-storage-settings').getByRole('textbox',folderName);
   const sshFolder=directories.getByRole('textbox',{name:'192.0.2.10',exact:true});
   const wslFolder=directories.getByRole('textbox',{name:'WSL · Ubuntu',exact:true});
   const checkTargetRow=async folder=>{
@@ -126,7 +126,10 @@ let browser,cases=0;
     return input;
   };
   const checkDirectoryAlignment=async()=>{
-    const local=await checkTargetRow(localFolder);
+    const local=await localFolder.boundingBox();
+    const open=await page.locator('#storage-dir-open').boundingBox();
+    assert(local.width>=24&&local.x+local.width<=open.x);
+    assert(Math.abs(local.y+local.height/2-open.y-open.height/2)<1);
     const ssh=await checkTargetRow(sshFolder);
     const wsl=await checkTargetRow(wslFolder);
     assert(ssh.y<wsl.y&&wsl.y<local.y);
