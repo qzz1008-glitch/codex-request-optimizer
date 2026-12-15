@@ -33,21 +33,34 @@ async function run(){
  hints.setDefaultTimeout(3500);
  await hints.evaluate(()=>{
   uiI18n.hoverHints();
+  document.documentElement.classList.add('desktop-titlebar','desktop-maximized');
+  for(const id of ['view-sharing','window-controls'])document.getElementById(id).hidden=false;
   const label=document.createElement('span');
   label.id='clipped-feedback';label.textContent='Short';label.dataset.hintOverflow='';
   label.style.cssText='position:fixed;right:20px;bottom:20px;z-index:200;width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
   document.body.append(label);
  });
  const popup=hints.locator('.hover-hint'),field=hints.locator('#clipped-feedback');
- await hints.locator('#view-trends').hover();await popup.waitFor({state:'visible'});
- assert.equal(await popup.textContent(),'趋势');
- await hints.keyboard.press('Escape');await popup.waitFor({state:'hidden'});
+ for(const id of ['view-records','view-trends','view-sharing','settings-open','window-maximize']){
+  const button=hints.locator('#'+id);
+  await button.hover({position:{x:5,y:5}});await popup.waitFor({state:'visible'});
+  assert.equal(await popup.textContent(),await button.getAttribute('data-hint'));
+  const box=await button.boundingBox(),icon=await button.locator('svg:visible').boundingBox(),tip=await popup.boundingBox();
+  assert(tip.y>=box.y+box.height,id+' hint must leave the full button clickable');
+  assert(tip.y<=Math.max(box.y+box.height,icon.y+icon.height+12)+1,id+' hint is too far from the visible icon');
+  assert(Math.abs(tip.x+tip.width/2-icon.x-icon.width/2)<=1,id+' hint must center on its icon');
+  await hints.keyboard.press('Escape');await popup.waitFor({state:'hidden'});
+ }
  await field.hover();await hints.waitForTimeout(400);
  assert(await popup.isHidden(),'Fully visible text should not repeat');
  await hints.mouse.move(20,20);
  await field.evaluate(node=>node.textContent='This long label does not fit in the available space');
- await field.hover();await popup.waitFor({state:'visible'});
+ await field.hover({position:{x:12,y:6}});await popup.waitFor({state:'visible'});
  assert.equal(await popup.textContent(),await field.textContent());
+ const fieldBox=await field.boundingBox(),tipBox=await popup.boundingBox();
+ const pointer=await popup.evaluate(node=>parseFloat(node.style.getPropertyValue('--hint-pointer')));
+ assert(Math.abs(tipBox.x+pointer-fieldBox.x-12)<=1,'Wide hint should point to the hovered position');
+ assert(tipBox.y+tipBox.height<=fieldBox.y&&tipBox.x+tipBox.width<=1280,'Hint fits above a bottom-right label');
  await field.evaluate(node=>node.textContent='Short');
  await popup.waitFor({state:'hidden'});await hints.close();cases++;
  const page=await load();

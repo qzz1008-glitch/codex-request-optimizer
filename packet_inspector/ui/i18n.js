@@ -1649,8 +1649,10 @@ const uiI18n = (() => {
     popup.className="hover-hint";popup.hidden=true;popup.setAttribute("role","tooltip");
     if(typeof popup.showPopover==="function")popup.setAttribute("popover","manual");
     popup.append(content);
-    let anchor=null,openTimer,closeTimer;
+    let anchor=null,openTimer,closeTimer,pointerX;
+    function rememberPoint(event) {pointerX=event.clientX;}
     function hide() {
+      anchor?.removeEventListener("pointermove",rememberPoint);
       clearTimeout(openTimer);clearTimeout(closeTimer);anchor=null;
       observer.disconnect();
       if(popup.hasAttribute("popover")&&popup.matches(":popover-open"))popup.hidePopover();
@@ -1664,11 +1666,30 @@ const uiI18n = (() => {
       const text=parts.filter(Boolean).join("\n");
       return text&&(clipped||text!==node.textContent.trim())?filter(node,text):"";
     }
+    function placement(node) {
+      const rect=node.getBoundingClientRect(),gap=9,iconGap=12;
+      let upper=rect.top-gap,lower=rect.bottom+gap;
+      // A wide row can be several columns across. Freeze its anchor when shown.
+      let center=rect.width>120?Math.max(rect.left,Math.min(pointerX,rect.right)):rect.left+rect.width/2;
+      // Icon buttons can fill the entire title bar. Use the visible glyph for
+      // spacing, keeping the interactive part of the hint outside the button.
+      if(node.matches("button,a")&&!node.textContent.trim()){
+        const icon=Array.from(node.children).find(child=>child.localName==="svg"&&child.getClientRects().length);
+        if(icon){
+          const glyph=icon.getBoundingClientRect();
+          center=glyph.left+glyph.width/2;
+          upper=Math.min(Math.floor(rect.top),Math.max(upper,glyph.top-iconGap));
+          lower=Math.max(Math.ceil(rect.bottom),Math.min(lower,glyph.bottom+iconGap));
+        }
+      }
+      return {center,upper,lower};
+    }
     function show() {
       if(!anchor?.isConnected||!anchor.getClientRects().length)return hide();
+      anchor.removeEventListener("pointermove",rememberPoint);
       const text=read(anchor);
       if(!text)return hide();
-      const rect=anchor.getBoundingClientRect(),margin=8,gap=9;
+      const {center,upper,lower}=placement(anchor),margin=8;
       const parent=anchor.closest("dialog[open]")||document.body;
       if(popup.parentNode!==parent)parent.append(popup);
       content.textContent=text;
@@ -1677,11 +1698,9 @@ const uiI18n = (() => {
         try {popup.showPopover();} catch {popup.removeAttribute("popover");}
       }
       const width=popup.offsetWidth,height=popup.offsetHeight;
-      const center=rect.left+rect.width/2;
       const left=Math.max(margin,Math.min(center-width/2,innerWidth-width-margin));
-      const above=rect.top-gap-height>=margin||
-        (rect.bottom+gap+height>innerHeight-margin&&rect.top>innerHeight-rect.bottom);
-      const top=above?rect.top-gap-height:rect.bottom+gap;
+      const above=upper-height>=margin||(lower+height>innerHeight-margin&&upper>innerHeight-lower);
+      const top=above?upper-height:lower;
       popup.dataset.side=above?"above":"below";
       popup.style.setProperty("--hint-pointer",Math.max(11,Math.min(width-11,center-left))+"px");
       popup.style.left=Math.round(left)+"px";
@@ -1696,7 +1715,9 @@ const uiI18n = (() => {
       const node=event.target.closest(selector);
       if(!node)return;
       if(node===anchor){clearTimeout(closeTimer);return;}
-      hide();anchor=node;openTimer=setTimeout(show,320);
+      hide();anchor=node;rememberPoint(event);
+      anchor.addEventListener("pointermove",rememberPoint,{passive:true});
+      openTimer=setTimeout(show,320);
     });
     document.addEventListener("pointerout",event=>{
       if(!anchor||(!anchor.contains(event.target)&&!popup.contains(event.target)))return;

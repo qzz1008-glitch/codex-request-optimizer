@@ -1238,7 +1238,6 @@ function sessionCopy(field,text,previousFeedback) {
 }
 function bindSessionTitleTooltip(list,popup) {
   const titleSelector=".session-title[data-full-title]",popover=typeof popup.showPopover==="function";
-  const sidebar=list.closest(".sessions-sidebar");
   if(!popover)popup.removeAttribute("popover");
   let title=null,timer=null;
   function hide() {
@@ -1259,7 +1258,8 @@ function bindSessionTitleTooltip(list,popup) {
       popup.hidden=false;
       if(popover)popup.showPopover();
       const margin=8;
-      const left=Math.max(margin,Math.min(sidebar.getBoundingClientRect().right+4,innerWidth-popup.offsetWidth-margin));
+      const row=label.closest(".session-row")||label;
+      const left=Math.max(margin,Math.min(row.getBoundingClientRect().right+6,innerWidth-popup.offsetWidth-margin));
       const top=Math.max(margin,Math.min(label.getBoundingClientRect().top-2,innerHeight-popup.offsetHeight-margin));
       popup.style.inset=`${top}px auto auto ${left}px`;
     },300);
