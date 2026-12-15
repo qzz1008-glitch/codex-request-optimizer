@@ -1408,7 +1408,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 }
 @media(hover:hover){#server-list-trigger:hover{background:var(--surface-hover,#eef2f7);color:var(--ink)}}
 #server-list-trigger[aria-expanded=true]{background:var(--soft);color:var(--accent)}
-#server-list-trigger[aria-busy=true]{cursor:progress;color:var(--accent)}
+#server-list-trigger[aria-busy=true]{color:var(--accent)}
 .connection-panel{
   --menu-width:min(244px,calc(100vw - 24px));
   --menu-padding:4px;

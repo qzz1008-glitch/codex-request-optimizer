@@ -59,7 +59,11 @@ const localControls=[
             if(path!=='/api/connections')throw Error('Unexpected fixture path '+path);
             if(fixture.unavailable)throw Object.assign(Error('ui_route_not_found'),{status:404});
             if(fixture.networkError)throw Object.assign(Error('forwarding_service_unavailable'),{status:502});
-            if(!data){fixture.reads++;return {targets:structuredClone(fixture.rows),error:'',revision:'fixture-revision'};}
+            if(!data){
+              const trigger=document.getElementById('server-list-trigger');
+              if(trigger.matches(':hover[aria-busy="true"]'))fixture.hoverCursor=getComputedStyle(trigger).cursor;
+              fixture.reads++;return {targets:structuredClone(fixture.rows),error:'',revision:'fixture-revision'};
+            }
             fixture.calls.push(structuredClone(data));
             const accepted={};
             for(const id of data.targets){
@@ -177,6 +181,7 @@ const localControls=[
         await panel.waitFor({state:opening?'visible':'hidden'});
       };
       await checkSlide(trigger,true);
+      assert.equal(await page.evaluate(()=>fixture.hoverCursor),'pointer','Opening the server list keeps the hand cursor during refresh');
       await assertDropdownFrame();
       assert.deepEqual(await menuBody.evaluate(menu=>{
         const style=getComputedStyle(menu);
