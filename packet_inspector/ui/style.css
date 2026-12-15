@@ -1203,12 +1203,13 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --storage-directory-columns:fit-content(42%) minmax(0,1fr) max-content;
   display:grid;grid-template-columns:var(--storage-directory-columns);row-gap:var(--settings-row-gap)
 }
-#settings-dialog :is(.storage-directory-row,#linux-storage-targets){
+#settings-dialog .settings-row:has(>#linux-storage-targets[hidden]),
+#settings-dialog #linux-settings:has(#server-targets[hidden]):has(#linux-storage-targets[hidden]){display:none}
+#settings-dialog .storage-directory-row{
   grid-column:1/-1;display:grid;
-  grid-template-columns:var(--storage-directory-columns);grid-template-columns:subgrid
+  grid-template-columns:var(--storage-directory-columns);grid-template-columns:subgrid;
+  align-items:center;row-gap:4px
 }
-#settings-dialog #linux-storage-targets{row-gap:var(--settings-row-gap)}
-#settings-dialog .storage-directory-row{align-items:center;row-gap:4px}
 #settings-dialog .storage-directory-row>label{min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #settings-dialog .storage-directory-row>input{inline-size:100%;min-inline-size:0}
 #settings-dialog #linux-storage-targets input::placeholder{color:inherit}

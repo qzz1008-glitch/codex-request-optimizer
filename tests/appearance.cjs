@@ -395,10 +395,16 @@ async function checkServerSettings(context){
       await openSettings();
     });
     const detect=page.locator('#server-detect'),add=page.locator('#server-add'),input=page.locator('#server-address');
-    const rows=page.locator('#linux-storage-targets .storage-directory-row');
+    const rows=page.locator('#linux-settings #linux-storage-targets .storage-directory-row');
+    const localPath=page.locator('#record-storage-settings #storage-dir');
+    const remoteLabel=page.locator('#linux-settings #linux-storage-label');
+    assert.equal(await localPath.inputValue(),'C:/local');
+    assert(await localPath.isVisible());
+    assert.equal(await remoteLabel.isVisible(),false);
     assert.equal(await input.isVisible(),false);
     await detect.click();
     assert.equal(await rows.count(),1);
+    assert(await remoteLabel.isVisible());
     await rows.first().locator('input').fill('/srv/wsldata');
     await add.click();
     for(const width of [320,600,1200]){
@@ -425,8 +431,16 @@ async function checkServerSettings(context){
     await page.waitForFunction(()=>!settingsSaving&&serverWrites.length);
     assert.deepEqual(await page.evaluate(()=>serverWrites),[{server_targets:{wsl:['Ubuntu'],ssh:['tester@lab:2202']},
       linux_data_directories:{offline:'/saved','wsl:test':'/srv/wsldata'}}]);
+    assert.equal(await localPath.inputValue(),'C:/local');
+    await localPath.fill('D:/local');
+    await page.locator('#settings-save').click();
+    await page.waitForFunction(()=>!settingsSaving&&serverWrites.length===2);
+    assert.deepEqual(await page.evaluate(()=>serverWrites[1]),{storage_dir:'D:/local'});
+    await localPath.fill('E:/unsaved');
     await rows.last().locator('.server-remove').click();
     await page.locator('#settings-restore').click();
+    assert.equal(await localPath.inputValue(),'D:/local');
+    assert.equal(await rows.first().locator('input').inputValue(),'/srv/wsldata');
     assert.equal(await rows.count(),2);
     assert.equal(await page.locator('#settings-save').isDisabled(),true);
     assert.deepEqual(errors,[]);
