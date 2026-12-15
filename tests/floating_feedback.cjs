@@ -441,18 +441,28 @@ async function run(){
   await sharing.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});InspectorSharing.setActive(true);},language);
   const selector='[data-action=copy][data-id=quota1]';await sharing.waitForSelector(selector);
   const copy=sharing.locator(selector),check=copy.locator('.sharing-copy-check'),glyph=copy.locator('.sharing-copy-glyph');
-  for(const width of [1200,1600]){
+  for(const [width,zoom] of [[1200,1],[1024,1],[851,1],[480,1],[1200,1.5],[1200,.8],[1600,1]]){
    await sharing.setViewportSize({width,height:900});
+   await sharing.evaluate(zoom=>{
+    document.documentElement.style.zoom=zoom;
+    return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   },zoom);
    for(const id of ['quota1','exit1']){
     const buttons=sharing.locator(`.sharing-row-actions button[data-id="${id}"]`);
     assert.deepEqual(await buttons.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),language==='zh'?['复制凭据','删除凭据']:['Copy credential','Delete credential']);
-    const positions=await buttons.evaluateAll(nodes=>nodes.map(node=>{
-     const bounds=node.getBoundingClientRect();
-     return {x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height,icon:node.querySelector('svg')?.getAttribute('aria-hidden'),text:node.textContent.trim(),fits:bounds.right<=node.closest('td').getBoundingClientRect().right};
-    }));
-    const [first,second]=positions;
-    assert(positions.every(({width,height,icon,text,fits})=>width===26&&height===26&&icon==='true'&&!text&&fits));
-    assert.equal(first.y,second.y);assert(second.x>first.x);
+    const [first,second,status]=await buttons.evaluateAll(nodes=>{
+     const toggle=nodes[0].closest('tr').querySelector('.sharing-status-button');
+     return [...nodes,toggle].map(node=>{
+      const rect=node.getBoundingClientRect(),cell=node.closest('td').getBoundingClientRect();
+      return {left:rect.left,right:rect.right,y:rect.y,width:node.offsetWidth,height:node.offsetHeight,
+       icon:node.querySelector('svg')?.getAttribute('aria-hidden'),text:node.textContent.trim(),
+       fits:rect.left>=cell.left&&rect.right<=cell.right&&rect.top>=cell.top&&rect.bottom<=cell.bottom};
+     });
+    });
+    const scenario=`${id} ${language} ${width}px zoom=${zoom}`;
+    assert([first,second].every(({width,height,icon,text})=>width===26&&height===26&&icon==='true'&&!text),scenario);
+    assert(first.fits&&second.fits&&status.fits,`Clipped credential controls: ${scenario}`);
+    assert(first.y===second.y&&first.right<second.left,`Actions must stay on one line: ${scenario}`);
    }
   }
   const before=await geometry(sharing,['quota-credential-rows','sharing-copy-quota1']);

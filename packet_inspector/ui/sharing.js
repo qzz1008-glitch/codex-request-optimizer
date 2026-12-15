@@ -250,28 +250,28 @@ globalThis.InspectorSharing=(()=>{
     const progress=knownUsed&&knownBudget&&budget>0?`<progress class="sharing-budget-progress" max="${budget}" value="${Math.min(used,budget)}" data-full="${used>=budget}" aria-label="${label("已用 / 额度")}" aria-valuetext="${esc(text)}" title="${esc(text)}"></progress>`:"";
     return `<div class="sharing-budget-cell"><span><span class="sharing-value sharing-used">${knownUsed?fieldValue(row,"used",esc(amount)):"—"}</span><span class="sharing-value-separator"> / </span><span class="sharing-value sharing-limit">${fieldValue(row,"budget",esc(limit))}</span></span>${progress}</div>`;
   }
+  const quotaHead=get("quota-table-head"),networkScroller=get("exit-table-head").closest?.(".sharing-table-scroll");
   const quotaColumnObserver=typeof ResizeObserver==="function"?new ResizeObserver(alignNetworkColumns):null;
   function alignNetworkColumns(){
-    const source=get("quota-table-head").closest?.("table"),target=get("exit-table-head").closest?.("table");
-    if(!source||!target)return;
-    const upper=Array.from(get("quota-table-head").querySelectorAll("th"),node=>node.getBoundingClientRect().width);
-    const columns=get("exit-table-columns")?.querySelectorAll("col")||[],width=target.parentElement.clientWidth;
+    if(!networkScroller)return;
+    // Measure both tables in layout pixels, including when the view is zoomed.
+    const upper=Array.from(quotaHead.querySelectorAll("th"),node=>node.offsetWidth);
+    const columns=get("exit-table-columns")?.querySelectorAll("col")||[],width=networkScroller.clientWidth;
     if(upper.length!==7||columns.length!==6||width<=0||upper.some(value=>value<=0))return;
-    // Reserve space for the actions and timestamp before scaling the shared columns.
-    const actions=Math.min(upper[6],width),recent=Math.min(124,width-actions),shared=upper[0]+upper[3]+upper[5];
-    const scale=Math.min(1,Math.max(0,width-actions-recent-Math.min(120,width*.2))/shared);
-    const widths=[upper[0]*scale,0,upper[3]*scale,recent,upper[5]*scale,actions];
-    widths[1]=width-widths.reduce((sum,value)=>sum+value,0);
-    target.style.width=target.style.minWidth="";
+    // Only text columns shrink. Keep both controls aligned with the quota table
+    // and let the table scroller take over before the text columns collapse.
+    const recent=124,status=upper[5],actions=upper[6];
+    const available=width-recent-status-actions;
+    const scale=Math.min(1,Math.max(.5,(available-Math.min(120,width*.2))/(upper[0]+upper[3])));
+    const name=upper[0]*scale,expiry=upper[3]*scale;
+    const widths=[name,Math.max(80,available-name-expiry),expiry,recent,status,actions];
     columns.forEach((column,index)=>{column.style.width=widths[index]+"px";});
   }
   function watchQuotaColumns(){
     quotaColumnObserver?.disconnect();
-    const source=get("quota-table-head").closest?.("table");
-    if(!source)return;
-    if(quotaColumnObserver){
-      quotaColumnObserver.observe(source);
-      get("quota-table-head").querySelectorAll("th").forEach(node=>quotaColumnObserver.observe(node));
+    if(quotaColumnObserver&&networkScroller){
+      quotaColumnObserver.observe(networkScroller);
+      quotaHead.querySelectorAll("th").forEach(node=>quotaColumnObserver.observe(node));
     }
     alignNetworkColumns();
   }
