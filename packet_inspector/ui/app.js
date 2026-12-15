@@ -609,7 +609,7 @@ document.querySelector(".app-header").addEventListener("dblclick",async event=>{
 });
 initializeWindowControls();
 history.replaceState(null, "", "/");
-const state = { status: null, packets: [], sessions: [], selected: null, detail: null, tab: "headers", path: "", text: null, older: false, polling: false, detailVersion: "", detailRequest: 0, listVersion: "", sessionVersion: "", sort: "created", direction: "desc", filters: {kind:"",status:"",thread:""}, canLoadMore: false, listRequest: 0, listController: null, listRevision: null, filterRevision: null };
+const state = { status: null, packets: [], sessions: [], selected: null, detail: null, tab: "headers", path: "", text: null, older: false, polling: false, detailVersion: "", detailRequest: 0, listVersion: "", sessionVersion: "", sort: "created", direction: "desc", filters: {kind:"",status:"",thread:""}, canLoadMore: false, canLoadPrevious: false, listRequest: 0, listController: null, listRevision: null, filterRevision: null };
 let breakdownComparison=null;
 const expandedBreakdownRows=new Set();
 const nf = new Intl.NumberFormat("zh-CN");
@@ -926,15 +926,29 @@ async function rawSessionPacketPage(query,signal) {
   records.sort((a,b)=>(value(a)-value(b)||a.created-b.created||a.id.localeCompare(b.id))*direction);
   return records.slice(0,Number(query.get("limit")||100));
 }
-async function compressedSortedPackets(query,revision,signal) {
+// Read towards either edge from a packet ID. Client-side sorts keep equal
+// values in date order, so they must traverse the existing order backwards.
+function cachedPacketPage(sorted,query,previous) {
+  const index=query.has("after")?sorted.findIndex(packet=>packet.id===query.get("after")):-1;
+  const limit=Number(query.get("limit"));
+  if(previous)return index<0?[]:sorted.slice(Math.max(0,index-limit),index).reverse();
+  return sorted.slice(index+1,index+1+limit);
+}
+function orderedPacketPage(query,signal,previous) {
+  if(!previous)return sessionPacketPage(query,signal);
+  const reverse=new URLSearchParams(query);
+  reverse.set("direction",query.get("direction")==="asc"?"desc":"asc");
+  return sessionPacketPage(reverse,signal);
+}
+async function compressedSortedPackets(query,revision,signal,previous=false) {
   if(compressedSortSupported) {
-    try {return await sessionPacketPage(query,signal);}
+    try {return await orderedPacketPage(query,signal,previous);}
     catch(error) {signal.throwIfAborted();if(error.message!=="invalid packet sort")throw error;compressedSortSupported=false;}
   }
   const filters=new URLSearchParams(query);
   for(const key of ["limit","sort","direction","after"])filters.delete(key);
   const key=filters.toString();let cache=compressedSortCache;
-  if(!cache||cache.key!==key||(!query.has("after")&&cache.revision!==revision)) {
+  if(!cache||cache.key!==key||((previous||!query.has("after"))&&cache.revision!==revision)) {
     const records=[],scan=new URLSearchParams(filters);scan.set("limit","300");scan.set("sort","created");scan.set("direction","desc");
     for(;;) {
       const page=await sessionPacketPage(scan,signal);signal.throwIfAborted();records.push(...page);
@@ -945,8 +959,7 @@ async function compressedSortedPackets(query,revision,signal) {
   }
   const direction=query.get("direction")==="asc"?1:-1;
   const sorted=cache.records.slice().sort((a,b)=>((compressedBytes(a)??-1)-(compressedBytes(b)??-1))*direction||b.created-a.created||b.id.localeCompare(a.id));
-  const start=query.has("after")?sorted.findIndex(packet=>packet.id===query.get("after"))+1:0;
-  return sorted.slice(start,start+Number(query.get("limit")));
+  return cachedPacketPage(sorted,query,previous);
 }
 function originalBytes(p) { return Number.isFinite(p.decoded_bytes) && p.decoded_bytes >= 0 ? p.decoded_bytes : null; }
 function compact(n) { if (n === undefined || n === null) return "—"; return n >= 1000000 ? (n/1000000).toFixed(2)+" MB" : n >= 1000 ? (n/1000).toFixed(1)+" KB" : n+" B"; }
@@ -1368,8 +1381,8 @@ function renderSessions() {
   if(Math.abs(restoredScroll-currentScroll)>=.5)list.scrollTop=restoredScroll;
   tokenTrendView?.scheduleRender();
 }
-async function selectSession(value) {
-  if(value===state.filters.thread)return;
+async function selectSession(value,targetId=null) {
+  if(value===state.filters.thread&&!targetId)return;
   cancelTokenRead();tokenWindow=null;
   state.filters.thread=value;
   state.listController?.abort();state.listRequest++;
@@ -1377,11 +1390,11 @@ async function selectSession(value) {
   state.selected=null;state.detail=null;state.detailVersion="";state.text=null;
   breakdownComparison=null;expandedBreakdownRows.clear();
   requestBodyCache=null;requestBodyView=null;requestBodySequence++;clearJsonFocus();clearJsonActions();
-  state.packets=[];state.older=false;state.canLoadMore=false;state.listRevision=null;
+  state.packets=[];state.older=false;state.canLoadMore=false;state.canLoadPrevious=false;state.listRevision=null;
   $("packet-detail").hidden=true;$("empty-state").hidden=false;
   $("packet-list").scrollTop=0;
   renderSessions();renderList();
-  await loadPackets();
+  await loadPackets({targetId});
 }
 function message(text, error=false) {
   const notice=$("notice");uiI18n.text($("notice-text"),text);notice.className="notice"+(error?" error":"");
@@ -1659,8 +1672,13 @@ function refreshTokenSort() {
   const cache=tokenSortCache;
   if(state.sort!=="input_tokens" || !cache?.dirty || state.listController)return;
   cache.dirty=false;
-  state.packets=sortedTokenPackets(cache,state.direction).slice(0,state.packets.length);
-  state.canLoadMore=state.packets.length<cache.records.length;
+  const sorted=sortedTokenPackets(cache,state.direction);
+  const selected=state.canLoadPrevious?state.packets.findIndex(packet=>packet.id===state.selected):-1;
+  const position=selected<0?-1:sorted.findIndex(packet=>packet.id===state.selected);
+  const start=position<0?0:Math.max(0,Math.min(position-selected,sorted.length-state.packets.length));
+  state.packets=sorted.slice(start,start+state.packets.length);
+  state.canLoadPrevious=start>0;
+  state.canLoadMore=start+state.packets.length<sorted.length;
   renderList();
 }
 function renderTokenSortLoading() {
@@ -1700,12 +1718,12 @@ function hydrateTokenSort(cache) {
       cache.loading=false;cache.controller=null;tokenSortExpiry(cache);refreshTokenSort();renderTokenSortLoading();
     });
 }
-async function tokenSortedPackets(query,revision,signal) {
+async function tokenSortedPackets(query,revision,signal,backward=false) {
   const filters=new URLSearchParams(query);
   for(const key of ["limit","sort","direction","after"])filters.delete(key);
   const key=filters.toString(), previous=tokenSortCache?.key===key?tokenSortCache:null;
   let cache=previous;
-  if(!cache || (!query.has("after") && cache.revision!==revision)) {
+  if(!cache || ((backward||!query.has("after")) && cache.revision!==revision)) {
     const records=[],scan=new URLSearchParams(filters);scan.set("limit","300");scan.set("sort","created");scan.set("direction","desc");
     for(;;) {
       const page=await sessionPacketPage(scan,signal);
@@ -1727,8 +1745,7 @@ async function tokenSortedPackets(query,revision,signal) {
   signal.throwIfAborted();hydrateTokenSort(cache);
   const sorted=sortedTokenPackets(cache,query.get("direction"));
   cache.dirty=false;
-  const start=query.has("after")?sorted.findIndex(p=>p.id===query.get("after"))+1:0;
-  return sorted.slice(start,start+Number(query.get("limit")));
+  return cachedPacketPage(sorted,query,backward);
 }
 function renderListEmpty() {
   const empty=$("list-empty");
@@ -1780,16 +1797,25 @@ function renderList() {
     listTokenObserver.observe(row);
   }
 }
+const packetPageSize=100;
 function loadMorePackets() {
-  if(!state.canLoadMore || state.listController || document.hidden)return;
+  if(state.listController || document.hidden)return;
   const list=$("packet-list");
-  if(list.scrollHeight-list.scrollTop-list.clientHeight>180)return;
-  return loadPackets(true).catch(fail);
+  if(state.canLoadPrevious&&list.scrollTop<180)return loadPackets({page:"previous"}).catch(fail);
+  if(state.canLoadMore&&list.scrollHeight-list.scrollTop-list.clientHeight<=180)return loadPackets({page:"next"}).catch(fail);
 }
-async function loadPackets(append=false,background=false) {
+function revealPacket(id) {
+  const row=$("packet-rows").querySelector("tr.selected");
+  if(!row||row.dataset.packetId!==id)return;
+  const list=$("packet-list"),bounds=row.getBoundingClientRect();
+  list.scrollTop+=bounds.top-list.getBoundingClientRect().top-(list.clientHeight-bounds.height)/2;
+  row.querySelector(".packet-open")?.focus({preventScroll:true});
+}
+async function loadPackets({page="first",background=false,targetId=null}={}) {
   if(workspaceView!=="records")return;
   // The middle pane must always belong to a selected session, including at startup.
   if(!state.filters.thread||!selectedSessionGroup())return;
+  const append=page!=="first",previous=page==="previous";
   if((append || background) && state.listController)return;
   state.listController?.abort();
   if(state.sort!=="input_tokens")tokenSortCache?.controller?.abort();
@@ -1803,23 +1829,49 @@ async function loadPackets(append=false,background=false) {
   $("list-loading").textContent=t(state.sort==="input_tokens"?"正在读取输入 Token…":"正在加载更多记录…");
   let loaded=false;
   const revision=state.status?.storage.revision;
-  const q=new URLSearchParams({limit:"100",sort:state.sort,direction:state.direction});
+  const q=new URLSearchParams({limit:String(packetPageSize),sort:state.sort,direction:state.direction});
   if(state.filters.kind)q.set("kind",state.filters.kind);
   if(state.filters.status)q.set("status",state.filters.status);
   if(state.filters.thread) {
     const group=selectedSessionGroup();q.set("thread_group",group?.thread_id||state.filters.thread);
     for(const row of group?.members||[])q.append("thread",row.thread_id);
   }
-  if (append && state.packets.length) q.set("after",state.packets.at(-1).id);
+  if(append&&state.packets.length)q.set("after",state.packets.at(previous?0:-1).id);
+  const read=(query,backward=false)=>state.sort==="input_tokens"?tokenSortedPackets(query,revision,controller.signal,backward):
+    state.sort==="compressed_bytes"?compressedSortedPackets(query,revision,controller.signal,backward):
+    orderedPacketPage(query,controller.signal,backward);
   try {
-    const values=state.sort==="input_tokens"?await tokenSortedPackets(q,revision,controller.signal):state.sort==="compressed_bytes"?await compressedSortedPackets(q,revision,controller.signal):await sessionPacketPage(q,controller.signal);
+    // A historical point may be thousands of rows down. Seek to the start of
+    // its page with one reverse cursor, then read the page in display order.
+    if(targetId){
+      const seek=new URLSearchParams(q),distance=Math.floor(packetPageSize/2)+1;
+      seek.set("after",targetId);seek.set("limit",String(distance));
+      const preceding=await read(seek,true);
+      controller.signal.throwIfAborted();
+      if(preceding.length===distance)q.set("after",preceding.at(-1).id);
+    }
+    const values=await read(q,previous);
+    controller.signal.throwIfAborted();
     if(requestId!==state.listRequest)return;
     state.listRevision=revision;
-    state.canLoadMore=values.length===100;
-    if (append) {state.packets.push(...values); state.older=true;} else {state.packets=values;state.older=false;}
+    const anchor=previous?$("packet-rows").firstElementChild:null;
+    const anchorTop=anchor?.getBoundingClientRect().top;
+    if(previous){
+      state.packets.unshift(...values.reverse());
+      state.canLoadPrevious=values.length===packetPageSize;
+    }else{
+      state.canLoadMore=values.length===packetPageSize;
+      if(append){state.packets.push(...values);state.older=true;}
+      else{state.packets=values;state.canLoadPrevious=q.has("after");state.older=state.canLoadPrevious;}
+    }
     renderList();
+    if(anchor) {
+      const shift=$("packet-rows").children[values.length].getBoundingClientRect().top-anchorTop;
+      list.scrollTop+=shift;
+    }
     loaded=true;
-    if (!state.selected && state.packets.length) await selectPacket(state.packets[0].id,false,requestId);
+    if(targetId&&!values.some(packet=>packet.id===targetId))throw Error(t("记录或字段不存在"));
+    if(!state.selected&&state.packets.length)await selectPacket(targetId||state.packets[0].id,false,{expectedListRequest:requestId,reveal:!!targetId});
     else if (state.selected) { const p=state.packets.find(p=>p.id===state.selected); if(p) {const ver=packetDetailVersion(p);if(ver!==state.detailVersion) await selectPacket(state.selected,true);} else await selectPacket(state.selected,true); }
   } catch(e) {if(e.name!=="AbortError")throw e;}
   finally {
@@ -2990,7 +3042,7 @@ function packetDetailVersion(p) {
     p.relay_wire_bytes,p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
 }
-async function selectPacket(id,refresh=false,expectedListRequest=null) {
+async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=false}={}) {
   const requestId=++state.detailRequest;
   let m;
   try {m=await api("/api/packets/"+id);}
@@ -3010,6 +3062,7 @@ async function selectPacket(id,refresh=false,expectedListRequest=null) {
   if(changed)expandedBreakdownRows.clear();
   showTab(state.tab);
   $("empty-state").hidden=true; $("packet-detail").hidden=false; renderList();
+  if(reveal&&workspaceView==="records")revealPacket(id);
   if(changed || tokenVersion(m)!==tokenVersion(previousDetail||{})) {cancelTokenRead();tokenWindow=cachedTokenWindow(m);}
   else if(tokenWindow?.state==="unavailable") tokenWindow=null;
   loadTokenWindow();
@@ -4355,10 +4408,13 @@ for(const b of document.querySelectorAll("[data-sort]")) b.addEventListener("cli
   renderSort();
   loadPackets().catch(fail);
 });
-for(const select of document.querySelectorAll("[data-filter]")) select.addEventListener("change",()=>{
+function syncPacketFilter(select) {
   state.filters[select.dataset.filter]=select.value;
   select.classList.toggle("filtered",!!select.value);
   select.title=t("筛选")+filterLabels[select.dataset.filter]+"："+(select.value?(select.selectedOptions[0]?.title||select.value):t("全部"));
+}
+for(const select of document.querySelectorAll("[data-filter]")) select.addEventListener("change",()=>{
+  syncPacketFilter(select);
   loadPackets().catch(fail);
 });
 $("tree-query").addEventListener("input",scheduleTreeQuery);
@@ -4416,9 +4472,15 @@ class TokenTrendView {
     this.resize=new ResizeObserver(()=>this.resizeCharts());
     for(const chart of this.charts) {
       this.resize.observe(chart.plot);
+      chart.svg.onpointerdown=event=>{chart.press={x:event.clientX,y:event.clientY};};
+      chart.svg.onpointercancel=()=>{chart.press=null;};
       chart.svg.onpointermove=event=>this.pointAt(event,chart);
       chart.svg.onpointerleave=()=>{this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.renderFocus();};
-      chart.svg.onclick=event=>this.scrollSidebarToSession(this.pointAt(event,chart));
+      chart.svg.onclick=event=>{
+        const press=chart.press;chart.press=null;
+        if(!this.active||press&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>5)return;
+        this.pointAt(event,chart,true);
+      };
     }
     // SVG redraws can drop pointerleave when the hovered child is replaced.
     document.addEventListener("pointermove",event=>{
@@ -5256,11 +5318,12 @@ class TokenTrendView {
     }
     reconcileContent(this.timeAxis,root);
   }
-  pointAt(event,chart) {
+  pointAt(event,chart,activate=false) {
     if(!chart.bounds||this.holding||this.panMotion)return;
     const rect=chart.svg.getBoundingClientRect();if(!rect.width||!rect.height)return;
     const x=event.clientX-rect.left,y=event.clientY-rect.top,scaleX=rect.width/chart.bounds.width,scaleY=rect.height/chart.bounds.height;
-    if(x<chart.bounds.left*scaleX||x>(chart.bounds.width-chart.bounds.right)*scaleX||y<chart.bounds.top*scaleY||y>(chart.bounds.height-chart.bounds.bottom)*scaleY) {
+    const margin=activate?5:0;
+    if(x<chart.bounds.left*scaleX-margin||x>(chart.bounds.width-chart.bounds.right)*scaleX+margin||y<chart.bounds.top*scaleY-margin||y>(chart.bounds.height-chart.bounds.bottom)*scaleY+margin) {
       this.hover=null;this.hoverSeries=null;this.hoverChart=chart.key;this.renderFocus();return;
     }
     let nearest=null,distance=28*28,line=null,lineDistance=8*8,previous=null,lastX=0,lastY=0;
@@ -5276,8 +5339,14 @@ class TokenTrendView {
       }
       previous=point;lastX=px;lastY=py;
     }
-    const series=line&&lineDistance<distance?line.series.id:nearest?.series.id||null;
+    const series=line&&distance>4**2&&lineDistance<distance?line.series.id:nearest?.series.id||null;
     const hover=nearest?.series.id===series?nearest.packet.id:null,hoverSeries=hover?null:series;
+    if(activate){
+      if(!series)return;
+      if(hover&&distance<=(event.pointerType==="touch"?20:12)**2)this.services.openRecord(nearest.packet);
+      else this.scrollSidebarToSession(series);
+      return;
+    }
     if(this.hover===hover&&this.hoverSeries===hoverSeries&&this.hoverChart===chart.key)return series;
     this.hover=hover;this.hoverSeries=hoverSeries;
     this.hoverChart=chart.key;this.renderFocus();
@@ -5337,7 +5406,8 @@ class TokenTrendView {
     }
   }
 }
-tokenTrendView=new TokenTrendView({api,status:()=>state.status,sessions:sessionGroups,sessionsReady:()=>!!sessionMetadataAt,peek:listTokens,read:readListTokens,isGeneration:isTrendGeneration});
+tokenTrendView=new TokenTrendView({api,status:()=>state.status,sessions:sessionGroups,sessionsReady:()=>!!sessionMetadataAt,peek:listTokens,read:readListTokens,isGeneration:isTrendGeneration,
+  openRecord:packet=>setWorkspaceView("records",packet)});
 function renderSharingNavigation(status) {
   const tab=$("view-sharing");
   // Keep sharing accessible with older backends that lack this preference.
@@ -5347,7 +5417,20 @@ function renderSharingNavigation(status) {
   if(restoreSharingView||(!visible&&workspaceView==="sharing"))setWorkspaceView(visible?"sharing":"records");
   if(moveFocus)$("view-records").focus();
 }
-function setWorkspaceView(view) {
+function openTrendRecord(packet) {
+  const group=sessionGroups().find(item=>item.members.some(member=>member.thread_id===packet.thread_id));
+  if(!group){message(t("记录或字段不存在"),true);return;}
+  const session=group.thread_id===OTHER_SESSION_GROUP?OTHER_SESSION_GROUP:"thread:"+group.thread_id;
+  // Keep the user's sort and filters unless a filter would hide this request.
+  const kind=state.filters.kind;
+  if(kind&&kind!==requestFilterKind(packet)){
+    const filter=$("filter-kind");filter.value="";syncPacketFilter(filter);
+  }
+  selectSession(session,packet.id).catch(fail);
+  const row=Array.from($("session-list").querySelectorAll(".session-row")).find(node=>node.dataset.session===session);
+  row?.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+}
+function setWorkspaceView(view,packet=null) {
   if(view==="sharing"&&$("view-sharing").hidden)return;
   restoreSharingView=false;
   hideSessionTitleTooltip();
@@ -5375,7 +5458,9 @@ function setWorkspaceView(view) {
     $("sharing-message").textContent=t("当前后台不支持共享，请更新软件后使用。");$("sharing-message").hidden=false;
     if($("sharing-cards"))$("sharing-cards").hidden=true;
   }
-  if(workspaceView!=="records"){cancelTokenRead();state.listController?.abort();}else if(state.status){loadPackets(false,true).catch(fail);loadTokenWindow();loadListTokens();}
+  if(workspaceView!=="records"){cancelTokenRead();state.listController?.abort();}
+  else if(packet)openTrendRecord(packet);
+  else if(state.status){loadPackets({background:true}).catch(fail);loadTokenWindow();loadListTokens();}
 }
 $("view-records").onclick=()=>setWorkspaceView("records");$("view-trends").onclick=()=>setWorkspaceView("trends");
 $("view-sharing")?.addEventListener("click",()=>setWorkspaceView("sharing"));
@@ -5396,7 +5481,7 @@ async function poll() {
     }
     const revision=state.status.storage.revision, pending=[];
     if(state.filterRevision!==revision)pending.push(refreshFilters());
-    if(!state.older && (state.listRevision!==revision || state.sort==="input_tokens" && (tokenSortCache?.dirty || tokenSortCache?.expires<=Date.now())))pending.push(loadPackets(false,true));
+    if(!state.older && (state.listRevision!==revision || state.sort==="input_tokens" && (tokenSortCache?.dirty || tokenSortCache?.expires<=Date.now())))pending.push(loadPackets({background:true}));
     await Promise.all(pending);
     await Promise.all([refreshSessionSummaries(),loadTokenWindow()]);loadListTokens();
   } catch(e) {fail(e);} finally {state.polling=false;}

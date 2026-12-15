@@ -1,0 +1,90 @@
+/* Exercise a real chart click, the workspace transition and the linked record with in-memory packets only. */
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+let chromium;
+try{({chromium}=require('playwright'));}catch(_){console.log(JSON.stringify({skipped:'Playwright is not installed'}));process.exit(0);}
+const edge=path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe');
+const executablePath=process.env.CRO_TEST_BROWSER||(process.platform==='win32'&&fs.existsSync(edge)?edge:chromium.executablePath());
+if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'No browser engine is installed'}));process.exit(0);}
+const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',name),'utf8');
+let browser;
+async function run(){
+ browser=await chromium.launch({executablePath,headless:true});
+ const page=await browser.newPage({viewport:{width:1280,height:830}}),errors=[];
+ page.setDefaultTimeout(4000);
+ page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack.slice(0,400));});
+ const html=read('index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,'');
+ await page.route('**/*',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:html}):route.abort());
+ await page.goto('http://trends.test/');
+ for(const name of ['style.css','sharing.css'])await page.addStyleTag({content:read(name)});
+ await page.addScriptTag({content:read('i18n.js')});
+ await page.addScriptTag({content:read('app.js').replace('initializePage().catch(fail);','clearInterval(pollTimer);')});
+ await page.evaluate(()=>{
+   const now=Date.now()/1000,thread='thread-a',other='thread-b';
+   const rows=Array.from({length:330},(_,n)=>({
+     id:n.toString(16).padStart(32,'0'),created:now-30-n*10,thread_id:thread,method:'POST',state:'complete',status:200,
+     is_compaction:n===180,path:n===180?'/responses/compact':'/responses',model:'test-'+n,details_evicted:n===180,
+     decoded_bytes:900000,outbound_wire_bytes:n===180?850000:150000,upstream_usage:n===180?null:{input_tokens:n===22?87000:20000+n}
+   }));
+   state.status={storage:{revision:1,oldest_created:now-3500,count:rows.length},budget_bytes:1000000,profile:{active:true}};
+   state.sessions=[thread,other];sessionMetadataAt=Date.now();
+   sessionSummaries=[{thread_id:thread,title:'A',packet_count:rows.length,updated_at:now},{thread_id:other,title:'B',packet_count:1,updated_at:now}];
+   state.filters.thread='thread:'+other;state.filters.kind='generation';
+   setFilterOptions('kind',[{value:'generation',label:'Generation'}]);
+   window.fixture={rows,opened:[],queries:[]};
+   api=tokenTrendView.services.api=async path=>{
+     const {pathname,searchParams:q}=new URL(path,location.href);
+     if(pathname==='/api/packets'){
+       fixture.queries.push(q.toString());
+       const sorted=q.get('direction')==='asc'?rows.slice().reverse():rows;
+       const start=q.has('after')?sorted.findIndex(p=>p.id===q.get('after'))+1:0;
+       return sorted.slice(start).filter(p=>p.thread_id===q.get('thread')&&(!q.get('kind')||requestFilterKind(p)===q.get('kind'))).slice(0,Number(q.get('limit')));
+     }
+     if(pathname.endsWith('/token-window'))return {state:'unavailable'};
+     if(pathname.endsWith('/export'))return {view:{body:{input:[],model:rows.find(p=>pathname.endsWith(p.id+'/export')).model}}};
+     const item=rows.find(p=>pathname==='/api/packets/'+p.id);
+     if(item){fixture.opened.push(item.model);return item;}
+     throw Error('Unexpected API '+path);
+   };
+   tokenTrendView.refresh=async()=>{};
+   tokenTrendView.packets=new Map(rows.map(p=>[p.id,p]));
+   tokenTrendView.loadedBounds={since:now-3500,before:null};tokenTrendView.boundsReady=true;tokenTrendView.oldestCreated=now-3500;
+ });
+ async function clickPoint(key,n){
+   await page.click('#view-trends');
+   await page.waitForFunction(()=>workspaceView==='trends'&&$('token-trend-view').getBoundingClientRect().right<=innerWidth+1);
+   const {x,y}=await page.evaluate(({key,n})=>{
+     tokenTrendView.render();
+     const chart=tokenTrendView.charts.find(c=>c.key===key),p=chart.points.find(p=>p.packet.id===fixture.rows[n].id);
+     if(!p)throw Error('Missing '+key+' point '+n+' of '+chart.points.length);
+     const r=chart.svg.getBoundingClientRect();
+     return {x:r.left+p.x*r.width/chart.bounds.width,y:r.top+p.y*r.height/chart.bounds.height};
+   },{key,n});
+   await page.mouse.click(x,y);
+   await page.waitForFunction(n=>workspaceView==='records'&&state.detail?.id===fixture.rows[n].id&&!state.listController,n);
+   assert.deepEqual(await page.evaluate(()=>{
+     const list=$('packet-list').getBoundingClientRect(),row=$('packet-rows').querySelector('tr.selected'),r=row.getBoundingClientRect();
+     return [row.dataset.packetId===state.detail.id,r.top>=list.top&&r.bottom<=list.bottom,!$('packet-detail').hidden,
+       $('session-list').querySelector('.session-item.selected')?.dataset.session,document.activeElement===row.querySelector('.packet-open')];
+   }),[true,true,true,'thread:thread-a',true]);
+ }
+ await clickPoint('size',180);
+ assert.deepEqual(await page.evaluate(()=>[state.filters.kind,$('filter-kind').value,state.packets.length,state.canLoadPrevious,fixture.queries.length]),['','',100,true,2]);
+ await page.evaluate(()=>{$('packet-list').scrollTop=0;});
+ await page.waitForFunction(()=>!state.listController&&state.packets.length===200);
+ await page.evaluate(()=>{const list=$('packet-list');list.scrollTop=list.scrollHeight;});
+ await page.waitForFunction(()=>!state.listController&&state.packets.length===300);
+ assert.equal(await page.evaluate(()=>state.packets.every((p,n)=>p.id===fixture.rows[n+30].id)),true);
+ await page.evaluate(()=>{
+   state.sort='input_tokens';state.direction='asc';
+   $('filter-kind').value='generation';syncPacketFilter($('filter-kind'));
+ });
+ await clickPoint('token',22);
+ assert.deepEqual(await page.evaluate(()=>[state.filters.kind,state.sort,state.packets.at(-1).id===state.selected,requestBodyView?.body.model]),['generation','input_tokens',true,'test-22']);
+ await page.evaluate(()=>{$('packet-list').scrollTop=0;});
+ await page.waitForFunction(()=>!state.listController&&state.packets.length===151);
+ assert.equal(await page.evaluate(()=>state.packets.at(-1).id===state.selected&&state.packets[0].id===fixture.rows[179].id),true);
+ assert.deepEqual(await page.evaluate(()=>fixture.opened),['test-180','test-22']);
+ assert.deepEqual(errors,[]);
+ console.log(JSON.stringify({navigation:'passed'}));
+}
+run().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{await browser?.close();});

@@ -713,14 +713,17 @@ function eventRows(){return [
   assert.ok(nodeText(size.tooltip).includes('转发请求'));assert.ok(nodeText(size.tooltip).includes('250 KB'));
   assert.equal(token.tooltip.children[1].textContent,'—');assert.ok(nodeText(token.tooltip).includes('输入 Token'));
   for(const text of ['输入 Token','实际上传','原始请求',missing.packet.id,':'])assert.ok(!nodeText(size.tooltip).includes(text));
-  const clickedSessions=[];
-  result.scrollSidebarToSession=series=>clickedSessions.push(series);
+  const opened=[];
+  result.services.openRecord=packet=>opened.push(packet.id);
   for(const chart of result.charts){
    const point=chart.points[0];
+   chart.svg.onpointerdown({clientX:point.x-20,clientY:point.y});
    chart.svg.onclick({clientX:point.x,clientY:point.y});
-   assert.equal(chart.svg.onkeydown,undefined);
+   assert.equal(opened.length,result.charts.indexOf(chart),'a drag must not open a request');
+   chart.svg.onpointerdown({clientX:point.x,clientY:point.y});
+   chart.svg.onclick({clientX:point.x,clientY:point.y});
   }
-  assert.deepEqual(clickedSessions,['session-a','session-a']);
+  assert.deepEqual(opened,[size.points[0].packet.id,token.points[0].packet.id]);
   assert.equal('pinned' in result,false);
   const next=token.points.at(-1);token.svg.onpointermove({clientX:next.x,clientY:next.y});
   assert.equal(result.hover,id(103));assert.equal(token.tooltip.hidden,false);assert.equal(size.tooltip.hidden,false);
@@ -929,6 +932,10 @@ function eventRows(){return [
   const x=(a.x+b.x)/2,y=(a.y+b.y)/2;assert.ok(Math.hypot(x-a.x,y-a.y)>28);
   token.svg.onpointermove({clientX:x,clientY:y});
   assert.equal(result.hover,null);assert.equal(result.hoverSeries,'session-a');
+  let scrolled;
+  result.scrollSidebarToSession=series=>{scrolled=series;};
+  token.svg.onclick({clientX:x,clientY:y});
+  assert.equal(scrolled,'session-a','a line between points still locates the session');
   assert.deepEqual(highlightedRows(ids).map(row=>row.dataset.session),['thread:session-a']);
   for(const chart of result.charts){assert.equal(chart.tooltip.hidden,true);assert.equal(chartNodes(chart,'dimmed').length,1);}
   assert.equal(result.timeTooltip.hidden,true);assert.equal(focusLines(result).length,0);
