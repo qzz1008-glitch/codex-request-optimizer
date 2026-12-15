@@ -1359,41 +1359,33 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 /* Keep local switching separate from the server picker. */
 .header-compression{display:flex;align-items:center;gap:6px;flex:none;anchor-name:--connection-controls}
 #server-list-trigger{
-  display:inline-flex;align-items:center;justify-content:center;gap:4px;
-  min-width:40px;min-height:32px;padding:0 6px;border:0;border-radius:8px;
+  display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;padding:0;border:0;border-radius:8px;
   color:var(--ink-secondary,#546379);background:transparent
 }
 #server-list-trigger svg{
   width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round;pointer-events:none;flex:none
 }
-#server-list-trigger .server-chevron{width:11px;height:11px;stroke-width:1.5}
 @media(hover:hover){#server-list-trigger:hover{background:var(--surface-hover,#eef2f7);color:var(--ink)}}
 #server-list-trigger[aria-expanded=true]{background:var(--soft);color:var(--accent)}
-#server-list-trigger[aria-expanded=true] .server-chevron{transform:rotate(180deg)}
 #server-list-trigger[aria-busy=true]{cursor:progress;color:var(--accent)}
 .connection-panel{
-  --menu-width:min(318px,calc(100vw - 24px));
+  --menu-width:min(264px,calc(100vw - 24px));
   position:fixed;inset:auto;top:var(--connection-panel-top,52px);
   left:clamp(12px,var(--connection-panel-left,12px),calc(100vw - var(--menu-width) - 12px));
   width:var(--menu-width);max-height:min(440px,calc(100dvh - var(--connection-panel-top,52px) - 12px));
-  margin:0;padding:0 6px 6px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  margin:0;padding:4px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
   border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);
   box-shadow:0 10px 32px -6px var(--shadow-edge,#14284829),0 2px 6px var(--shadow-edge,#1428480a);
   text-align:start;z-index:40
 }
-.connection-panel h2{
-  position:sticky;top:0;z-index:1;background:var(--panel);color:var(--ink-secondary,#546379);
-  margin:0 5px 3px;padding:10px 4px 8px;border-bottom:1px solid var(--line);
-  font-size:12px;line-height:18px;font-weight:600
-}
 #connection-devices-status:not([hidden]){margin:6px 8px}
 @media(prefers-reduced-motion:no-preference){
-  #server-list-trigger .server-chevron{transition:transform 140ms ease}
   .connection-panel[data-preview]{animation:connection-drop 140ms ease-out}
 }
 @keyframes connection-drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
-.connection-device{display:flex;align-items:center;gap:8px;padding:6px;border-radius:8px}
+.connection-device{display:flex;align-items:center;gap:6px;padding:6px 4px;border-radius:8px}
 .connection-device:focus-within{background:var(--surface-hover,#f6f8fc)}
 @media(hover:hover){.connection-device:hover{background:var(--surface-hover,#f6f8fc)}}
 .connection-device-info{display:flex;flex:1;align-items:center;gap:4px;min-width:0}

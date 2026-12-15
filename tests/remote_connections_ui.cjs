@@ -125,6 +125,8 @@ const localControls=[
         assert.equal(await trigger.getAttribute('aria-expanded'),'true');
       };
       const pinnedBounds=await localToggle.boundingBox();
+      assert.equal(await trigger.locator('svg').count(),1,'Only the server icon is shown');
+      assert.equal(await panel.locator('h2').count(),0,'The server list has no visible heading');
       await localConnect.hover();
       await page.waitForTimeout(250);
       assert(await panel.isHidden(),'Hovering a local action never opens the server picker');
@@ -167,7 +169,7 @@ const localControls=[
       assert(reconnectBox.x+reconnectBox.width<actionsBox.x,'Reconnect sits before the server connection controls');
       assert.equal(await actions.locator('[aria-pressed="true"]').evaluate(button=>getComputedStyle(button).opacity),'1');
       const bounds=await panel.boundingBox();assert(bounds.x>=0&&bounds.x+bounds.width<=1201&&bounds.y>=0&&bounds.y+bounds.height<=801);
-      assert(bounds.width<332,'The address and actions determine the compact panel width');
+      assert(bounds.width<=264&&bounds.height<=56,'One server fits in a compact single row');
       assert.equal(await page.evaluate(()=>document.activeElement.id),'server-list-trigger','Hover must not move keyboard focus');
       await page.locator('.connection-device').last().getByRole('button',{name:'接入',exact:true}).click();
       await page.locator('#devices-confirm-dialog').waitFor({state:'visible'});
@@ -359,7 +361,8 @@ const localControls=[
       });
       await reopenPanel();
       assert.equal(await panel.getAttribute('aria-label'),'Server connections');
-      assert.equal(await panel.locator('h2').textContent(),'Server connections');
+      assert.equal(await trigger.getAttribute('aria-label'),'Server connections');
+      assert.equal((await panel.boundingBox()).width,bounds.width,'Translation preserves the compact width');
       await assertAlignment(true);
       assert.equal((await localToggle.boundingBox()).width,pinnedBounds.width,'Language changes do not resize the switch');
       await assertDropdownFrame();
@@ -389,6 +392,7 @@ const localControls=[
       });
       await reopenPanel();
       assert(await panel.evaluate(node=>{node.scrollTop=60;return node.scrollTop>0;}),'A long server list still scrolls');
+      assert(await serverAddress.first().evaluate(node=>node.scrollWidth<=node.clientWidth),'The scrollbar leaves room for a full IPv4 address');
       await assertDropdownFrame();
       await page.mouse.move(0,page.viewportSize().height-1);
       await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
