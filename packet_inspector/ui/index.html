@@ -133,15 +133,27 @@
               <use href="#header-logo-output-arrow" />
             </g>
           </mask>
-          <linearGradient id="header-logo-sheen">
-            <stop offset="0" stop-color="#638DFF" stop-opacity="0" />
-            <stop offset=".2" stop-color="#669FFF" stop-opacity=".25" />
-            <stop offset=".38" stop-color="#93E7FF" stop-opacity=".56" />
-            <stop offset=".5" stop-color="#E4FCFF" stop-opacity=".82" />
-            <stop offset=".62" stop-color="#B1F6FF" stop-opacity=".62" />
-            <stop offset=".8" stop-color="#4DDBEE" stop-opacity=".26" />
-            <stop offset="1" stop-color="#4DDBEE" stop-opacity="0" />
-          </linearGradient>
+          <!-- Each tile shows only an arc of light. Opposite centers let the
+               narrower crest bend across the swell as it overtakes it. -->
+          <radialGradient id="header-logo-swell" gradientUnits="userSpaceOnUse" cx="-84" cy="94" r="304">
+            <stop offset=".61" stop-color="#508BFF" stop-opacity="0" />
+            <stop offset=".68" stop-color="#508BFF" stop-opacity=".12" />
+            <stop offset=".77" stop-color="#56CBFF" stop-opacity=".35" />
+            <stop offset=".83" stop-color="#A9F5FF" stop-opacity=".55" />
+            <stop offset=".87" stop-color="#CCFCFF" stop-opacity=".58" />
+            <stop offset=".90" stop-color="#97F4FF" stop-opacity=".43" />
+            <stop offset=".96" stop-color="#6BDCF3" stop-opacity=".12" />
+            <stop offset="1" stop-color="#6BDCF3" stop-opacity="0" />
+          </radialGradient>
+          <radialGradient id="header-logo-crest" gradientUnits="userSpaceOnUse" cx="252" cy="158" r="248">
+            <stop offset=".69" stop-color="#73CCFA" stop-opacity="0" />
+            <stop offset=".76" stop-color="#73CCFA" stop-opacity=".08" />
+            <stop offset=".83" stop-color="#92F7FF" stop-opacity=".30" />
+            <stop offset=".86" stop-color="#EEFFFF" stop-opacity=".52" />
+            <stop offset=".90" stop-color="#D0FCFF" stop-opacity=".38" />
+            <stop offset=".94" stop-color="#7DDCFF" stop-opacity=".16" />
+            <stop offset="1" stop-color="#7DDCFF" stop-opacity="0" />
+          </radialGradient>
         </defs>
         <path id="header-logo-input-arrow" fill="url(#header-logo-input-flow)" d="M 8 101.27 C 31.4 101.27 43.8 101.27 51.2 100.34 C 58.6 99.41 61.4 96.75 56.6 88.25 C 52.76 81.45 51.5 76.655 56.3 76.655 C 62.35 76.655 79.5 89.85 89.7 97.65 C 99.9 105.45 106.25 110.95 115.9 120.2 C 118.795 122.975 119.683 125.82 119.683 128 C 119.683 130.18 118.795 133.025 115.9 135.8 C 106.25 145.05 99.9 150.55 89.7 158.35 C 79.5 166.15 62.35 179.345 56.3 179.345 C 51.5 179.345 52.76 174.55 56.6 167.75 C 61.4 159.25 58.6 156.59 51.2 155.66 C 43.8 154.73 31.4 154.73 8 154.73 Z" />
         <g id="header-logo-funnel-outline">
@@ -150,8 +162,17 @@
         </g>
         <path id="header-logo-output-arrow" fill="url(#header-logo-output-flow)" d="M 165 111.1 C 184 111.1 198 111.1 204.5 110.32 C 209.7 109.696 211.8 107.47 208.5 102.58 C 205.86 98.668 204.91 95.215 208.24 95.215 C 212.4 95.215 224.62 103.27 232.42 108.96 C 238.66 113.512 244.2 117.77 250.1 122.64 C 252.165 124.3445 252.802 126.29 252.802 128 C 252.802 129.71 252.165 131.6555 250.1 133.36 C 244.2 138.23 238.66 142.488 232.42 147.04 C 224.62 152.73 212.4 160.785 208.24 160.785 C 204.91 160.785 205.86 157.332 208.5 153.42 C 211.8 148.53 209.7 146.304 204.5 145.68 C 198 144.9 184 144.9 165 144.9 Z" />
         <g class="logo-flow" display="none" clip-path="url(#header-logo-window)" mask="url(#header-logo-opacity)">
-          <g transform="skewX(-20)">
-            <rect class="logo-wave" width="160" height="256" fill="url(#header-logo-sheen)" />
+          <g class="logo-current">
+            <g class="logo-wave">
+              <rect id="header-logo-swell-tile" width="224" height="256" fill="url(#header-logo-swell)" />
+              <use href="#header-logo-swell-tile" x="224" />
+              <use href="#header-logo-swell-tile" x="448" />
+            </g>
+            <g class="logo-wave logo-ripple">
+              <rect id="header-logo-crest-tile" width="192" height="256" fill="url(#header-logo-crest)" />
+              <use href="#header-logo-crest-tile" x="192" />
+              <use href="#header-logo-crest-tile" x="384" />
+            </g>
           </g>
         </g>
       </svg>
