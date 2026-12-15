@@ -46,6 +46,43 @@ function fixture(connected) {
 
 (async()=>{
   {
+    const {context:c,element:node}=fixture(false);
+    Object.assign(c,{desktopOpenRevision:0,exitFinished:false,linkRevision:0,updateSettingsSaveState(){}});
+    vm.runInContext(source.slice(source.indexOf('function renderConnectPrompt()'),source.indexOf('function renderExitRequest()')),c);
+    vm.runInContext(source.slice(source.indexOf('async function applyLinkAction(which)'),source.indexOf('$("session-search").addEventListener')),c);
+    c.refreshStatus=async()=>c.renderConnectPrompt();
+    const sent=[];
+    c.api=async(path,body)=>{
+      if(path==='/api/status')return c.state.status;
+      assert.equal(path,'/api/link');
+      sent.push(body);
+      c.state.status.profile={active:true,can_restore:true};
+      return {active:true,reload_required:true};
+    };
+    for(const target of ['chatgpt','api']){
+      c.state.status.profile={active:false,native_switch:{target,revision:'confirmed'}};
+      await c.requestConnection();
+      assert.equal(node('connect-confirm-apply').textContent,'切换并接入');
+      assert(node('connect-confirm-description').textContent.includes(target==='api'?'API':'ChatGPT'));
+      c.state.status.profile.native_switch.revision='newer';
+      await c.confirmConnection();
+      assert.equal(sent.at(-1).switch_revision,'confirmed','Only submit the revision shown to the user');
+    }
+    c.state.status.profile={active:false,config_error:'TOMLDecodeError',config_message:'Check config.toml'};
+    await c.requestConnection();
+    assert(node('connect-confirm-apply').disabled);
+    assert.equal(node('connect-confirm-message').textContent,'Check config.toml');
+    await c.confirmConnection();
+    assert.equal(sent.length,2);
+    c.cancelConnectPrompt();
+    c.state.status.profile={active:false};
+    await c.requestConnection();
+    assert.equal(node('connect-confirm-apply').textContent,'确认接入');
+    await c.confirmConnection();
+    assert.equal(sent.length,3);
+    assert(!('switch_revision' in sent[2]));
+  }
+  {
     const {context:c,element:node,calls:history}=fixture(false);
     Object.assign(c,{desktopOpenRevision:0,exitFinished:true});
     Object.assign(c.state.status,{ui_desktop:true,ui_window_opened:0});

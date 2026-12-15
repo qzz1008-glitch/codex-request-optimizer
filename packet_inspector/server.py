@@ -224,11 +224,7 @@ class InspectorServer(ThreadingHTTPServer):
             else DEFAULT_BAD_REQUEST_RETRIES)
         if not isinstance(self.settings["bad_request_retry_enabled"], bool):
             self.settings["bad_request_retry_enabled"] = False
-        if upstream:
-            self.settings["upstream"] = validate_upstream(upstream)
-        elif not self.settings.get("upstream"):
-            self.settings["upstream"] = self.link.profile()["upstream"]
-        validate_upstream(self.settings["upstream"])
+        self.settings["upstream"] = validate_upstream(upstream) if upstream else self._default_upstream()
         self.capture_errors = 0
         self.active_requests = 0
         self.worker_id, self.worker_token = worker_id, worker_token
@@ -333,6 +329,17 @@ class InspectorServer(ThreadingHTTPServer):
         if self.startup is not None:
             self.startup.step(phase)
 
+    def _default_upstream(self):
+        # Older clients can send to the bare relay. Keep it unavailable until
+        # a compatible destination is known, never guess a different host.
+        saved = self.settings.get("upstream")
+        if not saved:
+            return self.link.inspect_profile()["upstream"]
+        try:
+            return validate_upstream(saved)
+        except ValueError:
+            return ""
+
     def _describe_transport(self, opener):
         opener.inspector_proxies = dict(self.transport_proxies)
         opener.inspector_proxy_mode = self.transport_proxy_mode
@@ -401,7 +408,7 @@ class InspectorServer(ThreadingHTTPServer):
                         pass
                     if changed:
                         self.restart_notices.mark("image_analysis_mode")
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
                 self.image_config.installation_error = clean_text(str(exc))[:250]
         self.configuration_prepared = True
 
@@ -423,6 +430,7 @@ class InspectorServer(ThreadingHTTPServer):
                         if isinstance(saved.get("storage_dir"), str):
                             saved.update(grouped_paths(self.data_dir, saved["storage_dir"]))
                         self.settings = {**self.settings, **protection_settings(saved)}
+                        self.settings["upstream"] = self._default_upstream()
                         self.settings["image_analysis_mode"] = image_mode(saved)
                         self.settings["image_isolation_enabled"] = self.settings["image_analysis_mode"] == "optimized"
                     self.image_config = ImageToolConfig(self.link, self.data_dir, lambda: self.endpoint)
@@ -440,14 +448,15 @@ class InspectorServer(ThreadingHTTPServer):
                     if self.settings_path.exists():
                         saved = json.loads(self.settings_path.read_text(encoding="utf8"))
                         self.settings = {**self.settings, **protection_settings(saved)}
+                        self.settings["upstream"] = self._default_upstream()
                     if "public_port" in data:
                         from .entry_port import validate_port
                         self.public_port = validate_port(data["public_port"])
                     self.save_settings()
                     self.store.configure_limits(self.settings["max_storage_bytes"],
                                                 self.settings["max_packets"])
-                if self.settings["auto_detect_providers"]:
-                    self.auto_sync_providers()
+                # ConnectionResume reconciles configured routes once the
+                # router commits this worker. A TOML error is not a failed boot.
                 self.worker_state = "active"
                 self.maintenance_enabled = bool(data.get("maintenance", True))
                 self.connection_resume.schedule()
@@ -509,7 +518,7 @@ class InspectorServer(ThreadingHTTPServer):
             return {"enabled": False}
         return self.sync_providers()
 
-    def sync_providers(self, *, notify_restart=True):
+    def sync_providers(self, *, notify_restart=True, plan=None):
         with self.provider_guard:
             if self.sharing.remote:
                 changed = self.sharing.provider.set_retry(self.settings["capacity_retry_max_retries"]
@@ -532,7 +541,7 @@ class InspectorServer(ThreadingHTTPServer):
             try:
                 result = manager.sync(self.settings["provider_routes"], publish,
                                       retry_limit=self.settings["capacity_retry_max_retries"]
-                                      if self.settings["capacity_retry_enabled"] else None)
+                                      if self.settings["capacity_retry_enabled"] else None, plan=plan)
             except Exception as exc:
                 self.provider_sync_error = type(exc).__name__
                 self.provider_fingerprint = self._provider_fingerprint()
@@ -552,7 +561,7 @@ class InspectorServer(ThreadingHTTPServer):
         return repair_loopback_proxy(codex_home=self.link.config.parent,
                                      relay_host=urlsplit(self.endpoint).hostname, codex_only=codex_only)
 
-    def set_connection(self, connected):
+    def set_connection(self, connected, *, switch_revision=None):
         with self.provider_guard:
             if self.sharing_handover.pending:
                 raise ValueError("正在交接共享，请稍后修改接入设置。")
@@ -567,9 +576,17 @@ class InspectorServer(ThreadingHTTPServer):
             result = None
             try:
                 if connected:
+                    # Validate all local files before changing proxy settings.
+                    # sync checks the same snapshot again before any writes.
+                    manager = ProviderManager(self.link, self.endpoint, self.settings["upstream"])
+                    plan = manager.plan(self.settings["provider_routes"], switch_revision=switch_revision,
+                                        retry_limit=self.settings["capacity_retry_max_retries"]
+                                        if self.settings["capacity_retry_enabled"] else None)
                     proxy_repair = self.repair_local_loopback()
                     self.save_settings({**self.settings, "auto_detect_providers": True})
-                    result = self.sync_providers(notify_restart=False)
+                    result = self.sync_providers(notify_restart=False, plan=plan)
+                    if not self.settings["upstream"]:
+                        self.save_settings({**self.settings, "upstream": self._default_upstream()})
                     result["local_reload_required"] = bool(result.get("reload_required") or proxy_repair["changed"])
                     result["loopback_proxy"] = proxy_repair
                     result["reload_required"] = result["local_reload_required"]
@@ -698,7 +715,7 @@ class InspectorServer(ThreadingHTTPServer):
         return f"http://127.0.0.1:{self.public_port}/relay/{self.settings['relay_token']}"
 
     def connection_profile(self):
-        profile = self.link.profile()
+        profile = self.link.inspect_profile()
         actual = profile.pop("base_url", "")
         prefix = self.endpoint + "/p/"
         matches = (actual == self.endpoint or isinstance(actual, str) and actual.startswith(prefix)
@@ -725,7 +742,7 @@ class InspectorServer(ThreadingHTTPServer):
         try:
             profile = self.connection_profile()
         except Exception as exc:
-            profile = {"active": False, "config_error": type(exc).__name__}
+            profile = {"config_path": str(self.link.config), "active": False, "config_error": type(exc).__name__}
         storage = self.store.stats()
         entry_port = port_status(self.data_dir, self.public_port)
         return {"version": VERSION, "ui_version": VERSION, "ui_build": build_info(),
@@ -1258,8 +1275,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, result)
         elif path == "/api/proxy-test" and self.command == "POST":
             data = json.loads(self._body(MAX_PROXY_SETTINGS_BYTES))
+            profile = self.server.connection_profile()
+            if not profile["upstream"]:
+                raise ValueError(profile.get("config_message") or "上游地址不可用，请检查 Codex 配置后重新接入。")
             proxies, mode = self.server.proxy_config.preview(data)
-            self._json(200, self.server.proxy_tester.test(proxies, mode, self.server.connection_profile()["upstream"]))
+            self._json(200, self.server.proxy_tester.test(proxies, mode, profile["upstream"]))
         elif path == "/api/settings" and self.command == "POST":
             data = json.loads(self._body(SETTINGS_BYTES))
             checked_paths = path_settings(self.server.data_dir, data)
@@ -1397,7 +1417,7 @@ class Handler(BaseHTTPRequestHandler):
             if data.get("action") == "restore":
                 result = self.server.set_connection(False)
             elif data.get("action") == "activate":
-                result = self.server.set_connection(True)
+                result = self.server.set_connection(True, switch_revision=data.get("switch_revision"))
             else:
                 raise ValueError("invalid link action")
             self._json(200, result)
@@ -1645,6 +1665,11 @@ class Handler(BaseHTTPRequestHandler):
                     return
         if shared_client:
             upstream = sharing_upstream
+        if not upstream:
+            self.close_connection = True
+            self._json(503, {"error": {"code": "upstream_not_configured",
+                                      "message": "上游地址不可用，请检查 Codex 配置后重新接入。"}})
+            return
         # GET on the Responses creation endpoint is a WebSocket transport probe.
         # Intermediaries may remove every Upgrade header. Return Codex's HTTP
         # fallback status locally instead of forwarding a GET that yields 405
@@ -2118,12 +2143,6 @@ def run_server(args, on_started, trace):
             trace.step("desktop.initialize")
             from .presentation import WorkerPresentation
             server.presentation = WorkerPresentation(server, enabled=os.name == "nt" and control.get("desktop_tray") is True).start()
-        if not args.worker_id and server.settings["auto_detect_providers"]:
-            trace.step("providers.synchronize")
-            try:
-                server.auto_sync_providers()
-            except (OSError, ValueError, TypeError):
-                pass  # Keep already-published routes serving; expose the error in status.
         if on_started:
             trace.step("desktop.tray")
             on_started(server)

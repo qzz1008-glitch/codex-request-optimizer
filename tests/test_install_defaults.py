@@ -3,12 +3,16 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from packet_inspector.server import InspectorServer
 
 
 class InstallationSettingsTests(unittest.TestCase):
     def setUp(self):
+        # A real Codex window elsewhere on the test machine does not own
+        # this temporary home. Pending writer tests use their own fixtures.
+        self.enterContext(patch("packet_inspector.provider_migration.local_writer_before", return_value=False))
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)

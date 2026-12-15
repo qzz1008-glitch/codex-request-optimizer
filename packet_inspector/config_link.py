@@ -177,13 +177,36 @@ class ConfigLink:
     def _state(self):
         return json.loads(self.state_path.read_text(encoding="utf8")) if self.state_path.exists() else {}
 
-    def profile(self):
+    def inspect_profile(self):
+        """Read status without making a valid Codex installation a service prerequisite."""
+        try:
+            return self.profile(inspection=True)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError) as exc:
+            # The desktop, router and installer use this path to identify the
+            # running instance, even if Codex's own files cannot be read.
+            message = "无法读取接入配置，请检查 Codex 配置和恢复记录后重试。"
+            if isinstance(exc, (tomllib.TOMLDecodeError, UnicodeDecodeError)):
+                message = "无法解析 Codex 配置，请检查 config.toml 的格式和 UTF-8 编码后重试。"
+            return {"config_path": str(self.config), "active": False, "can_restore": False,
+                    "upstream": "", "config_error": type(exc).__name__, "config_message": message}
+
+    def profile(self, *, inspection=False):
         text, data = self._read()
         selected = data.get("model_provider", "openai")
         state = self._state()
+        providers = data.get("model_providers", {})
+        if (not isinstance(selected, str) or not isinstance(providers, dict)
+                or not isinstance(providers.get(selected, {}), dict)):
+            raise ValueError("config.toml 中的模型服务配置格式不正确。")
+        if inspection and not state and (selected != "openai" or "openai_base_url" in data):
+            from .providers import native_switch
+            switch = native_switch(text, data, native_upstream(self.config))
+            if switch:
+                return {"config_path": str(self.config), "active": False, "can_restore": False,
+                        "upstream": "", "native_switch": switch}
         all_providers = state.get("mode") == "all-providers-v1"
         active = selected == PROVIDER and bool(state) and BEGIN in text
-        provider = data.get("model_providers", {}).get(selected, {})
+        provider = providers.get(selected, {})
         upstream = state.get("upstream", "") if active else (
             data.get("openai_base_url", "") if selected == "openai" else provider.get("base_url", ""))
         if all_providers:

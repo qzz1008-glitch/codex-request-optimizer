@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 import secrets
@@ -25,6 +26,43 @@ MODE = "all-providers-v1"
 def config_paths(config):
     return [config, *(path for path in sorted(config.parent.glob("*.config.toml"))
                       if path.resolve() != config.resolve())]
+
+
+def native_switch(text, data, native):
+    """Offer a reversible switch, never a protocol rewrite of a third-party server."""
+    selected = data.get("model_provider", "openai")
+    providers = data.get("model_providers", {})
+    if (not isinstance(selected, str) or not isinstance(providers, dict)
+            or selected in {PROVIDER, SHARED_PROVIDER}):
+        return None
+    if selected == "openai":
+        override = data.get("openai_base_url", native)
+        try:
+            validate_upstream(override)
+            return None
+        except ValueError:
+            # Do not copy URLs containing private parameters to recovery metadata.
+            if not isinstance(override, str):
+                return None
+            parsed = urlsplit(override)
+            if parsed.username or parsed.password or parsed.query or parsed.fragment:
+                return None
+    else:
+        provider = providers.get(selected, {})
+        if not isinstance(provider, dict) or data.get("openai_base_url", native) != native:
+            return None
+        if provider and provider.get("wire_api", "responses") == "responses":
+            try:
+                validate_upstream(provider_upstream(provider, native))
+                return None
+            except ValueError:
+                pass
+    # The confirmation describes this exact file and login mode. An edit or
+    # sign-in change must never turn a previous click into a different switch.
+    # ConfigLink reads text with universal newlines, the atomic writer
+    # preserves Windows line endings in its separate byte-for-byte guard.
+    revision = hashlib.sha256((native + "\0" + text.replace("\r\n", "\n")).encode("utf8")).hexdigest()
+    return {"revision": revision, "target": "chatgpt" if native.endswith("/backend-api/codex") else "api"}
 
 
 def _get(document, keys):
@@ -72,13 +110,14 @@ class ProviderManager:
         self.default_upstream = default_upstream
         self.wsl_connection_key = wsl_connection_key
 
-    def sync(self, saved_routes, publish, *, retry_limit=None, session_migrator=None):
+    def sync(self, saved_routes, publish, *, retry_limit=None, session_migrator=None, plan=None):
         """Publish routes/recovery first, then atomically update each TOML file.
 
         Failed batches roll back their own writes. Concurrent edits are kept,
         with recovery information and extra routes available for a safe retry.
         """
-        plan = self.plan(saved_routes, retry_limit=retry_limit)
+        if plan is None:
+            plan = self.plan(saved_routes, retry_limit=retry_limit)
         plan.check()
         # Publish before switching any URL so an in-flight client always finds
         # its route. Extra unpublished-in-config routes are harmless on failure.
@@ -103,7 +142,7 @@ class ProviderManager:
                 "session_migration": migration,
                 "config_files_verified": True}
 
-    def plan(self, saved_routes, *, retry_limit=None):
+    def plan(self, saved_routes, *, retry_limit=None, switch_revision=None):
         """Resolve the complete known configuration batch without side effects.
 
         Connect, automatic resync and upgrade use this same plan. WSL supplies
@@ -118,11 +157,16 @@ class ProviderManager:
         paths = tuple(config_paths(self.link.config))
         sources = tuple(ConfigSnapshot.read(path) for path in paths)
         native = self._native_upstream()
+        if switch_revision is not None:
+            text = sources[0].text
+            switch = native_switch(text, tomllib.loads(text), native) if not prior else None
+            if not switch or switch["revision"] != switch_revision:
+                raise ValueError("Codex 配置或登录方式已变更，请重新确认接入。")
         fields = {source.path: state["files"].setdefault(str(source.path.resolve()), []) for source in sources}
         plans, aliases, warnings, provider_count = prepare_provider_files(
             sources, native, fields, lambda value, provider: self._original(value, provider, routes),
             lambda path, provider, upstream: self._publish_route(routes, path, provider, upstream),
-            retry_limit=retry_limit)
+            retry_limit=retry_limit, switch_to_native=switch_revision is not None)
         guard = lambda: self._check_inputs(paths, native)
         return ProviderPlan(ConfigurationBatch(sources, plans, (guard,)), recovery, prior, state, routes,
                             frozenset(aliases), tuple(warnings), provider_count, paths)
@@ -187,7 +231,7 @@ class ProviderManager:
 
 
 def prepare_provider_files(sources, native, recovery_fields, original_upstream, route, *,
-                           retry_limit=None, check_upstream=validate_upstream):
+                           retry_limit=None, check_upstream=validate_upstream, switch_to_native=False):
     """Build the same provider configuration for local, WSL, and SSH Codex."""
     primary = sources[0].path
     plans, warnings, prepared = [], [], []
@@ -197,6 +241,14 @@ def prepare_provider_files(sources, native, recovery_fields, original_upstream, 
         path, text = source.path, source.text
         data = tomllib.loads(text)
         document = tomlkit.parse(text)
+        switching = switch_to_native and path == primary
+        if switching:
+            original_config = data
+            if data.get("model_provider", "openai") == "openai":
+                document.pop("openai_base_url")
+            else:
+                document["model_provider"] = "openai"
+            base = data = tomllib.loads(tomlkit.dumps(document))
         parent = base if path == primary else prepared[0][2]
         excluded, skipped = _unsupported_providers(
             data, parent, path, path == primary, native, original_upstream, check_upstream)
@@ -205,6 +257,8 @@ def prepare_provider_files(sources, native, recovery_fields, original_upstream, 
         native_compression(document, False)
         data = tomllib.loads(tomlkit.dumps(document))
         records = recovery_fields[path]
+        if switching and original_config.get("model_provider") != data.get("model_provider"):
+            _record(records, original_config, ["model_provider"], data["model_provider"])
         fields = []
         providers = data.get("model_providers", {})
         for provider_id, provider in providers.items():
@@ -244,7 +298,12 @@ def prepare_provider_files(sources, native, recovery_fields, original_upstream, 
             except ValueError as exc:
                 raise ValueError(f"{path.name} · {'.'.join(keys)}: {exc}") from None
             applied = route(path, provider_id, upstream)
-            _record(records, data, keys, applied, original=upstream if upstream != current else None)
+            record = _record(records, data, keys, applied, original=upstream if upstream != current else None)
+            if (switching and keys == ["openai_base_url"] and "openai_base_url" not in data
+                    and "openai_base_url" in original_config):
+                # Keep the invalid override out of routing, including future
+                # syncs. It is only used to restore the original selection.
+                record["restore_override"] = original_config["openai_base_url"]
             _put(document, keys, applied)
             if len(keys) > 1:
                 ws_keys = keys[:-1] + ["supports_websockets"]
@@ -346,11 +405,14 @@ def _record(records, data, keys, applied, original=None):
     if record is None:
         if original is not None:
             before = original
-        records.append({"keys": keys, "present": present, "before": before, "applied": applied})
+        record = {"keys": keys, "present": present, "before": before, "applied": applied}
+        records.append(record)
     else:
         if before != record["applied"] or not present:
             record.update(present=present, before=before)
+            record.pop("restore_override", None)
         record["applied"] = applied
+    return record
 
 
 def restore_providers(link, state):
@@ -368,7 +430,10 @@ def restore_providers(link, state):
             present, value = _get(data, record["keys"])
             # Preserve later explicit user changes to any individual field.
             if present and value == record["applied"]:
-                _put(document, record["keys"], record["before"], record["present"])
+                if "restore_override" in record:
+                    _put(document, record["keys"], record["restore_override"])
+                else:
+                    _put(document, record["keys"], record["before"], record["present"])
         if state.get("connection_policy"):
             native_compression(document, True)
         updated = tomlkit.dumps(document)

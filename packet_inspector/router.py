@@ -211,7 +211,7 @@ class RouterServer(ThreadingHTTPServer):
             try:
                 control_worker(self.data_dir, identity, "activate", public_port=self.port, maintenance=False)
                 status = local_json(candidate["port"], "/api/status")
-                if status.get("provider_sync_error") or status.get("worker_id") != identity:
+                if status.get("worker_id") != identity:
                     raise ValueError("candidate validation failed")
                 draining = [entry for entry in self.state.get("draining", []) if entry["id"] != identity]
                 draining.append({"id": previous, "not_before": time.time() + 30})

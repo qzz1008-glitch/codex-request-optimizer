@@ -147,6 +147,17 @@ class RouterTests(unittest.TestCase):
     def switch(self, identity):
         return self.api("/__router__/switch", {"worker_id": identity, "expected_active": self.first.worker_id})
 
+    def test_configuration_error_does_not_veto_a_healthy_worker_switch(self):
+        self.config.write_text("model=[", encoding="utf8")
+        second = self.worker("2" * 32)
+        second.provider_sync_error = "TOMLDecodeError"
+        self.assertEqual(self.switch(second.worker_id)[0], 200)
+        status = self.api("/api/status")[1]
+        self.assertEqual(status["worker_id"], second.worker_id)
+        self.assertEqual(status["profile"]["config_path"], str(self.config))
+        self.assertEqual(status["profile"]["config_error"], "TOMLDecodeError")
+        self.assertEqual(self.config.read_text(encoding="utf8"), "model=[")
+
     def test_websocket_handshake_falls_back_without_forwarding_then_http_post_succeeds(self):
         route_id = "websocket-fallback"
         self.first.save_settings({**self.first.settings, "provider_routes": {
@@ -218,7 +229,7 @@ class RouterTests(unittest.TestCase):
             checking.set()
             release.wait(10)
             return {"targets": [], "warnings": [], "changed": False, "reload_required": False}
-        with patch.object(second.wsl, "apply", side_effect=synchronize):
+        with patch.object(second.wsl, "reconcile_sessions", side_effect=synchronize):
             self.assertEqual(self.switch(second.worker_id)[0], 200)
             self.assertTrue(checking.wait(5), "New worker should reconcile after the committed switch")
             self.assertEqual(observed, [(second.worker_id, False)])

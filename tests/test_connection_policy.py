@@ -1,12 +1,17 @@
 """Connection lifecycle tests use temporary configuration and no cloud requests."""
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import tomllib
+import threading
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import build_opener, ProxyHandler, Request
 
 from packet_inspector.config_link import ConfigLink, PROVIDER
 from packet_inspector.providers import ProviderManager
@@ -19,7 +24,7 @@ class ConnectionPolicyTests(unittest.TestCase):
         wsl.start()
         self.addCleanup(wsl.stop)
         repair = patch("packet_inspector.server.repair_loopback_proxy", return_value={"state": "ok", "changed": False})
-        repair.start()
+        self.proxy_repair = repair.start()
         self.addCleanup(repair.stop)
         probe = patch("packet_inspector.network_diagnostics.NetworkDiagnostics._probe")
         probe.start()
@@ -45,6 +50,110 @@ class ConnectionPolicyTests(unittest.TestCase):
             '[model_providers.old]\nname="ChatGPT HTTP only"\n'
             'base_url="https://chatgpt.com/backend-api/codex"\n'
             'requires_openai_auth=true\nwire_api="responses"\n', encoding="utf8")
+
+    def test_remote_http_starts_and_only_explicit_switch_replaces_selected_provider(self):
+        self.enterContext(patch("packet_inspector.provider_migration.local_writer_before", return_value=False))
+        self.config.write_text('model_provider="newapi"\nmodel="keep"\n[model_providers.newapi]\n'
+                               'name="Private"\nwire_api="responses"\nenv_key="CUSTOM_KEY"\n'
+                               'base_url="http://192.0.2.1/v1"\n', encoding="utf8")
+        before, original = self.config.read_bytes(), self.data()
+        with InspectorServer(("127.0.0.1", 0), self.root / "data", self.config) as server, ExitStack() as running:
+            worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
+            worker.start()
+            running.callback(worker.join, 2)
+            running.callback(server.shutdown)
+            client = build_opener(ProxyHandler({}))
+
+            def api(path, payload=None):
+                body = json.dumps(payload).encode() if payload is not None else None
+                with client.open(Request(server.ui_url.rstrip("/") + path, data=body), timeout=5) as response:
+                    return json.load(response)
+
+            self.assertTrue(api("/health")["ok"])
+            first = api("/api/status")
+            self.assertEqual(first["profile"]["config_path"], str(self.config))
+            self.assertEqual(first["connection_state"], "disconnected")
+            self.assertNotIn("192.0.2.1", json.dumps(first))
+            self.assertEqual(first["upstream"], "")
+            with self.assertRaises(HTTPError) as rejected:
+                api(urlsplit(server.endpoint).path + "/responses", {"input": []})
+            self.assertEqual(rejected.exception.code, 503)
+            self.assertEqual(json.load(rejected.exception)["error"]["code"], "upstream_not_configured")
+            with self.assertRaises(HTTPError) as refused:
+                api("/api/link", {"action": "activate"})
+            self.assertEqual(refused.exception.code, 400)
+            self.proxy_repair.assert_not_called()
+            self.assertEqual(before, self.config.read_bytes())
+            for _ in range(2):
+                switch = api("/api/status")["profile"]["native_switch"]
+                self.assertEqual(switch["target"], "chatgpt")
+                result = api("/api/link", {"action": "activate", "switch_revision": switch["revision"]})
+                self.assertTrue(result["active"])
+                self.assertTrue(api("/api/status")["profile"]["active"])
+                self.assertEqual(self.data()["model_provider"], PROVIDER)
+                self.assertEqual(self.data()["model_providers"]["newapi"], original["model_providers"]["newapi"])
+                self.assertNotIn("env_key", self.data()["model_providers"][PROVIDER])
+                self.assertEqual({route["upstream"] for route in server.settings["provider_routes"].values()},
+                                 {"https://chatgpt.com/backend-api/codex"})
+                self.assertFalse(server.auto_sync_providers()["changed"])
+                api("/api/link", {"action": "restore"})
+                self.assertEqual(self.data()["model_provider"], "newapi")
+                self.assertEqual(self.data()["model"], "keep")
+                self.assertEqual(self.data()["model_providers"]["newapi"], original["model_providers"]["newapi"])
+            self.assertTrue(any(b.read_bytes() == before for b in self.root.glob("config.toml.inspector-backup-*")))
+
+    def test_switch_is_bound_to_config_and_native_account_mode(self):
+        self.config.write_text('model_provider="missing"\n', encoding="utf8")
+        with InspectorServer(("127.0.0.1", 0), self.root / "data", self.config) as server:
+            for update in (lambda: self.config.write_text('model_provider="other"\n', encoding="utf8"),
+                           lambda: (self.root / "auth.json").write_text('{"auth_mode":"apikey"}', encoding="utf8")):
+                switch = server.status()["profile"]["native_switch"]
+                update()
+                raw = self.config.read_bytes()
+                with self.assertRaisesRegex(ValueError, "重新确认"):
+                    server.set_connection(True, switch_revision=switch["revision"])
+                self.assertEqual(self.config.read_bytes(), raw)
+                self.assertFalse(server.link.state_path.exists())
+                self.assertEqual(server.settings["provider_routes"], {})
+                self.proxy_repair.assert_not_called()
+            switch = server.status()["profile"]["native_switch"]
+            self.assertEqual(switch["target"], "api")
+            server.set_connection(True, switch_revision=switch["revision"])
+            self.assertEqual(server.connection_profile()["upstream"], "https://api.openai.com/v1")
+            server.set_connection(False)
+            self.assertEqual(self.data()["model_provider"], "other")
+
+    def test_native_override_switch_never_uses_invalid_original_as_route(self):
+        self.enterContext(patch("packet_inspector.provider_migration.local_writer_before", return_value=False))
+        original = "http://intranet.invalid/v1"
+        self.config.write_text(f'openai_base_url="{original}"\n', encoding="utf8")
+        with InspectorServer(("127.0.0.1", 0), self.root / "data", self.config) as server:
+            switch = server.status()["profile"]["native_switch"]
+            server.set_connection(True, switch_revision=switch["revision"])
+            self.assertFalse(server.auto_sync_providers()["changed"])
+            self.assertEqual(server.connection_profile()["upstream"], "https://chatgpt.com/backend-api/codex")
+            server.set_connection(False)
+            self.assertEqual(self.data()["openai_base_url"], original)
+            self.assertNotIn("model_provider", self.data())
+
+    def test_bad_config_never_prevents_worker_boot_or_service_handover(self):
+        for index, content in enumerate((b"broken=[", b"\xff", b"model_providers=42", b"model_provider=[]")):
+            self.config.write_bytes(content)
+            data_dir = self.root / str(index)
+            with self.subTest(content=content), InspectorServer(
+                    ("127.0.0.1", 0), data_dir, self.config, worker_id="a" * 32) as server:
+                self.assertEqual(server.status()["profile"]["config_path"], str(self.config))
+                server.worker_control({"action": "upgrade_prepare"})
+                server.worker_control({"action": "activate"})
+                status = server.status()
+                self.assertEqual(status["worker_state"], "active")
+                self.assertFalse(status["profile"]["active"])
+                self.assertTrue(status["profile"]["config_error"])
+                self.assertEqual(self.config.read_bytes(), content)
+                self.assertFalse(server.link.state_path.exists())
+                self.config.write_text('model="fixed"\n', encoding="utf8")
+                self.assertNotIn("config_error", server.status()["profile"])
+            self.proxy_repair.assert_not_called()
 
     def test_connect_status_disconnect_and_reconnect_with_optional_http_provider(self):
         self.config.write_text('model="test"\n[model_providers.local]\nbase_url="http://127.0.0.1:8787/v1"\n'

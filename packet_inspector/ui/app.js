@@ -2181,7 +2181,8 @@ function renderCompressionMode() {
   for(const button of document.querySelectorAll("#request-compression button")) {
     const disconnect=button.dataset.compression==="disconnected";
     button.setAttribute("aria-pressed",String(!unknown&&(disconnect?!connected:connected)));
-    button.disabled=busy||unknown||(disconnect?!connected:connected);
+    const explain=!disconnect&&s.profile?.active===false&&s.profile.config_message;
+    button.disabled=busy||(unknown&&!explain)||(disconnect?!connected:connected);
   }
   $("request-compression").setAttribute("aria-busy",String(busy));
   setText($("compression-hint"),t(connectionResumeBusy()?"正在检查接入配置…":unknown?"本机接入状态暂不可用。":
@@ -2261,8 +2262,9 @@ function renderConnectPrompt() {
     exitFinished=false;
   }
   dialog.setAttribute("aria-busy",String(connectSaving));
-  for(const key of ["cancel","apply"])$("connect-confirm-"+key).disabled=connectSaving;
-  setText($("connect-confirm-apply"),t(connectSaving?"正在接入…":"确认接入"));
+  $("connect-confirm-cancel").disabled=connectSaving;
+  $("connect-confirm-apply").disabled=connectSaving||!!dialog.dataset.blocked;
+  setText($("connect-confirm-apply"),t(connectSaving?"正在接入…":dialog.dataset.switchRevision?"切换并接入":"确认接入"));
   if(dialog.open&&!connectSaving&&(s.profile?.active||connectSource==="startup"&&!firstRunContextCurrent()))cancelConnectPrompt();
 }
 function firstRunContextCurrent() {
@@ -2283,19 +2285,29 @@ async function offerFirstConnection() {
 }
 async function requestConnection(source="header") {
   const s=state.status,dialog=$("connect-confirm-dialog");
-  if(s?.profile?.active!==false||s.profile.config_error||firstRunChecking||connectSaving||connectChecking||linkSaving||settingsSaving||
+  if(s?.profile?.active!==false||firstRunChecking||connectSaving||connectChecking||linkSaving||settingsSaving||
     settingsOpening||compressionSaving||exitSaving||connectionResumeBusy()||document.querySelector("dialog[open]"))return;
   if(settingsEditing)return;
   connectChecking=true;renderConnectionActions();
   try {await refreshStatus();}
   finally {connectChecking=false;renderConnectionActions();}
   const current=state.status;
-  if(current.profile?.active!==false||current.profile.config_error||current.ui_exit_request||current.ui_restart_request||exitSaving||exitFinished||
+  if(current.profile?.active!==false||current.ui_exit_request||current.ui_restart_request||exitSaving||exitFinished||
     (source==="startup"&&!firstRunContextCurrent())||document.querySelector("dialog[open]"))return;
   connectSource=source;
+  const change=current.profile.native_switch,blocked=!!current.profile.config_error;
+  dialog.dataset.switchRevision=change?.revision||"";
+  dialog.dataset.blocked=blocked?"1":"";
+  $("connect-confirm-description").textContent=change?t(change.target==="api"?
+    "当前服务配置不支持接入。将备份配置，把本机默认服务切换到 OpenAI API，使用本机 API 凭据计费。断开时恢复原选择。":
+    "当前服务配置不支持接入。将备份配置，把本机默认服务切换到 OpenAI，使用本机 ChatGPT 账号。断开时恢复原选择。"):
+    t("接入后，本软件将转发、记录和优化本机的 Codex 请求。");
   $("connect-confirm-cancel").textContent=t(source==="startup"?"暂不接入":"取消");
+  $("connect-confirm-hint").hidden=blocked;
   $("connect-confirm-hint").textContent=(current.loopback_proxy_repair_supported?t("接入时自动检查并补齐本机代理例外。"):"")+t("接入后关闭原生压缩，由本软件管理 zstd。配置变更后需重启 ChatGPT App。");
-  $("connect-confirm-message").hidden=true;renderConnectPrompt();
+  $("connect-confirm-message").hidden=!blocked;
+  if(blocked)$("connect-confirm-message").textContent=t(current.profile.config_message||"无法读取 Codex 配置。");
+  renderConnectPrompt();
   globalThis.InspectorConnectionControls?.hide();
   dialog.showModal();
 }
@@ -2304,7 +2316,7 @@ function cancelConnectPrompt() {
   $("connect-confirm-dialog").close();connectSource=null;
 }
 async function confirmConnection() {
-  if(connectSaving||!connectSource)return;
+  if(connectSaving||!connectSource||$("connect-confirm-dialog").dataset.blocked)return;
   connectSaving=true;renderConnectionActions();renderConnectPrompt();
   $("connect-confirm-message").hidden=true;
   try {
@@ -4385,7 +4397,8 @@ async function applyLinkAction(which) {
       if(current.profile?.active&&!current.profile.config_error&&!current.provider_sync_error)
         return {active:true,changed:false,reload_required:false};
     }
-    const result=await api("/api/link",{action:which,...(which==="activate"?{upstream:state.status.upstream}:{})});
+    const revision=which==="activate"&&$("connect-confirm-dialog").dataset.switchRevision;
+    const result=await api("/api/link",{action:which,...(revision?{switch_revision:revision}:{})});
     const status=await api("/api/status");state.status={...state.status,...status};
     if(which==="activate"&&(!status.profile.active||status.profile.config_error||status.provider_sync_error))
       throw Error("接入未完成，请检查 Codex 配置后重试。");

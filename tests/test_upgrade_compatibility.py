@@ -67,6 +67,18 @@ class ConfigurationUpgradeTests(unittest.TestCase):
         self.assertFalse(self.state.exists())
         self.probe.assert_not_called()
 
+    def test_unparseable_codex_file_defers_optional_tool_refresh(self):
+        self.disabled()
+        self.config.write_bytes(b"model=[")
+        original = self.state.read_bytes()
+        with configuration_upgrade(self.data, self.config) as result:
+            self.assertEqual(result["image_tools"], {"state": "deferred", "error": "TOMLDecodeError"})
+        self.assertEqual(self.config.read_bytes(), b"model=[")
+        self.assertEqual(self.state.read_bytes(), original)
+        with self.assertRaisesRegex(RuntimeError, "handover failed"):
+            with configuration_upgrade(self.data, self.config):
+                raise RuntimeError("handover failed")
+
     def test_legacy_disabled_mode_is_cleaned_once_and_remains_disabled(self):
         self.disabled()
         settings = self.settings.read_bytes()

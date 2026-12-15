@@ -221,6 +221,24 @@ class Upgrade:
                 return [str(executable), "--router"]
         return [str(self.canonical)]
 
+    def _matches_service(self, health, status):
+        """Older workers omit the config path when parsing Codex fails."""
+        if (health.get("app") != "codex-packet-inspector" or not status.get("data_dir")
+                or Path(status["data_dir"]).resolve() != self.data_dir):
+            return False
+        profile = status.get("profile", {})
+        if profile.get("config_path"):
+            return Path(profile["config_path"]).resolve() == self.config
+        if not profile.get("config_error") or health.get("router_protocol") != PROTOCOL:
+            return False
+        try:
+            state = json.loads((self.data_dir / "router-state.json").read_text(encoding="utf8"))
+            return (state["protocol"] == PROTOCOL and state["port"] == self.port
+                    and bool(status.get("worker_id")) and state["active"] == status["worker_id"]
+                    and Path(state["config"]).resolve() == self.config)
+        except (OSError, ValueError, TypeError, KeyError):
+            return False
+
     def _installed_application(self):
         """Find this profile's active payload and version even when the entry is stopped."""
         if not self.canonical.is_file():
@@ -305,16 +323,26 @@ class Upgrade:
                  self.data_dir / "router-state.json", self.data_dir / "image-tool.json"]
         if include_entry:
             paths.append(self.canonical)
-        paths.extend(self.config.parent.glob("*.config.toml"))
+        codex_files = {self.config, *self.config.parent.glob("*.config.toml")}
+        paths.extend(sorted(codex_files - {self.config}))
         from .image_tool_install import ASSETS, ImageToolInstallation
         tool = ImageToolInstallation(self.config.parent)
         paths.extend(tool.directory / name for name in (*ASSETS, tool.manifest.name))
         manifest = []
         for path in dict.fromkeys(paths):
             saved = backup / (str(len(manifest)) + ".backup")
-            exists = path.is_file()
-            if exists:
-                shutil.copy2(path, saved)
+            try:
+                exists = path.is_file()
+                if exists:
+                    shutil.copy2(path, saved)
+            except PermissionError as exc:
+                # Never ignore a failed backup write, or an unreadable app
+                # file. A locked external config disables optional edits.
+                if path not in codex_files or exc.filename != str(path) or saved.exists():
+                    raise
+                manifest.append({"path": str(path), "saved": str(saved), "existed": None,
+                                 "sha256": None, "read_denied": True})
+                continue
             manifest.append({"path": str(path), "saved": str(saved), "existed": exists,
                              "sha256": digest(saved) if exists else None})
         atomic_json(backup / "manifest.json", manifest)
@@ -409,8 +437,8 @@ class Upgrade:
             router_started = True
             self.entry_running = True
             status = self._wait_entry(PROTOCOL)
-            if status.get("provider_sync_error"):
-                raise RuntimeError("接入配置验证失败。")
+            if status.get("worker_id") != self.candidate:
+                raise RuntimeError("入口服务与待安装的后台不一致。")
             self._stage("verify", "正在确认服务与接入状态…")
             self._refresh_integration(status)
             return status
@@ -444,7 +472,7 @@ class Upgrade:
                     path.unlink(missing_ok=True)
             raise
 
-    def _apply_first_install_defaults(self):
+    def _apply_first_install_defaults(self, *, codex_writable=True):
         self._report("正在应用首次安装的请求保护设置…")
         # Automatic compression requires size protection. Apply them together,
         # independently of optional image tool provisioning.
@@ -459,6 +487,8 @@ class Upgrade:
             "image_analysis_mode": {"image_analysis_mode": "optimized"},
         }
         for name, settings in defaults.items():
+            if name == "image_analysis_mode" and not codex_writable:
+                continue
             try:
                 local_json(self.port, "/api/settings", settings, timeout=60)
             except (OSError, ValueError, http.client.HTTPException) as exc:
@@ -502,8 +532,7 @@ class Upgrade:
             if health is not None or occupied:
                 raise RuntimeError("现有服务暂不可用，未替换入口。") from None
         else:
-            if (health.get("app") != "codex-packet-inspector" or Path(status["data_dir"]).resolve() != self.data_dir
-                    or Path(status["profile"]["config_path"]).resolve() != self.config):
+            if not self._matches_service(health, status):
                 raise ValueError("端口属于其他服务或配置，未修改它。")
             legacy = health.get("router_protocol") is None
             if not legacy and health.get("router_protocol") != PROTOCOL:
@@ -529,6 +558,7 @@ class Upgrade:
         )
         self._stage("backup", "正在备份本次更新涉及的配置…")
         backup, backup_manifest = self._backup(include_entry=health is None)
+        codex_backed_up = not any(item.get("read_denied") for item in backup_manifest)
         windows = self._application_windows()
         remember_upgrade_profile(self.data_dir, self.default_profile, windows)
         version_dir = self.data_dir / "bin" / "versions" / manifest["sha256"][app.name]
@@ -548,7 +578,10 @@ class Upgrade:
         try:
             self._start_candidate(version_exe, manifest["version"])
             self._stage("compatibility", "正在检查并更新兼容配置…")
-            migrations = compatibility.enter_context(configuration_upgrade(self.data_dir, self.config))
+            if codex_backed_up:
+                migrations = compatibility.enter_context(configuration_upgrade(self.data_dir, self.config))
+            else:
+                migrations = {"image_tools": {"state": "deferred", "error": "PermissionError"}}
             control_worker(self.data_dir, self.candidate, "upgrade_prepare")
             self._stage("handover", "正在准备交接服务，现有请求继续运行…")
             if health:
@@ -576,7 +609,7 @@ class Upgrade:
                 try:
                     local_json(self.port, "/__router__/switch", {"worker_id": self.candidate, "expected_active": old}, state["token"], timeout=40)
                     status = self._wait_entry(PROTOCOL, seconds=8)
-                    if status.get("worker_id") != self.candidate or status.get("provider_sync_error"):
+                    if status.get("worker_id") != self.candidate:
                         raise ValueError("切换后验证失败。")
                     if sharing_restart is not None:
                         self._report("正在等待旧请求结束并退出旧版共享服务…")
@@ -608,7 +641,7 @@ class Upgrade:
             if sharing_restart is not None:
                 self._sharing_record("complete")
             if first_install:
-                self._apply_first_install_defaults()
+                self._apply_first_install_defaults(codex_writable=codex_backed_up)
             first_run = self.data_dir / FIRST_RUN_PENDING
             try:
                 if first_install:
@@ -789,8 +822,7 @@ def run_integrated(arguments, quiet=False, force=False):
             report["installed_version"] = installed_version
             return open_installed("newer_installed")
     else:
-        if (health.get("app") != "codex-packet-inspector" or Path(status.get("data_dir", "")).resolve() != directory
-                or Path(status.get("profile", {}).get("config_path", "")).resolve() != options.config.resolve()):
+        if not engine._matches_service(health, status):
             raise ValueError("此端口未使用当前配置，未执行升级。")
         current_version = version_tuple(status["version"])
         report.update(installed_version=status["version"], active_worker_id=status.get("worker_id", ""))

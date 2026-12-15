@@ -215,6 +215,36 @@ class UpgradeTests(unittest.TestCase):
             atomic_json(state_path, state)
         return {}
 
+    def test_older_status_without_config_path_requires_matching_router_state(self):
+        health = self.health(None, "/health")
+        status = {"data_dir": str(self.data), "worker_id": "1" * 32, "profile": {"config_error": "ValueError"}}
+        state = {"active": status["worker_id"], "config": str(self.config), "protocol": PROTOCOL, "port": 47844}
+        self.assertFalse(self.engine._matches_service(health, status))
+        atomic_json(self.data / "router-state.json", state)
+        self.assertTrue(self.engine._matches_service(health, status))
+        self.assertFalse(self.engine._matches_service(health, {**status, "profile": {}}))
+        self.assertFalse(self.engine._matches_service(health, {**status, "worker_id": "2" * 32}))
+        for change in ({"config": str(self.root / "other.toml")}, {"port": 48888}, {"protocol": -1}):
+            atomic_json(self.data / "router-state.json", {**state, **change})
+            self.assertFalse(self.engine._matches_service(health, status))
+
+    def test_locked_codex_config_skips_tool_changes_but_backup_write_errors_are_fatal(self):
+        atomic_json(self.data / "router-state.json", {"active": "1" * 32, "token": "fixture-control"})
+        self.engine._wait_entry = Mock(return_value={"worker_id": "2" * 32})
+        original_copy = shutil.copy2
+        def locked(src, dst):
+            if src == self.engine.config:
+                raise PermissionError(13, "locked", str(src))
+            return original_copy(src, dst)
+        with patch("packet_inspector.upgrade.local_json", side_effect=self.health), \
+                patch("packet_inspector.upgrade.shutil.copy2", side_effect=locked), \
+                patch("packet_inspector.upgrade.configuration_upgrade") as migration:
+            self.engine.run()
+            migration.assert_not_called()
+        with patch("packet_inspector.upgrade.shutil.copy2", side_effect=PermissionError(13, "locked", "0.backup")):
+            with self.assertRaises(PermissionError):
+                self.engine._backup()
+
     def test_corrupted_payload_never_starts_or_stops_a_service(self):
         (self.payload / "CodexPacketInspector.exe").write_bytes(b"tampered")
         with patch("packet_inspector.upgrade.local_json") as api:
@@ -303,6 +333,15 @@ class UpgradeTests(unittest.TestCase):
                                   "bad_request_retry_enabled": True}])
         journal = json.loads((self.data / "upgrade-result.json").read_text(encoding="utf8"))
         self.assertEqual(journal["first_install_settings_errors"], {"image_analysis_mode": "control HTTP 400"})
+
+    def test_routed_upgrade_checks_worker_identity_even_when_provider_sync_fails(self):
+        self.config.write_bytes(b"[invalid")
+        atomic_json(self.data / "router-state.json", {"active": "1" * 32, "token": "fixture-control"})
+        self.engine._wait_entry = Mock(return_value={"worker_id": "2" * 32, "provider_sync_error": "TOMLDecodeError"})
+        with patch("packet_inspector.upgrade.local_json", side_effect=self.health):
+            self.engine.run()
+        self.assertEqual(self.config.read_bytes(), b"[invalid")
+        self.assertEqual(json.loads((self.data / "router-state.json").read_text(encoding="utf8"))["active"], "2" * 32)
 
     def test_routed_upgrade_refreshes_installation_then_commits_the_new_tray(self):
         atomic_json(self.data / "router-state.json", {"active": "1" * 32, "token": "fixture-control"})
