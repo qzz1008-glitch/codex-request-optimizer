@@ -35,13 +35,8 @@ class Host:
     address: str | None = field(default=None, compare=False)
 
     def row(self):
-        destination = self.destination
-        if self.port is not None:
-            user, sep, address = destination.rpartition("@")
-            if ":" in address and not address.startswith("["):
-                destination = user + sep + "[" + address + "]"
-            destination += ":" + str(self.port)
-        return {"id": self.id, "kind": "ssh", "name": self.name, "destination": destination}
+        return {"id": self.id, "kind": "ssh", "name": self.name,
+                "manual": self.id.startswith("remote-ssh-manual:")}
 
 
 def _destination(value):
@@ -288,7 +283,7 @@ class Connections:
         """Find settings candidates without connecting SSH, publishing routes or writing configuration."""
         rows = []
         if kind in (None, "ssh"):
-            hosts = self.hosts()
+            hosts = saved_hosts(self.codex_home, self.ssh_config)
             if kind == "ssh":
                 candidate = self.manual_host(name)
                 hosts = [next((host for host in hosts

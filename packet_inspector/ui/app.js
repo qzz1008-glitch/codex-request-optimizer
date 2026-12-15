@@ -14,7 +14,7 @@ globalThis.InspectorConnections = {
     const nativeHints=nativePopover&&"interestForElement" in HTMLButtonElement.prototype&&CSS.supports("position-area: right");
     let hintId=0;
     const nodes=new Map(), confirmNodes=new Map(), pending=new Map(), reconnectPrompts=new Map();
-    let rows=[],hasServers=false,discovering=false,loading=false,submitting=false,catalogError="",revision="",timer=null;
+    let rows=[],hasServers=false,discovering=false,loading=false,pollAgain=false,submitting=false,catalogError="",revision="",timer=null;
     let mode=null,openTimer=null,closeTimer=null,focusOnOpen=false;
     let plan=null,finished=false,disposed=false;
     const text=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
@@ -229,7 +229,8 @@ globalThis.InspectorConnections = {
       else if(isOpen()||dialog.open)timer=setTimeout(poll,15000);
     }
     async function poll() {
-      if(loading||disposed)return;
+      if(disposed)return;
+      if(loading){pollAgain=true;return;}
       loading=true;
       // A status request already in flight may predate a new operation.
       const observed=[...pending];
@@ -255,7 +256,10 @@ globalThis.InspectorConnections = {
         if(error.status===404){rows=[];catalogError=tr("当前运行版本不支持设备接入管理，请更新 EXE 后使用。");}
         else catalogError=error.message;
       }
-      finally {loading=false;offerReconnect();render();openAfterPoll();schedule();}
+      finally {
+        loading=false;offerReconnect();render();openAfterPoll();
+        if(pollAgain){pollAgain=false;void poll();}else schedule();
+      }
     }
     function offerReconnect() {
       if(!reconnectPrompts.size||disposed||submitting||catalogError)return;
@@ -2649,7 +2653,7 @@ async function detectServers(manual=false) {
     let added=0;
     for(const row of result.targets){
       if(list.rows.has(row.id))continue;
-      const name=row.kind==="wsl"?row.distribution:row.id.startsWith("remote-ssh-manual:")?row.name:null;
+      const name=row.kind==="wsl"?row.distribution:row.manual?row.name:null;
       if(name&&!list.targets[row.kind].includes(name))list.targets[row.kind].push(name);
       list.rows.set(row.id,row);added++;
     }
@@ -2693,7 +2697,7 @@ function renderLinuxStorageTargets(remote,values=state.status.linux_data_directo
     input.value=values?.[identity]||"";
     bindStorageDirectoryLimit(input);
     row.append(label,input);
-    if(serverList&&(device.kind==="wsl"||identity.startsWith("remote-ssh-manual:"))){
+    if(serverList&&(device.kind==="wsl"||device.manual)){
       const remove=el("button","server-remove","×");
       remove.type="button";remove.disabled=device.state==="connected"||!!device.busy;
       remove.setAttribute("aria-label",t("移除 {name}").replace("{name}",name));
@@ -3005,10 +3009,9 @@ async function saveSettings() {
         if(changed.has("server_targets")){
           serverList.saved={targets:[...serverList.rows.values()]};
           serverFeedback("");
-          globalThis.InspectorConnectionControls?.poll?.();
         }
         restartNotices.ingest();
-        if(entries.some(([field])=>["image_analysis_mode","capacity_retry_enabled","capacity_retry_max_retries","linux_data_directories"].includes(field)))
+        if(entries.some(([field])=>["image_analysis_mode","capacity_retry_enabled","capacity_retry_max_retries","linux_data_directories","server_targets"].includes(field)))
           globalThis.InspectorConnectionControls?.poll?.();
         for(const [field] of entries)settingsBaseline[field]=draft[field];
         if(entries.some(([field])=>field==="image_analysis_mode"))
@@ -3244,11 +3247,28 @@ async function performUpdate(which) {
 async function loadSettingsTargets(signal) {
   if(!state.status.linux_data_directories)return;
   const list=serverList;
-  let remote=await api("/api/connections",undefined,signal).catch(()=>null);
+  const snapshot=()=>api("/api/connections",undefined,signal).catch(()=>null);
+  let remote=await snapshot();
+  // The first snapshot can precede the background WSL inventory. Do not
+  // overwrite additions or edits made while this section was loading.
+  for(let i=0;list&&remote?.discovering&&i<12;i++){
+    if(signal.aborted||list!==serverList)return;
+    await new Promise(resolve=>setTimeout(resolve,250));
+    if(signal.aborted||list!==serverList)return;
+    remote=await snapshot();
+  }
   if(signal.aborted||list!==serverList)return;
-  if(list)list.saved=remote;
-  renderLinuxStorageTargets(remote);
-  settingsBaseline.linux_data_directories=linuxStorageDraft();
+  if(list){
+    if(list.saved)return;
+    list.saved=remote;
+    const rows=new Map(list.rows);
+    for(const row of remote?.targets||[])rows.set(row.id,row);
+    renderLinuxStorageTargets({targets:[...rows.values()]},JSON.parse(linuxStorageDraft()));
+    updateSettingsSaveState(false);
+  }else{
+    renderLinuxStorageTargets(remote);
+    settingsBaseline.linux_data_directories=linuxStorageDraft();
+  }
 }
 function cancelSettingsLoad() {
   if(!settingsOpening)return;

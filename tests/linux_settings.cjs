@@ -31,7 +31,8 @@ let browser,cases=0;
     $('storage-limit').value=500;$('packet-limit').value=10000;
     $('settings-dialog').showModal();
   });
-  await page.addScriptTag({content:source.slice(source.indexOf('function setText('),source.indexOf('function renderNodeKey('))+
+  await page.addScriptTag({content:source.slice(source.indexOf('function renderSettingsIndicator('),source.indexOf('const $ = (id)'))+
+    '\n'+source.slice(source.indexOf('function setText('),source.indexOf('function renderNodeKey('))+
     '\n'+source.slice(source.indexOf('function imageAnalysisMode('),source.indexOf('function fillZstdLevel('))+
     '\n'+source.slice(source.indexOf('function storageDirectoryBytes('),source.indexOf('function fillDirectoryOpenButtons('))+
     '\n'+source.slice(source.indexOf('function readSettingsDraft('),source.indexOf('async function loadUpdates('))});

@@ -379,7 +379,7 @@ async function checkServerSettings(context){
         storage_dir:'C:/local',linux_data_directories:{'offline':'/saved'}};
       state.statusUpdatedAt=Date.now();
       const wsl={kind:'wsl',distribution:'Ubuntu',name:'WSL · Ubuntu',id:'wsl:test'};
-      const ssh={kind:'ssh',name:'tester@lab:2202',id:'remote-ssh-manual:lab'};
+      const ssh={kind:'ssh',name:'tester@lab:2202',id:'remote-ssh-manual:lab',manual:true};
       window.serverWrites=[];
       const previous=api;
       api=async(path,data,signal)=>{

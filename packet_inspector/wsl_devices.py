@@ -33,6 +33,9 @@ class WslDevices:
         # connection-menu lock or wait on wsl.exe in the desktop HTTP handler.
         with self.guard:
             selection = self.server.wsl.selection()
+            if selection == frozenset():
+                self.last_selection = selection
+                return
             if self.scanning or (not force and selection == self.last_selection and time.monotonic() < self.next_scan):
                 return
             self.last_selection = selection
