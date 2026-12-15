@@ -42,6 +42,7 @@ async function run(){
   "window.fail=error=>{throw error;};",
   "function el(tag,cls,value){const node=document.createElement(tag);node.className=cls;node.textContent=value;return node;}",
   app.match(/^function setText\(.*$/m)[0],
+  extract('function motionEnabled(','function renderWindowState('),
   extract('function renderUpdates()','async function selectPacket('),
   app.match(/^function action\(.*$/m)[0],
   app.match(/^action\("updates-(?:check|install|notes-open)",.*$/gm).join('\n'),
@@ -49,7 +50,7 @@ async function run(){
   "window.restartNotices=InspectorRestartNotice.create({status:()=>state.status,request:async()=>{},openSettings:async()=>{}});",
   extract('function setSettingsMessage(','async function runSettingsSaveStep('),
   extract('function finishSettingsSave()','async function saveSettings()'),
-  extract('function closeSettings()','action("settings-close"'),
+  extract('function closeSettings()','const openImagePreview='),
   extract('function message(','function fail(')
  ].join('\n')});
  await page.evaluate(()=>document.getElementById('settings-dialog').showModal());
@@ -450,11 +451,34 @@ async function run(){
   const selector='[data-action=copy][data-id=quota1]';await sharing.waitForSelector(selector);
   const copy=sharing.locator(selector),check=copy.locator('.sharing-copy-check'),glyph=copy.locator('.sharing-copy-glyph');
   for(const [width,zoom] of [[1200,1],[1024,1],[851,1],[480,1],[1200,1.5],[1200,.8],[1600,1]]){
-   await sharing.setViewportSize({width,height:900});
+   await sharing.setViewportSize({width,height:width===1200&&zoom===1?720:900});
    await sharing.evaluate(zoom=>{
     document.documentElement.style.zoom=zoom;
     return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
    },zoom);
+   if(zoom===1){
+    const layout=await sharing.locator('#sharing-view').evaluate(view=>{
+     const area=view.getBoundingClientRect(),sections=[...view.querySelectorAll('.sharing-section')];
+     const [quota,network]=sections.map(section=>section.getBoundingClientRect());
+     return {
+      fullWidth:sections.every(section=>{
+       const rect=section.getBoundingClientRect(),style=getComputedStyle(section);
+       return rect.left===area.left&&rect.right===area.right&&style.borderLeftWidth==='0px'&&style.borderRadius==='0px';
+      }),
+      divider:network.top-quota.bottom,
+      formsFit:sections.every(section=>{
+       const form=section.querySelector('.sharing-config');
+       return form.scrollHeight<=form.clientHeight;
+      }),
+      headingsFit:sections.every(section=>{
+       const count=section.querySelector('.sharing-credential-count').getBoundingClientRect();
+       const modes=section.querySelector('.sharing-switch').getBoundingClientRect();
+       return count.right<=modes.left||count.bottom<=modes.top;
+      })
+     };
+    });
+    assert.deepEqual(layout,{fullWidth:true,divider:1,formsFit:true,headingsFit:true},`Sharing layout: ${language} ${width}px`);
+   }
    for(const id of ['quota1','exit1']){
     const buttons=sharing.locator(`.sharing-row-actions button[data-id="${id}"]`);
     assert.deepEqual(await buttons.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),language==='zh'?['复制凭据','删除凭据']:['Copy credential','Delete credential']);
