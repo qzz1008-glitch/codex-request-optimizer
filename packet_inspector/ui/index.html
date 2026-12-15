@@ -42,17 +42,17 @@
             <stop offset="0.35" stop-color="#299EAC" />
             <stop offset="1" stop-color="#1DA99C" />
           </linearGradient>
-          <!-- One repeat spans the ribbon from inlet to outlet. Keep the crest broad at 28px. -->
-          <linearGradient id="header-logo-wave" gradientUnits="userSpaceOnUse" x1="5" y1="24" x2="238" y2="180" spreadMethod="repeat">
-            <stop offset="0" stop-color="#3659D7" stop-opacity="0" />
-            <stop offset=".12" stop-color="#295EE0" stop-opacity=".46" />
-            <stop offset=".24" stop-color="#2079EE" />
-            <stop offset=".36" stop-color="#12B7F0" />
-            <stop offset=".48" stop-color="#21DDEB" />
-            <stop offset=".60" stop-color="#29DCE2" />
-            <stop offset=".70" stop-color="#11BBCF" stop-opacity=".52" />
-            <stop offset=".82" stop-color="#11BBCF" stop-opacity="0" />
-            <stop offset="1" stop-color="#11BBCF" stop-opacity="0" />
+          <!-- At 28px the crest spans about 3px, with a 6px tail and a dark leading edge. -->
+          <linearGradient id="header-logo-wave" gradientUnits="userSpaceOnUse" x1="-68" y1="0" x2="28" y2="0">
+            <stop offset="0" stop-color="#2548BD" stop-opacity="0" />
+            <stop offset=".24" stop-color="#2259E3" stop-opacity=".84" />
+            <stop offset=".46" stop-color="#009BF9" />
+            <stop offset=".56" stop-color="#15EDFF" />
+            <stop offset=".68" stop-color="#DBFFFF" />
+            <stop offset=".77" stop-color="#97FFFF" />
+            <stop offset=".82" stop-color="#14E9F6" />
+            <stop offset=".89" stop-color="#153DA8" />
+            <stop offset="1" stop-color="#153DA8" stop-opacity="0" />
           </linearGradient>
           <mask id="header-logo-mask" mask-type="alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
             <g stroke="url(#header-logo-funnel-flow)" stroke-linejoin="round">
@@ -73,10 +73,10 @@
         </g>
         <g class="logo-flow" fill="url(#header-logo-wave)" display="none">
           <g mask="url(#header-logo-mask)">
-            <rect class="logo-wave" x="-233" y="-156" width="489" height="412" />
+            <rect class="logo-wave" x="-68" y="-48" width="96" height="96" />
           </g>
           <g mask="url(#header-logo-mask)" transform="translate(0 256) scale(1 -1)">
-            <rect class="logo-wave logo-wave-lower" x="-233" y="-156" width="489" height="412" />
+            <rect class="logo-wave logo-wave-lower" x="-68" y="-48" width="96" height="96" />
           </g>
         </g>
       </svg>

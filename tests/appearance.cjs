@@ -36,31 +36,47 @@ async function checkLogoMotion(page){
     const stable=lights.every(a=>el.getAnimations({subtree:true}).includes(a));
     const screen=svg.getScreenCTM(),inverse=screen.inverse();
     const gradient=el.querySelector('#header-logo-wave');
-    const dx=gradient.x2.baseVal.value-gradient.x1.baseVal.value,dy=gradient.y2.baseVal.value-gradient.y1.baseVal.value;
-    const solid=[...gradient.querySelectorAll('stop')].filter(stop=>getComputedStyle(stop).stopOpacity==='1');
-    const bandWidth=(solid.at(-1).offset.baseVal-solid[0].offset.baseVal)*Math.hypot(dx,dy)*screen.a;
+    const width=(gradient.x2.baseVal.value-gradient.x1.baseVal.value)*screen.a;
+    const stops=[...gradient.querySelectorAll('stop')].map(stop=>({
+      x:stop.offset.baseVal*width,color:getComputedStyle(stop).stopColor,opacity:getComputedStyle(stop).stopOpacity
+    }));
+    const frames=40,visible=Array(frames).fill(false);
     const waves=[...el.querySelectorAll('.logo-wave')].map((node,index)=>{
+      const track=el.querySelector('#header-logo-funnel-cross-'+(index?'lower':'upper'));
       const [loop]=node.getAnimations();
       const {duration,delay}=loop.effect.getTiming();
-      // Each fill must travel one complete repeat, with the lower ribbon mirrored vertically.
-      const uniform=[0,.25,.5,.75,.99999].every(t=>{
-        loop.currentTime=delay+duration*(1+t);
+      const steps=[];
+      let previous,onTrack=true;
+      for(let i=0;i<frames;i++){
+        loop.currentTime=delay+duration*(1+i/frames);
         const matrix=inverse.multiply(node.getScreenCTM());
-        const y=index?svg.viewBox.baseVal.height-t*dy:t*dy;
-        return Math.hypot(matrix.e-t*dx,matrix.f-y)<.01;
-      });
+        const point=x=>new DOMPoint(x,0).matrixTransform(matrix);
+        const center=point(0);
+        if(previous){
+          onTrack&&=center.x>previous.x;
+          steps.push(Math.hypot(center.x-previous.x,center.y-previous.y)*screen.a);
+        }
+        previous=center;
+        if(i>=frames*.1&&i<frames*.8)onTrack&&=track.isPointInFill(center);
+        // Check the two crests on a shared clock, including the loop boundary.
+        const frame=(i+frames+Math.round(frames*delay/duration))%frames;
+        visible[frame]||=[-12,0,9].some(x=>track.isPointInFill(point(x)));
+      }
       const masked=getComputedStyle(node.parentElement).maskImage.includes('#header-logo-mask');
-      return {phase:-delay/duration,uniform,masked};
+      return {duration,phase:-delay/duration,onTrack,masked,min:Math.min(...steps),max:Math.max(...steps)};
     });
-    return {continuous,stable,waves,fixedColors,bandWidth,spread:gradient.getAttribute('spreadMethod')};
+    return {continuous,stable,waves,fixedColors,stops,visible:visible.every(Boolean)};
   });
   assert.ok(motion.continuous&&motion.stable,'Clicks and polling leave the continuous highlights running');
   assert.ok(motion.fixedColors,'The underlying logo colors stay fixed');
   assert.equal(motion.waves.length,2);
-  assert.ok(motion.bandWidth>=10,'The full-strength band spans at least 10 CSS pixels at display size');
-  assert.equal(motion.spread,'repeat');
-  assert.ok(Math.abs(Math.abs(motion.waves[1].phase-motion.waves[0].phase)-.5)<.001,'Waves alternate at the crossing');
-  assert.ok(motion.waves.every(w=>w.uniform&&w.masked),'The fills move steadily under the stationary ribbon masks');
+  const crest=motion.stops.filter(stop=>stop.opacity==='1'&&luminance(stop.color)>.6);
+  const crestWidth=crest.at(-1).x-crest[0].x;
+  assert.ok(crestWidth>=2.5&&crestWidth<=3.5&&crest[0].x>=5,'A distinct 3px crest follows a soft trail at 28px');
+  assert.ok(motion.visible,'At least one bright crest stays on the mark throughout each loop');
+  assert.ok(Math.abs(Math.abs(motion.waves[1].phase-motion.waves[0].phase)-.25)<.001,'The ribbons follow a quarter cycle apart');
+  assert.ok(motion.waves.every(w=>w.duration===1800&&w.onTrack&&w.masked&&w.min>0&&w.max/w.min<1.15),
+    'Both masked crests follow the curved ribbons at a steady speed');
   for(const media of [{reducedMotion:'reduce'},{forcedColors:'active',reducedMotion:'no-preference'}]){
     await page.emulateMedia(media);
     assert.equal(await logo.evaluate(el=>el.getAnimations({subtree:true}).length),0,'Accessibility overrides keep the original logo static');
