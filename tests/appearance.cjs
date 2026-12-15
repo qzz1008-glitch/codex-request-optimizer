@@ -28,6 +28,26 @@ async function checkLogoMotion(page){
   await page.locator('#compression-connect[aria-pressed=true]').waitFor();
   const logo=page.locator('.brand');
   assert.equal(await logo.locator('button,[role="button"],[tabindex],[title]').count(),0,'The mark has no toggle or tooltip');
+  // Hit testing checks the clip outline, but does not see transparency inside it.
+  const fade=await logo.evaluate(el=>{
+    const flow=el.querySelector('.logo-flow'),mask=el.querySelector('#header-logo-opacity');
+    const sources=[...mask.querySelectorAll('use')].flatMap(use=>{
+      const source=el.querySelector(use.href.baseVal);
+      return source.matches('path')?[source]:[...source.querySelectorAll('path')];
+    });
+    const transfer=el.querySelector('#header-logo-falloff feFuncA[type="gamma"]');
+    const strength=alpha=>transfer.amplitude.baseVal*alpha**transfer.exponent.baseVal+transfer.offset.baseVal;
+    return {
+      linked:getComputedStyle(flow).maskImage.includes('#'+mask.id)&&
+        getComputedStyle(mask.querySelector('g')).filter.includes('#header-logo-falloff'),
+      mode:getComputedStyle(mask).maskType,
+      paths:sources.map(p=>p.id),art:[...el.querySelectorAll('path')].map(p=>p.id),
+      clear:strength(0),tail:strength(.2),solid:strength(1)
+    };
+  });
+  assert.ok(fade.linked&&fade.mode==='alpha','The sweep follows the opacity of the mark');
+  assert.deepEqual(fade.paths,fade.art,'The mask reuses both arrows and both gradient ribbons');
+  assert.ok(fade.clear===0&&fade.tail<=.01&&fade.solid===1,'Light recedes at fading ends and retains full strength in the center');
   const motion=await logo.evaluate(async el=>{
     const lights=el.getAnimations({subtree:true}),svg=el.querySelector('svg');
     const fixedColors=[...el.querySelectorAll('stop')].every(stop=>!stop.getAnimations().length);
