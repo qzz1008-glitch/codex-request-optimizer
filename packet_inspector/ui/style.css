@@ -6,6 +6,7 @@
   color-scheme:dark;
   --bg:#11161e;
   --panel:#1b232e;
+  --logo-idle-brightness:1.48;
   --ink:#e6edf7;
   --muted:#aab8cb;
   --line:#3b485b;
@@ -184,17 +185,27 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 }
 .brand{display:flex;align-items:center;flex:none}
 .brand svg{display:block;pointer-events:none}
-.app-header:has(#compression-disconnect[aria-pressed=true]) .brand{filter:grayscale(.45)}
 .app-header:not(:has(#compression-connect[aria-pressed=true])) .brand{--ui-motion:reduce}
+.logo-wake{transform:translateX(256px)}
+.app-header:has(#compression-disconnect[aria-pressed=true]) .brand{
+  & svg{filter:grayscale(1) brightness(var(--logo-idle-brightness,.78))}
+  & .logo-current{opacity:0}
+  & .logo-wake{transform:translateX(-224px)}
+}
 /* The native window refreshes this preference on session changes. Older
    desktop hosts and standalone pages follow the browser's media query. */
 :root{--ui-motion:full}
 @media(prefers-reduced-motion:reduce){:root:not([data-client-animations=true]){--ui-motion:reduce}}
 :root[data-client-animations=false]{--ui-motion:reduce}
 @media (forced-colors:none){
+  /* Keep the parked wave laid out. Only a change from disconnected to
+     connected moves it across the mark, never startup or a status refresh. */
+  .logo-flow{display:inline;visibility:hidden}
   @container style(--ui-motion:full){
-    .logo-flow{display:inline}
-    .logo-current{animation:logo-current 13.7s ease-in-out -2.1s infinite}
+    .brand svg{transition:filter .48s ease-out}
+    .logo-flow{visibility:visible}
+    .logo-wake{transition:transform .94s cubic-bezier(.31,.16,.53,.96)}
+    .logo-current{transition:opacity .6s ease-out .26s;animation:logo-current 13.7s ease-in-out -2.1s infinite}
     .logo-wave{transform-box:fill-box;animation:logo-flow 7.6s linear -4.2s infinite,logo-drift 10.3s ease-in-out -1.3s infinite}
     .logo-ripple{animation-duration:5.9s,7.9s;animation-delay:-.7s,-3.9s;animation-direction:normal,reverse}
   }

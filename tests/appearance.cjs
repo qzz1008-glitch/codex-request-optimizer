@@ -87,7 +87,8 @@ async function checkLogoMotion(page){
         Math.hypot(edge,Math.max(cy,tile.height.baseVal.value-cy))<=r*stops[0][0]&&
         Math.max(Math.abs(cx),Math.abs(width-cx))>=r*stops.at(-1)[0];
       const tiled=copy.href.baseVal==='#'+sequence.id&&copy.x.baseVal.value===span;
-      const shifts=[0,.5,.99999].map(fraction=>{
+      // At the exact wrap, a rounded timeline can resolve to either identical copy.
+      const shifts=[.00001,.5,.99999].map(fraction=>{
         loop.currentTime=delay+duration*(1+fraction);
         return new DOMMatrix(getComputedStyle(wave).transform).e;
       });
@@ -135,14 +136,36 @@ async function checkLogoMotion(page){
   assert.ok(motion.varied,'Both layers vary their pace without stopping or reversing');
   assert.ok(motion.seamless&&motion.alwaysLit,'The light loops without a hard edge or an empty interval');
   assert.ok(motion.allPartsLit&&motion.clipped,'The light reaches both arrows and both ribbons without filling the gaps');
-  const disconnected=await logo.evaluate(el=>{
-    const connect=document.getElementById('compression-connect');
-    connect.setAttribute('aria-pressed','false');
-    const stopped=el.getAnimations({subtree:true}).length===0&&getComputedStyle(el.querySelector('.logo-flow')).display==='none';
-    connect.setAttribute('aria-pressed','true');
-    return stopped;
+  const connection=await logo.evaluate(el=>{
+    const svg=el.querySelector('svg'),current=el.querySelector('.logo-current'),wake=el.querySelector('.logo-wake');
+    const select=mode=>{
+      for(const button of document.querySelectorAll('#request-compression button'))
+        button.setAttribute('aria-pressed',String(button.dataset.compression===mode));
+    };
+    const transitions=()=>el.getAnimations({subtree:true}).filter(a=>a instanceof CSSTransition);
+    const position=()=>new DOMMatrix(getComputedStyle(wake).transform).e;
+    select('disconnected');
+    const stopped=!el.getAnimations({subtree:true}).length&&getComputedStyle(el.querySelector('.logo-flow')).visibility==='hidden';
+    const idle=getComputedStyle(svg).filter,start=position();
+    select('connected');
+    const opening=transitions();
+    opening.forEach(a=>a.currentTime=350);
+    const mid=position(),opacity=+getComputedStyle(current).opacity;
+    select('connected');
+    const stable=opening.every(a=>transitions().includes(a));
+    opening.forEach(a=>a.finish());
+    const end=position(),restored=getComputedStyle(svg).filter==='none'&&getComputedStyle(current).opacity==='1';
+    select(null);
+    const pending=position();
+    select('connected');
+    const quietStart=pending===end&&!transitions().length;
+    return {stopped,idle,start,mid,end,opacity,stable,restored,quietStart};
   });
-  assert.ok(disconnected,'The disconnected logo has no running effects');
+  assert.ok(connection.stopped&&connection.idle.includes('grayscale(1)'),'Disconnect leaves a stationary monochrome mark');
+  assert.ok(connection.start<=-224&&connection.mid>-180&&connection.mid<64&&connection.end>=256,
+    'The first wave crosses the logo once and fully clears both edges');
+  assert.ok(connection.opacity>0&&connection.opacity<1&&connection.restored,'The current fades in behind the first wave');
+  assert.ok(connection.stable&&connection.quietStart,'Neither polling nor initial status resolution restarts the entrance');
   for(const media of [{reducedMotion:'reduce'},{forcedColors:'active',reducedMotion:'no-preference'}]){
     await page.emulateMedia(media);
     assert.equal(await logo.evaluate(el=>el.getAnimations({subtree:true}).length),0,'Accessibility overrides keep the original logo static');
