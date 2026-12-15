@@ -79,6 +79,31 @@ async function checkLogoMotion(page){
   await page.emulateMedia({reducedMotion:'no-preference',forcedColors:'none'});
 }
 
+async function checkWorkspaceSizing(page){
+  const initial=page.viewportSize();
+  for(const [width,expected] of [
+    [1200,[300,400,500]], [1600,[380,520,700]], [1920,[444,616,860]],
+    [2560,[460,640,1460]], [1200,[300,400,500]]
+  ]){
+    await page.setViewportSize({...initial,width});
+    const layout=await page.evaluate(()=>{
+      const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+      const list=document.querySelector('#packet-list');
+      return {
+        columns:['.sessions-sidebar','.requests-sidebar','.detail'].map(selector=>rect(selector).width),
+        searchGap:rect('.sessions-title').right-rect('#session-search').right,
+        trends:rect('#token-trend-view').width,
+        overflow:list.scrollWidth-list.clientWidth
+      };
+    });
+    assert.deepEqual(layout.columns,expected,`Record columns at ${width}px`);
+    assert.equal(layout.searchGap,0,'Search expands with the session list');
+    assert.equal(layout.trends,expected[1]+expected[2],'Trends span both right columns');
+    assert.equal(layout.overflow,0,'Request table fits its column');
+  }
+  await page.setViewportSize(initial);
+}
+
 async function checkViewMotion(page){
   await page.bringToFront();
   await page.locator('#view-sharing').waitFor({state:'visible'});
@@ -281,6 +306,7 @@ async function run(){
       const actions=header.querySelector('.header-actions').getBoundingClientRect();
       return Math.abs(views.left+views.width/2-innerWidth/2)<1 && views.right<actions.left;
     }),true,'The view switch stays at the window center');
+    await checkWorkspaceSizing(page);
     await checkLogoMotion(page);
     await checkViewMotion(page);
     await checkSessionMotion(page);
