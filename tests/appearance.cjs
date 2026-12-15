@@ -25,6 +25,7 @@ function contrastRatio(first,second){
 
 async function checkLogoMotion(page){
   await page.bringToFront();
+  await page.locator('#compression-connect[aria-pressed=true]').waitFor();
   const logo=page.locator('.brand');
   assert.equal(await logo.locator('button,[role="button"],[tabindex],[title]').count(),0,'The mark has no toggle or tooltip');
   const motion=await logo.evaluate(async el=>{
@@ -264,6 +265,7 @@ async function run(){
     });
 
     await checkSettingsOpening(context);
+    status.profile.active=true;
     const page=await context.newPage(),tray=await context.newPage(),errors=[];
     for(const view of [page,tray])view.on('pageerror',error=>errors.push(error.message));
     await Promise.all([page.goto('http://appearance.test/'),tray.goto('http://appearance.test/tray.html')]);

@@ -185,6 +185,8 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 }
 .brand{display:flex;align-items:center;flex:none}
 .brand svg{display:block;pointer-events:none}
+.app-header:has(#compression-disconnect[aria-pressed=true]) .brand{filter:grayscale(.45)}
+.app-header:not(:has(#compression-connect[aria-pressed=true])) .brand{--ui-motion:reduce}
 /* The native window refreshes this preference on session changes. Older
    desktop hosts and standalone pages follow the browser's media query. */
 :root{--ui-motion:full}

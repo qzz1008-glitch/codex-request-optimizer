@@ -267,10 +267,13 @@ const localControls=[
       await page.locator('#compression-connect').click();
       await page.locator('#connect-confirm-dialog').waitFor({state:'visible'});
       assert.match(await page.locator('#connect-confirm-description').textContent(),/本机.*WSL/);
+      const logoState=()=>page.locator('.brand').evaluate(el=>[getComputedStyle(el).filter,el.getAnimations({subtree:true}).length]);
+      assert.deepEqual(await logoState(),['grayscale(0.45)',0],'A pending local connection leaves the logo muted and still');
       assert.equal(await page.evaluate(()=>fixture.localCalls.length),0,'The local pill still requires confirmation');
       await page.locator('#connect-confirm-apply').click();
       await page.locator('#connect-confirm-dialog').waitFor({state:'hidden'});
       assert.equal(await page.locator('#compression-connect').getAttribute('aria-pressed'),'true');
+      assert.deepEqual(await logoState(),['none',1],'A confirmed connection restores the color and sweep');
       // Borrowed quota uses separate recovery data; the local endpoint is still connected.
       await page.evaluate(async()=>{fixture.local.profile.can_restore=false;await refreshStatus();});
       await page.locator('#compression-disconnect').click();
@@ -282,6 +285,7 @@ const localControls=[
       assert.equal(await page.evaluate(()=>fixture.calls.length),1,'Neither local button calls the SSH device API');
       assert.equal(await page.evaluate(()=>fixture.rows[1].state),'connected');
       assert.equal(await page.locator('#compression-disconnect').getAttribute('aria-pressed'),'true');
+      assert.deepEqual(await logoState(),['grayscale(0.45)',0],'Local disconnect stops the sweep even when a server stays connected');
       await page.evaluate(()=>{fixture.rows[1].busy=false;fixture.failRemote=true;});
       await reopenPanel();
       await page.locator('.connection-device').getByRole('button',{name:'断开',exact:true}).click();
