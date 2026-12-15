@@ -132,7 +132,7 @@ let browser,cases=0;
     assert(Math.abs(local.y+local.height/2-open.y-open.height/2)<1);
     const ssh=await checkTargetRow(sshFolder);
     const wsl=await checkTargetRow(wslFolder);
-    assert(ssh.y<wsl.y&&wsl.y<local.y);
+    assert(local.y<ssh.y&&ssh.y<wsl.y);
     assert.equal(ssh.x,wsl.x);
     assert.equal(ssh.width,wsl.width);
   };
