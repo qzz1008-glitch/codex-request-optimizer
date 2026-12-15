@@ -87,6 +87,7 @@ const localControls=[
       },address);
       await page.waitForFunction(()=>document.querySelectorAll('.connection-device').length===1);
       const header=page.locator('.app-header'),panel=page.locator('#connection-panel');
+      const menuBody=panel.locator('.connection-panel-body');
       const trigger=page.locator('#server-list-trigger'),localConnect=page.locator('#compression-connect');
       const localToggle=page.locator('#request-compression'),serverAddress=panel.locator('.connection-device-info strong');
       const actions=panel.locator('.connection-device-actions'),reconnect=panel.locator('.connection-device-reconnect');
@@ -119,12 +120,21 @@ const localControls=[
         }
       };
       const assertDropdownFrame=async()=>{
+        await menuBody.evaluate(menu=>Promise.all(menu.getAnimations().map(a=>a.finished)));
         const [bar,menu]=await Promise.all([header.boundingBox(),panel.boundingBox()]);
         const [local,...remote]=await page.locator('#request-compression,.connection-device-actions').evaluateAll(groups=>
           groups.map(group=>[...group.querySelectorAll('button')].map(button=>button.getBoundingClientRect().left)));
         assert(remote.length&&remote.every(row=>local.every((x,i)=>Math.abs(x-row[i])<1)),
           'Both buttons in every server row align with their counterparts in the header');
-        assert(Math.abs(menu.y-(bar.y+bar.height))<0.01,'The menu opens flush with the bottom of the header');
+        const border=await header.evaluate(node=>parseFloat(getComputedStyle(node).borderBottomWidth));
+        assert(Math.abs(menu.y-(bar.y+bar.height-border))<0.02,'The menu overlaps exactly the header rule');
+        assert(await menuBody.evaluate(node=>{
+          const rect=node.getBoundingClientRect(),header=node.closest('.app-header');
+          const y=(rect.top+header.getBoundingClientRect().bottom)/2;
+          return getComputedStyle(node).backgroundColor===getComputedStyle(header).backgroundColor&&
+            [rect.left+2,rect.left+rect.width/2,rect.right-2].every(x=>node.contains(document.elementFromPoint(x,y)))&&
+            !node.contains(document.elementFromPoint(rect.right+2,y));
+        }),'The menu covers the divider only inside its own width');
         assert(menu.x+menu.width<page.viewportSize().width);
         assert.equal(await trigger.getAttribute('aria-expanded'),'true');
       };
@@ -136,13 +146,29 @@ const localControls=[
       assert(await panel.isHidden(),'Hovering a local action never opens the server picker');
       await trigger.focus();
       assert(await panel.isHidden(),'Tab focus is independent of activation');
+      await menuBody.evaluate(node=>node.addEventListener('animationstart',()=>{
+        node.getAnimations().find(a=>a.animationName==='connection-drop').pause();
+      },{once:true}));
       await trigger.hover();await panel.waitFor({state:'visible'});
-      assert.equal(await panel.evaluate(menu=>getComputedStyle(menu).animationName),'connection-drop');
+      const motion=await menuBody.evaluate(node=>{
+        const drop=node.getAnimations().find(a=>a.animationName==='connection-drop');
+        const row=node.querySelector('.connection-device-actions'),frame=node.parentElement.getBoundingClientRect();
+        const samples=[0,.3,.6,1].map(fraction=>{
+          drop.currentTime=drop.effect.getTiming().duration*fraction;
+          return {y:row.getBoundingClientRect().top,clipped:!node.contains(document.elementFromPoint(frame.x+12,frame.y-2))};
+        });
+        drop.finish();
+        return {samples,height:frame.height};
+      });
+      const positions=motion.samples.map(sample=>sample.y);
+      assert(motion.samples.every(sample=>sample.clipped),'The menu never draws over the header controls');
+      assert(positions.every((y,i)=>!i||y>positions[i-1])&&Math.abs(positions.at(-1)-positions[0]-motion.height)<.1,
+        'Server buttons slide down a full menu height instead of appearing in place');
       await assertDropdownFrame();
-      assert.deepEqual(await panel.evaluate(menu=>{
+      assert.deepEqual(await menuBody.evaluate(menu=>{
         const style=getComputedStyle(menu);
-        return [style.borderTopWidth,style.borderTopLeftRadius,style.borderTopRightRadius,style.transform];
-      }),['0px','0px','0px','none'],'The top edge stays square and stationary during the drop');
+        return [style.borderTopWidth,style.borderTopLeftRadius,style.borderTopRightRadius];
+      }),['0px','0px','0px'],'No second line or rounded gap at the top edge');
       assert(await trigger.evaluate(btn=>btn===document.activeElement),'Preview does not steal focus');
       await localConnect.hover();await panel.waitFor({state:'hidden'});
       await trigger.hover();await panel.waitFor({state:'visible'});
@@ -152,14 +178,14 @@ const localControls=[
       await trigger.click();await panel.waitFor({state:'hidden'});
       assert.equal(await trigger.getAttribute('aria-expanded'),'false','Second click closes the list');
       await trigger.click();await panel.waitFor({state:'visible'});
-      assert.equal(await panel.evaluate(menu=>getComputedStyle(menu).animationName),'connection-drop','A direct click also drops the menu');
+      assert.equal(await menuBody.evaluate(menu=>getComputedStyle(menu).animationName),'connection-drop','A direct click also drops the menu');
       await page.locator('#view-records').click();await panel.waitFor({state:'hidden'});
       assert.deepEqual(await localToggle.boundingBox(),pinnedBounds,'Opening the list never moves the switch');
       await page.emulateMedia({reducedMotion:'reduce'});
       await page.evaluate(()=>document.documentElement.classList.remove('desktop-titlebar'));
       await reopenPanel();
       await assertDropdownFrame();
-      assert.equal(await panel.evaluate(menu=>getComputedStyle(menu).animationName),'none','Reduced motion opens the dropdown immediately');
+      assert.equal(await menuBody.evaluate(menu=>getComputedStyle(menu).animationName),'none','Reduced motion opens the dropdown immediately');
       await page.evaluate(()=>document.documentElement.classList.add('desktop-titlebar'));
       await page.emulateMedia({reducedMotion:'no-preference'});
       const waitForReconnectPrompt=async()=>{
@@ -259,7 +285,7 @@ const localControls=[
       await trigger.focus();await page.keyboard.press('ArrowDown');await panel.waitFor({state:'visible'});
       assert(await actions.locator('button:enabled').evaluate(btn=>document.activeElement===btn),'ArrowDown focuses the first available server action');
       await assertDropdownFrame();
-      assert.equal(await panel.evaluate(menu=>getComputedStyle(menu).animationName),'none','Keyboard navigation gets an immediately visible focus target');
+      assert.equal(await menuBody.evaluate(menu=>getComputedStyle(menu).animationName),'none','Keyboard navigation gets an immediately visible focus target');
       const narrow=await panel.boundingBox();assert(narrow.x>=0&&narrow.x+narrow.width<=701&&narrow.y>=0&&narrow.y+narrow.height<=701);
       await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
       await page.evaluate(()=>fixture.unavailable=true);
@@ -439,7 +465,7 @@ const localControls=[
         for(let index=1;index<=20;index++)fixture.rows.push({id:`scroll-${index}`,name:`10.0.1.${index}`,kind:'ssh',state:'connected'});
       });
       await reopenPanel();
-      assert(await panel.evaluate(node=>{node.scrollTop=60;return node.scrollTop>0;}),'A long server list still scrolls');
+      assert(await menuBody.evaluate(node=>{node.scrollTop=60;return node.scrollTop>0;}),'A long server list still scrolls');
       assert(await serverAddress.first().evaluate(node=>node.scrollWidth<=node.clientWidth),'The scrollbar leaves room for a full IPv4 address');
       await assertDropdownFrame();
       await page.mouse.move(0,page.viewportSize().height-1);

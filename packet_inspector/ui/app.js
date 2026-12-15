@@ -163,8 +163,10 @@ globalThis.InspectorConnections = {
     }
     function place() {
       if(!isOpen())return;
-      panel.style.setProperty("--connection-panel-top",header.getBoundingClientRect().bottom+"px");
-      panel.style.setProperty("--connection-panel-left",controls.getBoundingClientRect().left+"px");
+      const top=header.getBoundingClientRect().bottom-parseFloat(getComputedStyle(header).borderBottomWidth);
+      const left=controls.getBoundingClientRect().left;
+      panel.style.setProperty("--connection-panel-top",top+"px");
+      panel.style.setProperty("--connection-panel-left",left+"px");
     }
     function hide() {
       clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=closeTimer=null;
