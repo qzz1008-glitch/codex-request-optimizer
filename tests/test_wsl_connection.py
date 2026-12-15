@@ -128,8 +128,8 @@ class WslConnectionTests(unittest.TestCase):
         self.assertEqual(live_routes, before)
         self.assertGreater(len(self.routes), len(live_routes))
 
-    def test_metadata_only_wsl_migration_reuses_connection_restart_feedback(self):
-        self.apply()
+    def test_metadata_only_wsl_migration_needs_no_reconnect(self):
+        self.assertTrue(self.apply()["reload_required"])
         config_before = self.backend.config_path.read_bytes()
         database = self.backend.config_path.parent / "state_99.sqlite"
         with closing(sqlite3.connect(database)) as db, db:
@@ -137,12 +137,26 @@ class WslConnectionTests(unittest.TestCase):
             db.execute("INSERT INTO threads VALUES ('linux-chat','openai')")
         result = self.apply()
         self.assertTrue(result["changed"])
-        self.assertTrue(result["reload_required"])
+        self.assertFalse(result["reload_required"])
+        self.assertFalse(result["targets"][0]["reload_required"])
         self.assertEqual(result["targets"][0]["migrated_sessions"], 1)
         self.assertEqual(self.backend.config_path.read_bytes(), config_before)
         with closing(sqlite3.connect(database)) as db:
             self.assertEqual(db.execute("SELECT model_provider FROM threads").fetchone()[0], "codex_packet_inspector")
         self.assertFalse(self.apply()["reload_required"])
+
+    def test_waiting_for_an_old_writer_is_independent_of_wsl_settings(self):
+        self.backend.old_writer = True
+        first = self.apply()
+        self.assertTrue(first["targets"][0]["migration_waiting"])
+        self.assertTrue(first["reload_required"])
+        waiting = self.apply()
+        self.assertTrue(waiting["targets"][0]["migration_waiting"])
+        self.assertFalse(waiting["reload_required"])
+        self.assertTrue(self.apply(False)["reload_required"])
+        offline = self.wsl.reconcile_sessions(ENDPOINT, UPSTREAM, self.routes, lambda _: self.fail("unexpected routes"))
+        self.assertTrue(offline["targets"][0]["migration_waiting"])
+        self.assertFalse(offline["reload_required"])
 
     def test_linux_migration_runs_the_bundled_worker_in_isolated_native_python(self):
         result = {"changed": 2, "backups": ["/home/test/.codex/provider-migration-backups/test.json"],

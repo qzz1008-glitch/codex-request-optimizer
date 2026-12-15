@@ -101,6 +101,11 @@ async function run() {
   await page.evaluate(()=>notice.acknowledge('chatgpt'));
   assert.equal(await page.locator('#restart-notice-open').textContent(),'WSL 待重新连接','old workers can report simultaneous Windows and WSL changes');cases++;
 
+  await load(page,{data_dir:'wsl-index'});
+  await page.evaluate(()=>notice.connection('activate',{local_reload_required:false,
+    wsl:{targets:[{distribution:'Ubuntu',changed:true,reload_required:false,migrated_sessions:1}]}}));
+  assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false','WSL metadata alone needs no reload');cases++;
+
   await load(page,{data_dir:'wsl'});
   await page.evaluate(()=>{
     const result={reload_required:true,local_reload_required:false,wsl:{targets:[{distribution:'Ubuntu',active:true,changed:true}],

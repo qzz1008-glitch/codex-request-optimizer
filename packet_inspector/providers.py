@@ -132,11 +132,12 @@ class ProviderManager:
             raise
         migration = migrate_sessions(self.link, sorted(plan.aliases), session_migrator, require_reload=any(
             provider_selection_changed(edit.source.text, edit.updated) for edit in plan.batch.edits))
-        changed = bool(plan.batch.edits or migration["changed"])
-        reload_required = bool(plan.batch.edits or migration.get("waiting_for_reload")
+        config_changed = bool(plan.batch.edits)
+        changed = bool(config_changed or migration["changed"])
+        reload_required = bool(config_changed or migration.get("waiting_for_reload")
                                or migration["changed"] and not migration.get("verified_after_reload"))
         return {"active": True, "changed": changed, "reload_required": reload_required,
-                "provider_count": plan.provider_count,
+                "config_changed": config_changed, "provider_count": plan.provider_count,
                 "config_files": len(plan.paths), "backups": backups + migration["backups"],
                 "warnings": [*plan.warnings, *migration["warnings"]],
                 "session_migration": migration,

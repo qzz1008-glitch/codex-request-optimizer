@@ -113,7 +113,12 @@ def managed_fields(record, name):
 
 
 def provider_policy_pending(record, policy):
-    return record.get("provider_policy") != policy and "previous_fields" not in record
+    return ("previous_fields" not in record and
+            (record.get("provider_policy") != policy or bool(record.get("provider_migration_waiting"))))
+
+
+def migration_pending(migration):
+    return bool(migration.get("waiting_for_reload") or migration.get("warnings"))
 
 
 def changes_provider(files, edits):
@@ -172,9 +177,10 @@ def remember_pending_settings(record, settings, *, retry_change=None):
             record.pop("retry_reload_baseline")
         else:
             pending.add("capacity_retry")
-    elif not settings:
-        pending.add("unrecorded")
+    set_pending_settings(record, pending)
 
+
+def set_pending_settings(record, pending):
     record["reload_required"] = bool(pending)
     if pending:
         record["pending_settings"] = sorted(pending)
@@ -489,6 +495,13 @@ class RemoteRelays:
                 document = tomlkit.parse((raw or b"").decode("utf-8-sig"))
                 active |= any(_get(document, field["keys"]) == (True, field["applied"])
                               for field in managed if isinstance(field["applied"], str))
+        # Older versions dropped the applied policy and added "connection" on
+        # every migration wait. Rebuild only that ambiguous reason from real
+        # config changes below. Keep disconnects and all independent notices.
+        if (active and record.get("enabled") and record.get("provider_migration_waiting")
+                and "provider_policy" not in record and "previous_fields" not in record
+                and "connection" in record.get("pending_settings", [])):
+            set_pending_settings(record, set(record["pending_settings"]) - {"connection"})
         warnings, migration = [], {}
         policy = self._provider_policy()
         reconcile = (action is None and active and record.get("enabled")
@@ -533,20 +546,15 @@ class RemoteRelays:
                                          api_key=snapshot.get("api_key"), provider_aliases=sorted(aliases),
                                          require_reload=changes_provider(files, edits), **account)
                     migration = outcome.get("session_migration", {})
-                    if migration.get("changed"):
-                        settings.add("connection")
-                    if outcome["changed"] or migration.get("changed"):
+                    if outcome["changed"] and (settings or retry_change):
                         remember_pending_settings(record, settings, retry_change=retry_change)
                     files.update(edits)
                 active = bool(endpoint)
                 if endpoint:
-                    waiting = bool(migration.get("waiting_for_reload") or migration.get("warnings"))
-                    record["provider_migration_waiting"] = waiting
-                    if waiting:
-                        remember_pending_settings(record, {"connection"})
-                        record.pop("provider_policy", None)
-                    else:
-                        record["provider_policy"] = policy
+                    # The policy was applied even if an old CLI still holds
+                    # the session index. Retry that work without a reload hint.
+                    record["provider_policy"] = policy
+                    record["provider_migration_waiting"] = migration_pending(migration)
                 else:
                     record.update(enabled=False, fields={})
                 record.pop("previous_fields", None)
@@ -578,17 +586,16 @@ class RemoteRelays:
             reconnect = self._call(host, "reconnect", **options, **account)
             result["codex_reconnect"] = reconnect
             result["codex_restart"] = reconnect["codex_restart"]
-            finalized = not record.get("provider_migration_waiting") or "session_migration" in reconnect
-            if not finalized and reconnect["state"] == "reloaded" and not reconnect.get("warning"):
-                reconnect["warning"] = "远程会话的 provider 迁移尚未完成，已保留待生效提醒。"
-            if record and reconnect["state"] == "reloaded" and not reconnect.get("warning") and finalized:
+            if record and reconnect["state"] == "reloaded" and not reconnect.get("warning"):
                 if "session_migration" in reconnect:
-                    record.pop("provider_migration_waiting", None)
-                record["reload_required"] = result["reload_required"] = False
-                record.pop("pending_settings", None)
+                    migration = reconnect["session_migration"]
+                    record["provider_migration_waiting"] = migration_pending(migration)
+                    if migration.get("warnings"):
+                        result["provider_warnings"] = migration["warnings"]
+                set_pending_settings(record, set())
                 record.pop("retry_reload_baseline", None)
-                result["pending_settings"] = []
-                if active:
+                result.update(reload_required=False, pending_settings=[])
+                if active or record.get("provider_migration_waiting"):
                     self._save(key, record)
                 else:
                     with self.guard:

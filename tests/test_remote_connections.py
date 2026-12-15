@@ -598,6 +598,19 @@ class RemoteScriptTests(unittest.TestCase):
         with closing(sqlite3.connect(database)) as db:
             self.assertEqual(db.execute("SELECT model_provider FROM threads").fetchone(), (PROVIDER,))
 
+    def test_reloaded_server_does_not_warn_when_a_separate_cli_delays_migration(self):
+        with closing(sqlite3.connect(self.root / "state_5.sqlite")) as db, db:
+            db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY,model_provider TEXT)")
+            db.execute("INSERT INTO threads VALUES ('existing','openai')")
+        self.writer_before = lambda *_: True
+        expected = {"config.toml": hashlib.sha256((self.root / "config.toml").read_bytes()).hexdigest()}
+        with self.ssh_app_server(signals_to_exit=2):
+            result = self.execute("tunnel_reconnect", home=str(self.root.resolve()), uid=1000,
+                                  expected=expected, provider_aliases=["openai"])
+        self.assertTrue(result["session_migration"]["waiting_for_reload"])
+        self.assertEqual(result["state"], "reloaded")
+        self.assertFalse(result["warning"])
+
     def test_ssh_reconnect_rejects_an_unrelated_or_unverifiable_listener(self):
         reasons = {
             "uid": "属于当前 SSH 账号",
@@ -993,6 +1006,78 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         self.assertNotIn("tunnel_reconnect", self.calls)
         self.assertFalse(resumed(self.host, "reconnect")["reload_required"])
         self.assertFalse(resumed(self.host, "images")["reload_required"])
+
+    def test_migration_alone_never_requests_reconnect_even_after_upgrade(self):
+        linked = self.relays(self.host, "activate")
+        key = linked["account_key"]
+        config = self.config.read_bytes()
+        # Older builds merged the migration wait into the connection notice
+        # and dropped the applied policy until the migration completed.
+        record = dict(self.relays.records())[key]
+        record.pop("provider_policy")
+        record.update(provider_migration_waiting=True, reload_required=True, pending_settings=["connection"])
+        self.relays._save(key, record)
+        database = self.root / "state_5.sqlite"
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY, model_provider TEXT)")
+            db.execute("INSERT INTO threads VALUES ('existing', 'openai')")
+        for waiting in (True, True, False):
+            self.old_writer = waiting
+            self.relays.retry_at.clear()
+            self.assertTrue(self.relays.needs_resume(self.host))
+            row = self.relays(self.host, None)
+            self.assertEqual(row["state"], "connected")
+            self.assertFalse(row["reload_required"])
+            self.assertEqual(row["pending_settings"], [])
+            saved = dict(self.relays.records())[key]
+            self.assertEqual(saved["provider_migration_waiting"], waiting)
+            self.assertNotIn("pending_settings", saved)
+            self.assertEqual(self.config.read_bytes(), config)
+        self.assertNotIn("tunnel_reconnect", self.calls)
+        self.relays.retry_at.clear()
+        self.assertFalse(self.relays.needs_resume(self.host))
+        with closing(sqlite3.connect(database)) as db:
+            self.assertEqual(db.execute("SELECT model_provider FROM threads").fetchone(), (PROVIDER,))
+
+    def test_migration_does_not_mask_real_settings_or_prevent_confirmed_reload(self):
+        self.old_writer = True
+        linked = self.relays(self.host, "activate")
+        key = linked["account_key"]
+        self.assertEqual(linked["pending_settings"], ["connection"])
+        self.relays.close()
+        resumed = self.manager()
+        self.assertEqual(resumed(self.host, None)["pending_settings"], ["connection"])
+
+        def ssh(host, action, **options):
+            if action == "tunnel_reconnect":
+                # A separate CLI is still open after the server has restarted.
+                return {"state": "reloaded", "codex_restart": {"supported": True},
+                        "session_migration": {"waiting_for_reload": True, "warnings": []}}
+            return self.ssh(host, action, **options)
+
+        resumed.ssh = ssh
+        reloaded = resumed(self.host, "reconnect")
+        self.assertFalse(reloaded["reload_required"])
+        self.assertFalse(reloaded["codex_reconnect"].get("warning"))
+        self.assertTrue(dict(resumed.records())[key]["provider_migration_waiting"])
+        self.assertEqual(resumed(self.host, None)["pending_settings"], [])
+        resumed.retry_limit = lambda: 30
+        self.assertEqual(resumed(self.host, None)["pending_settings"], ["capacity_retry"])
+        self.old_writer = False
+        self.assertEqual(resumed(self.host, None)["pending_settings"], ["capacity_retry"])
+        self.assertFalse(dict(resumed.records())[key]["provider_migration_waiting"])
+
+    def test_legacy_migration_notice_keeps_independent_settings_and_disconnect(self):
+        self.old_writer = True
+        key = self.relays(self.host, "activate")["account_key"]
+        record = dict(self.relays.records())[key]
+        record.pop("provider_policy", None)
+        record["pending_settings"] = ["connection", "image_analysis_mode"]
+        self.relays._save(key, record)
+        self.assertEqual(self.relays(self.host, None)["pending_settings"], ["image_analysis_mode"])
+        restored = self.relays(self.host, "restore")
+        self.assertEqual(restored["pending_settings"], ["connection", "image_analysis_mode"])
+        self.assertEqual(self.relays(self.host, None)["pending_settings"], restored["pending_settings"])
 
     def test_reverting_remote_retry_limit_clears_pending_notice(self):
         limit = 30

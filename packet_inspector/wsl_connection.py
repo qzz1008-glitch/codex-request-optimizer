@@ -545,9 +545,7 @@ class WslConnection:
                         # Complete any pending metadata check without reactivating the provider.
                         migration = manager.reconcile_sessions(routes, session_migrator=migrate)
                         update = {"changed": migration["changed"], "session_migration": migration,
-                                  "warnings": migration["warnings"],
-                                  "reload_required": migration.get("waiting_for_reload")
-                                  or migration["changed"] and not migration.get("verified_after_reload")}
+                                  "warnings": migration["warnings"], "reload_required": False}
                         storage, image_changed, active = {}, False, False
                     elif connected:
                         active = True
@@ -578,7 +576,8 @@ class WslConnection:
                                              if row["id"] == "wsl:" + directory.name else row
                                              for row in self.device_rows)
                     changed = bool(update.get("changed", update.get("reload_required")) or image_changed)
-                    reload_required = bool(update.get("reload_required") or image_changed)
+                    # A session index update does not change the running Codex configuration.
+                    reload_required = bool(update.get("config_changed", update.get("reload_required")) or image_changed)
                     migration = update.get("session_migration", {})
                     result["targets"].append({**target, "id": "wsl:" + directory.name, "active": active,
                                                "changed": changed, "reload_required": reload_required,

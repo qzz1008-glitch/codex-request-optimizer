@@ -49,7 +49,8 @@ class WslDevices:
         notices = self.server.restart_notices.snapshot()
         pending = {item["scope"] for item in notices["items"] if item["target"] == "wsl"}
         return [{**row, "kind": "wsl", "name": "WSL · " + row["distribution"],
-                 "reload_required": row["distribution"] in pending, "pending_settings": ["wsl"]}
+                 "reload_required": row["distribution"] in pending,
+                 "pending_settings": ["wsl"] if row["distribution"] in pending else []}
                 for row in rows]
 
     def _reconnect(self, identity):

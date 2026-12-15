@@ -408,8 +408,6 @@ def tunnel_control(home, options):
         result = reconnect_codex(home, finish_migration if options.get("provider_aliases") else None)
         if migration is not None and result["state"] == "reloaded":
             result["session_migration"] = migration
-            if not result["warning"] and (migration.get("warnings") or migration.get("waiting_for_reload")):
-                result["warning"] = "远程会话的 provider 迁移尚未完成，已保留待生效提醒。"
         return result
     raise ValueError("无效的远程接入操作。")
 

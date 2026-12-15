@@ -463,7 +463,7 @@ globalThis.InspectorRestartNotice = {
         const wslChanged=targets.some(row=>row.changed);
         const nativeChanged=!!(result.loopback_proxy?.changed||result.backup||result.backups?.length);
         if(result.local_reload_required??(nativeChanged||result.reload_required&&!wslChanged))mark("connection");
-        for(const row of targets)if(row.changed)mark("wsl","wsl",String(row.distribution||""));
+        for(const row of targets)if(row.reload_required??row.changed)mark("wsl","wsl",String(row.distribution||""));
       }
       save();render();
     }
