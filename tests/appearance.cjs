@@ -34,41 +34,42 @@ async function checkLogoMotion(page){
     el.click();
     await refreshStatus();
     const stable=lights.every(a=>el.getAnimations({subtree:true}).includes(a));
-    const track=el.querySelector('#header-logo-track'),paint=getComputedStyle(track);
-    const length=track.getTotalLength(),period=track.pathLength.baseVal;
-    const dash=parseFloat(paint.strokeDasharray);
-    const tipWidth=(dash*length/period+parseFloat(paint.strokeWidth))*svg.getScreenCTM().a;
-    const waves=[...el.querySelectorAll('.logo-wave')];
-    const loops=waves.map(wave=>wave.getAnimations()[0]);
-    const timing=loops.map(loop=>loop.effect.getTiming());
-    // Check the painted dashes themselves, including the mirrored copy and the wrap.
-    const visited=new Set();
-    let bothPainted=true;
+    const wave=el.querySelector('.logo-wave'),[loop]=wave.getAnimations();
+    const {duration,delay,easing}=loop.effect.getTiming();
+    const screen=svg.getScreenCTM(),width=wave.width.baseVal.value;
+    const stops=[...el.querySelectorAll('#header-logo-sheen stop')].map(stop=>+getComputedStyle(stop).stopOpacity);
+    // Sample each arrow and ribbon, plus open space that must never show the light.
+    const points=coords=>coords.map(([x,y])=>new DOMPoint(x,y).matrixTransform(screen));
+    const parts=points([[68,100],[76,212],[72,40],[212,112]]);
+    const gaps=points([[20,72],[40,180],[184,32],[205,207]]);
     const original=svg.style.pointerEvents;
     svg.style.pointerEvents='visiblePainted';
+    const beams=point=>document.elementFromPoint(point.x,point.y)===wave;
+    const lit=new Set();
+    let clipped=true,clearWrap=true,overlap=false;
     for(let i=0;i<40;i++){
-      for(const loop of loops)loop.currentTime=loop.effect.getTiming().duration*i/40;
-      for(let j=0;j<80;j++){
-        if(track.isPointInStroke(track.getPointAtLength(length*j/80)))visited.add(j);
+      loop.currentTime=duration*(1+i/40)+delay;
+      const inverse=wave.getScreenCTM().inverse();
+      const covered=parts.filter(beams);
+      for(const point of covered){
+        if(Math.abs(point.matrixTransform(inverse).x-width/2)<width/8)lit.add(point);
       }
-      for(const wave of waves){
-        const offset=parseFloat(getComputedStyle(wave).strokeDashoffset);
-        const center=(period+dash/2-offset)%period;
-        const point=track.getPointAtLength(center*length/period).matrixTransform(wave.getScreenCTM());
-        bothPainted&&=wave.contains(document.elementFromPoint(point.x,point.y));
-      }
+      if(i===0||i===39)clearWrap&&=covered.length===0;
+      overlap||=covered.length>1;
+      clipped&&=!gaps.some(beams);
     }
     svg.style.pointerEvents=original;
-    return {continuous,stable,fixedColors,tipWidth,tip:paint.stroke,timing,bothPainted,visited:visited.size};
+    return {continuous,stable,fixedColors,count:lights.length,duration,easing,stops,
+      width:width*screen.a,lit:lit.size,overlap,clipped,clearWrap};
   });
-  assert.ok(motion.continuous&&motion.stable,'Clicks and polling leave the continuous highlights running');
+  assert.ok(motion.continuous&&motion.stable,'Clicks and polling leave the sweep running');
   assert.ok(motion.fixedColors,'The underlying logo colors stay fixed');
-  assert.equal(motion.timing.length,2);
-  assert.ok(motion.timing.every(t=>t.duration===1800&&t.easing==='linear'));
-  assert.equal(Math.abs(motion.timing[1].delay-motion.timing[0].delay),450);
-  assert.ok(motion.tipWidth>=2.5&&motion.tipWidth<=3.5&&luminance(motion.tip)>.85,'The bright tip spans about 3px');
-  assert.ok(motion.bothPainted,'Both highlights are on top of the mark throughout the cycle');
-  assert.equal(motion.visited,80,'The bright stroke travels the full length of the ribbon');
+  assert.equal(motion.count,1,'The entire logo shares one light');
+  assert.ok(motion.duration===2200&&motion.easing==='linear'&&motion.clearWrap);
+  assert.ok(motion.width>14&&motion.stops[0]===0&&motion.stops.at(-1)===0&&Math.max(...motion.stops)>.7,
+    'The wide band fades to transparent at both edges');
+  assert.equal(motion.lit,4,'The bright center reaches both arrows and both ribbons');
+  assert.ok(motion.overlap&&motion.clipped,'The light spans the mark without filling its gaps');
   for(const media of [{reducedMotion:'reduce'},{forcedColors:'active',reducedMotion:'no-preference'}]){
     await page.emulateMedia(media);
     assert.equal(await logo.evaluate(el=>el.getAnimations({subtree:true}).length),0,'Accessibility overrides keep the original logo static');

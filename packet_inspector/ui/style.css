@@ -192,14 +192,12 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 :root[data-client-animations=false]{--ui-motion:reduce}
 @media (forced-colors:none){
   @container style(--ui-motion:full){
-    #header-logo-funnel-outline{filter:brightness(.84)}
-    .logo-flow{display:inline;--travel-time:1.8s}
-    .logo-wave{animation:logo-flow var(--travel-time) linear calc(-.5 * var(--travel-time)) infinite}
-    .logo-wave-lower{animation-delay:calc(-.25 * var(--travel-time))}
+    .logo-flow{display:inline}
+    .logo-wave{animation:logo-flow 2.2s linear -.8s infinite}
   }
 }
-/* One full dash pattern per cycle, in header-logo-track's pathLength units. */
-@keyframes logo-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:300}}
+/* Clear both sides of the 256-unit mark, including the slant of the light. */
+@keyframes logo-flow{from{transform:translateX(-160px)}to{transform:translateX(352px)}}
 .header-actions{display:flex;flex:none;align-items:center;position:relative;margin-inline-start:auto;gap:12px}
 
 /* Only the details pane takes the remaining window width. */
