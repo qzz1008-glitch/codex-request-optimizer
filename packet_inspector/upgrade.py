@@ -19,7 +19,7 @@ from packet_inspector.downloaded_launcher import DownloadedLauncher, is_settings
 from packet_inspector.entry_port import configured_port
 from packet_inspector.locking import file_lock
 from packet_inspector.managed_runtime import (application_payload, embedded_resources, install_runtime,
-                                              retry_windows_replace, sha256_file as digest)
+                                              sha256_file as digest)
 from packet_inspector.window_lifecycle import EXIT_PROPERTY, request_window_exit
 from packet_inspector.frontend_dev import (FIRST_RUN_PENDING, BuildProfile, load_profile,
                                           installed_profile, remember_upgrade_profile)
@@ -119,7 +119,7 @@ class Upgrade:
         self.progress(message)
 
     def _save_journal(self):
-        retry_windows_replace(atomic_json, self.data_dir / "upgrade-result.json", self.journal)
+        atomic_json(self.data_dir / "upgrade-result.json", self.journal)
 
     def _wait_worker(self, identity, seconds=STARTUP_SECONDS):
         def ready():

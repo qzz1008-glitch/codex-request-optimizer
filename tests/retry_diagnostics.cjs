@@ -56,7 +56,7 @@ Object.assign(context, {
 vm.runInContext(source.split(/\r?\n/).filter(line=>/^function (originalBytes|compressedBytes|auxiliarySessionKind|sessionTitle)\(|^const (states|auxiliaryLabels)\b/.test(line)).join('\n'),context);
 vm.runInContext(source.slice(source.indexOf('function panel('),source.indexOf('function table(')),context);
 vm.runInContext(source.slice(source.indexOf('function fact('),source.indexOf('function showTab(')),context);
-vm.runInContext(source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('function cacheRequestPurpose(')),context);
+vm.runInContext(source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('const dateFormat =')),context);
 vm.runInContext(source.slice(source.indexOf('function localImagePath('),source.indexOf('function renderHeaders(')),context);
 vm.runInContext(source.slice(source.indexOf('function renderProtectionPanelState('),source.indexOf('function bars(')),context);
 vm.runInContext(source.slice(source.indexOf('function renderHeaders('),source.indexOf('async function setInterfaceLanguage(')),context);

@@ -15,7 +15,6 @@
   <div id="app-window" class="app-window">
   <header class="app-header">
     <div class="brand" aria-hidden="true">
-      <!-- Inline the product mark so older desktop hosts need no extra asset route. -->
       <svg viewBox="0 0 256 256" width="28" height="28" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient id="header-logo-input-flow" gradientUnits="userSpaceOnUse" x1="8" y1="128" x2="119.78" y2="128">
@@ -485,7 +484,7 @@
           <p id="startup-hint" class="muted help runtime-inline-hint">登录 Windows 后自动启动</p>
         </div>
       </div>
-      <div id="sharing-tab-setting" class="settings-row" data-settings-field="sharing_tab_enabled" hidden>
+      <div id="sharing-tab-setting" class="settings-row" data-settings-field="sharing_tab_enabled">
         <span id="sharing-tab-label" class="settings-key">共享功能</span>
         <div class="settings-controls">
           <div class="settings-switch"><input id="sharing-tab-enabled" type="checkbox" switch role="switch" aria-labelledby="sharing-tab-label" aria-describedby="sharing-tab-hint" disabled></div>
@@ -536,7 +535,6 @@
           </div>
         </div>
       </div>
-      <p id="packet-size-message" data-feedback-source data-feedback-target="settings-inline-feedback" class="help" role="status" hidden></p>
       <div class="settings-row">
         <span id="image-analysis-mode-label" class="settings-key">解图优化</span>
         <div class="settings-controls">
@@ -586,7 +584,6 @@
           </div>
         </div>
       </div>
-      <p id="runtime-settings-message" data-feedback-source data-feedback-target="settings-inline-feedback" class="help" role="status" hidden></p>
     </section>
     <section id="compression-settings" aria-labelledby="compression-settings-title">
       <h3 id="compression-settings-title">传输压缩</h3>
@@ -662,7 +659,7 @@
         </div>
       </div>
       <p id="entry-port-message" data-feedback-source data-feedback-target="settings-inline-feedback" class="help" role="status" hidden></p>
-      <div id="sharing-settings" hidden>
+      <div id="sharing-settings">
         <div class="settings-row entry-port-row" data-settings-field="sharing_port">
           <span id="sharing-port-label" class="settings-key">额度共享</span>
           <div class="settings-controls">
@@ -721,7 +718,7 @@
             <input id="server-address" type="text" aria-label="服务器地址或发行版名称" maxlength="255" autocomplete="off" spellcheck="false">
             <button id="server-append" type="button">添加</button>
           </div>
-          <p id="server-targets-message" class="help muted" role="status" hidden></p>
+          <p id="server-targets-message" data-feedback-inline class="help muted" role="status" hidden></p>
         </div>
       </div>
       <div class="settings-row">

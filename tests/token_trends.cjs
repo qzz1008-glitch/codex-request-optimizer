@@ -5,7 +5,7 @@ const classSource=source.slice(source.indexOf('function motionEnabled('),source.
   source.slice(source.indexOf('function isTrendGeneration('),source.indexOf('tokenTrendView=new TokenTrendView('));
 const helpers=source.split(/\r?\n/).filter(line=>/^function (tokenVersion|compressedBytes|originalBytes|uploadBytes|compact)\(/.test(line)||/^const (auxiliaryLabels|OTHER_SESSION_GROUP)=/.test(line)).join('\n');
 const sessionHelpers=source.slice(source.indexOf('function auxiliarySessionKind('),source.indexOf('function purposeFromMetadata('));
-const requestHelpers=source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('function cacheRequestPurpose('))+
+const requestHelpers=source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('const dateFormat ='))+
   source.slice(source.indexOf('function hasModelTokenUsage('),source.indexOf('function requestKind('));
 const usageHelpers=source.slice(source.indexOf('function overflowApplied('),source.indexOf('function listTokens('))+
   source.slice(source.indexOf('function sortInputTokens('),source.indexOf('function sortedTokenPackets('));
@@ -1083,7 +1083,7 @@ function eventRows(){return [
  await test('large histories query bounded pages around older viewports',()=>clocked(async()=>{
   const queries=[],old=packet(1301,{created:now-18.5*3600,upstream_usage:{input_tokens:100},outbound_wire_bytes:1000}),recent=packet(1302,{created:now-60,upstream_usage:{input_tokens:200},outbound_wire_bytes:2000});
   const {result}=rendered([recent],{status:()=>({storage:{revision:1,count:50000,oldest_created:now-48*3600}}),api:async path=>{queries.push(new URL(path,'http://fixture').searchParams);return[recent,old];}});
-  result.pan(-18*3600);await result.refresh(true);assert.equal(queries.length,1);assert.equal(queries[0].get('limit'),'50');
+  result.pan(-18*3600);await result.refresh(true);assert.equal(queries.length,1);assert.equal(queries[0].get('limit'),'300');
   assert.ok(Number(queries[0].get('before'))<now-12*3600);assert.ok(Math.abs(Number(queries[0].get('before'))-Number(queries[0].get('since'))-12*3600)<.01);
   for(const chart of result.charts)assert.deepEqual(Array.from(chart.points,point=>point.packet.id),[old.id]);
   result.seek(1);await result.refresh(true);assert.equal(queries.length,2);assert.equal(queries[1].get('before'),null);
@@ -1269,14 +1269,16 @@ function eventRows(){return [
    assert.equal(chartNodes(chart,'trend-curve')[0],paths[i]);assert.equal(chart.points.length,300);
   }
  });
- await test('old backends use small pages and discard response payloads while retaining real usage',async()=>{
-  const queries=[],rows=Array.from({length:53},(_,i)=>packet(i+1,{upstream_usage:{input_tokens:i,payload:'x'.repeat(10000)},reported_usage:{input_tokens:500000},capacity_retry_diagnostic:{events:['private']}}));
-  const result=view({status:()=>({storage:{revision:1}}),api:async path=>{
-   const q=new URL(path,'http://fixture').searchParams;queries.push(q);if(q.get('direction')==='asc')return[rows.at(-1)];const start=q.has('after')?rows.findIndex(p=>p.id===q.get('after'))+1:0;return rows.slice(start,start+Number(q.get('limit')));
+ await test('trend pages use the compact relay view and a single cursor per batch',async()=>{
+  const queries=[],rows=Array.from({length:305},(_,i)=>packet(i+1,{created:now-i,upstream_usage:{input_tokens:i}}));
+  const result=view({status:()=>({storage:{revision:1,oldest_created:rows.at(-1).created}}),api:async path=>{
+   const q=new URL(path,'http://fixture').searchParams;queries.push(q);
+   const start=q.has('after')?rows.findIndex(row=>row.id===q.get('after'))+1:0;
+   return rows.slice(start,start+Number(q.get('limit')));
   }});
-  await result.refresh();assert.equal(result.packets.size,53);assert.equal(queries.length,3);assert.equal(queries[0].get('direction'),'asc');assert.equal(queries[0].get('limit'),'1');
-  for(const q of queries.slice(1)){assert.equal(q.get('limit'),'50');assert.equal(q.get('view'),'trend');assert.ok(Number(q.get('since'))<=rows.at(-1).created);assert.equal(q.get('before'),null);}
-  for(const row of result.packets.values()){assert.deepEqual(Object.keys(row.upstream_usage),['input_tokens']);assert.equal(row.reported_usage,undefined);assert.equal(row.capacity_retry_diagnostic,undefined);}
+  await result.refresh();assert.equal(result.packets.size,305);assert.equal(queries.length,2);
+  for(const q of queries){assert.equal(q.get('limit'),'300');assert.equal(q.get('view'),'trend');assert.equal(q.get('direction'),'desc');}
+  assert.equal(result.packets.get(rows[302].id).upstream_usage.input_tokens,302);
  });
  await test('dense curves retain every hover point and event marker with bounded ordinary dots',()=>{
   const rows=Array.from({length:12000},(_,i)=>packet(i+1,{created:now-i/4,upstream_usage:{input_tokens:1000+i},outbound_wire_bytes:200000+i,...(i%1000===0?{usage_override_applied:true}: {})}));
@@ -1298,21 +1300,22 @@ function eventRows(){return [
   release([packet(1201,{created:now-60})]);await loading;
   assert.ok(result.hours>=selected&&result.hours<selected+.001);assert.ok(result.rangeLimit()>5.6);assert.equal(reads,1);
  });
- await test('legacy range lookup finishes before paged history and unknown bounds cannot zoom to twelve hours',async()=>{
-  let rangeRelease,pageRelease,enteredRange,enteredPage;const rangeStarted=new Promise(resolve=>enteredRange=resolve),pageStarted=new Promise(resolve=>enteredPage=resolve),queries=[];
-  const {result,ids}=rendered([],{status:()=>({storage:{revision:1}}),api:path=>{
-   const q=new URL(path,'http://fixture').searchParams;queries.push(q);
-   if(q.get('direction')==='asc'){enteredRange();return new Promise(resolve=>rangeRelease=resolve);}
-   enteredPage();return new Promise(resolve=>pageRelease=resolve);
+ await test('unknown bounds block zoom until status supplies the actual range',async()=>{
+  let storage={revision:1},reads=0;
+  const {result,ids}=rendered([],{status:()=>({storage}),api:async path=>{
+   const q=new URL(path,'http://fixture').searchParams;reads++;
+   assert.equal(q.get('direction'),'desc');
+   return [packet(1203,{created:now-30})];
   }});
   const slider=ids.get('trend-range-slider');assert.equal(result.boundsReady,false);
   assert.equal(slider.disabled,true);assert.equal(Number(slider.max),1);result.setRange(12);assert.equal(result.hours,1);
   ids.get('trend-charts').events.get('wheel').callback({deltaY:120,preventDefault(){assert.fail('unknown bounds intercepted zoom');}});assert.equal(result.hours,1);
   let prevented=false;ids.get('trend-charts').events.get('wheel').callback({deltaY:120,ctrlKey:true,preventDefault(){prevented=true;}});assert.equal(prevented,true);assert.equal(result.hours,1);
-  const loading=result.refresh();await rangeStarted;assert.equal(queries.length,1);assert.equal(slider.disabled,true);
-  rangeRelease([packet(1202,{created:now-5.6*3600})]);await pageStarted;
-  assert.equal(slider.disabled,false);assert.ok(result.rangeLimit()>5.6&&result.rangeLimit()<5.61);result.setRange(12);
-  pageRelease([packet(1203,{created:now-30})]);await loading;assert.ok(result.hours>5.6&&result.hours<5.61);assert.equal(queries.length,2);
+  await result.refresh();assert.equal(reads,1);assert.equal(slider.disabled,true);
+  storage={revision:2,oldest_created:now-5.6*3600};
+  await result.refresh();assert.equal(reads,2);assert.equal(slider.disabled,false);
+  assert.ok(result.rangeLimit()>5.6&&result.rangeLimit()<5.61);result.setRange(12);
+  assert.ok(result.hours>5.6&&result.hours<5.61);
  });
  await test('canceled range discovery cannot overwrite newer metadata',async()=>{
   let release;const result=view({status:()=>({storage:{revision:1}}),api:()=>new Promise(resolve=>release=resolve)});result.boundsReady=false;
@@ -1324,7 +1327,8 @@ function eventRows(){return [
  await test('empty and failed range discovery stay bounded and can recover without a guessed maximum',async()=>{
   const {result,ids}=rendered([],{status:()=>({storage:{revision:1}}),api:async()=>{throw Error('offline');}});
   await result.refresh();assert.equal(result.error,true);assert.equal(ids.get('trend-range-slider').disabled,true);assert.equal(result.rangeLimit(),1);
-  result.services.api=async()=>[];await result.refresh();assert.equal(result.error,false);assert.equal(result.boundsReady,true);assert.equal(result.rangeLimit(),1);assert.equal(ids.get('trend-range-slider').disabled,false);
+  result.services.status=()=>({storage:{revision:1,oldest_created:null}});
+  result.services.api=async()=>[];await result.refresh();assert.equal(result.error,false);assert.equal(result.boundsReady,true);assert.equal(result.rangeLimit(),1);
   result.services.status=()=>({storage:{revision:2,oldest_created:now-24*3600}});await result.refresh();assert.equal(result.rangeLimit(),12);
  });
  console.log(JSON.stringify({passed:checks}));

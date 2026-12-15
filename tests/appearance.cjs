@@ -437,13 +437,13 @@ async function run(){
   const browser=await chromium.launch({executablePath,headless:true});
   try {
     const context=await browser.newContext({viewport:{width:1280,height:760},colorScheme:'dark',reducedMotion:'no-preference'});
-    const status={profile:{active:false},storage:{count:0,stored:0,revision:1},max_packets:2000,ui_language:'zh'};
+    const status={profile:{active:false},sharing_tab_enabled:true,storage:{count:0,stored:0,revision:1},max_packets:2000,ui_language:'zh'};
     const responses={
       '/api/status':status,'/api/context-settings':{context_tokens:null,compact_tokens:null,max_context_tokens:500000},
       '/api/packet-filters':{statuses:[],kinds:[],threads:[]},'/api/packets':[],
       '/api/session-summaries':{state:'available',sessions:[]},'/api/connections':{targets:[]},'/api/updates':{state:'idle'}
     };
-    let saved='light',rejectSave=false,olderDesktop=false;
+    let saved='light',rejectSave=false;
     const writes=[],acknowledgements=[];
     await context.route('http://appearance.test/**',async route=>{
       const request=route.request(),url=new URL(request.url()),endpoint=url.pathname;
@@ -463,7 +463,7 @@ async function run(){
       const extension=path.extname(file),types={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
       if(!types[extension])return route.fulfill({status:404});
       let body=fs.readFileSync(path.join(assets,file),'utf8');
-      if(extension==='.html'&&!olderDesktop){
+      if(extension==='.html'){
         body=body.replace('name="color-scheme" content="light"',`name="color-scheme" content="${saved==='system'?'light dark':saved}" data-saved-theme="${saved}"`);
       }
       return route.fulfill({contentType:types[extension]+'; charset=utf-8',body});
@@ -578,13 +578,13 @@ async function run(){
     await page.emulateMedia({colorScheme:'dark'});
     assert.equal(await scheme(page),'light');
 
-    olderDesktop=true;
     await page.goto('http://appearance.test/');await open();
     const count=writes.length;
     await dark.click();await save();
     await page.waitForFunction(()=>uiAppearance.theme==='dark'&&!settingsSaving);
     await page.reload();await waitForTheme(page,true);
-    assert.equal(writes.length,count,'A hot reload under an older desktop can use local storage');
+    assert.equal(writes.length,count+1);
+    assert.deepEqual(writes.at(-1),['/api/appearance',{theme:'dark'}]);
 
     const gear=page.locator('#settings-open'),dot=page.locator('#settings-open.has-update');
     const gearBounds=await gear.boundingBox();
@@ -618,15 +618,15 @@ async function run(){
     assert.equal(await dot.count(),0);
     assert.deepEqual(acknowledgements.map(item=>item.version),['1.1.0','1.2.0']);
     release.latest_version='1.3.0';
-    delete release.seen_version;
+    release.seen_version='1.2.0';
     await page.evaluate(()=>loadUpdates());
     await dot.waitFor({state:'visible'});
     await open();await close();await page.reload();
     await page.waitForFunction(()=>updateStatus?.latest_version==='1.3.0');
-    assert.equal(await dot.count(),0,'Older services remember this release in the browser');
-    assert.equal(acknowledgements.length,2,'No new commands are sent to legacy services');
+    assert.equal(await dot.count(),0,'Acknowledgements survive reloading the page');
+    assert.equal(acknowledgements.at(-1).version,'1.3.0');
     assert.deepEqual(errors,[]);
-    console.log('Appearance: segmented controls, keyboard preview, saving, tray synchronization, legacy preferences and contrast passed.');
+    console.log('Appearance: segmented controls, keyboard preview, saving, tray synchronization, persistent preferences and contrast passed.');
   } finally {await browser.close();}
 }
 

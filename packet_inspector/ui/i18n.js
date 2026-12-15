@@ -1,7 +1,6 @@
 "use strict";
 
-// The desktop supplies its saved choice before paint. Storage also keeps the
-// tray in sync and covers hot-reloaded pages hosted by an older desktop.
+// The desktop supplies the saved choice before paint. Storage events keep the tray in sync.
 globalThis.uiAppearance = (() => {
   const meta = document.querySelector?.('meta[name="color-scheme"]');
   const storageKey = "packet-inspector-theme";
@@ -20,10 +19,8 @@ globalThis.uiAppearance = (() => {
       globalThis.dispatchEvent(new Event("inspector-appearance-change"));
     }
   }
-  let initial = saved;
   if (meta) {
-    if (!initial) try { initial = localStorage.getItem(storageKey); } catch (_) {}
-    theme = normalize(initial);
+    theme = normalize(saved);
     render();
     system?.addEventListener("change", render);
     globalThis.addEventListener("storage", event => {
@@ -46,7 +43,6 @@ globalThis.uiAppearance = (() => {
     get theme() { return theme; },
     get activeTheme() { return preview ?? theme; },
     get dark() { return dark; },
-    persistent: !!saved,
     previewTheme,
     setTheme
   };
@@ -121,7 +117,6 @@ const uiI18n = (() => {
     "远程 Codex 旧后台退出超时，待生效提醒已保留。":"The previous remote Codex backend timed out while shutting down. The pending configuration notice has been retained.",
     "请选择一台服务器重新连接 Codex。":"Select one server to reconnect Codex.",
     "服务器未确认 Codex 重载结果，请刷新状态后检查。":"The server did not confirm the Codex reload. Refresh to check.",
-    "当前运行版本不支持设备接入管理，请更新 EXE 后使用。":"Update the EXE to use device connection management with the running version.",
     "确认接入范围":"Confirm connection scope",
     "本机":"Local",
     "接入服务器":"Connect server",
@@ -269,7 +264,6 @@ const uiI18n = (() => {
     "已用额度应为 0 到 1,000,000 美元。":"Used quota must be between USD 0 and USD 1,000,000.",
     "已用额度":"Used quota",
     "只能修改额度凭据的已用额度。":"Used quota can only be edited for quota credentials.",
-    "当前后台不支持修改已用额度，请更新软件。":"This backend does not support editing used quota. Update the app.",
     "期限至少为一天，也可选择无期限。":"Expiry must be at least one day away, or have no expiry.",
     "共享额度现按美元设置，请更新客户端。":"Shared quota now uses USD budgets. Update your client.",
     "共享时长不在允许范围。":"The sharing duration is outside the allowed range.",
@@ -283,7 +277,6 @@ const uiI18n = (() => {
     "拖动排序":"Drag to reorder",
     "凭据排序参数无效。":"Invalid credential order parameters.",
     "只能在同一凭据列表内调整顺序。":"Reorder credentials within the same list.",
-    "当前后台不支持凭据排序，请更新软件后重试。":"This backend does not support credential reordering. Update the app and try again.",
     "由提供方管理":"Managed by the provider",
     "名称应为 1 到 80 个字符。":"The name must contain 1 to 80 characters.",
     "期限":"Expiry",
@@ -378,7 +371,6 @@ const uiI18n = (() => {
     "周日":"Sun",
     "按提供方本机时间，在所选当天零点刷新。":"Resets at midnight on the selected day in the provider's local time.",
     "请选择周一至周日，或选择不刷新。":"Choose Monday through Sunday, or select No reset.",
-    "当前后台不支持选择刷新日期，请更新软件。":"This backend does not support choosing a reset day. Update the app.",
     "每周重置":"Weekly reset",
     "是":"Yes",
     "否":"No",
@@ -387,8 +379,8 @@ const uiI18n = (() => {
     "用量缺失":"Missing usage",
     "未计价":"Unpriced",
     "出口只统计流量，不读取对话。借入记录显示最近同步值。":"Exits record traffic totals without reading conversations. Borrowed credentials show their last synced values.",
-    "当前后台不支持凭据管理，请更新软件。":"Update the application to use credential management.",
-    "当前后台不支持删除凭据，请更新软件后重试。":"This backend does not support deleting credentials. Update the app and try again.",
+
+
     "借入中":"Borrowing",
     "借出中":"Lending",
     "出口已共享":"Sharing exit",
@@ -445,7 +437,6 @@ const uiI18n = (() => {
     "复制出口链接":"Copy exit link",
     "出口链接":"Exit link",
     "网络出口":"Network exit",
-    "当前后台不支持独立额度与出口共享，请更新软件。":"This backend does not support independent quota and exit sharing. Update the app.",
     "使用本机额度和共享出口时，主页面需保持接入。":"When using local quota through a shared exit, keep the main page connected.",
     "从哪里出网":"Route through",
     "额度提供方的本机出口":"Quota provider’s physical exit",
@@ -526,9 +517,7 @@ const uiI18n = (() => {
     "进行中":"In progress",
     "到期":"Expires",
     "提供方":"Owner",
-    "当前后台不支持共享，请更新软件后使用。":"Update the app to use sharing with this backend.",
     "共享操作失败。":"Sharing action failed.",
-    "当前后台不支持共享用量与隐私隔离，请更新软件。":"Update the app backend to use sharing accounting and privacy isolation.",
     "共享已开启。将链接发给同事即可连接。":"Sharing started. Send the link to your colleague to connect.",
     "共享已停止，旧链接已失效。":"Sharing stopped. The previous link is no longer valid.",
     "已更换链接，旧链接已失效。":"Link replaced. The previous link is no longer valid.",
@@ -598,9 +587,6 @@ const uiI18n = (() => {
     "此端口被其他程序占用，请先释放端口。":"This port is in use by another program. Free it before continuing.",
     "此端口正在使用另一个数据目录。":"This port is using a different data folder.",
     "此端口正在使用另一份 Codex 配置。":"This port is using a different Codex configuration.",
-    "无法读取当前中转版本。":"Unable to read the current relay version.",
-    "无法读取中转配置目录。":"Unable to read the relay configuration folder.",
-    "入口端口配置暂不可用。":"Entry port settings are temporarily unavailable.",
     "版本更新功能暂不可用。":"Updates are temporarily unavailable.",
     "入口端口配置格式无效。":"Invalid entry port configuration format.",
     "入口端口配置无效，请重新保存。":"Invalid entry port configuration. Save it again.",
@@ -711,7 +697,6 @@ const uiI18n = (() => {
     "无法打开目录，请检查路径和权限。":"Unable to open the folder. Check the path and permissions.",
     "打开路径":"Open folder",
     "在文件夹中显示":"Show in folder",
-    "更新桌面程序后可在文件夹中选中图片。":"Update the desktop app to select the image in its folder.",
     "查看图片":"View image",
     "快速预览":"Quick preview",
     "关闭图片预览":"Close image preview",
@@ -719,7 +704,6 @@ const uiI18n = (() => {
     "滚轮或加减键缩放，按住左键拖动或用方向键移动，双击或按 0 恢复适应窗口。":"Scroll or press plus or minus to zoom. Drag or use the arrow keys to pan. Double-click or press 0 to fit the image.",
     "正在加载图片…":"Loading image…",
     "无法预览图片，请检查文件是否仍可访问。":"Unable to preview this image. Check that the file is still accessible.",
-    "更新应用后可快速预览远端图片。":"Update the app to preview remote images.",
     "请选择有效的本地图片路径。":"Select a valid local image path.",
     "图片不存在。":"The image does not exist.",
     "当前系统不支持查看图片。":"Opening images is unavailable on this system.",
@@ -747,7 +731,6 @@ const uiI18n = (() => {
     "次":"times",
     "打开主窗口":"Open main window",
     "无法完成操作，请稍后重试。":"Unable to complete the action. Please try again.",
-    "托盘窗口需要更新，请升级并重新打开本软件。":"The tray window needs updating. Upgrade and reopen this application.",
     "窗口操作":"Window controls",
     "开发版":"Dev",
     "最小化":"Minimize",
@@ -1190,7 +1173,6 @@ const uiI18n = (() => {
     "触发会话压缩的上下文阈值，未设置时为窗口上限的 90%":"Context threshold for automatic compaction. If unset, uses 90% of the context window limit",
     "模型默认值":"Model defaults",
     "关闭模型默认值":"Close model defaults",
-    "当前中转版本未提供模型默认值":"This relay version does not provide model defaults",
     "暂未读取到本机模型默认值":"No model defaults could be read from the local catalog",
     "默认":"Default",
     "调整有效上下文":"Adjust context window",

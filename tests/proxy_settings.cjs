@@ -242,7 +242,7 @@ let browser,cases=0;
       await page.evaluate(()=>setProxyTestStatus());
     }
   }
-  await page.evaluate(()=>{state.status.proxy_settings_supported=false;fillProxySettings();});
+  await page.evaluate(()=>{state.status.proxy_settings=null;fillProxySettings();});
   assert.equal(await page.locator('#proxy-settings').isVisible(),false);cases++;
   console.log(JSON.stringify({proxy_settings:'passed',browser_cases:cases}));
 })().catch(error=>{console.error(error.stack);process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();});

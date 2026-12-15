@@ -18,6 +18,7 @@ import time
 from urllib.parse import urlsplit
 
 from .http_io import discard_small_body
+from .managed_runtime import retry_windows_replace
 from .startup_diagnostics import STARTUP_SECONDS, StartupTrace, startup_environment, startup_wait_seconds, wait_for_startup
 from .worker_bootstrap import (PREPARED_WORKER_ENV, WORKER_GATE_ENV, hold_worker_start,
                                permit_worker_start, watch_worker_process)
@@ -39,7 +40,9 @@ def atomic_json(path, value):
             json.dump(value, stream, ensure_ascii=False, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
-        temporary.replace(path)
+        # Readers of routing and update state may briefly block replacement
+        # on Windows. Only retry the rename of the already flushed snapshot.
+        retry_windows_replace(temporary.replace, path)
     finally:
         temporary.unlink(missing_ok=True)
 

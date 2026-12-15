@@ -9,7 +9,7 @@ function extract(start,end) {
 function fixture() {
   const elements=new Map();
   const element=id=>{
-    if(!elements.has(id))elements.set(id,{id,hidden:false,disabled:false,textContent:'',value:'',children:[],
+    if(!elements.has(id))elements.set(id,{id,dataset:{},hidden:false,disabled:false,textContent:'',value:'',children:[],
       get firstChild(){return this.children[0];},classList:{add(){}},querySelectorAll:()=>[],
       setAttribute(){},removeAttribute(){},append(...values){this.children.push(...values);},replaceChildren(...values){this.children=values;}});
     return elements.get(id);
@@ -29,19 +29,18 @@ function fixture() {
     el:(tag,cls,text)=>({...element(Symbol(tag)),tag,cls,text}),
     reconcileContent:(node,content)=>node.replaceChildren(content),
     document:{createDocumentFragment:()=>element(Symbol('fragment'))},
-    kind:value=>value,signed:value=>String(value),bytes:value=>String(value),calls,elements,tables:[],
-    panel:title=>({...element(Symbol('panel')),title}),fact(node,label,value){node.append({label,value});},
-    table(headers,rows){const result={...element(Symbol('table')),headers,rows};context.tables.push(result);return result;}
+    kind:value=>value,signed:value=>String(value),bytes:value=>String(value),calls,elements,
+    breakdownComparison:null,expandedBreakdownRows:new Set(),isToolSearch:()=>false,
   };
   vm.createContext(context);
   vm.runInContext(extract('function requestTextMessages(','function copyRequestBody('),context);
   vm.runInContext(extract('function requestTextSearchHits(','async function searchBody('),context);
   vm.runInContext(extract('async function loadTree(path)','async function goPath(path)'),context);
-  vm.runInContext(extract('function retainedReasoningEncryptedBytes(','function focusRequestBodyLine('),context);
+  vm.runInContext(extract('function retainedReasoningItemBytes(','function focusRequestBodyLine('),context);
   vm.runInContext(source.split(/\r?\n/).filter(line=>/^function compressedBytes\(/.test(line)).join('\n'),context);
-  vm.runInContext(extract('function packetDiffRows(','function requestImagePaths('),context);
+  vm.runInContext(extract('function reasoningItemCiphertextBytes(','function localImagePath('),context);
   vm.runInContext(extract('function packetDetailVersion(','function renderProtectionPanelState('),context);
-  vm.runInContext(extract('function inputBreakdown(','function jsonValueNode('),context);
+  vm.runInContext(extract('function inputGroupRows(','function jsonValueNode('),context);
   return context;
 }
 (async()=>{
@@ -76,26 +75,20 @@ function fixture() {
     assert.equal(c.$('tree-query').disabled,false);
     passed++;
   }
-  {
-    const c=fixture();
-    c.api=async()=>({state:'details_unavailable'});
-    c.compressedDelta=async()=>{throw Error('Missing details must not generate a diff');};
-    await c.loadDiff();
-    assert(c.$('diff-content').children[0].text.includes('无法取得可比较的统计信息'));
-    assert.equal(c.state.diffAvailable,true);
-    passed++;
-  }
-  {
-    const c=fixture();c.api=async()=>null;
-    c.compressedDelta=async()=>{throw Error('Missing previous request must not generate a diff');};
-    await c.loadDiff();
-    assert.equal(c.state.diffAvailable,false);
-    assert.equal(c.$('diff-content').children.length,0);
+  for(const diff of [null,{state:'details_unavailable'}]) {
+    const c=fixture(),paths=[];
+    Object.assign(c.state.detail,{thread_id:'session',source:'live',created:30,inspection:'json'});
+    c.api=async path=>{paths.push(path);return diff;};
+    c.renderOverview=()=>{};
+    await c.loadBreakdownComparison(c.state.detail);
+    assert.deepEqual(paths,['/api/packets/basic/diff'],'Never reconstruct missing previous IDs by scanning history');
+    assert.equal(c.breakdownComparison.previous,null);
+    assert.equal(c.breakdownComparison.items.length,0);
     passed++;
   }
   {
     const c=fixture(),bars=[];
-    c.bars=(title,rows,total,available)=>{bars.push({title,rows,total,available});return {title};};
+    c.bars=(key,title,rows,total,available)=>{bars.push({key,title,rows,total,available});return {title};};
     c.renderOverview({inspection:'json',details_evicted:true,decoded_bytes:150,top_fields:[{name:'input',bytes:120}],
       json_envelope_bytes:30,input_groups:{reasoning:100,message:18},reasoning_encrypted_bytes:80});
     assert.equal(bars.length,2);
@@ -115,7 +108,7 @@ function fixture() {
       {type:'compaction',encrypted_content:'compacted'}]},source_sizes:{'/input/0':60,'/input/1':30,
       '/input/0/encrypted_content':42,'/input/2':70,'/input/2/encrypted_content':37}};
     c.state.selected=metadata.id;c.state.detail=metadata;
-    c.bars=(title,rows,total)=>{if(title==='input 构成')input={rows,total};return {title};};
+    c.bars=(key,title,rows,total)=>{if(key==='input')input={rows,total};return {title};};
     Object.assign(c,{uiI18n:{language:'zh'},URL:{createObjectURL:()=>''},Blob,
       jsonValueNode:()=>({}),renderHeaders(){}});
     c.api=async path=>{assert.equal(path,'/api/packets/legacy/export');reads++;return {metadata,view};};
@@ -142,50 +135,35 @@ function fixture() {
     assert.equal(c.$('empty-state').hidden,false);
     passed++;
   }
-  {
-    const c=fixture(),paths=[],previous={id:'old',thread_id:'session',source:'live',created:10,details_evicted:true,
-      decoded_bytes:100,outbound_wire_bytes:40,top_fields:[{name:'input',bytes:70}]};
-    c.state.detail={id:'basic',thread_id:'session',source:'live',created:30,details_evicted:true,
-      decoded_bytes:120,outbound_wire_bytes:50,top_fields:[{name:'input',bytes:90}]};
-    c.api=async path=>{paths.push(path);if(path.endsWith('/diff'))return {state:'details_unavailable'};
-      if(path.startsWith('/api/packets?'))return[{...previous,id:'wrong-source',source:'other',created:20},previous];
-      assert.equal(path,'/api/packets/old');return previous;};
-    c.compressedDelta=async data=>data.compressed_delta;await c.loadDiff();
-    assert.equal(paths.length,3);const query=new URL(paths[1],'http://fixture').searchParams;
-    assert.equal(query.get('thread'),'session');assert.equal(query.get('before'),'30');assert.equal(query.get('include_get'),'1');
-    assert.equal(c.tables.length,1);assert.equal(c.tables[0].rows[0][1],'20');assert.equal(c.tables[0].rows[0][2],'90');
-    const panels=c.$('diff-content').children[0].children,changes=panels.find(node=>node.title==='变化明细');
-    assert(changes?.children.some(node=>node.text?.includes('以下显示统计变化')));passed++;
-  }
-  {
-    const c=fixture();c.compressedDelta=async data=>data.compressed_delta;
-    c.api=async path=>{assert(path.endsWith('/diff'));return {state:'summary_only',previous_id:'old',fields:[],fields_available:true,decoded_delta:0,compressed_delta:0};};
-    await c.loadDiff();const panels=c.$('diff-content').children[0].children;
-    assert(panels.find(node=>node.title==='变化明细').children.some(node=>node.text?.includes('字段大小未变化')));
-    const missing=c.summaryPacketDiff({id:'old',top_fields:null,decoded_bytes:null},{top_fields:[{name:'input',bytes:100}]});
-    assert.equal(missing.fields_available,false);assert.equal(missing.fields.length,0);assert.equal(missing.decoded_delta,null);assert.equal(missing.compressed_delta,null);passed++;
-  }
-  {
+  for(const [evicted,missing] of [[true,false],[false,false],[true,true]]) {
     const c=fixture(),paths=[];
-    c.state.detail={id:'basic',thread_id:'session',source:'live',created:30,decoded_bytes:120,top_fields:[{name:'input',bytes:90}]};
-    c.api=async path=>{paths.push(path);if(path.endsWith('/diff'))return {state:'details_unavailable',previous_id:'old'};
-      assert.equal(path,'/api/packets/old');return {id:'old',thread_id:'session',source:'live',created:10,details_evicted:true,decoded_bytes:100,top_fields:[{name:'input',bytes:70}]};};
-    c.compressedDelta=async data=>data.compressed_delta;await c.loadDiff();
-    assert.equal(paths.length,2);assert.equal(c.tables[0].rows[0][1],'20');passed++;
+    const current={id:'basic',inspection:'json',thread_id:'session',source:'live',created:30,
+      details_evicted:evicted,decoded_bytes:120,top_fields:[{name:'input',bytes:90}],input_groups:{message:90}};
+    const previous={...current,id:'old',created:10,details_evicted:!evicted,decoded_bytes:100,
+      top_fields:[{name:'input',bytes:70}],input_groups:{message:70}};
+    c.state.detail=current;c.renderOverview=()=>{};
+    c.api=async path=>{
+      paths.push(path);
+      if(path.endsWith('/diff'))return {state:'details_unavailable',previous_id:'old'};
+      if(missing)throw Object.assign(Error('packet_not_found'),{status:404});
+      return previous;
+    };
+    await c.loadBreakdownComparison(current);
+    assert.deepEqual(paths,['/api/packets/basic/diff','/api/packets/old']);
+    const comparison=c.breakdownComparison;
+    assert.equal(comparison.items.length,0,'Only basic statistics are available');
+    assert.equal(c.fieldBreakdown(current,comparison)[0].delta,missing?null:20);
+    assert.equal(c.inputBreakdown(current,comparison)[0].delta??null,missing?null:20);
+    passed++;
   }
   {
     const c=fixture();let release,entered;const started=new Promise(resolve=>entered=resolve);
-    c.state.detail={id:'basic',thread_id:'session',source:'live',created:30,details_evicted:true};
-    c.api=async path=>{if(path.endsWith('/diff'))return {state:'details_unavailable'};entered();return new Promise(resolve=>release=resolve);};
-    const pending=c.loadDiff();await started;c.state.detail={...c.state.detail};release([]);await pending;
-    assert.equal(c.$('diff-content').children.length,0);passed++;
-  }
-  {
-    const c=fixture();let scans=0;c.state.detail={id:'basic',thread_id:'session',source:'live',created:10000,details_evicted:true};
-    c.api=async path=>{if(path.endsWith('/diff'))return {state:'details_unavailable'};scans++;
-      return Array.from({length:50},(_,index)=>({id:String(scans*50+index),thread_id:'session',source:'other',created:9000-scans*50-index}));};
-    await c.loadDiff();assert.equal(scans,8);assert.equal(c.tables.length,0);
-    assert(c.$('diff-content').children[0].text.includes('无法取得可比较的统计信息'));passed++;
+    Object.assign(c.state.detail,{inspection:'json',thread_id:'session',source:'live',created:30});
+    c.api=async path=>{if(path.endsWith('/diff'))return {state:'details_unavailable',previous_id:'old'};entered();return new Promise(resolve=>release=resolve);};
+    c.renderOverview=()=>assert.fail('Obsolete selection rendered');
+    const pending=c.loadBreakdownComparison(c.state.detail);await started;c.state.selected='another';
+    release({id:'old',thread_id:'session',source:'live',created:10});await pending;
+    assert.equal(c.breakdownComparison.previous,null);passed++;
   }
   console.log(JSON.stringify({passed}));
 })().catch(error=>{console.error(error);process.exitCode=1;});

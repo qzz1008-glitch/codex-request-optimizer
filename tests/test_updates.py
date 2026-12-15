@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -280,6 +281,24 @@ class UpdateTests(unittest.TestCase):
         with patch.object(self.updates, "start") as start:
             self.updates.poll()
             start.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows file replacement sharing")
+    def test_offline_check_resets_status_while_a_reader_closes(self):
+        def offline(*args, **kwargs):
+            reader = self.updates.state_path.open("rb")
+            timer = threading.Timer(.1, reader.close)
+            timer.start()
+            self.addCleanup(timer.join)
+            raise OSError("offline")
+
+        self.opener.open.side_effect = offline
+        self.updates.start("check")
+        self.updates.task.join(timeout=3)
+        self.assertFalse(self.updates.task.is_alive())
+        status = self.updates.status()
+        self.assertEqual((status["state"], status["error"]), ("idle", ""))
+        self.opener.open.assert_called_once()
+        self.assertFalse(list(self.updates.state_path.parent.glob("update-state.json.*.tmp")))
 
     def test_periodic_check_skips_running_upgrade(self):
         self.updates.periodic_checks = True

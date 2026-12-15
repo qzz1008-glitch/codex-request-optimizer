@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 from unittest.mock import patch
 
 from packet_inspector.desktop_ui import DesktopUI, UI_DIR, ui_build_id
@@ -31,15 +31,10 @@ class StatusHandler(BaseHTTPRequestHandler):
         target=urlsplit(self.path)
         if target.path == "/api/tray-status":
             value=self.server.snapshot
-        elif target.path == "/api/status":
-            value={"storage":self.server.legacy_storage}
-        elif target.path == "/api/packets":
-            direction=parse_qs(target.query).get("direction",[""])[0]
-            value=[{"created":self.server.bounds[0 if direction=="asc" else 1]}]
         else:
             value={}
         raw = json.dumps(value).encode()
-        self.send_response(200 if target.path in {"/api/tray-status","/api/status","/api/packets"} else 404)
+        self.send_response(200 if target.path == "/api/tray-status" else 404)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
@@ -75,7 +70,7 @@ def sized_for_content(panel):
     return panel._size == expected and actual == tuple(int(value * scale) for value in expected)
 
 
-def run(*, legacy_host=False):
+def run():
     import webview
 
     with tempfile.TemporaryDirectory(prefix="tray-panel-check-") as temporary:
@@ -91,9 +86,6 @@ def run(*, legacy_host=False):
                             "recorded_requests": 5000, "protected_requests": 34,
                             "recorded_sessions": 12, "first_recorded_at": time.time()-3600, "last_recorded_at": time.time(),
                             "average_compact_input_tokens": 254080.5, "compaction_samples": 31}
-        backend.bounds=backend.snapshot["first_recorded_at"],backend.snapshot["last_recorded_at"]
-        backend.legacy_storage={"count":5001,"threads":[{"thread":"s0","count":4980}]+
-                                [{"thread":f"s{i}","count":1} for i in range(1,12)]+[{"thread":"","count":10}]}
         threading.Thread(target=backend.serve_forever, kwargs={"poll_interval": .05}, daemon=True).start()
         ui = DesktopUI(backend.server_port, ui_dir=root, live_reload=True).start()
         master = webview.create_window("Isolated tray check", "about:blank", hidden=True)
@@ -102,10 +94,6 @@ def run(*, legacy_host=False):
             panel.visible = False  # Keep the runtime-created test window hidden even if its page loads immediately.
             return webview.create_window(*args, **kwargs)
         panel = TrayPanel(create_hidden, ui.ui_url, root, lambda: actions.append("main"))
-        if legacy_host:
-            panel.MIN_WIDTH = 240
-            panel._size = (288, 280)
-            panel.panel_state = lambda: {"visible": panel.visible and not panel._closed.is_set()}
         expected_width = 240
         master.events.closed += panel.destroy
 
@@ -133,11 +121,10 @@ def run(*, legacy_host=False):
                 wait_until(lambda: panel._size[1] == height and sized_for_content(panel))
                 assert not is_visible(panel.window), "check must keep the popup hidden"
                 assert backend.requests == [], "startup warmup queried statistics"
-                result["stage"] = "old host missing restart bridge"
-                evaluate("window.__restartBridge=window.pywebview.api.restart_service;delete window.pywebview.api.restart_service;document.getElementById('tray-restart').click();true")
+                result["stage"] = "restart action failure"
+                evaluate("window.__restartBridge=window.pywebview.api.restart_service;window.pywebview.api.restart_service=async()=>({ok:false});document.getElementById('tray-restart').click();true")
                 wait_until(lambda: evaluate("!document.getElementById('tray-error').hidden"))
-                assert "更新" in evaluate("document.getElementById('tray-error').textContent"), "missing action needs an actionable host update message"
-                assert evaluate("!document.getElementById('tray-restart').disabled"), "missing bridge left the menu busy"
+                assert evaluate("!document.getElementById('tray-restart').disabled"), "failed action left the menu busy"
                 evaluate("window.pywebview.api.restart_service=window.__restartBridge;delete window.__restartBridge;document.getElementById('tray-error').hidden=true;true")
                 backend.release.clear()
                 panel.visible = True
@@ -156,23 +143,15 @@ def run(*, legacy_host=False):
                 wait_until(lambda: evaluate("document.documentElement.lang==='en'&&document.querySelector('[data-stat=recorded_requests]').textContent==='5,001'"))
                 assert evaluate("document.getElementById('tray-open').textContent.trim()") == "Open main window"
                 assert not evaluate("document.body.scrollWidth>document.body.getBoundingClientRect().width"), "English menu overflows"
-                assert set(backend.requests)=={"/api/tray-status"}, "new backend unnecessarily used compatibility queries"
+                assert set(backend.requests)=={"/api/tray-status"}
                 complete=dict(backend.snapshot)
-                backend.snapshot={key:value for key,value in complete.items() if key not in {"recorded_sessions","first_recorded_at","last_recorded_at"}}
-                result["stage"]="legacy record scope"
-                wait_until(lambda: "/api/status" in backend.requests)
-                wait_until(lambda: evaluate("document.querySelector('[data-stat=recorded_sessions]').textContent==='12'&&document.getElementById('tray-record-range').textContent!=='—'"))
+                result["stage"]="updated record scope"
+                backend.snapshot={**complete,"recorded_requests":5001,"recorded_sessions":13}
+                wait_until(lambda: evaluate("document.querySelector('[data-stat=recorded_sessions]').textContent==='13'"))
                 assert evaluate("document.querySelector('[data-stat=recorded_requests]').textContent") == "5,001"
-                backend.legacy_storage={**backend.legacy_storage,"threads":backend.legacy_storage["threads"][:1]}
-                evaluate("window.__trayTestNow=Date.now;Date.now=()=>window.__trayTestNow()+6000;true")
-                result["stage"]="truncated legacy group list"
-                wait_until(lambda: evaluate("document.querySelector('[data-stat=recorded_sessions]').textContent==='—'"))
-                assert evaluate("document.querySelector('[data-stat=recorded_requests]').textContent") == "5,001"
-                assert evaluate("document.getElementById('tray-record-range').textContent") != "—"
                 backend.snapshot={**complete,"recorded_requests":0,"recorded_sessions":0,"first_recorded_at":None,"last_recorded_at":None}
                 wait_until(lambda: evaluate("document.querySelector('[data-stat=recorded_sessions]').textContent==='0'&&document.getElementById('tray-record-range').textContent==='—'"))
                 backend.snapshot=complete
-                evaluate("Date.now=window.__trayTestNow;delete window.__trayTestNow;true")
                 wait_until(lambda: evaluate("document.querySelector('[data-stat=recorded_sessions]').textContent==='12'"))
                 panel.visible = False
                 evaluate("window.trayPanel.setVisible(false);true")
@@ -210,14 +189,10 @@ def run(*, legacy_host=False):
                 wait_until(lambda: len(actions) == 1)
                 evaluate("document.getElementById('tray-exit').click();true")
                 wait_until(lambda: len(actions) == 2 and (root / REQUEST_FILE).is_file())
-                assert all(urlsplit(path).path in {"/api/tray-status","/api/status","/api/packets"} for path in backend.requests), "panel called a business or stop endpoint"
-                for path in backend.requests:
-                    if urlsplit(path).path=="/api/packets":
-                        query=parse_qs(urlsplit(path).query)
-                        assert query.get("limit")==["1"] and query.get("include_get")==["1"] and query.get("view")==["trend"], "legacy fallback loaded request history"
+                assert set(backend.requests)=={"/api/tray-status"}, "tray queried unrelated endpoints"
                 result.update(passed=True, checks=["hidden startup warmup", f"{expected_width}px layout", "content sizing", "Chinese/English", "responsive before statistics", "record scope",
-                                                  "legacy backend scope", "truncated legacy groups", "empty store resets scope",
-                                                  "visible polling", "hidden idle", "independent hot reload", "missing restart bridge feedback",
+                                                  "updated record scope", "empty store resets scope",
+                                                  "visible polling", "hidden idle", "independent hot reload", "failed restart feedback",
                                                   "restart desktop confirmation handoff", "Alt+F4 dismissal", "Open/Exit bridge"])
                 result.pop("stage", None)
             except Exception as exc:

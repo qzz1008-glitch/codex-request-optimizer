@@ -203,21 +203,20 @@ test('title retention does not invent names for new or unidentified sessions or 
  assert.equal(context.preserveSessionTitles([]).length,0);
 });
 (async()=>{
-  const saved=Object.fromEntries(['AbortSignal','Date','URLSearchParams','document','queueMicrotask','fail','uploadBytes','api','state','sessionSummaries','sessionMetadataAt','sessionMetadataProbeAt','sessionMetadataLoading','sessionMetadataSupported','sessionLabelWaiting','sessionLabelRevision','sessionMetadataRefreshQueued','sessionLegacyCursor','enrichSessionPurposes','renderSessions','renderStorageInfo','setFilterOptions','renderList','selectSession'].map(key=>[key,context[key]]));
+  const saved=Object.fromEntries(['AbortSignal','Date','document','queueMicrotask','fail','api','state','sessionSummaries','sessionMetadataAt','sessionMetadataLoading','sessionMetadataFailed','sessionLabelWaiting','sessionLabelRevision','sessionMetadataRefreshQueued','renderSessions','renderStorageInfo','setFilterOptions','renderList','selectSession'].map(key=>[key,context[key]]));
   const requests=[],renders=[],selections=[];
-  let resolveSummaries,resolveEnrichment;
-  const summaries=new Promise(resolve=>{resolveSummaries=resolve;}),enrichment=new Promise(resolve=>{resolveEnrichment=resolve;});
+  let resolveSummaries;
+  const summaries=new Promise(resolve=>{resolveSummaries=resolve;});
   try {
     vm.runInContext(source.slice(source.indexOf('async function refreshFilters('),source.indexOf('function hasTextSelectionWithin(')),context);
     Object.assign(context,{
       AbortSignal,queueMicrotask,document:{hidden:false},fail:error=>{throw error;},
       state:{status:{storage:{revision:1}},sessions:[],filters:{thread:''}},sessionSummaries:[],
-      sessionMetadataAt:0,sessionMetadataProbeAt:0,sessionMetadataLoading:false,sessionMetadataSupported:null,
+      sessionMetadataAt:0,sessionMetadataLoading:false,sessionMetadataFailed:false,
       sessionLabelWaiting:false,sessionLabelRevision:null,sessionMetadataRefreshQueued:false,
       api:async path=>{requests.push(path);if(path==='/api/packet-filters')return {kinds:[],statuses:[],threads:['main','image']};if(path==='/api/session-summaries')return summaries;throw Error('Unexpected API request: '+path);},
       requestKinds:{generation:'Generation',compaction:'Compaction'},statusLabel:value=>value,
       setFilterOptions(){},renderStorageInfo(){},renderList(){},
-      enrichSessionPurposes:async rows=>{await enrichment;return rows;},
       renderSessions:()=>renders.push(JSON.parse(JSON.stringify(context.sessionGroups()))),
       selectSession:async value=>{selections.push(value);context.state.filters.thread=value;context.renderSessions();},
     });
@@ -227,9 +226,7 @@ test('title retention does not invent names for new or unidentified sessions or 
     context.renderSessions();
     assert.equal(context.sessionMetadataLoading,true);assert.deepEqual(renders.at(-1),[]);
     resolveSummaries({state:'available',sessions:[session('main',{title:'Frontend'}),session('image',{parent_thread_id:'main',session_kind:'image_analysis'})]});
-    await new Promise(resolve=>setImmediate(resolve));context.renderSessions();
-    assert.deepEqual(renders.at(-1),[],'Awaiting purpose enrichment must not expose provisional categories');
-    resolveEnrichment();await loading;
+    await loading;
     assert.deepEqual(selections,['thread:main']);
     assert.deepEqual(renders.at(-1).map(group=>[group.thread_id,group.members.map(row=>row.thread_id)]),[['main',['main','image']]]);
     assert.ok(renders.every(rows=>rows.every(group=>group.thread_id!=='group:other')));
@@ -237,29 +234,29 @@ test('title retention does not invent names for new or unidentified sessions or 
     assert.equal(context.sessionMetadataLoading,false);passed++;
     const stale=session('main',{title:null,updated_at:200});
     context.api=async path=>{assert.equal(path,'/api/session-summaries');return {state:'available',sessions:[stale,session('image',{parent_thread_id:'main',session_kind:'image_analysis'})]};};
-    context.enrichSessionPurposes=async rows=>{assert.equal(rows[0].title,null,'Purpose detection still sees missing native names');return rows;};
     context.sessionMetadataAt=0;
     await context.refreshSessionSummaries();
     assert.equal(context.sessionSummaries[0].title,'Frontend');assert.equal(context.sessionSummaries[0].title_cached,true);
     assert.equal(context.sessionSummaries[0].updated_at,200);assert.equal(context.state.filters.thread,'thread:main');
     assert.deepEqual(renders.at(-1).map(group=>[group.thread_id,group.title]),[['main','Frontend']]);passed++;
-    Object.assign(context,{URLSearchParams,sessionLegacyCursor:0,uploadBytes:packet=>packet.outbound_wire_bytes,
-      enrichSessionPurposes:async rows=>rows,
-      api:async path=>{if(path==='/api/session-summaries')throw Error('Fixture metadata unavailable');
-        assert.ok(path.startsWith('/api/packets?'));return [{id:'latest',created:300,outbound_wire_bytes:400}];},
-      sessionMetadataAt:0,
-    });
+    const before=requests.length;
+    context.sessionMetadataAt=0;
+    context.api=async path=>{requests.push(path);throw Error('Temporarily unavailable');};
     await context.refreshSessionSummaries();
-    assert.equal(context.sessionMetadataSupported,false);assert.equal(context.sessionSummaries[0].title,'Frontend');
-    assert.equal(context.sessionSummaries[0].title_cached,true);assert.equal(context.sessionSummaries[0].updated_at,300);
-    assert.equal(context.state.filters.thread,'thread:main');assert.equal(context.sessionSummaries[0].latest_packet.wire_bytes,400);passed++;
+    assert.equal(context.sessionMetadataFailed,true);assert.equal(context.sessionSummaries[0].title,'Frontend');
+    assert.equal(context.sessionSummaries[0].updated_at,200,'Preserve the last snapshot during a handover');
+    assert.equal(context.state.filters.thread,'thread:main');
+    context.api=async path=>{requests.push(path);return {state:'available',sessions:[session('main',{updated_at:300})]};};
+    await context.refreshSessionSummaries();
+    assert.equal(context.sessionMetadataFailed,false);assert.equal(context.sessionSummaries[0].updated_at,300);
+    assert.deepEqual(requests.slice(before),['/api/session-summaries','/api/session-summaries'],'No per-thread lookups');passed++;
 
     let now=100000, reads=0, id='remote', title=null;
     const origin={kind:'remote',address:'192.0.2.25'};
     let resolveNotice;
     const notice=new Promise(resolve=>{resolveNotice=resolve;});
     const labelRequests=[];
-    Object.assign(context,{Date:{now:()=>now},sessionMetadataSupported:true,sessionMetadataAt:0,sessionSummaries:[],
+    Object.assign(context,{Date:{now:()=>now},sessionMetadataFailed:false,sessionMetadataAt:0,sessionSummaries:[],
       state:{status:{storage:{revision:2}},sessions:[id],filters:{thread:''}},
       api:async path=>{
         labelRequests.push(path);

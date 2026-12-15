@@ -183,16 +183,14 @@ assert.equal(context.$('image-zstd-level-hint').textContent,protectionHint);
 assert.equal(context.$('zstd-level-open').disabled,false);
 assert.equal(context.$('image-zstd-level-open').disabled,false);
 
-// Older relays still apply one mode to both request types.
-delete context.state.status.auto_image_zstd_level_enabled;
+// Image automation stays independent of the conversation mode when settings reopen.
 context.settingsEditing=false;
+Object.assign(context.state.status,{packet_size_protection_enabled:true,auto_image_zstd_level_enabled:true,auto_zstd_level_enabled:false});
 context.fillPacketProtection();
 assert.equal(context.$('auto-image-zstd-level').checked,true);
-assert.equal(context.$('auto-image-zstd-level').disabled,true);
+assert.equal(context.$('auto-image-zstd-level').disabled,false);
 assert.equal(context.$('image-zstd-level-hint').textContent,imageAutoHint);
-context.state.status.auto_zstd_level_enabled=false;
-context.fillPacketProtection();
-assert.equal(context.$('image-zstd-level-hint').textContent,manualHint);
+assert.equal(context.$('auto-zstd-level-hint').textContent,manualHint);
 
 const html=fs.readFileSync('packet_inspector/ui/index.html','utf8');
 assert(html.includes('scope="colgroup" colspan="2"'));

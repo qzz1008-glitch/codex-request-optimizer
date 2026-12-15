@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -12,6 +13,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from packet_inspector import VERSION
+from packet_inspector.desktop_ui import DesktopUI
 from packet_inspector.router import RouterServer, atomic_json, ensure_entry, local_json, run_entry
 from packet_inspector.remote_relay import RemoteRelays, TunnelGateway
 from packet_inspector.server import InspectorServer
@@ -249,9 +251,11 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(response.read(), b"bcdef")
 
     def test_cutover_releases_packet_wait_and_resubscribes_on_the_same_entry(self):
+        ui = DesktopUI(self.router.port).start()
+        self.addCleanup(ui.close)
         packet = self.first.store.add({"method": "POST", "thread_id": "before"})
         second = self.worker("2" * 32)
-        after = self.api("/api/status")[1]["storage"]["revision"]
+        after = local_json(ui.port, "/api/status")["storage"]["revision"]
         path = f"/api/packets/wait?after={after}"
 
         with ThreadPoolExecutor(1) as pool:
@@ -264,20 +268,33 @@ class RouterTests(unittest.TestCase):
                     return wait(timeout)
 
                 with patch.object(worker.store._writes, "wait", enter_wait):
-                    result = pool.submit(self.api, path)
+                    result = pool.submit(local_json, ui.port, path)
                     self.assertTrue(waiting.wait(2))
                 return result
 
             old = subscribe(self.first)
             self.assertEqual(self.api("/api/status")[1]["relay_active_requests"], 0)
             self.assertEqual(self.switch(second.worker_id)[0], 200)
-            self.assertEqual(old.result(timeout=2), (200, {"revision": after}))
+            self.assertEqual(old.result(timeout=2), {"revision": after})
             self.assertEqual(second.store.get(packet)[0]["thread_id"], "before")
             new = subscribe(second)
             second.store.add({"method": "POST", "thread_id": "after"})
-            status, result = new.result(timeout=2)
-            self.assertEqual(status, 200)
-            self.assertGreater(result["revision"], after)
+            self.assertGreater(new.result(timeout=2)["revision"], after)
+
+    def test_desktop_uses_active_worker_for_updates_and_entry_port_across_cutover(self):
+        ui = DesktopUI(self.router.port).start()
+        self.addCleanup(ui.close)
+        second = self.worker("2" * 32)
+        for worker in (self.first, second):
+            if worker is second:
+                self.assertEqual(self.switch(second.worker_id)[0], 200)
+            self.assertEqual(local_json(ui.port, "/api/status")["worker_id"], worker.worker_id)
+            self.assertEqual(local_json(ui.port, "/api/entry-port")["current_port"], self.router.port)
+            with patch.object(worker.updates, "start", return_value={"state": "checking"}) as start:
+                result = local_json(ui.port, "/api/updates", {"action": "check"})
+                self.assertEqual(result["state"], "checking")
+                start.assert_called_once_with("check")
+                self.assertEqual(worker.updates.port, self.router.port)
 
     def test_cutover_preserves_stream_and_active_records_and_sends_new_requests_to_new_worker(self):
         client = http.client.HTTPConnection("127.0.0.1", self.router.port, timeout=HTTP_TIMEOUT)
@@ -317,6 +334,66 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(self.router.state["draining"], [])
         self.assertTrue(second.maintenance_enabled)
         self.assertEqual(second.store.get(packet["id"])[0]["state"], "complete")
+
+    def test_cutover_does_not_rewrite_unchanged_settings(self):
+        second = self.worker("2" * 32)
+        with patch.object(second, "save_settings", wraps=second.save_settings) as save:
+            self.assertEqual(self.switch(second.worker_id)[0], 200)
+            save.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows file replacement sharing")
+    def test_new_worker_saves_new_defaults_after_a_brief_settings_reader(self):
+        second = self.worker("2" * 32)
+        second.settings["new_default"] = True
+        path = self.first.settings_path
+        with path.open("rb") as reader:
+            timer = threading.Timer(.1, reader.close)
+            timer.start()
+            try:
+                self.assertEqual(self.switch(second.worker_id)[0], 200)
+            finally:
+                timer.join()
+        self.assertTrue(json.loads(path.read_text(encoding="utf8"))["new_default"])
+        self.assertEqual(self.api("/api/status")[1]["worker_id"], second.worker_id)
+
+    @unittest.skipUnless(os.name == "nt", "Windows file replacement sharing")
+    def test_locked_settings_preserve_original_worker_and_configuration(self):
+        second = self.worker("2" * 32)
+        second.settings["new_default"] = True
+        path = self.first.settings_path
+        with path.open("rb") as reader:
+            before = reader.read()
+            self.assertEqual(self.switch(second.worker_id)[0], 409)
+            self.assertEqual(self.api("/api/status")[1]["worker_id"], self.first.worker_id)
+            self.assertTrue(self.first.maintenance_enabled)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse(path.with_suffix(".new").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows file replacement sharing")
+    def test_cutover_waits_for_a_brief_router_state_reader(self):
+        second = self.worker("2" * 32)
+        path = self.router.state_path
+        with path.open("rb") as reader:
+            timer = threading.Timer(.1, reader.close)
+            timer.start()
+            try:
+                self.assertEqual(self.switch(second.worker_id)[0], 200)
+            finally:
+                timer.join()
+        self.assertEqual(json.loads(path.read_text(encoding="utf8"))["active"], second.worker_id)
+        self.assertEqual(self.api("/api/status")[1]["worker_id"], second.worker_id)
+        self.assertFalse(list(self.data.glob("router-state.json.*.tmp")))
+
+    @unittest.skipUnless(os.name == "nt", "Windows file replacement sharing")
+    def test_persistent_router_state_lock_resumes_original_worker(self):
+        second = self.worker("2" * 32)
+        path = self.router.state_path
+        with path.open("rb"), self.assertRaises(PermissionError):
+            self.router.switch(second.worker_id)
+        self.assertEqual(json.loads(path.read_text(encoding="utf8"))["active"], self.first.worker_id)
+        self.assertEqual(self.api("/api/status")[1]["worker_id"], self.first.worker_id)
+        self.assertTrue(self.first.maintenance_enabled)
+        self.assertFalse(list(self.data.glob("router-state.json.*.tmp")))
 
     def test_failed_candidate_keeps_original_backend_serving(self):
         second = self.worker("2" * 32)

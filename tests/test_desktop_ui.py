@@ -20,7 +20,7 @@ from packet_inspector.frontend_dev import FIRST_RUN_PENDING
 from packet_inspector.linux_images import SETTINGS_BYTES
 
 
-class LegacyHandler(BaseHTTPRequestHandler):
+class RelayHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *_args):
@@ -44,13 +44,11 @@ class LegacyHandler(BaseHTTPRequestHandler):
             return
         status = 200
         if self.path == "/health":
-            value = {"app": "codex-packet-inspector", "version": "0.2.0"}
+            value = {"app": "codex-packet-inspector", "version": VERSION}
         elif self.path == "/api/status":
-            value = {"version": "0.2.0", "active_requests": 1}
-            if hasattr(self.server, "test_data_dir"):
-                value["data_dir"] = self.server.test_data_dir
+            value = {"version": VERSION, "active_requests": 1}
         elif self.path == "/api/session-summaries":
-            status, value = 404, {"error": "not_supported"}
+            status, value = self.server.summaries
         elif self.path == "/api/packets/wait?after=41":
             value = {"revision": 42}
         elif self.path == "/api/packets/" + "a" * 32:
@@ -80,7 +78,7 @@ class DesktopUITests(unittest.TestCase):
                            "tray.html": "<html><head></head><body>tray</body></html>",
                            "tray.js": "'use strict';", "tray.css": "body { background: white; }"}.items():
             (self.folder / name).write_text(text, encoding="utf8")
-        self.backend = ThreadingHTTPServer(("127.0.0.1", 0), LegacyHandler)
+        self.backend = ThreadingHTTPServer(("127.0.0.1", 0), RelayHandler)
         self.backend.daemon_threads = True
         self.backend.requests = []
         self.backend.started = threading.Event()
@@ -107,7 +105,7 @@ class DesktopUITests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_new_ui_uses_legacy_service_and_reports_both_versions(self):
+    def test_desktop_reports_relay_and_ui_versions(self):
         status, body, headers = self.request("/")
         self.assertEqual(status, 200)
         self.assertIn(b"new UI", body)
@@ -115,7 +113,7 @@ class DesktopUITests(unittest.TestCase):
         self.assertEqual(self.backend.requests, [])
         status, body, _headers = self.request("/api/status")
         data = json.loads(body)
-        self.assertEqual((status, data["version"], data["ui_version"]), (200, "0.2.0", VERSION))
+        self.assertEqual((status, data["version"], data["ui_version"]), (200, VERSION, VERSION))
         self.assertEqual(data["active_requests"], 1)
 
     def test_main_page_is_available_before_the_relay_can_receive_ui_requests(self):
@@ -225,7 +223,7 @@ class DesktopUITests(unittest.TestCase):
         self.assertEqual(self.request('/api/connections', 'POST', b'{}', {'Origin': 'https://example.invalid'})[0], 403)
         self.assertEqual(len(self.backend.requests), count)
 
-    def test_token_window_is_read_locally_without_new_backend_or_writes(self):
+    def test_token_window_is_read_locally_without_writes(self):
         self.backend.test_packet = {"id": "a" * 32, "thread_id": "thread-test", "created": 100}
         expected = {"state": "available", "used_tokens": 40500, "input_tokens": 40000}
         with patch.object(self.ui.token_windows, "lookup", return_value=expected) as lookup:
@@ -269,15 +267,15 @@ class DesktopUITests(unittest.TestCase):
         self.assertEqual((status, json.loads(body)), (200, {"state": "unavailable"}))
         lookup.assert_not_called()
 
-    def test_session_summaries_fall_back_to_read_only_metadata_for_legacy_relays(self):
-        self.backend.test_data_dir = str(self.folder)
+    def test_session_summaries_forward_relay_response_without_probing_other_endpoints(self):
         expected = {"state": "available", "sessions": [{"thread_id": "thread-test", "title": "会话名称"}]}
-        with patch.object(self.ui.session_summaries, "read", return_value=expected) as read:
-            status, body, _headers = self.request("/api/session-summaries")
-        self.assertEqual((status, json.loads(body)), (200, expected))
-        read.assert_called_once_with(str(self.folder))
-        self.assertEqual([(r[0], r[1]) for r in self.backend.requests],
-                         [("GET", "/api/session-summaries"), ("GET", "/api/status")])
+        for response in [(200, expected), (503, {"error": "unavailable"}), (404, {"error": "not_found"})]:
+            with self.subTest(status=response[0]):
+                self.backend.summaries = response
+                self.backend.requests.clear()
+                status, body, _headers = self.request("/api/session-summaries")
+                self.assertEqual((status, json.loads(body)), response)
+                self.assertEqual([(r[0], r[1]) for r in self.backend.requests], [("GET", "/api/session-summaries")])
 
     def test_ui_request_origin_is_translated_only_after_local_validation(self):
         status, _body, _headers = self.request("/api/settings", "POST", b'{"budget_bytes":1000000}',
@@ -415,14 +413,14 @@ class DesktopUITests(unittest.TestCase):
                 self.assertEqual(json.loads(body), {"error": error})
         self.assertEqual(self.backend.requests, [])
 
-    def test_directory_open_capability_comes_from_the_desktop_and_supports_legacy_relays(self):
+    def test_directory_open_capability_comes_from_the_desktop(self):
         with patch("packet_inspector.desktop_ui.os.startfile", create=True):
             status, body, _ = self.request("/api/status")
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(body)["open_directory_supported"])
         self.assertTrue(json.loads(body)["open_image_supported"])
         self.assertEqual(json.loads(body)["reveal_image_supported"], os.name == "nt")
-        self.assertEqual(json.loads(body)["version"], "0.2.0")
+        self.assertEqual(json.loads(body)["version"], VERSION)
         with patch("packet_inspector.desktop_ui.os.startfile", None, create=True):
             self.assertFalse(json.loads(self.request("/api/status")[1])["open_directory_supported"])
             self.assertFalse(json.loads(self.request("/api/status")[1])["open_image_supported"])

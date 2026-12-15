@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -48,6 +48,7 @@ from .image_upload import optimize_image_request
 from .compression_policy import CompressionPolicy, INITIAL_HIGH_BYTES, is_main_request
 from .request_context import request_image_paths, request_session_context, temporary_request_kind, trend_packet_metadata
 from .installation import manage_installation
+from .managed_runtime import retry_windows_replace
 from .startup import configure_startup, startup_supported
 from .native_retry import (DEFAULT_RETRIES, MAX_RETRIES, DEFAULT_DELAY_SECONDS, MAX_DELAY_SECONDS,
                            NativeRetryStream, prepare_http_error)
@@ -452,6 +453,7 @@ class InspectorServer(ThreadingHTTPServer):
                 if not self.sharing.owns_provider_state:
                     self.sharing.recover_provider()
                 with self.guard:
+                    saved = None
                     if self.settings_path.exists():
                         saved = json.loads(self.settings_path.read_text(encoding="utf8"))
                         self.settings = {**self.settings, **protection_settings(saved)}
@@ -459,7 +461,10 @@ class InspectorServer(ThreadingHTTPServer):
                     if "public_port" in data:
                         from .entry_port import validate_port
                         self.public_port = validate_port(data["public_port"])
-                    self.save_settings()
+                    # Resuming the original worker must not require replacing
+                    # an unchanged settings file still open in a reader.
+                    if saved != self.settings:
+                        self.save_settings()
                     self.store.configure_limits(self.settings["max_storage_bytes"],
                                                 self.settings["max_packets"])
                 # ConnectionResume reconciles configured routes once the
@@ -710,7 +715,12 @@ class InspectorServer(ThreadingHTTPServer):
         with self.guard:
             value = protection_settings(self.settings if candidate is None else candidate)
             staging.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf8")
-            staging.replace(self.settings_path)
+            try:
+                retry_windows_replace(staging.replace, self.settings_path)
+            except OSError:
+                with suppress(OSError):
+                    staging.unlink()
+                raise
             self.settings = value
 
     def linux_image_settings(self, identity):

@@ -253,8 +253,7 @@ globalThis.InspectorConnections = {
         if(plan?.submitted&&!plan.targets.some(row=>pending.has(row.id)))finished=true;
       } catch(error) {
         discovering=false;
-        if(error.status===404){rows=[];catalogError=tr("当前运行版本不支持设备接入管理，请更新 EXE 后使用。");}
-        else catalogError=error.message;
+        catalogError=error.message;
       }
       finally {
         loading=false;offerReconnect();render();openAfterPoll();
@@ -391,8 +390,7 @@ globalThis.InspectorConnections = {
   }
 };
 
-// Saved configuration can outlive both the desktop page and a relay worker.
-// Older workers use a local ledger until the next normal application upgrade.
+// The relay persists the restart notice across desktop reloads and worker handovers.
 globalThis.InspectorRestartNotice = {
   connectionProblems(s={},details=null) {
     const event=s?.connection_resume;
@@ -416,9 +414,7 @@ globalThis.InspectorRestartNotice = {
       compact_tokens:"自动压缩阈值",capacity_retry:"容量不足重试",image_analysis_mode:"图片解析",
       entry_port:"入口端口",sharing:"共享额度来源",wsl:"WSL 配置",storage_dir:"数据目录"};
     const card=$("restart-notice"),badge=$("restart-notice-open");
-    let ledger={revision:0,items:[]},storageKey="",authoritative=false,ackLegacy=false,legacyDismissed=null,details=null,working=false,error="",storageError="",backendError="",renderKey="";
-    const groupOf=row=>row.target==="chatgpt"
-      ?row.group||(["connection","sharing"].includes(row.key)?"connection":"settings"):row.target;
+    let ledger={revision:0,items:[]},scope="",details=null,working=false,error="",backendError="",renderKey="";
     function indicator(group) {
       const anchor=$(group+"-restart"),dot=$(group+"-restart-dot"),panel=$(group+"-restart-panel");
       const control=anchor.firstElementChild,title=panel.querySelector("strong"),body=panel.querySelector("p"),clear=panel.querySelector("button");
@@ -488,91 +484,29 @@ globalThis.InspectorRestartNotice = {
       };
     }
     const connectionIndicator=indicator("connection"),settingsIndicator=indicator("settings");
-    function save() {
-      try {localStorage.setItem(storageKey,JSON.stringify({ledger,ackLegacy,legacyDismissed,details}));storageError="";}
-      catch(_) {storageError="待生效记录无法保存或读取，请勿据此判断配置已生效。";}
-    }
-    function identify(s) {
-      const key="inspector.restart-notice.v1:"+(s?.data_dir||"")+":"+(s?.profile?.config_path||"");
-      if(key===storageKey)return;
-      storageKey=key;ledger={revision:0,items:[]};ackLegacy=false;legacyDismissed=null;details=null;error="";backendError="";storageError="";renderKey="";
-      try {
-        const saved=JSON.parse(localStorage.getItem(key)||"null");
-        if(saved?.ledger&&Array.isArray(saved.ledger.items)) {
-          ledger={revision:Number(saved.ledger.revision)||0,items:saved.ledger.items.filter(row=>row&&Object.hasOwn(labels,row.key)&&["chatgpt","wsl"].includes(row.target))};
-          ackLegacy=!!saved.ackLegacy;legacyDismissed=saved.legacyDismissed||null;details=saved.details||null;
-        }
-      } catch(_) {storageError="待生效记录无法保存或读取，请勿据此判断配置已生效。";}
-    }
     function adopt(value) {
-      if(!value||!Array.isArray(value.items)||!Number.isInteger(value.revision))return;
-      if(value.revision<ledger.revision&&authoritative)return;
-      const next={revision:value.revision,items:value.items.filter(row=>row&&Object.hasOwn(labels,row.key)&&["chatgpt","wsl"].includes(row.target))};
-      const changed=JSON.stringify(next)!==JSON.stringify(ledger);ledger=next;
-      backendError=value.error||"";
-      if(authoritative&&status())status().restart_notice=value;
-      if(changed)save();render();
-    }
-    function mark(key,target="chatgpt",scope="",before,after,changed=false) {
-      if(authoritative)return;
-      const index=ledger.items.findIndex(row=>row.key===key&&row.target===target&&(row.scope||"")===scope);
-      const previous=index<0?null:ledger.items[index];
-      if(changed&&before===after)return;
-      const baseline=previous&&"before" in previous?previous.before:before;
-      if(index>=0)ledger.items.splice(index,1);
-      if(!changed||baseline!==after)ledger.items.push({key,target,scope,...(changed?{before:baseline,after}:{})});
-      ledger.revision++;save();
-    }
-    function ingest(s=status()) {
-      if(!s)return;
-      identify(s);
-      const wasAuthoritative=authoritative;authoritative=!!s.restart_notice;
-      if(authoritative) {
-        // A server's revision starts independently of an older page's fallback.
-        if(!wasAuthoritative)ledger={revision:0,items:[]};
-        adopt(s.restart_notice);
-      } else {
-        if(s.connection_reload_required&&!ackLegacy&&!ledger.items.some(row=>row.key==="connection"))mark("connection");
-        if(s.entry_port?.pending&&!ledger.items.some(row=>row.key==="entry_port"))
-          mark("entry_port","chatgpt","",s.entry_port.current_port,s.entry_port.configured_port,true);
+      if(value&&Array.isArray(value.items)&&Number.isInteger(value.revision)&&value.revision>=ledger.revision) {
+        ledger={revision:value.revision,items:value.items.filter(row=>row&&Object.hasOwn(labels,row.key)&&row.target==="chatgpt")};
+        backendError=value.error||"";
+        if(status())status().restart_notice=value;
       }
       render();
     }
-    function change(key,before,after) {identify(status());error="";mark(key,"chatgpt","",before,after,true);render();}
-    function connection(which,result={}) {
-      identify(status());error="";
-      const targets=Array.isArray(result.wsl?.targets)?result.wsl.targets:[];
-      details={which,proxy:!!result.loopback_proxy?.changed,providers:result.provider_count,
-        warnings:(Array.isArray(result.warnings)?result.warnings:[]).filter(row=>row?.reason==="unsupported_upstream")
-          .slice(0,20).map(row=>({provider:String(row.provider||"").slice(0,160),file:String(row.file||"").slice(0,500),detail:String(row.detail||row.reason||"").slice(0,500)})),
-        targets:targets.slice(0,32).map(row=>({distribution:String(row.distribution||"").slice(0,160),active:!!row.active})),
-        wslWarnings:(Array.isArray(result.wsl?.warnings)?result.wsl.warnings:[]).slice(0,32)
-          .map(row=>({distribution:String(row.distribution||"").slice(0,160),reason:String(row.reason||"").slice(0,100),detail:String(row.detail||"").slice(0,500)}))};
-      if(result.restart_notice)adopt(result.restart_notice);
-      else {
-        const wslChanged=targets.some(row=>row.changed);
-        const nativeChanged=!!(result.loopback_proxy?.changed||result.backup||result.backups?.length);
-        if(result.local_reload_required??(nativeChanged||result.reload_required&&!wslChanged))mark("connection");
-        for(const row of targets)if(row.reload_required??row.changed)mark("wsl","wsl",String(row.distribution||""));
+    function ingest(s=status()) {
+      if(!s)return;
+      const key=JSON.stringify([s.data_dir,s.profile?.config_path]);
+      if(key!==scope) {
+        scope=key;ledger={revision:0,items:[]};details=null;error="";backendError="";renderKey="";
       }
-      save();render();
+      adopt(s.restart_notice);
     }
-    function sharing(result) {
-      if(result.restart_notice)adopt(result.restart_notice);
-      else if(result.reload_required){identify(status());mark("sharing");render();}
+    function connection(which,result={}) {
+      error="";
+      details={warnings:result.warnings,wslWarnings:result.wsl?.warnings};
+      adopt(result.restart_notice);
     }
+    function sharing(result) {adopt(result.restart_notice);}
     function pendingLabel(row) {return t(labels[row.key])+(row.scope?" · "+row.scope:"");}
-    function pendingField(row,settings) {
-      if(row.key!=="capacity_retry")return row.key;
-      if(["capacity_retry_enabled","capacity_retry_max_retries"].includes(row.field))return row.field;
-      const {before,after}=row;
-      if(Number.isInteger(before)&&Number.isInteger(after)&&before!==after)return "capacity_retry_max_retries";
-      if((before===null&&Number.isInteger(after))||(Number.isInteger(before)&&after===null))return "capacity_retry_enabled";
-      // Older relays report the retry group. Point to the control for its saved state.
-      if(settings?.capacity_retry_enabled===false)return "capacity_retry_enabled";
-      if(settings?.capacity_retry_enabled===true&&Number.isInteger(settings.capacity_retry_max_retries))return "capacity_retry_max_retries";
-      return null;
-    }
     function restartLabel(items) {
       const chatgpt=items.some(row=>row.target==="chatgpt"),optimizer=items.some(row=>row.target==="optimizer");
       return t(chatgpt&&optimizer?"ChatGPT 与本软件待重启":chatgpt?"ChatGPT 待重启":"本软件待重启");
@@ -590,23 +524,17 @@ globalThis.InspectorRestartNotice = {
         return target==="chatgpt"?"ChatGPT · "+list:t("本软件：{items}").replace("{items}",()=>list);
       }).join("\n");
     }
-    function visibleItems() {
-      // Older relays accept only an all-ChatGPT acknowledgement. A partial
-      // dismissal is valid solely for the revision the user actually saw.
-      return ledger.items.filter(row=>row.target==="chatgpt"&&
-        (row.group||legacyDismissed?.revision!==ledger.revision||legacyDismissed.group!==groupOf(row)));
-    }
     function render() {
-      const local=visibleItems(),s=status();
-      const connectionItems=local.filter(row=>groupOf(row)==="connection");
-      const items=local.filter(row=>groupOf(row)==="settings");
+      const s=status();
+      const connectionItems=ledger.items.filter(row=>row.group==="connection");
+      const items=ledger.items.filter(row=>row.group==="settings");
       if(s?.storage_paths_pending)items.push({key:"storage_dir",target:"optimizer",scope:""});
       const chatgpt=items.some(row=>row.target==="chatgpt"),optimizer=items.some(row=>row.target==="optimizer");
       const portPending=!!s?.entry_port?.pending,problems=InspectorRestartNotice.connectionProblems(s,details),warning=problems.length>0;
       const log=s?.active_log_dir||s?.log_dir||s?.data_dir||"";
-      const failure=error||backendError||storageError,active=items.length>0||!!failure;
+      const failure=error||backendError,active=items.length>0||!!failure;
       const autoDetect=!!s?.restart_notice?.auto_detect_supported;
-      const pendingFields=new Set(items.map(row=>pendingField(row,s)));
+      const pendingFields=new Set(items.map(row=>row.field||row.key));
       const nextKey=JSON.stringify([
         ledger.revision,connectionItems,items,[...pendingFields],details,s?.provider_warnings,s?.profile?.active,
         s?.wsl_connection,s?.connection_resume,autoDetect,portPending,problems,log,failure,working,!!busy(),uiI18n.language
@@ -652,19 +580,10 @@ globalThis.InspectorRestartNotice = {
     }
     async function acknowledge(group) {
       if(working||busy()||group==="settings"&&status()?.entry_port?.pending)return;
-      const local=visibleItems(),selected=local.filter(row=>groupOf(row)===group);
-      if(!selected.length)return;
+      if(!ledger.items.some(row=>row.group===group))return;
       working=true;error="";render();
       try {
-        if(!authoritative) {
-          ledger.items=ledger.items.filter(row=>groupOf(row)!==group);
-          ledger.revision++;if(group==="connection")ackLegacy=true;save();
-        } else if(!selected[0].group&&local.length!==selected.length) {
-          legacyDismissed={group,revision:ledger.revision};save();
-        } else {
-          const target=selected[0].group||"chatgpt";
-          adopt(await request("/api/restart-notice",{target,revision:ledger.revision}));
-        }
+        adopt(await request("/api/restart-notice",{target:group,revision:ledger.revision}));
       } catch(failure) {error=failure.message||String(failure);}
       finally {working=false;render();}
     }
@@ -680,7 +599,7 @@ globalThis.InspectorRestartNotice = {
       badgeSizeObserver.observe(element);
     }
     globalThis.addEventListener("pagehide", () => badgeSizeObserver.disconnect(), {once:true});
-    return {ingest,adopt,change,connection,sharing,render,acknowledge};
+    return {ingest,adopt,connection,sharing,render,acknowledge};
   }
 };
 
@@ -821,12 +740,11 @@ const listTokenObserver = new IntersectionObserver(entries=>{
   }
   loadListTokens();
 },{root:$("packet-list"),rootMargin:"100px"});
-let sessionSummaries = [], sessionMetadataAt = 0, sessionMetadataProbeAt = 0, sessionMetadataLoading = false, sessionMetadataSupported = null;
+let sessionSummaries = [], sessionMetadataAt = 0, sessionMetadataLoading = false, sessionMetadataFailed = false;
 let sessionLabelWaiting = false, sessionLabelRevision = null, sessionMetadataRefreshQueued = false;
 const sessionConnectionObserver=new ResizeObserver(()=>renderSessionConnections());
 const OTHER_SESSION_GROUP="group:other";
 const auxiliaryLabels={image_analysis:"图片解析",next_message_suggestion:"消息建议",title_generation:"自动标题",session_index:"会话索引",ambient_suggestions:"任务推荐",subagent:"子任务"};
-const requestPurposeCache=new Map();
 function auxiliarySessionKind(row) {return Object.hasOwn(auxiliaryLabels,row?.session_kind)?row.session_kind:row?.title_source==="index_task"?"session_index":row?.title_source==="subagent"?"subagent":null;}
 function sessionTitle(row) {return typeof row?.title==="string"&&row.title.trim()?row.title:null;}
 function knownSessionTitle(row) {return row?.title_source==="input"?null:sessionTitle(row);}
@@ -916,29 +834,6 @@ function purposeFromMetadata(meta) {
   const kinds=[meta.request_purpose,meta.request_kind,meta.session_kind];
   return kinds.find(kind=>kind!=="subagent"&&Object.hasOwn(auxiliaryLabels,kind))??(kinds.includes("subagent")?"subagent":null);
 }
-function cacheRequestPurpose(meta) {
-  const purpose=purposeFromMetadata(meta);requestPurposeCache.set(meta.id,purpose);
-  while(requestPurposeCache.size>512)requestPurposeCache.delete(requestPurposeCache.keys().next().value);
-  return purpose;
-}
-async function enrichSessionPurposes(rows) {
-  // Older relays expose the latest user label only in packet metadata. Never fetch images or bodies here.
-  const jobs=rows.filter(row=>!knownSessionTitle(row)&&!auxiliarySessionKind(row)&&row.latest_packet?.id&&!requestPurposeCache.has(row.latest_packet.id)).slice(0,8);
-  let cursor=0;
-  async function read() {
-    while(cursor<jobs.length) {
-      const row=jobs[cursor++];
-      try {const meta=await api("/api/packets/"+row.latest_packet.id,undefined,AbortSignal.timeout(5000));cacheRequestPurpose(meta);}
-      catch(_) {}
-    }
-  }
-  await Promise.all(Array.from({length:Math.min(3,jobs.length)},read));
-  return rows.map(row=>{
-    const purpose=!knownSessionTitle(row)&&requestPurposeCache.get(row.latest_packet?.id);
-    return purpose?{...row,session_kind:purpose}:row;
-  });
-}
-let sessionLegacyCursor = 0;
 const dateFormat = new Intl.DateTimeFormat("zh-CN",{month:"2-digit",day:"2-digit"});
 const minuteFormat = new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 const clockFormat = new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
@@ -1007,11 +902,10 @@ function bindSelectableRow(row,activate) {
 function bytes(n) { return n === undefined || n === null ? "—" : nf.format(n) + " B"; }
 function uploadBytes(p) { return Number.isFinite(p.outbound_wire_bytes) && p.outbound_wire_bytes >= 0 ? p.outbound_wire_bytes : null; }
 function compressedBytes(p) { return [p.overflow_original_wire_bytes,p.usage_override_request_bytes,p.outbound_wire_bytes].find(value=>Number.isSafeInteger(value)&&value>=0)??null; }
-let compressedSortSupported=true,compressedSortCache=null;
 async function sessionPacketPage(query,signal) {
   const selectedKind=query.get("kind");
   if(["generation","image_analysis","other"].includes(selectedKind)) {
-    // Older relays group auxiliary POSTs with generation; refine by the displayed type.
+    // The storage index groups auxiliary POSTs with generation. Filter by the displayed type.
     const scan=new URLSearchParams(query),matches=[],limit=Number(query.get("limit")||100);
     scan.set("limit","300");
     if(selectedKind==="other"){scan.delete("kind");scan.set("include_get","1");}
@@ -1059,27 +953,6 @@ function orderedPacketPage(query,signal,previous) {
   const reverse=new URLSearchParams(query);
   reverse.set("direction",query.get("direction")==="asc"?"desc":"asc");
   return sessionPacketPage(reverse,signal);
-}
-async function compressedSortedPackets(query,revision,signal,previous=false) {
-  if(compressedSortSupported) {
-    try {return await orderedPacketPage(query,signal,previous);}
-    catch(error) {signal.throwIfAborted();if(error.message!=="invalid packet sort")throw error;compressedSortSupported=false;}
-  }
-  const filters=new URLSearchParams(query);
-  for(const key of ["limit","sort","direction","after"])filters.delete(key);
-  const key=filters.toString();let cache=compressedSortCache;
-  if(!cache||cache.key!==key||((previous||!query.has("after"))&&cache.revision!==revision)) {
-    const records=[],scan=new URLSearchParams(filters);scan.set("limit","300");scan.set("sort","created");scan.set("direction","desc");
-    for(;;) {
-      const page=await sessionPacketPage(scan,signal);signal.throwIfAborted();records.push(...page);
-      if(page.length<300)break;
-      scan.set("after",page.at(-1).id);
-    }
-    cache={key,revision,records};compressedSortCache=cache;
-  }
-  const direction=query.get("direction")==="asc"?1:-1;
-  const sorted=cache.records.slice().sort((a,b)=>((compressedBytes(a)??-1)-(compressedBytes(b)??-1))*direction||b.created-a.created||b.id.localeCompare(a.id));
-  return cachedPacketPage(sorted,query,previous);
 }
 function originalBytes(p) { return Number.isFinite(p.decoded_bytes) && p.decoded_bytes >= 0 ? p.decoded_bytes : null; }
 function compact(n) { if (n === undefined || n === null) return "—"; return n >= 1000000 ? (n/1000000).toFixed(2)+" MB" : n >= 1000 ? (n/1000).toFixed(1)+" KB" : n+" B"; }
@@ -1150,7 +1023,7 @@ function requestKind(p) {
   if(p.request_kind==="image_edit" || /\/images\/edits\/*(?:\?.*)?$/.test(p.path||""))return t("图片编辑");
   if(isToolSearch(p))return t("工具搜索");
   if(p.is_compaction)return t("上下文压缩");
-  const purpose=purposeFromMetadata(p)||requestPurposeCache.get(p.id)||auxiliarySessionKind(sessionSummaries.find(row=>row.thread_id===p.thread_id));
+  const purpose=purposeFromMetadata(p)||auxiliarySessionKind(sessionSummaries.find(row=>row.thread_id===p.thread_id));
   return purpose&&purpose!=="subagent"?t(auxiliaryLabels[purpose]):p.method==="POST"?t("对话生成"):String(p.method||t("未知")).slice(0,10);
 }
 const requestKinds = uiI18n.labels({generation:"对话生成",compaction:"上下文压缩",image_analysis:"图片解析",image_generation:"图片生成",image_edit:"图片编辑",other:"其他请求"});
@@ -1206,7 +1079,7 @@ async function refreshSessionSummaries(fromLabels=false) {
   const revision=state.status.storage?.revision;
   const changed=revision!==state.sessionRevision;
   // Names and native token lookups can change without a packet write.
-  if(!fromLabels&&!changed&&Date.now()-sessionMetadataAt<5000)return;
+  if(!fromLabels&&!changed&&!sessionMetadataFailed&&Date.now()-sessionMetadataAt<5000)return;
   if(sessionMetadataLoading) {
     if(fromLabels||changed)sessionMetadataRefreshQueued=true;
     return;
@@ -1216,38 +1089,14 @@ async function refreshSessionSummaries(fromLabels=false) {
   const previousMembers=membership();
   sessionMetadataLoading=true;
   try {
-    if(fromLabels || sessionMetadataSupported!==false || Date.now()-sessionMetadataProbeAt>=30000) {
-      sessionMetadataProbeAt=Date.now();
-      try {
-        const result=await api("/api/session-summaries",undefined,AbortSignal.timeout(5000));
-        if(result.state==="available" && Array.isArray(result.sessions)) {
-          sessionSummaries=preserveSessionTitles(await enrichSessionPurposes(result.sessions));
-          sessionMetadataSupported=true;
-          watchSessionLabels(result.label_revision).catch(fail);
-          return;
-        }
-      } catch(_) {}
-      sessionMetadataSupported=false;
-    }
-    // Older running backends can still show recent upload size and request time.
-    const previous=new Map(sessionSummaries.map(row=>[row.thread_id,row]));
-    const ids=state.sessions.slice(0,300), results=ids.map(id=>({...previous.get(id),thread_id:id}));
-    const jobs=Array.from({length:Math.min(8,ids.length)},(_,i)=>(sessionLegacyCursor+i)%ids.length);let index=0;
-    sessionLegacyCursor=ids.length?(sessionLegacyCursor+jobs.length)%ids.length:0;
-    async function worker() {
-      while(index<jobs.length) {
-        const at=jobs[index++], id=ids[at], existing=previous.get(id)||{};
-        try {
-          const query=new URLSearchParams({limit:"1",sort:"created",direction:"desc"});
-          query.set(id?"thread":"thread_unknown",id||"1");
-          const packets=await api("/api/packets?"+query,undefined,AbortSignal.timeout(5000)), packet=packets[0];
-          if(packet)results[at]={...existing,thread_id:id,title:existing.title??null,updated_at:Math.max(existing.updated_at||0,packet.created),latest_packet:{id:packet.id,created:packet.created,wire_bytes:uploadBytes(packet)}};
-          else results[at]={...existing,thread_id:id};
-        } catch(_) {results[at]={...existing,thread_id:id};}
-      }
-    }
-    await Promise.all(Array.from({length:Math.min(3,ids.length)},()=>worker()));
-    sessionSummaries=(await enrichSessionPurposes(results)).map(row=>knownSessionTitle(row)?{...row,title_cached:true}:row);
+    const result=await api("/api/session-summaries",undefined,AbortSignal.timeout(5000));
+    if(result.state!=="available"||!Array.isArray(result.sessions))throw Error("session summaries unavailable");
+    sessionSummaries=preserveSessionTitles(result.sessions);
+    sessionMetadataFailed=false;
+    watchSessionLabels(result.label_revision).catch(fail);
+  } catch {
+    // Retain the last good snapshot across a relay handover. Retry on the next status check.
+    sessionMetadataFailed=true;
   } finally {
     sessionMetadataAt=Date.now();sessionMetadataLoading=false;
     if(sessionMetadataRefreshQueued) {
@@ -1417,7 +1266,7 @@ function renderSessions() {
   const ids=groups.map(group=>group.thread_id),selected=state.filters.thread;
   ids.sort((a,b)=>(summaries.get(b)?.updated_at||0)-(summaries.get(a)?.updated_at||0));
   const query=$("session-search").value.trim().toLowerCase();
-  const signature=JSON.stringify([ids,selected,groups,sessionMetadataSupported,!!sessionMetadataAt,query]);
+  const signature=JSON.stringify([ids,selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query]);
   if(signature===state.sessionVersion)return;
   state.sessionVersion=signature;
   const scrollTop=list.scrollTop, bounds=list.getBoundingClientRect();
@@ -1504,7 +1353,7 @@ function renderSessions() {
   const nextAnchor=updatedItems.find(item=>item.dataset.session===anchorId);
   const focusedItem=updatedItems.find(item=>item.dataset.session===focusedId);
   const nextFocus=copyFocused?focusedItem?.parentElement.querySelector(`[data-session-copy="${copyFocused}"]`):focusedItem;
-  $("session-metadata-note").hidden=sessionMetadataSupported!==false;
+  $("session-metadata-note").hidden=!sessionMetadataFailed;
   if(nextFocus&&nextFocus!==document.activeElement)nextFocus.focus({preventScroll:true});
   const currentScroll=list.scrollTop;
   // Follow new requests at the top. Keep the reading position further down.
@@ -1599,7 +1448,7 @@ async function loadTokenWindow() {
     tokenWindow=data;cacheTokenWindow(state.detail,data);cacheListTokens(state.detail,data);
   } catch(error) {
     if(request!==tokenRequest || state.selected!==id)return;
-    tokenWindow={state:error.message==="unknown operation"?"unsupported":"unavailable"};
+    tokenWindow={state:"unavailable"};
   } finally {
     clearTimeout(timeout);
     if(request===tokenRequest) {
@@ -1988,7 +1837,6 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
   }
   if(append&&state.packets.length)q.set("after",state.packets.at(previous?0:-1).id);
   const read=(query,backward=false)=>state.sort==="input_tokens"?tokenSortedPackets(query,revision,controller.signal,backward):
-    state.sort==="compressed_bytes"?compressedSortedPackets(query,revision,controller.signal,backward):
     orderedPacketPage(query,controller.signal,backward);
   try {
     // A historical point may be thousands of rows down. Seek to the start of
@@ -2082,7 +1930,7 @@ function storageLimitSettings(status) {
 function fillSettings() {
   const s=state.status,p=s.profile;
   const storage=storageLimitSettings(s),storageInput=$("storage-limit");
-  const sharingTabSupported=typeof s.sharing_tab_enabled==="boolean",sharingTab=$("sharing-tab-enabled");
+  const sharingTab=$("sharing-tab-enabled");
   storageInput.min=storage.min;storageInput.max=storage.max;
   $("packet-limit").max=s.packet_limit_max??20000;
   fillEntryPort();
@@ -2098,10 +1946,7 @@ function fillSettings() {
     input.disabled=settingsSaving;
     renderRecordLimit(input);
   }
-  $("sharing-settings").hidden=!s.sharing_settings_supported;
-  for(const id of ["sharing-port","exit-port"])$(id).disabled=settingsSaving||!s.sharing_settings_supported;
-  $("sharing-tab-setting").hidden=!sharingTabSupported;
-  sharingTab.disabled=settingsSaving||!sharingTabSupported;
+  for(const id of ["sharing-port","exit-port","sharing-tab-enabled"])$(id).disabled=settingsSaving;
   renderSharingTabHint();
   $("start-on-login").disabled=settingsSaving||!s.start_on_login_supported;
   fillCapacityRetry();
@@ -2109,8 +1954,6 @@ function fillSettings() {
   fillProxySettings();
   fillImageAnalysisMode();
   $("startup-hint").textContent=t(s.start_on_login_supported?(s.startup_state_known===false?"无法读取开机启动状态，请重新保存设置":"登录 Windows 后自动启动"):"开机启动仅支持已安装的 Windows 版本");
-  $("runtime-settings-message").hidden=!!s.capacity_retry_supported;
-  $("runtime-settings-message").textContent=s.capacity_retry_supported?"":t("当前中转暂不支持此功能");
   renderConnectionActions();
   renderCompressionMode();renderLanguageSelection();fillStorageDirectories();fillPacketProtection();syncContextControls();
   if(!settingsEditing&&s.server_targets)resetServerTargets();
@@ -2124,14 +1967,13 @@ function selectedProxyMode() {
   return $("proxy-mode").querySelector("input:checked")?.value??"auto";
 }
 function proxySettingsDraft() {
-  if(!state.status.proxy_settings_supported)return "";
   const mode=selectedProxyMode();
   return JSON.stringify(mode==="auto"?{mode}:{mode,address:$("proxy-address").value});
 }
 function fillProxySettings(force=false) {
-  const s=state.status,proxy=s.proxy_settings,supported=!!s.proxy_settings_supported&&!!proxy;
-  $("proxy-settings").hidden=!supported;
-  if(!supported)return;
+  const s=state.status,proxy=s.proxy_settings;
+  $("proxy-settings").hidden=!proxy;
+  if(!proxy)return;
   if(!settingsEditing||force) {
     for(const input of $("proxy-mode").querySelectorAll("input"))input.checked=input.value===proxy.mode;
     $("proxy-address").value=proxy.manual.address;
@@ -2184,16 +2026,13 @@ async function testProxySettings() {
   if($("settings-dialog").open)setProxyTestStatus(draft===proxySettingsDraft()?status:"stale",elapsedMs);
 }
 function imageAnalysisMode(status=state.status) {
-  return ["native","disabled","optimized"].includes(status?.image_analysis_mode)?status.image_analysis_mode:
-    status?.image_isolation_enabled?"optimized":"native";
+  return status?.image_analysis_mode;
 }
 function selectedImageAnalysisMode() {
   return $("image-analysis-mode").checked?"optimized":"native";
 }
 function imageAnalysisModeSupported(mode,status=state.status) {
-  const supported=status?.image_analysis_modes;
-  return Array.isArray(supported)?supported.includes(mode):
-    !!status?.image_isolation_supported||["native","disabled","optimized"].includes(status?.image_analysis_mode);
+  return status?.image_analysis_modes?.includes(mode)===true;
 }
 function legacyImageAnalysisPending() {
   return state.status?.image_analysis_mode==="disabled"&&imageAnalysisModeSupported("native");
@@ -2211,11 +2050,11 @@ function fillImageAnalysisMode() {
   feedback.hidden=!message;
 }
 function fillZstdLevel() {
-  const s=state.status,input=$("zstd-level"),supported=Number.isInteger(s.zstd_level);
+  const s=state.status,input=$("zstd-level");
   const selected=settingsEditing?Number(input.value):(s.zstd_level??3);
   const automatic=$("packet-size-protection").checked&&$("auto-zstd-level").checked;
   input.value=String(selected);
-  input.disabled=settingsSaving||!supported||automatic;
+  input.disabled=settingsSaving||automatic;
   $("zstd-level-open").disabled=input.disabled;
   $("zstd-level-value").textContent=t("{level}级").replace("{level}",selected);
   fillCompressionDescription("auto-zstd-level-hint",automatic,"按大小保护上限动态调整对话 zstd 压缩策略");
@@ -2229,7 +2068,7 @@ function fillImageZstdLevel() {
   const selected=settingsEditing&&input.value?Number(input.value):(s.image_zstd_level??6);
   const automatic=$("packet-size-protection").checked&&$("auto-image-zstd-level").checked;
   input.value=String(selected);
-  input.disabled=settingsSaving||!Number.isInteger(s.image_zstd_level)||automatic;
+  input.disabled=settingsSaving||automatic;
   $("image-zstd-level-open").disabled=input.disabled;
   $("image-zstd-level-value").textContent=t("{level}级").replace("{level}",automatic?(s.auto_image_zstd_level??6):selected);
   fillCompressionDescription("image-zstd-level-hint",automatic,"按大小保护上限动态调整图片 zstd 压缩策略");
@@ -2581,13 +2420,13 @@ function bindStorageDirectoryLimit(input) {
   input.addEventListener("input",check);
 }
 function fillStorageDirectories() {
-  const s=state.status,supported=!!s.storage_dir_supported,input=$("storage-dir");
+  const s=state.status,input=$("storage-dir");
   if(!settingsEditing) {
     input.value=s.storage_dir||s.data_dir||"";
     input.setCustomValidity("");
   }
   input.placeholder=s.data_dir||"";
-  input.disabled=settingsSaving||!supported;
+  input.disabled=settingsSaving;
   $("storage-paths-hint").hidden=!s.storage_paths_pending;
   $("storage-paths-hint").textContent=s.storage_paths_pending?t("目录已保存，重启本软件后生效，原目录数据保留"):"";
   fillDirectoryOpenButtons();
@@ -2737,14 +2576,14 @@ async function openSettingsDirectory(id) {
   finally {directoryOpening.delete(id);fillDirectoryOpenButtons();}
 }
 function fillEntryPort() {
-  const s=state.status,port=s.entry_port,supported=!!s.entry_port_supported&&!!port;
+  const s=state.status,port=s.entry_port,supported=!!port;
   if(!settingsEditing)$("entry-port").value=port?.configured_port??port?.current_port??s.relay_port??47844;
   $("entry-port").disabled=settingsSaving||!supported;
   renderEntryPortStatus();
 }
 function renderEntryPortStatus() {
   const s=state.status;if(!s)return;
-  const port=s.entry_port,node=$("link-status"),supported=!!s.entry_port_supported&&!!port;
+  const port=s.entry_port,node=$("link-status"),supported=!!port;
   let label="未接管",kind="inactive";
   if(!supported)label="入口端口暂不可用。";
   else if(port.error){label=port.error;kind="error";}
@@ -2789,16 +2628,14 @@ function fillCapacityRetry() {
     count.value=s.capacity_retry_max_retries??15;
     delay.value=s.capacity_retry_delay_seconds??30;
   }
-  enabled.disabled=settingsSaving||!s.capacity_retry_supported;
-  const editable=!enabled.disabled&&enabled.checked&&s.capacity_retry_mode==="native";
-  count.disabled=!editable||!Number.isInteger(s.capacity_retry_max_retries);
-  delay.disabled=!editable||!Number.isInteger(s.capacity_retry_delay_seconds);
+  enabled.disabled=settingsSaving;
+  count.disabled=delay.disabled=settingsSaving||!enabled.checked;
 }
 $("capacity-retry").addEventListener("change",fillCapacityRetry);
 function fillBadRequestRetry() {
   const s=state.status,enabled=$("bad-request-retry"),count=$("bad-request-retry-count");
   if(!settingsEditing){enabled.checked=!!s.bad_request_retry_enabled;count.value=s.bad_request_retry_max_retries??3;}
-  enabled.disabled=settingsSaving||!s.bad_request_retry_supported;
+  enabled.disabled=settingsSaving;
   count.disabled=enabled.disabled||!enabled.checked;
 }
 $("bad-request-retry").addEventListener("change",fillBadRequestRetry);
@@ -2829,7 +2666,7 @@ function openContextDefaults() {
   scroll.hidden=!models.length;
   message.hidden=!!models.length;
   if(message.hidden)uiI18n.text(message,"");
-  else uiI18n.text(message,contextSettings&&!Array.isArray(defaults)?"当前中转版本未提供模型默认值":"暂未读取到本机模型默认值");
+  else uiI18n.text(message,"暂未读取到本机模型默认值");
   dialog.showModal();
   scroll.scrollTop=0;
 }
@@ -2852,15 +2689,14 @@ function readSettingsDraft() {
   const sizeProtection=$("packet-size-protection").checked;
   const draft={
     entry_port:$("entry-port").value,
-    proxy_settings:state.status.proxy_settings_supported?proxySettingsDraft():"",
+    proxy_settings:state.status.proxy_settings?proxySettingsDraft():"",
     sharing_port:$("sharing-port").value,
     egress_port:$("exit-port").value,
     zstd_level:$("zstd-level").value,
     image_zstd_level:$("image-zstd-level").value,
     packet_size_protection_enabled:sizeProtection,
     auto_zstd_level_enabled:sizeProtection&&$("auto-zstd-level").checked,
-    auto_image_zstd_level_enabled:typeof state.status.auto_image_zstd_level_enabled==="boolean"
-      ?sizeProtection&&$("auto-image-zstd-level").checked:null,
+    auto_image_zstd_level_enabled:sizeProtection&&$("auto-image-zstd-level").checked,
     budget:$("budget").value,
     start_on_login:$("start-on-login").checked,
     sharing_tab_enabled:$("sharing-tab-enabled").checked,
@@ -2927,9 +2763,6 @@ function updateSettingsSaveState(clearMessage=true) {
   if(clearMessage&&settingsEditing&&!settingsSaving)setSettingsMessage(dirty?"有未保存的修改":"");
   if(state.status)renderEntryPortStatus();
 }
-function trackSettingsRestart(field,before,after) {
-  restartNotices.change(field,before,after);
-}
 function finishSettingsSave() {
   resetSettingsSaveProgress();
   setSettingsMessage("设置已保存。");
@@ -2952,35 +2785,33 @@ async function saveSettings() {
     }
     if(!input.reportValidity())return;
   }
-  const protectionSupported="packet_size_protection_enabled" in s,storage=storageLimitSettings(s);
+  const storage=storageLimitSettings(s);
   const entries=[
-    ["zstd_level","zstd_level",Number(draft.zstd_level),Number.isInteger(s.zstd_level)],
-    ["sharing_port","sharing_port",Number(draft.sharing_port),s.sharing_settings_supported],
-    ["egress_port","egress_port",Number(draft.egress_port),s.sharing_settings_supported],
-    ["image_zstd_level","image_zstd_level",Number(draft.image_zstd_level),Number.isInteger(s.image_zstd_level)],
-    ["packet_size_protection_enabled","packet_size_protection_enabled",draft.packet_size_protection_enabled,protectionSupported],
-    ["auto_zstd_level_enabled","auto_zstd_level_enabled",draft.auto_zstd_level_enabled,typeof s.auto_zstd_level_enabled==="boolean"],
-    ["auto_image_zstd_level_enabled","auto_image_zstd_level_enabled",draft.auto_image_zstd_level_enabled,typeof s.auto_image_zstd_level_enabled==="boolean"],
-    ["budget","budget_bytes",Math.round(Number(draft.budget)*1000),protectionSupported],
+    ["zstd_level","zstd_level",Number(draft.zstd_level)],
+    ["sharing_port","sharing_port",Number(draft.sharing_port)],
+    ["egress_port","egress_port",Number(draft.egress_port)],
+    ["image_zstd_level","image_zstd_level",Number(draft.image_zstd_level)],
+    ["packet_size_protection_enabled","packet_size_protection_enabled",draft.packet_size_protection_enabled],
+    ["auto_zstd_level_enabled","auto_zstd_level_enabled",draft.auto_zstd_level_enabled],
+    ["auto_image_zstd_level_enabled","auto_image_zstd_level_enabled",draft.auto_image_zstd_level_enabled],
+    ["budget","budget_bytes",Math.round(Number(draft.budget)*1000)],
     ["start_on_login","start_on_login",draft.start_on_login,s.start_on_login_supported],
-    ["sharing_tab_enabled","sharing_tab_enabled",draft.sharing_tab_enabled,typeof s.sharing_tab_enabled==="boolean"],
-    ["capacity_retry_enabled","capacity_retry_enabled",draft.capacity_retry_enabled,s.capacity_retry_supported],
-    ["capacity_retry_max_retries","capacity_retry_max_retries",Number(draft.capacity_retry_max_retries),Number.isInteger(s.capacity_retry_max_retries)],
-    ["capacity_retry_delay_seconds","capacity_retry_delay_seconds",Number(draft.capacity_retry_delay_seconds),Number.isInteger(s.capacity_retry_delay_seconds)],
-    ["bad_request_retry_enabled","bad_request_retry_enabled",draft.bad_request_retry_enabled,s.bad_request_retry_supported],
-    ["bad_request_retry_max_retries","bad_request_retry_max_retries",Number(draft.bad_request_retry_max_retries),s.bad_request_retry_supported],
-    ["image_analysis_mode","image_analysis_mode" in s?"image_analysis_mode":"image_isolation_enabled",
-      "image_analysis_mode" in s?draft.image_analysis_mode:draft.image_analysis_mode==="optimized",
-      imageAnalysisModeSupported(draft.image_analysis_mode,s)],
-    ["storage_dir","storage_dir",draft.storage_dir===s.data_dir?"":draft.storage_dir,s.storage_dir_supported],
+    ["sharing_tab_enabled","sharing_tab_enabled",draft.sharing_tab_enabled],
+    ["capacity_retry_enabled","capacity_retry_enabled",draft.capacity_retry_enabled],
+    ["capacity_retry_max_retries","capacity_retry_max_retries",Number(draft.capacity_retry_max_retries)],
+    ["capacity_retry_delay_seconds","capacity_retry_delay_seconds",Number(draft.capacity_retry_delay_seconds)],
+    ["bad_request_retry_enabled","bad_request_retry_enabled",draft.bad_request_retry_enabled],
+    ["bad_request_retry_max_retries","bad_request_retry_max_retries",Number(draft.bad_request_retry_max_retries)],
+    ["image_analysis_mode","image_analysis_mode",draft.image_analysis_mode,imageAnalysisModeSupported(draft.image_analysis_mode,s)],
+    ["storage_dir","storage_dir",draft.storage_dir===s.data_dir?"":draft.storage_dir],
     ["server_targets","server_targets",JSON.parse(draft.server_targets),!!s.server_targets],
     ["linux_data_directories","linux_data_directories",JSON.parse(draft.linux_data_directories),!!s.linux_data_directories],
-    ["max_storage_mb","max_storage_bytes",storage.toBackend(draft.max_storage_mb),true],
-    ["max_packets","max_packets",Number(draft.max_packets),true]
-  ].filter(([field,,,supported])=>supported&&changed.has(field));
+    ["max_storage_mb","max_storage_bytes",storage.toBackend(draft.max_storage_mb)],
+    ["max_packets","max_packets",Number(draft.max_packets)]
+  ].filter(([field,,,supported=true])=>supported&&changed.has(field));
   const contextChanged=contextSettings&&["context_tokens","compact_tokens"].some(key=>changed.has(key));
-  const portChanged=s.entry_port_supported&&s.entry_port&&changed.has("entry_port");
-  const proxyChanged=s.proxy_settings_supported&&changed.has("proxy_settings");
+  const portChanged=s.entry_port&&changed.has("entry_port");
+  const proxyChanged=s.proxy_settings&&changed.has("proxy_settings");
   const controls=new Map([...$("settings-dialog").querySelectorAll("input,select,button")].map(node=>[node,node.disabled]));
   let saved=0,error=null;
   settingsSaveProgress={total:Number(!!entries.length)+Number(!!contextChanged)+Number(!!portChanged)+Number(!!proxyChanged)+Number(changed.has("language"))+Number(changed.has("theme")),steps:[]};
@@ -3002,8 +2833,6 @@ async function saveSettings() {
         entries.some(([field])=>field==="start_on_login")?"开机启动与运行设置":"运行设置";
       await runSettingsSaveStep(label,async()=>{
         const values=Object.fromEntries(entries.map(([,key,value])=>[key,value]));
-        if(!s.retention_policy&&Number.isInteger(s.max_detail_packets)&&entries.some(([field])=>["max_packets","max_storage_mb"].includes(field)))
-          values.max_detail_packets=Number(draft.max_packets);
         const result=await api("/api/settings",values);
         state.status={...state.status,...result};
         if(changed.has("server_targets")){
@@ -3014,43 +2843,30 @@ async function saveSettings() {
         if(entries.some(([field])=>["image_analysis_mode","capacity_retry_enabled","capacity_retry_max_retries","linux_data_directories","server_targets"].includes(field)))
           globalThis.InspectorConnectionControls?.poll?.();
         for(const [field] of entries)settingsBaseline[field]=draft[field];
-        if(entries.some(([field])=>field==="image_analysis_mode"))
-          trackSettingsRestart("image_analysis_mode",imageAnalysisMode(s),imageAnalysisMode(result));
-        if(result.capacity_retry_mode==="native"&&result.profile?.active&&
-           entries.some(([field])=>["capacity_retry_enabled","capacity_retry_max_retries"].includes(field)))
-          trackSettingsRestart("capacity_retry",s.capacity_retry_enabled?s.capacity_retry_max_retries:null,
-            result.capacity_retry_enabled?result.capacity_retry_max_retries:null);
         saved++;
       });
     }
     if(contextChanged) {
       await runSettingsSaveStep("上下文设置",async()=>{
         const values=Object.fromEntries(["context_tokens","compact_tokens"].map(key=>[key,draft[key]===null?null:Math.round(Number(draft[key])*1000)]));
-        const previous=contextSettings;
         contextSettings=await api("/api/context-settings",values);
-        if(contextSettings.restart_notice)restartNotices.adopt(contextSettings.restart_notice);
-        if(contextSettings.changed||contextSettings.reload_required)
-          for(const field of ["context_tokens","compact_tokens"])trackSettingsRestart(field,previous[field],contextSettings[field]);
+        restartNotices.adopt(contextSettings.restart_notice);
         settingsBaseline.context_tokens=draft.context_tokens;settingsBaseline.compact_tokens=draft.compact_tokens;
         saved++;
       });
     }
     if(portChanged) {
       await runSettingsSaveStep("入口端口",async()=>{
-        const previous=state.status.entry_port.configured_port;
         state.status.entry_port=await api("/api/entry-port",{port:Number(draft.entry_port)});
-        if(state.status.entry_port.restart_notice)restartNotices.adopt(state.status.entry_port.restart_notice);
-        else trackSettingsRestart("entry_port",previous,state.status.entry_port.configured_port);
+        restartNotices.adopt(state.status.entry_port.restart_notice);
         settingsBaseline.entry_port=draft.entry_port;saved++;
       });
     }
     if(changed.has("language")) {
       await runSettingsSaveStep("语言",async()=>{
-        if(["zh","en"].includes(state.status.ui_language)) {
-          const result=await api("/api/settings",{ui_language:draft.language});
-          if(result.ui_language!==draft.language)throw Error("语言设置未保存，请重试。");
-          state.status={...state.status,...result};
-        }
+        const result=await api("/api/settings",{ui_language:draft.language});
+        if(result.ui_language!==draft.language)throw Error("语言设置未保存，请重试。");
+        state.status={...state.status,...result};
         try {await setInterfaceLanguage(draft.language);}
         finally {if(uiI18n.language===draft.language)settingsBaseline.language=draft.language;}
         saved++;
@@ -3058,10 +2874,8 @@ async function saveSettings() {
     }
     if(changed.has("theme")) {
       await runSettingsSaveStep("界面主题",async()=>{
-        if(uiAppearance.persistent) {
-          const result=await api("/api/appearance",{theme:draft.theme});
-          if(result.theme!==draft.theme)throw Error("界面主题未保存，请重试。");
-        }
+        const result=await api("/api/appearance",{theme:draft.theme});
+        if(result.theme!==draft.theme)throw Error("界面主题未保存，请重试。");
         uiAppearance.setTheme(draft.theme);
         settingsBaseline.theme=draft.theme;
         saved++;
@@ -3119,10 +2933,6 @@ function renderUpdateDot(supported) {
   const button=$("settings-open"),u=updateStatus;
   const available=supported&&u?.latest_version&&u.latest_version!==u.current_version&&
     (u.state==="available"||(u.state==="checking"&&button.classList.contains("has-update")));
-  // Older desktop services have no persistent acknowledgement field.
-  if(available&&u.seen_version===undefined&&!seenUpdateKey) {
-    try {seenUpdateKey=localStorage.getItem("inspector-seen-update")||"";}catch {}
-  }
   const unread=!!available&&u.seen_version!==u.latest_version&&seenUpdateKey!==updateKey(u);
   button.classList.toggle("has-update",unread);
   renderSettingsIndicator(button);
@@ -3132,10 +2942,6 @@ function acknowledgeUpdateDot() {
   if(!u?.latest_version||$("settings-open").classList.contains("has-restart")||!$("settings-open").classList.contains("has-update"))return;
   seenUpdateKey=updateKey(u);
   renderUpdateDot(true);
-  if(u.seen_version===undefined) {
-    try {localStorage.setItem("inspector-seen-update",seenUpdateKey);}catch {}
-    return;
-  }
   // Do not block opening settings or replace a newer check with this response.
   void api("/api/updates",{action:"acknowledge",repository:u.repository,version:u.latest_version}).catch(()=>{});
 }
@@ -3238,8 +3044,6 @@ async function performUpdate(which) {
   updateRevision++;updateBusy=true;updateAction=which;renderUpdates();
   try {
     updateStatus=await api("/api/updates",{action:which});
-    // Older services can acknowledge an install before its first state write.
-    if(which==="install"&&updateStatus.state==="available")updateStatus={...updateStatus,state:"downloading"};
   }
   catch(error){if(which==="install")updateStatus={...updateStatus,state:"error",error:error.message};}
   finally {updateBusy=false;updateAction="";renderUpdates();}
@@ -4177,22 +3981,6 @@ async function loadReasoningChangeSizes(current,comparison) {
 function isPreviousComparisonPacket(previous,current) {
   return !!previous&&previous.thread_id===current.thread_id&&previous.source===current.source&&previous.created<current.created;
 }
-async function previousComparisonId(data,current,active) {
-  if(data.previous_id)return data.previous_id;
-  if(data.state!=="details_unavailable"||!current.thread_id||!current.source||!Number.isFinite(current.created))return null;
-  // Older relays leave out the previous ID when one of the two records has only statistics.
-  const query=new URLSearchParams({limit:"50",thread:current.thread_id,before:String(current.created),sort:"created",direction:"desc",include_get:"1"});
-  for(let page=0;page<8;page++) {
-    const rows=await api("/api/packets?"+query);
-    if(!active()||!Array.isArray(rows))return null;
-    const previous=rows.find(row=>isPreviousComparisonPacket(row,current));
-    if(previous)return previous.id;
-    const next=rows.at(-1)?.id;
-    if(rows.length<50||!next||query.get("after")===next)return null;
-    query.set("after",next);
-  }
-  return null;
-}
 async function loadBreakdownComparison(current) {
   if(breakdownComparison||current.inspection!=="json"||!current.thread_id||isToolSearch(current))return;
   const comparison={data:null,previous:null,items:[]};
@@ -4201,8 +3989,7 @@ async function loadBreakdownComparison(current) {
   try {
     const data=await api("/api/packets/"+current.id+"/diff");
     if(!active()||!data)return;
-    const previousId=await previousComparisonId(data,current,active);
-    if(!active())return;
+    const previousId=data.previous_id;
     let previous=null;
     if(previousId) {
       try {previous=await api("/api/packets/"+previousId);}
@@ -4421,15 +4208,13 @@ function bindImagePreview(dialog) {
 }
 function imagePathAction(kind,path,{packetId,remote}={}) {
   const directory=kind==="directory",reveal=kind==="reveal";
-  const preview=kind==="image"&&!!state.status?.image_preview_supported&&/^[a-f0-9]{32}$/.test(packetId??"");
+  const preview=kind==="image"&&/^[a-f0-9]{32}$/.test(packetId??"");
   const label=t(directory?"打开路径":reveal?"在文件夹中显示":preview||remote?"快速预览":"查看图片");
   const capability=directory?"open_directory_supported":reveal?"reveal_image_supported":"open_image_supported";
   const available=()=>preview||!remote&&!!state.status?.[capability];
   const route=directory?"/api/open-directory":reveal?"/api/reveal-image":"/api/open-image";
   const key=kind+":"+path,button=el("button","image-path-action");
   button.type="button";button.dataset.hint=label;button.setAttribute("aria-label",label);button.dataset.renderKey="image-action:"+key;
-  if(reveal&&state.status&&!state.status.reveal_image_supported)button.dataset.hint=t("更新桌面程序后可在文件夹中选中图片。");
-  if(remote&&!preview)button.dataset.hint=t("更新应用后可快速预览远端图片。");
   if(preview) {
     button.setAttribute("aria-haspopup","dialog");
     button.setAttribute("aria-controls","image-preview-dialog");
@@ -4497,9 +4282,6 @@ async function setInterfaceLanguage(language,{persist=true}={}) {
     renderStatus(true);renderContextPlaceholders();renderSettingsSaveProgress();renderUpdates();
     if($("connect-confirm-dialog").open)renderConnectPrompt();
     if($("exit-confirm-dialog").open)renderExitRequest();
-    if(state.status) {
-      if(!("packet_size_protection_enabled" in state.status))$("packet-size-message").textContent=t("当前中转暂不支持此功能");
-    }
     if(state.detail) {
       showTab(state.tab);renderOverview(state.detail);renderHeaders(state.detail);
       const selected=state.selected, path=state.path, query=$("tree-query").value, searchVisible=!$("body-results").hidden;
@@ -4624,8 +4406,7 @@ $("service-restart-dialog").addEventListener("cancel",event=>{event.preventDefau
 action("connect-confirm-cancel",cancelConnectPrompt);action("connect-confirm-apply",confirmConnection);
 $("connect-confirm-dialog").addEventListener("cancel",event=>{event.preventDefault();cancelConnectPrompt();});
 function fillPacketProtection() {
-  const s=state.status,supported="packet_size_protection_enabled" in s;
-  const autoSupported=typeof s.auto_zstd_level_enabled==="boolean",imageAutoSupported=typeof s.auto_image_zstd_level_enabled==="boolean";
+  const s=state.status;
   const protection=$("packet-size-protection"),budget=$("budget");
   const automatic=$("auto-zstd-level"),imageAutomatic=$("auto-image-zstd-level");
   if(!settingsEditing){
@@ -4634,20 +4415,14 @@ function fillPacketProtection() {
     automatic.checked=s.auto_zstd_level_enabled===true;
     imageAutomatic.checked=s.auto_image_zstd_level_enabled===true;
   }
-  if(!protection.checked||!autoSupported)automatic.checked=false;
-  // Older relays share the conversation mode with image requests.
-  if(!protection.checked||!imageAutoSupported)imageAutomatic.checked=automatic.checked;
+  if(!protection.checked)automatic.checked=imageAutomatic.checked=false;
   $("manual-zstd-level").checked=!automatic.checked;
   $("manual-zstd-level").disabled=settingsSaving;
   $("manual-image-zstd-level").checked=!imageAutomatic.checked;
-  $("manual-image-zstd-level").disabled=settingsSaving||!imageAutoSupported;
+  $("manual-image-zstd-level").disabled=settingsSaving;
   budget.min=(s.packet_size_min_bytes||50001)/1000;budget.max=(s.packet_size_max_bytes||134217728)/1000;
-  protection.disabled=settingsSaving||!supported;
-  budget.disabled=protection.disabled||!protection.checked;
-  automatic.disabled=budget.disabled||!autoSupported;
-  imageAutomatic.disabled=budget.disabled||!imageAutoSupported;
-  $("packet-size-message").hidden=supported;
-  if(!supported)$("packet-size-message").textContent=t("当前中转暂不支持此功能");
+  protection.disabled=settingsSaving;
+  budget.disabled=automatic.disabled=imageAutomatic.disabled=settingsSaving||!protection.checked;
   fillZstdLevel();
 }
 $("packet-size-protection").addEventListener("change",fillPacketProtection);
@@ -4795,15 +4570,6 @@ class TokenTrendView {
   }
   static input(packet,data) {
     return sortInputTokens(requestTokenUsage(packet,data));
-  }
-  static packet(packet) {
-    // Older backends return full metadata. Keep only fields used by the charts and native usage lookup.
-    const result={};
-    for(const key of ["id","created","thread_id","method","path","state","status","duration_ms","is_compaction","request_kind","request_purpose","session_kind","image_isolation_worker","usage_override_applied","usage_override_request_bytes","overflow_compaction_calls","overflow_cache_hit","overflow_original_wire_bytes","relay_error","capacity_retry_count","native_retry_advised","outbound_wire_bytes"])
-      if(Object.hasOwn(packet,key))result[key]=packet[key];
-    if(packet.upstream_usage&&Object.hasOwn(packet.upstream_usage,"input_tokens"))result.upstream_usage={input_tokens:packet.upstream_usage.input_tokens};
-    if(packet.request_token_estimate)result.request_token_estimate=packet.request_token_estimate;
-    return result;
   }
   static size(packet) {return compressedBytes(packet);}
   static windowPoints(points,start,end,connect=false) {
@@ -5001,18 +4767,6 @@ class TokenTrendView {
     if(oldest!==null&&(!Number.isFinite(oldest)||oldest<0))return false;
     this.oldestCreated=oldest??Date.now()/1000;this.boundsReady=true;return true;
   }
-  async loadRange(controller,full) {
-    if(!this.statusRange()&&(!this.boundsReady||full)) {
-      // Legacy backends already support indexed ascending pagination: one row establishes the range.
-      try {
-        const rows=await this.services.api("/api/packets?limit=1&sort=created&direction=asc&view=trend",undefined,controller.signal);
-        controller.signal.throwIfAborted();if(!this.active||this.controller!==controller)return false;
-        if(!Array.isArray(rows)||(rows.length&&(!Number.isFinite(rows[0]?.created)||rows[0].created<0)))throw Error("invalid trend range");
-        this.oldestCreated=rows.length?rows[0].created:Date.now()/1000;this.boundsReady=true;
-      }catch(error){controller.signal.throwIfAborted();if(!this.boundsReady)throw error;}
-    }
-    if(this.range)this.updateRange();return true;
-  }
   updateRange() {
     const width=this.range.clientWidth||180;
     const maximum=this.rangeLimit();this.hours=Math.max(1,Math.min(maximum,Number.isFinite(this.hours)?this.hours:1));
@@ -5150,9 +4904,10 @@ class TokenTrendView {
     const controller=new AbortController();this.controller=controller;this.loading=true;this.error=false;
     clearTimeout(this.windowTimer);this.windowTimer=null;
     const timeout=setTimeout(()=>controller.abort(),60000),incoming=new Map();
-    const limit=status.trend_packets_supported?300:50,maximum=20000;let published=0;
+    const limit=300,maximum=20000;let published=0;
     try {
-      if(!await this.loadRange(controller,full))return;
+      this.statusRange();
+      if(this.range)this.updateRange();
       if(!this.covers(this.loadedBounds))full=true;
       const queryBounds=full?this.queryWindow(now/1000):this.loadedBounds,{since,before}=queryBounds;this.requestBounds=queryBounds;
       let after=null,limited=false;
@@ -5161,7 +4916,7 @@ class TokenTrendView {
         if(before!==null)query.set("before",String(before));
         const values=await this.services.api("/api/packets?"+query,undefined,controller.signal);
         controller.signal.throwIfAborted();if(!Array.isArray(values))throw Error("invalid trend data");
-        for(const packet of values)if(packet?.id&&Number.isFinite(packet.created)&&packet.created>=since&&(before===null||packet.created<before))incoming.set(packet.id,TokenTrendView.packet(packet));
+        for(const packet of values)if(packet?.id&&Number.isFinite(packet.created)&&packet.created>=since&&(before===null||packet.created<before))incoming.set(packet.id,packet);
         const lastPage=values.length<limit||values.at(-1).created<since||(!full&&values.some(packet=>this.packets.has(packet.id)));
         // Show the complete visible window without waiting for unrelated older pages.
         if(!lastPage&&!this.lastFull&&(!published||Date.now()-published>=100)) {
@@ -5176,7 +4931,7 @@ class TokenTrendView {
         const pending=[...this.packets.values()].filter(packet=>["captured","streaming"].includes(packet.state)&&!incoming.has(packet.id));
         const offset=this.activeCursor||0,jobs=pending.length?Array.from({length:Math.min(12,pending.length)},(_,i)=>pending[(offset+i)%pending.length]):[];
         let at=0;await Promise.all(Array.from({length:Math.min(3,jobs.length)},async()=>{
-          while(at<jobs.length){const packet=jobs[at++];try{const value=await this.services.api("/api/packets/"+packet.id+"?view=trend",undefined,controller.signal);if(value?.id)incoming.set(value.id,TokenTrendView.packet(value));}catch(error){controller.signal.throwIfAborted();}}
+          while(at<jobs.length){const packet=jobs[at++];try{const value=await this.services.api("/api/packets/"+packet.id+"?view=trend",undefined,controller.signal);if(value?.id)incoming.set(value.id,value);}catch(error){controller.signal.throwIfAborted();}}
         }));this.activeCursor=offset+jobs.length;
       }
       controller.signal.throwIfAborted();if(!this.active||this.controller!==controller)return;
@@ -5702,8 +5457,7 @@ tokenTrendView=new TokenTrendView({api,status:()=>state.status,sessions:sessionG
   openRecord:packet=>setWorkspaceView("records",packet)});
 function renderSharingNavigation(status) {
   const tab=$("view-sharing");
-  // Keep sharing accessible with older backends that lack this preference.
-  const visible=status.sharing_tab_enabled!==false;
+  const visible=status.sharing_tab_enabled===true;
   const moveFocus=!visible&&(document.activeElement===tab||$("sharing-view").contains(document.activeElement));
   tab.hidden=!visible;
   if(restoreSharingView||(!visible&&workspaceView==="sharing"))setWorkspaceView(visible?"sharing":"records");
@@ -5749,10 +5503,6 @@ function setWorkspaceView(view,packet=null) {
   if(tokenTrendView.active!==trends)tokenTrendView.setActive(trends);
   globalThis.InspectorSharing?.setActive(sharing);
   if(wasSharing&&!sharing&&state.status)void poll(true);
-  if(sharing&&!globalThis.InspectorSharing&&$("sharing-message")) {
-    $("sharing-message").textContent=t("当前后台不支持共享，请更新软件后使用。");$("sharing-message").hidden=false;
-    if($("sharing-cards"))$("sharing-cards").hidden=true;
-  }
   if(workspaceView!=="records"){cancelTokenRead();state.listController?.abort();}
   else if(packet)openTrendRecord(packet);
   else if(state.status){loadPackets({background:true}).catch(fail);loadTokenWindow();loadListTokens();}
@@ -5774,7 +5524,6 @@ function stopPacketWatch() {
 async function watchPackets() {
   const status=state.status,after=status?.storage?.revision;
   if(document.hidden||state.polling||packetWatch||packetWatchTimer!==null||!Number.isSafeInteger(after))return;
-  if(!status.packet_updates_supported)return;
   const controller=new AbortController();packetWatch=controller;
   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(17000)]);
   let delay=150;
@@ -5811,7 +5560,6 @@ async function poll(urgent=false) {
     }
     const revision=state.status.storage.revision;
     const filters=state.filterRevision!==revision?refreshFilters():null;
-    if(sessionMetadataSupported===false)await filters;
     if(workspaceView==="trends")void tokenTrendView.refresh().catch(fail);
     await Promise.all([filters,refreshSessionSummaries()]);
     if(workspaceView!=="records"||document.hidden)return;

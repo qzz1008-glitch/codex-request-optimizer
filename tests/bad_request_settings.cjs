@@ -1,4 +1,4 @@
-/* Settings switches, dependent fields, old workers and bilingual layout. */
+/* Settings switches, dependent fields, pending saves and bilingual layout. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 let chromium;
 try{({chromium}=require('playwright'));}catch(_){console.log(JSON.stringify({skipped:'Playwright is not installed'}));process.exit(0);}
@@ -306,7 +306,7 @@ async function run(){
   }
   await page.evaluate(()=>{delete contextSettings.model_defaults;});
   await defaultsTrigger.click();
-  assert.equal(await defaultsDialog.locator('#context-defaults-message').textContent(),'This relay version does not provide model defaults');
+  assert.equal(await defaultsDialog.locator('#context-defaults-message').textContent(),'No model defaults could be read from the local catalog');
   assert.equal(await defaultsDialog.locator('table').isVisible(),false);
   await page.keyboard.press('Escape');cases++;
   const storageLimit=page.locator('#storage-limit');
@@ -329,9 +329,9 @@ async function run(){
   assert.equal(await displayedLimit.textContent(),'1,200');
   assert.equal(await page.locator('#storage-limit-usage').textContent(),'1,711.12');
   assert.equal(await page.evaluate(()=>readSettingsDraft().max_storage_mb),'1200');cases++;
-  await page.evaluate(()=>{state.status.bad_request_retry_supported=false;fillBadRequestRetry();});
+  await page.evaluate(()=>{settingsSaving=true;fillBadRequestRetry();});
   assert.equal(await enabled.isDisabled(),true);assert.equal(await count.isDisabled(),true);cases++;
-  await page.evaluate(()=>{settingsEditing=false;state.status={bad_request_retry_supported:true,bad_request_retry_enabled:true,bad_request_retry_max_retries:7};fillBadRequestRetry();});
+  await page.evaluate(()=>{settingsSaving=false;settingsEditing=false;state.status={bad_request_retry_enabled:true,bad_request_retry_max_retries:7};fillBadRequestRetry();});
   assert.equal(await enabled.isChecked(),true);assert.equal(await count.inputValue(),'7');assert.equal(await count.isDisabled(),false);cases++;
   console.log(JSON.stringify({bad_request_settings:'passed',browser_cases:cases}));
 }

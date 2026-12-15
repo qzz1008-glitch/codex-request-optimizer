@@ -225,6 +225,7 @@ async function run(){
      {version:'1.1.0',zh:'这个版本的说明\n\n'.repeat(30)+'- **优化** <img src=x>',en:'Notes for this version\n\n'.repeat(30)+'- **Improved** <img src=x>'},
      {version:'1.0.5',en:'Earlier version notes'},
     ]};
+    if(data?.action==='install')cachedUpdate.state='downloading';
     return {...cachedUpdate};
    };
    await openSettings();
@@ -377,12 +378,12 @@ async function run(){
  assert.equal(await page.locator('#settings-save-log li').count(),0);
  assert.equal(await page.locator('#settings-save-log').evaluate(node=>node.hidden),true);
  assert.deepEqual(await geometry(page,settingsIds),beforeSave);cases++;
- for(const id of ['entry-port-message','context-message','packet-size-message','runtime-settings-message','image-isolation-message','storage-dir-message']){
+ for(const id of ['entry-port-message','context-message','image-isolation-message','storage-dir-message']){
   await page.evaluate(id=>{setSettingsMessage('');feedbackText(id,'Synthetic field error: '+id,true);},id);await noPopup(page);
   assert((await page.locator('#settings-inline-feedback').textContent()).includes(id));
   assert.deepEqual(await geometry(page,settingsIds),beforeSave);await page.evaluate(id=>feedbackText(id,''),id);cases++;
  }
- await page.evaluate(()=>restartNotices.change('compact_tokens',null,250000));await noPopup(page);
+ await page.evaluate(()=>restartNotices.adopt({revision:1,items:[{key:'compact_tokens',target:'chatgpt',group:'settings'}]}));await noPopup(page);
  assert((await page.locator('#restart-notice').textContent()).includes('自动压缩阈值'));
  assert.equal(await page.locator('#settings-restart-dialog').count(),0);
  assert(await page.locator('#restart-notice').isVisible());

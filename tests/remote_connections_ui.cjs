@@ -2,7 +2,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {chromium}=require('playwright');
 const app=fs.readFileSync('packet_inspector/ui/app.js','utf8');
-const connections=app.slice(0,app.indexOf('\n// Saved configuration'));
+const connections=app.slice(0,app.indexOf('\n// The relay persists the restart notice'));
 assert(connections.includes('globalThis.InspectorConnections ='),'Connection controls load through the existing app.js route');
 const section=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));
 const localControls=[
@@ -62,7 +62,6 @@ const localControls=[
               return {active,reload_required:true};
             }
             if(path!=='/api/connections')throw Error('Unexpected fixture path '+path);
-            if(fixture.unavailable)throw Object.assign(Error('ui_route_not_found'),{status:404});
             if(fixture.networkError)throw Object.assign(Error('forwarding_service_unavailable'),{status:502});
             if(!data){
               const trigger=document.getElementById('server-list-trigger');
@@ -340,15 +339,11 @@ const localControls=[
       assert.equal(await menuBody.evaluate(menu=>getComputedStyle(menu).animationName),'none','Keyboard navigation gets an immediately visible focus target');
       const narrow=await panel.boundingBox();assert(narrow.x>=0&&narrow.x+narrow.width<=701&&narrow.y>=0&&narrow.y+narrow.height<=701);
       await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
-      await page.evaluate(()=>fixture.unavailable=true);
-      await reopenPanel();
-      await page.waitForFunction(()=>document.getElementById('connection-devices-status').textContent.includes('请更新 EXE'));
-      assert.equal(await page.locator('#request-compression').getAttribute('aria-busy'),'false','A missing backend feature must not appear to be loading');
-      assert.equal(await page.locator('.connection-device').count(),0,'Unavailable device states must not remain actionable');
-      assert.equal(await page.locator('#compression-connect').isDisabled(),false,'Unavailable SSH management leaves local controls available');
-      await page.evaluate(()=>{fixture.unavailable=false;fixture.networkError=true;});
+      await page.evaluate(()=>{fixture.networkError=true;});
       await reopenPanel();
       await page.waitForFunction(()=>document.getElementById('connection-devices-status').textContent==='forwarding_service_unavailable');
+      assert.equal(await page.locator('#request-compression').getAttribute('aria-busy'),'false');
+      assert.equal(await page.locator('#compression-connect').isDisabled(),false,'Local controls remain available');
       await page.evaluate(()=>fixture.networkError=false);
       await reopenPanel();
       await page.waitForFunction(()=>document.querySelectorAll('.connection-device').length===1);

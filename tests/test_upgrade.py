@@ -597,14 +597,14 @@ class UpgradeTests(unittest.TestCase):
     def test_persistent_replacement_denial_is_bounded_and_other_errors_are_not_retried(self):
         error = PermissionError("replacement denied")
         error.winerror = 5
-        with patch("packet_inspector.upgrade.atomic_json", side_effect=error) as write, \
-                patch("packet_inspector.upgrade.time.sleep") as wait:
+        with patch.object(Path, "replace", side_effect=error) as write, \
+                patch("packet_inspector.managed_runtime.time.sleep") as wait:
             with self.assertRaises(PermissionError):
                 self.engine._save_journal()
             self.assertEqual(write.call_count, 5)
             self.assertAlmostEqual(sum(call.args[0] for call in wait.call_args_list), .5)
-        with patch("packet_inspector.upgrade.atomic_json", side_effect=OSError("disk failure")) as write, \
-                patch("packet_inspector.upgrade.time.sleep") as wait:
+        with patch.object(Path, "replace", side_effect=OSError("disk failure")) as write, \
+                patch("packet_inspector.managed_runtime.time.sleep") as wait:
             with self.assertRaises(OSError):
                 self.engine._save_journal()
             write.assert_called_once()

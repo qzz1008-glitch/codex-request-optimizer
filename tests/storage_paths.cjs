@@ -83,7 +83,7 @@ for(const id of ['log-dir','cache-dir','image-save-dir'])assert(!html.includes(`
   await context.openSettingsDirectory('storage-dir');
   assert.equal(messages.at(-1).text,'目录不存在。');assert.equal(messages.at(-1).error,true);
   assert.equal(context.$('storage-dir-open').disabled,false);
-  context.state.status.storage_dir_supported=false;context.fillStorageDirectories();
+  context.settingsSaving=true;context.fillStorageDirectories();
   assert.equal(context.$('storage-dir').disabled,true);
   console.log('Unified storage: edits, directory actions and error recovery passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

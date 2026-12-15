@@ -16,10 +16,6 @@ from . import VERSION
 from .build_info import build_info
 from .token_window import TokenWindows, is_token_request
 from .response_usage import packet_usage
-from .session_summary import SessionSummaries
-from .entry_port import port_status, save_port
-from .restart_notice import RestartNotices
-from .updates import Updates
 from .http_io import discard_small_body
 from .exit_flow import ExitError, ExitRequests, perform_exit
 from .frontend_dev import FIRST_RUN_PENDING
@@ -41,8 +37,8 @@ UI_FILES = {"/": ("index.html", "text/html; charset=utf-8"),
             "/tray.html": ("tray.html", "text/html; charset=utf-8"),
             "/tray.js": ("tray.js", "text/javascript; charset=utf-8"),
             "/tray.css": ("tray.css", "text/css; charset=utf-8")}
-POST_PATHS = {"/api/settings", "/api/proxy-settings", "/api/proxy-test", "/api/context-settings", "/api/link", "/api/sharing", "/api/restart-notice", "/api/connection/resume", "/api/connections"}
-GET_PATHS = {"/api/status", "/api/proxy-settings", "/api/tray-status", "/api/context-settings", "/api/packet-filters", "/api/packets", "/api/sharing", "/api/restart-notice", "/api/connections", "/api/session-labels/wait"}
+POST_PATHS = {"/api/entry-port", "/api/updates", "/api/settings", "/api/proxy-settings", "/api/proxy-test", "/api/context-settings", "/api/link", "/api/sharing", "/api/restart-notice", "/api/connection/resume", "/api/connections"}
+GET_PATHS = {"/api/status", "/api/entry-port", "/api/updates", "/api/proxy-settings", "/api/tray-status", "/api/context-settings", "/api/packet-filters", "/api/packets", "/api/sharing", "/api/restart-notice", "/api/connections", "/api/session-summaries", "/api/session-labels/wait"}
 
 
 def open_directory(value):
@@ -161,9 +157,6 @@ class DesktopUI(ThreadingHTTPServer):
         self.ui_dir = Path(ui_dir or UI_DIR)
         self.live_reload = bool(live_reload)
         self.token_windows = TokenWindows()
-        self.session_summaries = SessionSummaries(self.token_windows)
-        self.updates = None
-        self.updates_guard = threading.Lock()
         self.exit_requests = ExitRequests(exit_data_dir) if exit_data_dir is not None else None
         self.first_run_pending = Path(exit_data_dir) / FIRST_RUN_PENDING if exit_data_dir is not None else None
         self.appearance_path = Path(exit_data_dir) / "ui-appearance.json" if exit_data_dir is not None else None
@@ -418,55 +411,6 @@ class UIHandler(BaseHTTPRequestHandler):
         except (OSError, http.client.HTTPException, ValueError, TypeError, AttributeError):
             self._json(200, {"state": "unavailable"})
 
-    def _session_summaries(self):
-        try:
-            status, summary = self._relay_json("/api/session-summaries")
-            if status not in (404, 405):
-                self._json(status, summary)
-                return
-            # Only relays without the summaries endpoint need the local fallback.
-            status, data = self._relay_json("/api/status")
-            if status != 200 or not isinstance(data.get("data_dir"), str):
-                self._json(200, {"state": "unavailable", "sessions": []})
-                return
-            self._json(200, self.server.session_summaries.read(data.get("active_cache_dir", data["data_dir"])))
-        except (OSError, http.client.HTTPException, ValueError, TypeError, AttributeError, sqlite3.Error):
-            self._json(200, {"state": "unavailable", "sessions": []})
-
-    def _entry_port(self):
-        try:
-            value = None
-            if self.command == "POST":
-                length = int(self.headers.get("Content-Length", "0"))
-                if self.headers.get("Transfer-Encoding") or not 0 < length <= 8192:
-                    raise ValueError("invalid_ui_request_body")
-                body = self.rfile.read(length)
-                if len(body) != length:
-                    raise ValueError("invalid_ui_request_body")
-                data = json.loads(body)
-                if not isinstance(data, dict):
-                    raise ValueError("invalid_entry_port_settings")
-                value = data.get("port")
-            code, status = self._relay_json("/api/status")
-            if code != 200 or not isinstance(status.get("data_dir"), str):
-                self._json(503, {"error": "无法读取中转配置目录。"})
-                return
-            # Entry configuration is independent of the running relay settings.
-            # It never changes the live relay, provider URLs or running requests.
-            previous = port_status(status["data_dir"], self.server.relay_port)
-            result = (save_port(status["data_dir"], self.server.relay_port, value)
-                      if self.command == "POST" else port_status(status["data_dir"], self.server.relay_port))
-            config_path = status.get("profile", {}).get("config_path")
-            if self.command == "POST" and config_path:
-                notices = RestartNotices(status["data_dir"], config_path)
-                notices.change("entry_port", previous["configured_port"], result["configured_port"])
-                result["restart_notice"] = notices.snapshot()
-            self._json(200, result)
-        except (ValueError, TypeError) as exc:
-            self._json(400, {"error": str(exc)})
-        except (OSError, http.client.HTTPException):
-            self._json(503, {"error": "入口端口配置暂不可用。"})
-
     def _open_path(self, opener, failure_message):
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -484,46 +428,6 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json(400, {"error": str(exc)})
         except OSError:
             self._json(503, {"error": failure_message})
-
-    def _updates(self):
-        try:
-            data = None
-            if self.command == "POST":
-                length = int(self.headers.get("Content-Length", "0"))
-                if self.headers.get("Transfer-Encoding") or not 0 < length <= 8192:
-                    raise ValueError("invalid_ui_request_body")
-                raw = self.rfile.read(length)
-                if len(raw) != length:
-                    raise ValueError("invalid_ui_request_body")
-                data = json.loads(raw)
-                if not isinstance(data, dict):
-                    raise ValueError("invalid_update_request")
-            code, status = self._relay_json("/api/status")
-            if code != 200:
-                raise ValueError("无法读取当前中转版本。")
-            with self.server.updates_guard:
-                if self.server.updates is None:
-                    self.server.updates = Updates(status["data_dir"], status["profile"]["config_path"],
-                                                  self.server.relay_port, status["version"])
-                self.server.updates.current_version = status["version"]
-                updates = self.server.updates
-            if data is None:
-                if not status.get("updates_supported"):
-                    updates.poll()
-                result = updates.status()
-            elif data.get("action") == "acknowledge":
-                result = updates.acknowledge(data)
-            elif data.get("action") == "configure":
-                result = updates.configure(data)
-                if result["automatic"] and not status.get("updates_supported"):
-                    updates.start("check")
-            else:
-                result = updates.start(data.get("action"))
-            self._json(200, result)
-        except (ValueError, TypeError) as exc:
-            self._json(400, {"error": str(exc)})
-        except (OSError, KeyError, http.client.HTTPException):
-            self._json(503, {"error": "版本更新功能暂不可用。"})
 
     def _handle(self):
         self.connection.settimeout(30)
@@ -567,15 +471,6 @@ class UIHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/reveal-image" and self.command == "POST":
             self._open_path(reveal_image, "无法在文件夹中显示图片，请检查路径和权限。")
-            return
-        if path == "/api/updates" and self.command in {"GET", "POST"}:
-            self._updates()
-            return
-        if path == "/api/entry-port" and self.command in {"GET", "POST"}:
-            self._entry_port()
-            return
-        if self.command == "GET" and path == "/api/session-summaries":
-            self._session_summaries()
             return
         token_route = re.fullmatch(r"/api/packets/([0-9a-f]{32})/token-window", path)
         if self.command == "GET" and token_route:
@@ -687,9 +582,6 @@ class UIHandler(BaseHTTPRequestHandler):
                     status["ui_exit_request"] = self.server.exit_requests.current()
                 if self.server.restart_requests is not None:
                     status["ui_restart_request"] = self.server.restart_requests.current()
-                if isinstance(status.get("data_dir"), str):
-                    status["entry_port_supported"] = True
-                    status["entry_port"] = port_status(status["data_dir"], self.server.relay_port)
                 sent = True
                 self._json(200, status)
             else:

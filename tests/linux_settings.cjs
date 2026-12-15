@@ -17,14 +17,17 @@ let browser,cases=0;
     window.$=id=>document.getElementById(id);window.settingsSaving=false;window.settingsEditing=false;
     window.state={status:{image_analysis_mode:'native',image_isolation_supported:true,image_analysis_modes:['native','disabled']}};
     Object.assign(window,{linkSaving:false,settingsLanguage:null,settingsBaseline:null,settingsRevision:0,contextSettings:null,
-      settingsSaveProgress:{total:0,steps:[]},imageSaves:[],imageRestarts:[]});
+      settingsSaveProgress:{total:0,steps:[]},imageSaves:[],imageRestarts:null});
     window.storageLimitSettings=()=>({toBackend:value=>Number(value)*1000000});
     window.renderEntryPortStatus=()=>{};
     window.renderStatus=()=>{};
     window.fillSettings=()=>fillImageAnalysisMode();
     window.el=(tag,cls,text)=>Object.assign(document.createElement(tag),{className:cls,textContent:text});
-    window.restartNotices={ingest(){},change(...args){imageRestarts.push(args);}};
-    window.api=async(path,values)=>{imageSaves.push({path,values});return values;};
+    window.restartNotices={ingest(){imageRestarts=state.status.restart_notice;}};
+    window.api=async(path,values)=>{
+      imageSaves.push({path,values});
+      return {...values,restart_notice:{revision:1,items:[{key:'image_analysis_mode',target:'chatgpt'}]}};
+    };
     window.updateStatus={supported:false,current_version:'0.8.7',state:'idle'};
     window.updateBusy=false;window.updateAction='';window.updateFeedbackVisible=false;
     window.fetch=()=>{throw new Error('Capability changes must not send requests');};
@@ -60,7 +63,7 @@ let browser,cases=0;
     assert.equal(await page.locator('#updates-install').isVisible(),false);
     assert.match(await page.locator('#updates-message').textContent(),/Linux/);cases++;
   }
-  await page.evaluate(()=>{delete state.status.image_analysis_modes;delete state.status.updates_supported;state.status.image_analysis_mode='optimized';updateStatus={state:'available'};fillImageAnalysisMode();renderUpdates();});
+  await page.evaluate(()=>{state.status.image_analysis_modes=['native','optimized'];state.status.updates_supported=true;state.status.image_analysis_mode='optimized';updateStatus={state:'available'};fillImageAnalysisMode();renderUpdates();});
   assert.equal(await toggle.isDisabled(),false);
   assert.equal(await toggle.isChecked(),true);
   assert.equal(await hint.textContent(),englishHint);
@@ -70,9 +73,9 @@ let browser,cases=0;
   assert.equal(await page.locator('#updates-install').getAttribute('aria-label'),'Install update');cases++;
   const save=page.locator('#settings-save');
   for(const [status,before,after,values] of [
-    [{image_analysis_mode:'optimized'},'optimized','native',{image_analysis_mode:'native'}],
+    [{image_analysis_mode:'optimized',image_analysis_modes:['native','optimized']},'optimized','native',{image_analysis_mode:'native'}],
     [{image_analysis_mode:'disabled',image_analysis_modes:['native','disabled']},'disabled','native',{image_analysis_mode:'native'}],
-    [{image_isolation_supported:true,image_isolation_enabled:false},'native','optimized',{image_isolation_enabled:true}],
+    [{image_analysis_modes:['native','optimized'],image_analysis_mode:'native'},'native','optimized',{image_analysis_mode:'optimized'}],
   ]){
     await page.evaluate(status=>{
       state.status=status;settingsEditing=false;settingsBaseline=null;fillImageAnalysisMode();
@@ -94,7 +97,7 @@ let browser,cases=0;
     assert.equal(await save.isDisabled(),false);
     await page.evaluate(()=>saveSettings());
     assert.deepEqual(await page.evaluate(()=>imageSaves.splice(0)),[{path:'/api/settings',values}]);
-    assert.deepEqual(await page.evaluate(()=>imageRestarts.splice(0)),[['image_analysis_mode',before,after]]);
+    assert.deepEqual(await page.evaluate(()=>imageRestarts),{revision:1,items:[{key:'image_analysis_mode',target:'chatgpt'}]});
     assert.equal(await page.evaluate(()=>imageAnalysisMode()),after);
     assert.equal(await save.isDisabled(),true);cases++;
   }

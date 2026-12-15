@@ -52,8 +52,7 @@ globalThis.InspectorSharing=(()=>{
   function weeklySettings(value){
     if(value!==""&&!/^[0-6]$/.test(value))throw Error(tr("请选择周一至周日，或选择不刷新。"));
     const day=value===""?null:Number(value);
-    if(day!==null&&day!==0&&!current?.weekly_reset_days_supported)throw Error(tr("当前后台不支持选择刷新日期，请更新软件。"));
-    return {weekly_reset:day!==null,...(current?.weekly_reset_days_supported?{weekly_reset_day:day}:{})};
+    return {weekly_reset:day!==null,weekly_reset_day:day};
   }
   function expiryControl(id,labelId){
     return `<div class="sharing-expiry-control" role="group" aria-labelledby="${labelId}"><input id="${id}" type="hidden"><button id="${id}-date" class="sharing-expiry-date" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="${id}-calendar" aria-labelledby="${labelId} ${id}-display"><span id="${id}-display"></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M5 2v3m6-3v3M3 7h10"/></svg></button>
@@ -198,8 +197,9 @@ globalThis.InspectorSharing=(()=>{
   }
   async function request(data,signal){
     const response=await fetch("/api/sharing",{method:data?"POST":"GET",cache:"no-store",headers:data?{"Content-Type":"application/json"}:{},body:data?JSON.stringify(data):undefined,signal});
-    if(response.status===404)throw new Error(tr("当前后台不支持共享，请更新软件后使用。"));
-    const result=await response.json();if(!response.ok){if(data?.action==="credential_delete"&&result.error==="invalid sharing action")throw new Error(tr("当前后台不支持删除凭据，请更新软件后重试。"));if(data?.action==="credential_reorder"&&result.error==="invalid sharing action")throw new Error(tr("当前后台不支持凭据排序，请更新软件后重试。"));throw new Error(tr(result.error||"共享操作失败。"));}return result;
+    const result=await response.json();
+    if(!response.ok)throw new Error(tr(result.error||"共享操作失败。"));
+    return result;
   }
   function shownRows(kind){return (current?.credentials||[]).filter(row=>row.kind===kind&&row.direction===views[kind]&&!row.internal);}
   function data(row){return row.direction==="in"?(row.snapshot||{}):row;}
@@ -278,7 +278,6 @@ globalThis.InspectorSharing=(()=>{
     get(kind+"-empty").hidden=rows.length>0;
   }
   function render(value){
-    if(!value.credentials_supported||value.protocol<4){closeInline(false);closeDelete(false);current=null;get("sharing-cards").hidden=true;message("当前后台不支持凭据管理，请更新软件。",true);return;}
     for(const kind of ["quota","exit"]){
       if(views[kind]!==null)continue;
       const remembered=value.last_used_views?.[kind];
@@ -406,7 +405,6 @@ globalThis.InspectorSharing=(()=>{
   function openInline(row,field,anchor){
     if(busy||!["label","budget","used","expires_at"].includes(field)||(row.direction!=="out"&&field!=="label")||(["budget","used"].includes(field)&&row.kind!=="quota"))return;
     if(editing?.id===row.id&&editing.field===field){closeInline();return;}
-    if(field==="used"&&!current?.used_quota_edit_supported){message("当前后台不支持修改已用额度，请更新软件。",true);return;}
     controller?.abort();closeInline(false);message("");
     const original=field==="label"?row.label:field==="budget"?row.budget_nanos/1e9:field==="used"?row.period_cost_nanos/1e9:row.expires_at;
     editing={id:row.id,kind:row.kind,field,original,anchor};anchor.setAttribute("aria-expanded","true");
