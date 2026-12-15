@@ -60,7 +60,7 @@ Object.assign(context,{
 });
 for(const name of ['renderStatus','renderContextPlaceholders','renderSettingsSaveProgress','renderUpdates',
   'renderConnectPrompt','renderExitRequest','showTab','renderOverview','renderHeaders',
-  'renderLanguageSelection','renderThemeSelection','updateSettingsSaveState','resetSettingsSaveProgress','fillSettings',
+  'renderLanguageSelection','renderThemeSelection','refreshServerCards','updateSettingsSaveState','resetSettingsSaveProgress','fillSettings',
   'fillContextSettings','setSettingsMessage','setProxyTestStatus'])context[name]=(...args)=>calls.push([name,...args]);
 function extract(start,end) {
   const first=app.indexOf(start),last=app.indexOf(end,first);
@@ -71,6 +71,7 @@ vm.runInContext(extract('function discardSettingsDraft()', 'function restoreSett
 (async()=>{
   await handlers.get('language-en')();
   assert.equal(i18n.language,'en');assert.equal(context.settingsLanguage,'en');
+  assert(calls.some(([name])=>name==='refreshServerCards'),'Device controls follow the preview language');
   assert.equal(storage.get('packet-inspector-language'),'zh');
   assert(calls.some(([name,fill])=>name==='renderStatus'&&fill===true));
   assert(calls.some(([name])=>name==='renderHeaders'),'request overview and protection panels must repaint');

@@ -1,7 +1,7 @@
 "use strict";
 
 globalThis.InspectorConnections = {
-  create({request}) {
+  create({request,onDevicesChange}) {
     const get=id=>document.getElementById(id), tr=value=>uiI18n.t(value);
     const panel=get("connection-panel"), controls=get("connection-controls");
     const header=controls.closest(".app-header");
@@ -257,32 +257,40 @@ globalThis.InspectorConnections = {
       }
       finally {
         loading=false;offerReconnect();render();openAfterPoll();
+        if(!catalogError)onDevicesChange?.(rows);
         if(pollAgain){pollAgain=false;void poll();}else schedule();
       }
     }
     function offerReconnect() {
       if(!reconnectPrompts.size||disposed||submitting||catalogError)return;
-      if(document.querySelector("dialog[open]:not(#devices-confirm-dialog)"))return;
+      const fromSettings=dialog.open&&plan?.fromSettings;
+      if(document.querySelector("dialog[open]:not(#devices-confirm-dialog)"+(fromSettings?":not(#settings-dialog)":"")))return;
       if(dialog.open&&(!finished||plan.action==="reconnect"))return;
       for(const [id,operationId] of reconnectPrompts) {
         const row=rows.find(target=>target.id===id);
         if(!row||row.operation_id!==operationId||!needsReconnect(row)){reconnectPrompts.delete(id);continue;}
         if(row.busy||(dialog.open&&plan.targets[0].id!==id))continue;
         reconnectPrompts.delete(id);
-        openConfirmation("reconnect",row,true);
+        openConfirmation("reconnect",row,true,fromSettings);
         return;
       }
     }
-    async function confirm(action,id) {
-      if(action!=="reconnect")await poll();
-      if(disposed||document.querySelector("dialog[open]"))return;
+    async function confirm(action,id,fromSettings=false) {
+      if(action!=="reconnect"||fromSettings)await poll();
+      if(disposed||document.querySelector(fromSettings?"dialog[open]:not(#settings-dialog)":"dialog[open]"))return;
       const target=rows.find(row=>row.id===id);
+      if(fromSettings){
+        if(!get("settings-dialog").open)return;
+        if(catalogError)throw Error(catalogError);
+        if(!target||unavailable(target)||action!=="reconnect"&&completed(target,action)&&!target.error)
+          throw Error(tr("设备状态已变化，请刷新后检查操作结果。"));
+      }
       if(!target||(catalogError&&action!=="reconnect")){show();return;}
-      openConfirmation(action,target);
-      if(action==="reconnect")poll();
+      openConfirmation(action,target,false,fromSettings);
+      if(action==="reconnect"&&!fromSettings)poll();
     }
-    function openConfirmation(action,target,followup=false) {
-      hide();finished=false;plan={action,targets:[{id:target.id,name:target.name}],revision,submitted:false,followup,error:""};
+    function openConfirmation(action,target,followup=false,fromSettings=false) {
+      hide();finished=false;plan={action,targets:[{id:target.id,name:target.name}],revision,submitted:false,followup,fromSettings,error:""};
       confirmNodes.clear();get("devices-confirm-targets").replaceChildren();
       const wsl=target.kind==="wsl",reconnect=action==="reconnect",activate=action==="activate";
       if(wsl&&reconnect&&target.reload_required&&target.distribution&&Number.isInteger(target.notice_revision)){
@@ -324,7 +332,7 @@ globalThis.InspectorConnections = {
           }
         }
       } catch(error) {current.error=error.message;}
-      finally {submitting=false;offerReconnect();render();schedule();}
+      finally {submitting=false;offerReconnect();render();schedule();onDevicesChange?.(rows);}
     }
     if(!nativePopover){panel.hidden=true;panel.classList.add("connection-panel-fallback");}
     else panel.addEventListener("toggle",()=>{if(!isOpen()&&servers.getAttribute("aria-expanded")==="true")hide();});
@@ -386,7 +394,7 @@ globalThis.InspectorConnections = {
     },true);
     globalThis.addEventListener("pagehide",()=>{disposed=true;clearTimeout(timer);hide();});
     render();poll();
-    return {render,hide,poll};
+    return {render,hide,poll,confirm};
   }
 };
 
@@ -2436,6 +2444,7 @@ function resetServerTargets() {
   serverList?.request?.abort();
   const saved=state.status.server_targets;
   $("server-targets").hidden=!saved;
+  $("server-empty").hidden=true;
   serverList=saved?{targets:{wsl:[...saved.wsl],ssh:[...saved.ssh]},rows:new Map(),request:null}:null;
   if(!serverList)return;
   serverEditor(false);
@@ -2449,17 +2458,19 @@ function serverBusy(busy,manual=false) {
   for(const id of ["server-detect","server-add","server-append","server-address"])$(id).disabled=busy;
   $("server-editor").inert=busy;
   $("server-targets").setAttribute("aria-busy",String(busy));
-  uiI18n.text($("server-detect"),busy&&!manual?"检测中…":"自动检测");
+  uiI18n.text($("server-detect-label"),busy&&!manual?"检测中…":"自动检测");
   uiI18n.text($("server-append"),busy&&manual?"检查中…":"添加");
+  for(const actions of $("linux-storage-targets").querySelectorAll(".server-actions"))actions.inert=busy;
 }
 function serverEditor(open) {
   $("server-editor").hidden=!open;
   $("server-add").setAttribute("aria-expanded",String(open));
-  uiI18n.text($("server-add"),open?"取消":"手动新增");
+  uiI18n.text($("server-add-label"),open?"取消":"手动新增");
   const input=$("server-address"),wsl=$("server-editor").querySelector("input:checked").value==="wsl";
   input.value="";input.maxLength=wsl?128:255;
   input.placeholder=t(wsl?"发行版名称":"SSH 别名或 用户@主机:端口");
   if(open)input.focus();
+  $("server-empty").hidden=open||!serverList?.saved||serverList.rows.size>0;
   serverFeedback("");
 }
 function updateServerRows() {
@@ -2468,12 +2479,13 @@ function updateServerRows() {
   updateSettingsSaveState();
 }
 function removeServer(row) {
-  if(!serverList||serverList.request||settingsSaving)return;
+  if(!serverList||serverList.request||settingsSaving||row.busy||row.state==="connected")return;
   const kind=row.kind,key=kind==="wsl"?row.distribution:row.name;
   serverList.targets[kind]=serverList.targets[kind].filter(value=>value!==key);
   serverList.rows.delete(row.id);
   updateServerRows();
   serverFeedback("");
+  $("server-add").focus({preventScroll:true});
 }
 async function detectServers(manual=false) {
   const list=serverList;
@@ -2508,6 +2520,73 @@ async function detectServers(manual=false) {
     }
   }
 }
+function serverItemState(card,device) {
+  const {kind,name,state,busy,unavailable,reload_required:reload,action}=device;
+  const writable=!!serverList&&(kind==="wsl"||device.manual);
+  const draft=writable&&!serverList.saved?.targets?.some(row=>row.id===device.id);
+  const offline=state==="offline",connected=state==="connected";
+  const error=device.error||device.codex_reconnect?.error;
+  const status=card.querySelector(".server-state");
+  const progress={activate:"正在接入…",restore:"正在断开…",reconnect:"正在重新连接…"};
+  const [color,message]=draft?["pending","待保存"]:offline?["offline","未运行"]:
+    busy?["busy",progress[action]||"正在检查…"]:
+    device.error||state==="error"||unavailable?["error","接入异常"]:
+    error?["error","重连结果未确认"]:
+    reload?["pending","待重连"]:connected?["connected","已接入"]:
+    ["idle",state==="disconnected"?"已断开":"待检查"];
+  status.dataset.state=color;
+  setText(status,t(message));
+  const issue=card.querySelector(".server-error");
+  const detail=[device.image_storage?.error,!offline&&!busy&&error].filter(Boolean);
+  setText(issue,[...new Set(detail)].map(t).join(" · "));
+  issue.hidden=!issue.textContent;
+  const field=card.querySelector("input");
+  if(issue.hidden)field.removeAttribute("aria-describedby");
+  else field.setAttribute("aria-describedby",issue.id);
+  const canManage=!!serverList&&!draft&&!offline&&!unavailable;
+  const actions=card.querySelector(".server-actions");
+  const visible={
+    activate:canManage&&!connected,
+    reconnect:canManage&&(connected||reload),
+    restore:canManage&&(connected||state==="error"),
+    remove:writable&&!connected
+  };
+  const labels=uiI18n.language==="en"
+    ?{activate:"Connect",reconnect:"Reconnect",restore:"Disconnect",remove:"Remove"}
+    :{activate:"接入",reconnect:"重连",restore:"断开",remove:"移除"};
+  for(const button of actions.children){
+    const key=button.dataset.action;
+    button.hidden=!visible[key];
+    button.disabled=!!busy||settingsSaving;
+    setText(button,labels[key]);
+    button.setAttribute("aria-label",labels[key]+" · "+name);
+  }
+  actions.hidden=!Object.values(visible).some(Boolean);
+}
+function refreshServerCards() {
+  for(const card of $("linux-storage-targets").querySelectorAll(".server-device")){
+    setText(card.querySelector("label"),t("数据目录"));
+    const device=serverList?.rows.get(card.dataset.deviceId);
+    if(device)serverItemState(card,device);
+  }
+}
+function syncServerStates(devices) {
+  const list=serverList;
+  if(!settingsEditing||!list?.saved)return;
+  // Replace only the saved status snapshots. Keep all draft inputs and focus intact.
+  const byId=new Map(devices.map(row=>[row.id,row]));
+  list.saved.targets=(list.saved.targets||[]).map(row=>byId.get(row.id)??row);
+  for(const row of list.saved.targets)if(list.rows.has(row.id))list.rows.set(row.id,row);
+  refreshServerCards();
+}
+async function serverAction(id,action) {
+  const list=serverList,device=list?.rows.get(id);
+  if(!device||device.busy||settingsSaving||list.request)return;
+  if(action==="remove"){removeServer(device);return;}
+  serverFeedback("");
+  try {await globalThis.InspectorConnectionControls.confirm(action,id,true);}
+  catch(error){if(serverList===list)serverFeedback(t(error.message),true);}
+}
 function renderLinuxStorageTargets(remote,values=state.status.linux_data_directories) {
   const status=state.status;
   const wsl=status.wsl_connection||{},targets=new Map();
@@ -2516,37 +2595,35 @@ function renderLinuxStorageTargets(remote,values=state.status.linux_data_directo
   }
   for(const row of [...(wsl.deferred||[]),...(wsl.detected||[]),...(wsl.targets||[])]) {
     if(!row.id||status.server_targets&&!targets.has(row.id))continue;
-    targets.set(row.id,{kind:"wsl",name:"WSL · "+row.distribution,...targets.get(row.id),
+    targets.set(row.id,{kind:"wsl",name:"WSL · "+row.distribution,...row,...targets.get(row.id),
       image_storage:row.image_storage??targets.get(row.id)?.image_storage});
   }
   if(serverList)serverList.rows=targets;
   const list=$("linux-storage-targets"),rows=[];
   list.hidden=!status.linux_data_directories||!targets.size;
+  $("server-empty").hidden=!serverList||targets.size>0||!$("server-editor").hidden;
   for(const [identity,device] of targets) {
     const {name,image_storage:storage}=device;
-    const input=el("input"),label=el("label","",name),row=el("div","storage-directory-row");
+    const row=$("server-item").content.firstElementChild.cloneNode(true);
+    const card=row.querySelector("article"),title=row.querySelector("h4");
+    card.dataset.kind=device.kind;card.dataset.deviceId=identity;
+    title.id="server-name-"+rows.length;title.textContent=device.distribution||name;
+    card.setAttribute("aria-labelledby",title.id);
+    row.querySelector(".server-kind span").textContent=device.kind.toUpperCase();
+    const input=row.querySelector("input"),label=row.querySelector("label");
     input.id="linux-data-dir-"+rows.length;input.name=input.id;label.htmlFor=input.id;
-    label.dataset.hintOverflow="";
-    input.type="text";input.maxLength=1024;input.spellcheck=false;input.autocomplete="off";
-    input.setAttribute("autocapitalize","none");input.setAttribute("autocorrect","off");
+    label.id=input.id+"-label";label.textContent=t("数据目录");
+    input.setAttribute("aria-labelledby",title.id+" "+label.id);
+    row.querySelector(".server-error").id=input.id+"-message";
     input.dataset.linuxStorageTarget=identity;
     input.placeholder=storage?.data_dir===""&&storage.directory?.endsWith("/images")
       ? storage.directory.slice(0,-"/images".length)||"/"
       : "~/.cache/codex-request-optimizer";
     input.value=values?.[identity]||"";
     bindStorageDirectoryLimit(input);
-    row.append(label,input);
-    if(serverList&&(device.kind==="wsl"||device.manual)){
-      const remove=el("button","server-remove","×");
-      remove.type="button";remove.disabled=device.state==="connected"||!!device.busy;
-      remove.setAttribute("aria-label",t("移除 {name}").replace("{name}",name));
-      remove.addEventListener("click",()=>removeServer(device));
-      row.append(remove);
-    }
-    if(storage?.error) {
-      const message=el("p","help error",t(storage.error));message.id=input.id+"-message";
-      row.append(message);input.setAttribute("aria-describedby",message.id);
-    }
+    serverItemState(card,device);
+    for(const button of row.querySelectorAll(".server-actions button"))
+      button.addEventListener("click",()=>serverAction(identity,button.dataset.action));
     rows.push(row);
   }
   list.replaceChildren(...rows);
@@ -2755,8 +2832,11 @@ async function runSettingsSaveStep(label,apply) {
 }
 function updateSettingsSaveState(clearMessage=true) {
   const changed=new Set(settingsEditing?changedSettings():[]),dirty=changed.size>0;
-  for(const node of $("settings-dialog").querySelectorAll("[data-settings-field]"))
-    node.classList.toggle("settings-dirty",changed.has(node.dataset.settingsField));
+  for(const node of $("settings-dialog").querySelectorAll("[data-settings-field]")){
+    const target=node.dataset.linuxStorageTarget;
+    node.classList.toggle("settings-dirty",changed.has(node.dataset.settingsField)&&
+      (!target||node.value.trim()!==(state.status?.linux_data_directories?.[target]||"")));
+  }
   const canSave=dirty||(settingsEditing&&legacyImageAnalysisPending());
   $("settings-save").disabled=settingsSaving||!!linkSaving||!canSave||!!(state.status?.server_targets&&serverList?.request);
   $("settings-restore").disabled=settingsSaving||!dirty;$("settings-close").disabled=settingsSaving;
@@ -2890,6 +2970,7 @@ async function saveSettings() {
     $("settings-dialog").setAttribute("aria-busy","false");
     renderSettingsSaveProgress();
     fillSettings();renderUpdates();renderStatus();updateSettingsSaveState(false);
+    if(s.server_targets)refreshServerCards();
     if(error)setSettingsMessage(()=>t(saved?"部分设置已保存，剩余修改未保存：":"保存失败：")+t(error.message),true);
     else finishSettingsSave();
   }
@@ -3064,10 +3145,12 @@ async function loadSettingsTargets(signal) {
   if(signal.aborted||list!==serverList)return;
   if(list){
     if(list.saved)return;
-    list.saved=remote;
+    list.saved=remote||{targets:[]};
     const rows=new Map(list.rows);
     for(const row of remote?.targets||[])rows.set(row.id,row);
     renderLinuxStorageTargets({targets:[...rows.values()]},JSON.parse(linuxStorageDraft()));
+    if(!remote||remote.error)serverFeedback(t(remote?.error||"无法读取设备接入状态。"),true);
+    if(remote?.targets?.some(row=>row.busy&&row.kind!=="local"))globalThis.InspectorConnectionControls?.poll();
     updateSettingsSaveState(false);
   }else{
     renderLinuxStorageTargets(remote);
@@ -4272,6 +4355,7 @@ async function setInterfaceLanguage(language,{persist=true}={}) {
   uiI18n.setLanguage(language,{persist});
   if(!changed)return;
   globalThis.InspectorConnectionControls?.render();
+  refreshServerCards();
   const revision=++interfaceLanguageRevision;
   const buttons=document.querySelectorAll("#language-toggle button");
   for(const button of buttons)button.disabled=true;
@@ -4348,6 +4432,7 @@ $("server-editor").addEventListener("change",event=>{
 });
 $("server-address").addEventListener("keydown",event=>{
   if(event.key==="Enter"&&!event.isComposing){event.preventDefault();void detectServers(true);}
+  if(event.key==="Escape"&&!event.isComposing){event.preventDefault();serverEditor(false);$("server-add").focus();}
 });
 $("settings-dialog").addEventListener("cancel",event=>{event.preventDefault();closeSettings();});
 $("settings-dialog").addEventListener("close",()=>{
@@ -5574,7 +5659,7 @@ document.addEventListener("visibilitychange",()=>{
   void poll(true);
   if(workspaceView==="records")loadMorePackets();
 });
-globalThis.InspectorConnectionControls=InspectorConnections.create({request:api});
+globalThis.InspectorConnectionControls=InspectorConnections.create({request:(...args)=>api(...args),onDevicesChange:syncServerStates});
 async function initializePage() {
   const startup=document.body.dataset.desktopStartup;
   const progress=$("desktop-startup-status");

@@ -749,28 +749,57 @@
       </div>
     </section>
     <section id="linux-settings" aria-labelledby="linux-settings-title">
-      <h3 id="linux-settings-title">WSL / 远程 Linux</h3>
-      <div class="settings-row" id="server-targets" data-settings-field="server_targets" hidden>
-        <span id="server-targets-label" class="settings-key">设备管理</span>
-        <div class="settings-controls" role="group" aria-labelledby="server-targets-label">
-          <button id="server-detect" type="button">自动检测</button>
-          <button id="server-add" type="button" aria-expanded="false" aria-controls="server-editor">手动新增</button>
-          <div id="server-editor" hidden>
-            <fieldset class="image-mode-pills">
-              <legend class="sr-only">服务器类型</legend>
-              <label><input type="radio" name="server-kind" value="ssh" checked><span>SSH</span></label>
-              <label><input type="radio" name="server-kind" value="wsl"><span>WSL</span></label>
-            </fieldset>
-            <input id="server-address" type="text" aria-label="服务器地址或发行版名称" maxlength="255" autocomplete="off" spellcheck="false">
-            <button id="server-append" type="button">添加</button>
-          </div>
-          <p id="server-targets-message" data-feedback-inline class="help muted" role="status" hidden></p>
+      <div class="server-heading">
+        <h3 id="linux-settings-title">WSL / 远程 Linux</h3>
+        <div id="server-targets" role="group" aria-label="设备管理" data-settings-field="server_targets" hidden>
+          <button id="server-detect" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M3 12h18"/></svg>
+            <span id="server-detect-label">自动检测</span>
+          </button>
+          <button id="server-add" type="button" aria-expanded="false" aria-controls="server-editor">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+            <span id="server-add-label">手动新增</span>
+          </button>
         </div>
       </div>
-      <div class="settings-row">
-        <span id="linux-storage-label" class="settings-key">数据目录</span>
-        <div id="linux-storage-targets" class="settings-controls storage-directory-controls" role="group" aria-labelledby="linux-storage-label" data-settings-field="linux_data_directories" hidden></div>
+      <div id="server-editor" hidden>
+        <fieldset class="image-mode-pills">
+          <legend class="sr-only">服务器类型</legend>
+          <label><input type="radio" name="server-kind" value="ssh" checked><span>SSH</span></label>
+          <label><input type="radio" name="server-kind" value="wsl"><span>WSL</span></label>
+        </fieldset>
+        <input id="server-address" type="text" aria-label="服务器地址或发行版名称" maxlength="255" autocomplete="off" spellcheck="false">
+        <button id="server-append" type="button" class="primary">添加</button>
       </div>
+      <p id="server-targets-message" data-feedback-inline class="help muted" role="status" hidden></p>
+      <p id="server-empty" hidden>暂无设备</p>
+      <ul id="linux-storage-targets" aria-labelledby="linux-settings-title" hidden></ul>
+      <template id="server-item">
+        <li><article class="server-device">
+          <header>
+            <span class="server-kind">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="server-ssh-icon" d="M5 3h14q2 0 2 2v4q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Zm0 10h14q2 0 2 2v4q0 2-2 2H5q-2 0-2-2v-4q0-2 2-2ZM7 7h1m-1 10h1"/>
+                <path class="server-wsl-icon" d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Zm2 5 3 3-3 3m6 0h4"/>
+              </svg>
+              <span></span>
+            </span>
+            <h4 data-hint-overflow></h4>
+            <span class="server-state"></span>
+            <div class="server-actions">
+              <button type="button" data-action="activate"></button>
+              <button type="button" data-action="reconnect"></button>
+              <button type="button" data-action="restore"></button>
+              <button type="button" class="server-remove" data-action="remove"></button>
+            </div>
+          </header>
+          <div class="storage-directory-row">
+            <label></label>
+            <input type="text" data-settings-field="linux_data_directories" maxlength="1024" spellcheck="false" autocomplete="off" autocapitalize="none" autocorrect="off">
+          </div>
+          <p class="server-error help error" hidden></p>
+        </article></li>
+      </template>
     </section>
     </div>
     <div class="settings-footer">

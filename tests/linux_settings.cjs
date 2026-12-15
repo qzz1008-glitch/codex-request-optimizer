@@ -113,16 +113,19 @@ let browser,cases=0;
     fillImageAnalysisMode();settingsBaseline=readSettingsDraft();settingsEditing=true;updateSettingsSaveState();
   });
   const folderName={name:'Data folder',exact:true};
-  const directories=page.locator('#linux-settings').getByRole('group',folderName);
+  const directories=page.locator('#linux-settings').getByRole('list',{name:'WSL / Remote Linux'});
   const localFolder=page.locator('#record-storage-settings').getByRole('textbox',folderName);
-  const sshFolder=directories.getByRole('textbox',{name:'192.0.2.10',exact:true});
-  const wslFolder=directories.getByRole('textbox',{name:'WSL · Ubuntu',exact:true});
+  const sshFolder=directories.getByRole('textbox',{name:'192.0.2.10 Data folder',exact:true});
+  const wslFolder=directories.getByRole('textbox',{name:'Ubuntu Data folder',exact:true});
   const checkTargetRow=async folder=>{
     const input=await folder.boundingBox();
     const label=await folder.locator('xpath=../label').boundingBox();
     assert(input.width>=24);
-    assert(label.x+label.width<=input.x);
-    assert(Math.abs(label.y+label.height/2-input.y-input.height/2)<1);
+    if(label.y+label.height<=input.y)assert.equal(label.x,input.x);
+    else{
+      assert(label.x+label.width<=input.x);
+      assert(Math.abs(label.y+label.height/2-input.y-input.height/2)<1);
+    }
     return input;
   };
   const checkDirectoryAlignment=async()=>{
@@ -185,7 +188,7 @@ let browser,cases=0;
   assert.equal(await toggle.evaluate(node=>node.closest('.settings-controls').scrollWidth<=node.closest('.settings-controls').clientWidth+1),true);
   await page.evaluate(()=>{state.status.wsl_connection={};renderLinuxStorageTargets(null);});
   assert.equal(await page.locator('#linux-storage-targets').isVisible(),false);
-  assert.equal(await page.locator('#linux-storage-label').isVisible(),false);
+  assert.equal(await page.locator('#linux-settings').isVisible(),false);
   assert(await localFolder.isVisible());
   await page.evaluate(()=>{settingsSaving=true;fillImageAnalysisMode();renderUpdates();});
   assert.equal(await toggle.isDisabled(),true);cases++;

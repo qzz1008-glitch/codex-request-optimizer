@@ -1186,36 +1186,84 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .proxy-test-result.error{color:var(--danger)}
 #settings-dialog #proxy-test-elapsed{color:var(--muted);font-variant-numeric:tabular-nums}
 #settings-dialog .proxy-address-field input{inline-size:100%;min-inline-size:0}
-#settings-dialog #server-targets .settings-controls{container-type:inline-size}
+#settings-dialog #linux-settings{padding-inline-start:0;container:server-list / inline-size}
+#settings-dialog #linux-settings:has(#server-targets[hidden]):has(#linux-storage-targets[hidden]){display:none}
+#settings-dialog .server-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+#settings-dialog .server-heading h3{margin:0}
+#settings-dialog #server-targets{display:flex;align-items:center;gap:6px}
+#settings-dialog #linux-settings svg{
+  width:16px;height:16px;flex:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none
+}
+#settings-dialog #server-targets button{gap:6px;font-size:13px;font-weight:500}
+#settings-dialog #server-detect[disabled] svg{opacity:.6}
+#settings-dialog #server-add{background:var(--soft);border-color:transparent;color:var(--accent)}
+#settings-dialog #server-add:hover:enabled{border-color:var(--accent)}
+#settings-dialog #server-add[aria-expanded=true]{color:var(--muted);background:var(--panel);border-color:var(--line)}
+#settings-dialog #server-add[aria-expanded=true] svg{transform:rotate(45deg)}
 #settings-dialog #server-editor{
   display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;align-items:center;
-  flex:1 0 100%;min-width:0;gap:6px var(--settings-column-gap)
+  min-width:0;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-subtle,#f7f9fc)
 }
 #settings-dialog #server-address{width:100%;min-width:0}
-#settings-dialog #server-targets-message{flex-basis:100%;margin:0}
-#settings-dialog #server-targets button[aria-expanded=true]{background:var(--soft);color:var(--accent)}
-#settings-dialog .server-remove{justify-self:center}
-@container (max-width:355px){
+#settings-dialog #server-targets-message{margin:0}
+#settings-dialog #server-empty{
+  margin:0;padding:16px;text-align:center;font-size:var(--settings-detail-size);color:var(--muted);
+  border:1px dashed var(--line-control,var(--line));border-radius:10px
+}
+#settings-dialog #linux-storage-targets{
+  list-style:none;margin:0;padding:0;border-radius:10px;border:1px solid var(--line);background:var(--panel);min-width:0
+}
+#settings-dialog #linux-storage-targets li+li{border-top:1px solid var(--line)}
+#settings-dialog .server-device{
+  --device-caption:68px;container:device / inline-size;padding:11px 14px;display:grid;grid-template-columns:minmax(0,1fr);gap:7px
+}
+#settings-dialog:lang(en) .server-device{--device-caption:82px}
+#settings-dialog .server-device>header,#settings-dialog .storage-directory-row{
+  display:grid;align-items:center;column-gap:10px;row-gap:6px;grid-template-columns:var(--device-caption) minmax(0,1fr)
+}
+#settings-dialog .server-device>header{grid-template-columns:var(--device-caption) minmax(0,auto) minmax(max-content,1fr) auto}
+#settings-dialog .server-kind{
+  display:inline-flex;align-items:center;justify-self:start;gap:5px;font-size:12px;font-weight:600;
+  padding:3px 6px;color:var(--ink-blue,#315490);background:var(--soft);border-radius:6px
+}
+#settings-dialog .server-device[data-kind=wsl] .server-kind{color:var(--green);background:var(--surface-success,#eaf6ef)}
+#settings-dialog .server-device[data-kind=ssh] .server-wsl-icon,#settings-dialog .server-device[data-kind=wsl] .server-ssh-icon{display:none}
+#settings-dialog .server-device h4{margin:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0;font-size:1rem;font-weight:600}
+#settings-dialog .server-state{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:var(--settings-detail-size)}
+#settings-dialog .server-state::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+#settings-dialog .server-state[data-state=connected]{color:var(--green)}
+#settings-dialog .server-state[data-state=error]{color:var(--danger)}
+#settings-dialog .server-state[data-state=pending]{color:var(--warn)}
+#settings-dialog .server-state[data-state=busy]{color:var(--accent)}
+#settings-dialog .server-actions{display:flex;gap:4px;justify-content:flex-end;flex-wrap:wrap}
+#settings-dialog .server-actions button{
+  min-block-size:26px;padding:2px 8px;font-size:13px;border-radius:6px;color:var(--muted);background:transparent;border-color:transparent
+}
+#settings-dialog .server-actions :is([data-action=activate],[data-action=reconnect]){color:var(--accent);background:var(--soft)}
+#settings-dialog .server-actions button:enabled:hover{background:var(--surface-hover,#f3f6fa);border-color:var(--line)}
+#settings-dialog .server-actions .server-remove:enabled:hover{color:var(--danger)}
+#settings-dialog .storage-directory-row>label{font-size:var(--settings-detail-size);color:var(--muted)}
+#settings-dialog .storage-directory-row>input{inline-size:100%;min-inline-size:0}
+#settings-dialog .server-device .server-error{margin:0;overflow-wrap:anywhere}
+@container server-list (max-width:430px){
   #settings-dialog #server-editor{grid-template-columns:minmax(0,1fr) max-content}
   #settings-dialog #server-editor .image-mode-pills{grid-column:1/-1}
+  #settings-dialog #server-targets{margin-inline-start:auto}
+  #settings-dialog .server-device{padding:10px}
+}
+@container device (max-width:500px){
+  #settings-dialog .server-device>header{grid-template-columns:var(--device-caption) minmax(0,1fr) auto}
+  #settings-dialog .server-device h4{grid-column:2/-1}
+  #settings-dialog .server-state{grid-column:1/3}
+  #settings-dialog .server-actions{grid-column:3}
+}
+@container device (max-width:325px){
+  #settings-dialog .server-device>header{grid-template-columns:var(--device-caption) minmax(0,1fr)}
+  #settings-dialog .server-actions{grid-column:1/-1;justify-content:flex-start}
+  #settings-dialog .storage-directory-row{grid-template-columns:minmax(0,1fr)}
 }
 #settings-dialog #storage-dir{flex:1;min-inline-size:0}
 #settings-dialog :is(#storage-dir-message,#storage-paths-hint){flex-basis:100%;margin:0}
-#settings-dialog .storage-directory-controls{
-  --storage-directory-columns:fit-content(42%) minmax(0,1fr) max-content;
-  display:grid;grid-template-columns:var(--storage-directory-columns);row-gap:var(--settings-row-gap)
-}
-#settings-dialog .settings-row:has(>#linux-storage-targets[hidden]),
-#settings-dialog #linux-settings:has(#server-targets[hidden]):has(#linux-storage-targets[hidden]){display:none}
-#settings-dialog .storage-directory-row{
-  grid-column:1/-1;display:grid;
-  grid-template-columns:var(--storage-directory-columns);grid-template-columns:subgrid;
-  align-items:center;row-gap:4px
-}
-#settings-dialog .storage-directory-row>label{min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#settings-dialog .storage-directory-row>input{inline-size:100%;min-inline-size:0}
-#settings-dialog #linux-storage-targets input::placeholder{color:inherit}
-#settings-dialog .storage-directory-row>.help{grid-column:2/-1;margin:0}
 #settings-dialog #packet-size-protection-row{margin-inline-start:-8px;padding-inline-start:8px}
 #settings-dialog:has(#context-defaults-open:is(:hover,:focus-visible)) #packet-size-protection-row,
 #settings-dialog:has(#packet-size-protection:not(:checked)):has(#compression-settings label:hover > input[value=auto]:disabled) #packet-size-protection-row{
@@ -1411,7 +1459,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 @container settings-dialog (max-width:500px){
   #settings-dialog>.settings-content{--settings-section-indent:12px}
   #settings-dialog .settings-compound-controls{grid-template-columns:minmax(0,1fr);row-gap:0}
-  #settings-dialog .storage-directory-controls{--storage-directory-columns:fit-content(42%) minmax(0,1fr)}
   #settings-dialog .settings-inline-field{inline-size:min(180px,100%);grid-template-columns:min(var(--settings-inline-label-width),40%) minmax(0,1fr)}
   #settings-dialog .settings-feedback{grid-column:1/-1}
   #settings-dialog #settings-restore{grid-column:2}
