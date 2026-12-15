@@ -34,49 +34,41 @@ async function checkLogoMotion(page){
     el.click();
     await refreshStatus();
     const stable=lights.every(a=>el.getAnimations({subtree:true}).includes(a));
-    const screen=svg.getScreenCTM(),inverse=screen.inverse();
-    const gradient=el.querySelector('#header-logo-wave');
-    const width=(gradient.x2.baseVal.value-gradient.x1.baseVal.value)*screen.a;
-    const stops=[...gradient.querySelectorAll('stop')].map(stop=>({
-      x:stop.offset.baseVal*width,color:getComputedStyle(stop).stopColor,opacity:getComputedStyle(stop).stopOpacity
-    }));
-    const frames=40,visible=Array(frames).fill(false);
-    const waves=[...el.querySelectorAll('.logo-wave')].map((node,index)=>{
-      const track=el.querySelector('#header-logo-funnel-cross-'+(index?'lower':'upper'));
-      const [loop]=node.getAnimations();
-      const {duration,delay}=loop.effect.getTiming();
-      const steps=[];
-      let previous,onTrack=true;
-      for(let i=0;i<frames;i++){
-        loop.currentTime=delay+duration*(1+i/frames);
-        const matrix=inverse.multiply(node.getScreenCTM());
-        const point=x=>new DOMPoint(x,0).matrixTransform(matrix);
-        const center=point(0);
-        if(previous){
-          onTrack&&=center.x>previous.x;
-          steps.push(Math.hypot(center.x-previous.x,center.y-previous.y)*screen.a);
-        }
-        previous=center;
-        if(i>=frames*.1&&i<frames*.8)onTrack&&=track.isPointInFill(center);
-        // Check the two crests on a shared clock, including the loop boundary.
-        const frame=(i+frames+Math.round(frames*delay/duration))%frames;
-        visible[frame]||=[-12,0,9].some(x=>track.isPointInFill(point(x)));
+    const track=el.querySelector('#header-logo-track'),paint=getComputedStyle(track);
+    const length=track.getTotalLength(),period=track.pathLength.baseVal;
+    const dash=parseFloat(paint.strokeDasharray);
+    const tipWidth=(dash*length/period+parseFloat(paint.strokeWidth))*svg.getScreenCTM().a;
+    const waves=[...el.querySelectorAll('.logo-wave')];
+    const loops=waves.map(wave=>wave.getAnimations()[0]);
+    const timing=loops.map(loop=>loop.effect.getTiming());
+    // Check the painted dashes themselves, including the mirrored copy and the wrap.
+    const visited=new Set();
+    let bothPainted=true;
+    const original=svg.style.pointerEvents;
+    svg.style.pointerEvents='visiblePainted';
+    for(let i=0;i<40;i++){
+      for(const loop of loops)loop.currentTime=loop.effect.getTiming().duration*i/40;
+      for(let j=0;j<80;j++){
+        if(track.isPointInStroke(track.getPointAtLength(length*j/80)))visited.add(j);
       }
-      const masked=getComputedStyle(node.parentElement).maskImage.includes('#header-logo-mask');
-      return {duration,phase:-delay/duration,onTrack,masked,min:Math.min(...steps),max:Math.max(...steps)};
-    });
-    return {continuous,stable,waves,fixedColors,stops,visible:visible.every(Boolean)};
+      for(const wave of waves){
+        const offset=parseFloat(getComputedStyle(wave).strokeDashoffset);
+        const center=(period+dash/2-offset)%period;
+        const point=track.getPointAtLength(center*length/period).matrixTransform(wave.getScreenCTM());
+        bothPainted&&=wave.contains(document.elementFromPoint(point.x,point.y));
+      }
+    }
+    svg.style.pointerEvents=original;
+    return {continuous,stable,fixedColors,tipWidth,tip:paint.stroke,timing,bothPainted,visited:visited.size};
   });
   assert.ok(motion.continuous&&motion.stable,'Clicks and polling leave the continuous highlights running');
   assert.ok(motion.fixedColors,'The underlying logo colors stay fixed');
-  assert.equal(motion.waves.length,2);
-  const crest=motion.stops.filter(stop=>stop.opacity==='1'&&luminance(stop.color)>.6);
-  const crestWidth=crest.at(-1).x-crest[0].x;
-  assert.ok(crestWidth>=2.5&&crestWidth<=3.5&&crest[0].x>=5,'A distinct 3px crest follows a soft trail at 28px');
-  assert.ok(motion.visible,'At least one bright crest stays on the mark throughout each loop');
-  assert.ok(Math.abs(Math.abs(motion.waves[1].phase-motion.waves[0].phase)-.25)<.001,'The ribbons follow a quarter cycle apart');
-  assert.ok(motion.waves.every(w=>w.duration===1800&&w.onTrack&&w.masked&&w.min>0&&w.max/w.min<1.15),
-    'Both masked crests follow the curved ribbons at a steady speed');
+  assert.equal(motion.timing.length,2);
+  assert.ok(motion.timing.every(t=>t.duration===1800&&t.easing==='linear'));
+  assert.equal(Math.abs(motion.timing[1].delay-motion.timing[0].delay),450);
+  assert.ok(motion.tipWidth>=2.5&&motion.tipWidth<=3.5&&luminance(motion.tip)>.85,'The bright tip spans about 3px');
+  assert.ok(motion.bothPainted,'Both highlights are on top of the mark throughout the cycle');
+  assert.equal(motion.visited,80,'The bright stroke travels the full length of the ribbon');
   for(const media of [{reducedMotion:'reduce'},{forcedColors:'active',reducedMotion:'no-preference'}]){
     await page.emulateMedia(media);
     assert.equal(await logo.evaluate(el=>el.getAnimations({subtree:true}).length),0,'Accessibility overrides keep the original logo static');

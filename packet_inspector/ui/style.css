@@ -186,19 +186,13 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 .brand{display:flex;align-items:center;flex:none}
 .brand svg{display:block;pointer-events:none}
 @media (prefers-reduced-motion:no-preference) and (forced-colors:none){
-  @supports (offset-path:path("M0 0H1")){
-    #header-logo-funnel-outline{filter:brightness(.88)}
-    .logo-flow{display:inline;--travel-time:1.8s}
-    .logo-wave{
-      /* Follow the ribbon's centerline. Both ends clear the mask before the loop wraps. */
-      offset-path:path("M-32 24H16C82 24 85 58 122 109S169 180 238 180H322");
-      offset-anchor:0 0;
-      animation:logo-flow var(--travel-time) linear calc(-.5 * var(--travel-time)) infinite
-    }
-    .logo-wave-lower{animation-delay:calc(-.25 * var(--travel-time))}
-  }
+  #header-logo-funnel-outline{filter:brightness(.84)}
+  .logo-flow{display:inline;--travel-time:1.8s}
+  .logo-wave{animation:logo-flow var(--travel-time) linear calc(-.5 * var(--travel-time)) infinite}
+  .logo-wave-lower{animation-delay:calc(-.25 * var(--travel-time))}
 }
-@keyframes logo-flow{from{offset-distance:0%}to{offset-distance:100%}}
+/* One full dash pattern per cycle, in header-logo-track's pathLength units. */
+@keyframes logo-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:300}}
 .header-actions{display:flex;flex:none;align-items:center;position:relative;margin-inline-start:auto;gap:12px}
 
 /* Only the details pane takes the remaining window width. */
