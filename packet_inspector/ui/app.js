@@ -3195,7 +3195,7 @@ function requestBasicsPanel(m) {
   return section;
 }
 function requestForwardingPanel(m) {
-  const section=panel(t("转发处理"),{headingTag:"h2"}),facts=el("dl","request-overview-facts");
+  const section=panel(t("转发处理"),{headingTag:"h2"}),facts=el("dl","request-overview-facts request-forwarding-facts");
   const compressed=compressedBytes(m),summaryTriggered=overflowApplied(m);
   fact(facts,t("原始请求"),bytes(originalBytes(m)));
   fact(facts,t("转发请求"),bytes(compressed));
