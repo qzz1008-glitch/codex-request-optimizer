@@ -42,12 +42,13 @@ async function assertMarkedLine(field,color='rgb(234, 200, 131)') {
     return {
       color:frame.borderTopColor,pointerEvents:frame.pointerEvents,controlOutline:getComputedStyle(node).outlineStyle,
       dot:getComputedStyle(label,'::before').content,containsKey:inside(label),containsControl:inside(node.querySelector('input')),
+      sideGaps:[label.getBoundingClientRect().left-left,right-bounds.right],
       spaced:nextTop-bottom>=4
     };
   });
   assert.deepEqual(appearance,{
     color,pointerEvents:'none',controlOutline:'none',dot:'none',
-    containsKey:true,containsControl:true,spaced:true
+    containsKey:true,containsControl:true,sideGaps:[6,6],spaced:true
   });
 }
 async function assertSettingsHintLines(panel,itemCount) {

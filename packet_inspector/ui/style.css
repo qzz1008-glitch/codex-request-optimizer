@@ -1912,7 +1912,8 @@ button.restart-notice-badge{
   position:relative;
   /* A 2px outset leaves 1px inside each border and 4px between frames in the 8px gap. */
   &::after{
-    content:"";position:absolute;inset:-2px -6px;box-sizing:border-box;pointer-events:none;
+    content:"";position:absolute;box-sizing:border-box;pointer-events:none;
+    inset-block:-2px;inset-inline:calc(var(--settings-subrow-indent,0px) - 6px) -6px;
     border:1px solid var(--settings-frame-color);border-radius:7px
   }
   &.settings-row::after{grid-area:1 / 1 / 2 / -1}
