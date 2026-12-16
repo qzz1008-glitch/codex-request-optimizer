@@ -306,7 +306,8 @@ async function run(){
         assert(dividerCorrect,name+' has a separator only when another setting precedes it');
         if(subrows.length){
           const before=subrows[0].above,after=subrows.at(-1).after;
-          assert(before>=6&&Math.abs(before-after)<=1,name+' balances space outside the dependent fields');
+          assert.equal(before,6,name+' keeps the same divider spacing across settings panels');
+          assert(Math.abs(before-after)<=1,name+' balances space outside the dependent fields');
         }
         for(const [index,sub] of subrows.entries()){
           assert(sub.below&&sub.indent===indent&&indent>0,name+' groups and indents secondary fields');
@@ -352,18 +353,24 @@ async function run(){
         return {fieldLeft:field.left,aligned:toggle.bottom<field.top&&Math.abs(toggle.right-field.right)<1};
       }));
       assert(contextRows.length===2&&contextRows.every(row=>row.aligned&&row.fieldLeft===contextRows[0].fieldLeft),'Context fields line up below their switches');
-      const unitFields=await measureAcrossPanels('.settings-value-unit',fields=>fields.map(field=>{
+      const controlSelector='.settings-value-unit,.entry-port-row input,.zstd-level-trigger,.language-toggle,.image-mode-pills';
+      const controls=await measureAcrossPanels(controlSelector,fields=>fields.map(field=>{
+        const box=field.getBoundingClientRect(),{width,height}=box;
+        const id=field.id||field.querySelector('input').id;
+        const segmented=field.matches('.language-toggle,.image-mode-pills');
+        if(!field.matches('.settings-value-unit'))return {id,width,height,segmented};
         const [input,unit]=field.children;
-        const box=field.getBoundingClientRect(),number=input.getBoundingClientRect(),suffix=unit.getBoundingClientRect();
+        const number=input.getBoundingClientRect(),suffix=unit.getBoundingClientRect();
         const style=getComputedStyle(field),border=parseFloat(style.borderRightWidth);
         const unitIsInside=border>0&&number.width>0&&number.right<suffix.left&&suffix.top>=box.top&&suffix.bottom<=box.bottom
           &&Math.abs(box.right-suffix.right-border-parseFloat(style.paddingRight))<1;
-        return {id:field.querySelector('input').id,height:box.height,unitIsInside};
+        return {id,width,height,segmented,unitIsInside};
       }));
-      assert.equal(unitFields.length,8);
-      for(const {id,height,unitIsInside} of unitFields){
-        assert.equal(height,30,id+' keeps the compact input height');
-        assert(unitIsInside,id+' shows its unit on the right inside the field');
+      assert.equal(controls.filter(field=>'unitIsInside' in field).length,8);
+      for(const {id,width:controlWidth,height,segmented,unitIsInside} of controls){
+        assert.equal(height,30,id+' matches the height of the other settings controls');
+        if(width>=1120)assert.equal(controlWidth,segmented?140:96,id+' shares its control column width');
+        if(unitIsInside!==undefined)assert(unitIsInside,id+' shows its unit on the right inside the field');
       }
       await go('record-storage');
       const limits=await settings.locator('.record-limit-value').evaluateAll(fields=>fields.map(field=>{

@@ -198,6 +198,7 @@ let browser,cases=0;
       }));
       assert(controls.slice(1).every(r=>r.width>=24&&r.height>=24),'Controls remain usable');
       const [caption,selector,addressBox,test]=controls;
+      assert.equal(test.height,addressBox.height,'The test button and proxy field have the same height');
       assert(Math.abs(selector.x+selector.width-test.x-test.width)<1,'Test and mode selector align on the right');
       assert(addressBox.y>=selector.y+selector.height,'The address follows the mode selector');
       if(selector.x>=caption.x+caption.width)

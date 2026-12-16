@@ -969,19 +969,24 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --muted:var(--ink-secondary,#657186);
   --settings-divider:var(--line-subtle,#edf0f5);
   --settings-label-size:1rem;
+  --settings-value-size:calc(13rem / 14);
+  --settings-detail-size:calc(12rem / 14);
+  --settings-note-size:calc(11rem / 14);
   --settings-label-line-height:calc(20rem / 14);
   --settings-note-line-height:calc(16rem / 14);
   --settings-caption-gap:2px;
-  --settings-value-size:calc(13rem / 14);
-  --settings-detail-size:calc(12rem / 14);
   --settings-column-gap:12px;
   --settings-padding:20px;
   --settings-top-space:16px;
-  --settings-row-gap:28px;
+  --settings-row-gap:24px;
+  --settings-detail-space:6px;
   --settings-subrow-gap:8px;
-  --settings-field-height:30px;
-  --settings-number-width:96px;
   --settings-control-height:30px;
+  --settings-control-inset:9px;
+  --settings-number-width:96px;
+  --settings-segment-inset:3px;
+  --settings-segment-height:calc(var(--settings-control-height) - 2 * var(--settings-segment-inset));
+  --settings-segment-width:66px;
   --settings-control-radius:8px;
   --settings-segment-radius:6px;
   width:min(768px,calc(100vw - 12px));
@@ -1050,8 +1055,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --settings-path-label:8rem;
   --settings-path-gap:12px;
   --settings-padding:26px;
-  --settings-control-height:34px;
-  --settings-segment-height:calc(var(--settings-control-height) - 6px);
   min-width:0;
   min-height:0;
   padding-inline:var(--settings-padding) calc(var(--settings-padding) - 8px);
@@ -1067,14 +1070,11 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 /* The dialog heading already draws the divider above both columns. */
 #settings-dialog .settings-content>section{margin:0;border-block-start:0;padding-block:var(--settings-top-space) 18px}
-#settings-dialog .settings-content>section:has(.settings-subrow){
-  --settings-detail-space:10px;
-  padding-block-end:var(--settings-detail-space)
-}
-#settings-dialog :is(#compression-settings,#context-settings,#request-protection-settings){
+#settings-dialog .settings-content>section:has(.settings-subrow){padding-block-end:var(--settings-detail-space)}
+/* Leave the same space between a dependent field and either divider, in every panel. */
+#settings-dialog :is(.settings-content>section,.context-grid):has(>.settings-row>.settings-subrow){
   --settings-row-gap:calc(2 * var(--settings-detail-space))
 }
-#settings-dialog #request-protection-settings{--settings-detail-space:6px}
 #settings-dialog :is(label,.settings-key,.settings-subkey){margin:0;color:var(--ink);font-size:var(--settings-label-size);line-height:var(--settings-label-line-height)}
 #settings-dialog .settings-key{
   display:block;position:relative;min-inline-size:0;
@@ -1083,12 +1083,13 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(button,input,select){font:inherit}
 #settings-dialog button{
   display:inline-flex;align-items:center;justify-content:center;min-block-size:var(--settings-control-height);
-  padding:3px 10px;border-radius:var(--settings-control-radius);font-size:var(--settings-label-size);line-height:1.5
+  padding:3px 10px;border-radius:var(--settings-control-radius);font-size:var(--settings-label-size);line-height:var(--settings-label-line-height)
 }
+#settings-dialog .settings-content button{font-size:var(--settings-value-size)}
 #settings-dialog :is(input:where(:not([type=checkbox],[type=radio],[type=hidden])),select,.settings-value-unit){
-  min-block-size:var(--settings-field-height);margin:0;padding:4px 9px;border:1px solid var(--line);
+  min-block-size:var(--settings-control-height);margin:0;padding:4px var(--settings-control-inset);border:1px solid var(--line);
   border-radius:var(--settings-control-radius);background:var(--panel);color:var(--ink);
-  font-size:var(--settings-value-size);line-height:1.5;text-align:start
+  font-size:var(--settings-value-size);line-height:var(--settings-label-line-height);text-align:start
 }
 #settings-dialog input[type=number]{appearance:textfield;font-variant-numeric:tabular-nums}
 #settings-dialog input[type=number]::-webkit-inner-spin-button,
@@ -1101,7 +1102,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   color:var(--muted);font-size:var(--settings-detail-size);line-height:1.5
 }
 #settings-dialog :is(.settings-note,.updates-status){
-  color:var(--muted);font-size:calc(11rem / 14);line-height:var(--settings-note-line-height)
+  color:var(--muted);font-size:var(--settings-note-size);line-height:var(--settings-note-line-height)
 }
 #settings-dialog .help{margin:10px 0 0;overflow-wrap:anywhere}
 #settings-dialog .help.error{color:var(--danger)}
@@ -1114,7 +1115,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(.settings-content>section,.context-grid)>.settings-row:first-child{
   align-items:start;
   &>:is(.settings-key,.settings-caption){margin-block-start:var(--settings-label-offset)}
-  &>.settings-controls{min-block-size:var(--settings-control-height)}
   &:has(>.settings-caption>.settings-note:not([hidden])){
     align-items:center;
     &>.settings-controls{margin-block-start:var(--settings-label-offset)}
@@ -1151,9 +1151,9 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .settings-note{display:block;margin:0;overflow-wrap:anywhere;text-align:start}
 #settings-dialog .settings-controls{
   display:flex;justify-content:flex-end;flex-wrap:wrap;align-items:center;
-  gap:6px var(--settings-column-gap);min-inline-size:0
+  gap:6px var(--settings-column-gap);min-inline-size:0;min-block-size:var(--settings-control-height)
 }
-#settings-dialog .settings-switch{display:flex;align-items:center;min-block-size:24px;border-radius:999px}
+#settings-dialog .settings-switch{display:flex;align-items:center;min-block-size:var(--settings-control-height);border-radius:999px}
 @media (forced-colors:none){
   #settings-dialog input[switch]{
     inline-size:34px;block-size:20px;border:0;background:var(--line-control,#8491a5);
@@ -1165,14 +1165,14 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog :is(.language-toggle,.image-mode-pills){
   display:inline-flex;flex-wrap:wrap;justify-self:start;gap:2px;width:max-content;min-width:0;max-width:100%;
-  margin:0;padding:3px;border:0;border-radius:9px;background:var(--bg)
+  margin:0;padding:var(--settings-segment-inset);border:0;background:var(--bg);
+  border-radius:calc(var(--settings-segment-radius) + var(--settings-segment-inset))
 }
 #settings-dialog :is(.language-toggle button,.image-mode-pills span){
   display:flex;align-items:center;justify-content:center;min-block-size:var(--settings-segment-height);
-  min-inline-size:55px;padding:0 8px;border:0;border-radius:var(--settings-segment-radius);font-size:var(--settings-value-size);
-  line-height:1.5;white-space:nowrap
+  min-inline-size:var(--settings-segment-width);padding:0 8px;border:0;border-radius:var(--settings-segment-radius);
+  font-size:var(--settings-value-size);line-height:var(--settings-label-line-height);white-space:nowrap
 }
-#settings-dialog .language-toggle button{min-width:66px}
 #settings-dialog :is(.language-toggle button[aria-pressed=true],.image-mode-pills input:checked+span){background:var(--panel);color:var(--accent);box-shadow:0 1px 3px var(--shadow-edge,#14243b20)}
 #settings-dialog :is(.language-toggle button:focus-visible,.image-mode-pills input:focus-visible+span){outline:2px solid var(--accent);outline-offset:1px}
 #settings-dialog .image-mode-pills label{position:relative;display:block;cursor:pointer}
@@ -1189,7 +1189,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --theme-choice-line:#7889a6;--theme-choice-accent:#315cca
 }
 #settings-dialog #ui-theme span{
-  min-inline-size:66px;background:var(--theme-choice-bg);color:var(--theme-choice-ink);
+  background:var(--theme-choice-bg);color:var(--theme-choice-ink);
   border:1px solid var(--theme-choice-line)
 }
 #settings-dialog #ui-theme input:not(:disabled):hover+span{background:var(--theme-choice-hover)}
@@ -1218,7 +1218,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog #proxy-settings{min-inline-size:0;margin:0;padding:0;border:0}
 #settings-dialog .zstd-level-trigger{
   min-inline-size:var(--settings-number-width);justify-content:space-between;gap:8px;
-  font-size:var(--settings-value-size);padding-inline:9px
+  padding-inline:var(--settings-control-inset)
 }
 #settings-dialog .zstd-level-trigger:disabled{background:var(--bg);color:var(--muted);opacity:.65}
 #zstd-level-dialog{width:min(640px,calc(100vw - 32px));max-height:min(640px,calc(100vh - 40px));padding:20px;overflow:hidden}
@@ -1282,8 +1282,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#proxy-test,#storage-dir-open){flex:none;inline-size:72px;padding-inline:6px;white-space:nowrap}
 #settings-dialog :is(.proxy-test-result,#storage-paths-hint){grid-column:1/-1}
 #settings-dialog .proxy-test-result{
-  display:flex;justify-content:flex-end;align-items:baseline;gap:6px;
-  font-size:var(--settings-value-size);line-height:1.4;min-block-size:1lh
+  display:flex;justify-content:flex-end;align-items:baseline;gap:6px;min-block-size:1lh
 }
 #settings-dialog .proxy-test-result.success{color:var(--green)}
 #settings-dialog .proxy-test-result.error{color:var(--danger)}
