@@ -537,9 +537,8 @@ globalThis.InspectorRestartNotice = {
       for(const wrapper of dialog.querySelectorAll("[data-settings-field]")) {
         wrapper.classList.toggle("restart-pending-field",pendingFields.has(wrapper.dataset.settingsField));
       }
-      $("capacity-retry-label").classList.toggle("restart-pending-label",items.some(row=>row.key==="capacity_retry"));
       for(const tab of tabs) {
-        const pending=!!$(tab.dataset.panel).querySelector(".restart-pending-field,.restart-pending-label");
+        const pending=!!$(tab.dataset.panel).querySelector(".restart-pending-field");
         tab.toggleAttribute("data-restart-pending",pending);
         if(pending)tab.setAttribute("aria-description",t("有待重启生效的设置"));
         else tab.removeAttribute("aria-description");

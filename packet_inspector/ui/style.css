@@ -1036,16 +1036,10 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   display:block;position:relative;min-inline-size:0;
   font-weight:600;overflow-wrap:anywhere
 }
-#settings-dialog .settings-key::before{
-  content:var(--settings-marker-content,none);position:absolute;inset-inline-start:-13px;
+#settings-dialog :is(.settings-row:is(.settings-dirty,:has(.settings-dirty)),.settings-dirty>.settings-row) .settings-key::before{
+  content:"";position:absolute;inset-inline-start:-13px;
   inset-block:0;margin-block:auto;box-sizing:border-box;inline-size:6px;block-size:6px;
-  border:3px solid var(--settings-marker-color);border-radius:50%;pointer-events:none
-}
-#settings-dialog :is(.settings-key.restart-pending-label,.settings-row:is(.restart-pending-field,:has(.restart-pending-field)) .settings-key){
-  --settings-marker-content:"";--settings-marker-color:var(--warn)
-}
-#settings-dialog :is(.settings-row:is(.settings-dirty,:has(.settings-dirty)),.settings-dirty>.settings-row) .settings-key{
-  --settings-marker-content:"";--settings-marker-color:var(--accent)
+  border:3px solid var(--accent);border-radius:50%;pointer-events:none
 }
 #settings-dialog :is(button,input,select){font:inherit}
 #settings-dialog button{
@@ -1069,7 +1063,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .help{margin:10px 0 0;overflow-wrap:anywhere}
 #settings-dialog .help.error{color:var(--danger)}
 #settings-dialog .settings-dirty{border-radius:8px;outline:2px solid var(--accent);outline-offset:3px;background-color:var(--soft)}
-#settings-dialog .settings-subrow .settings-controls:is(.settings-dirty,.restart-pending-field){
+#settings-dialog .settings-subrow .settings-controls.settings-dirty{
   outline-width:1px;outline-offset:1px
 }
 #settings-dialog .settings-row{
@@ -1771,7 +1765,20 @@ button.restart-notice-badge{
 #settings-dialog #restart-notice-chatgpt:enabled:hover{border-color:var(--warn);background:var(--surface-warning-hover,#ffedc9)}
 #settings-dialog #restart-notice-chatgpt:enabled:active{background:var(--surface-warning-active,#ffe3ad)}
 #settings-dialog #restart-notice-chatgpt:focus-visible{outline-offset:-1px}
-#settings-dialog .restart-pending-field:not(.settings-dirty){outline:1px solid var(--line-warning,#eac883);outline-offset:5px;border-radius:5px}
+#settings-dialog .settings-row.restart-pending-field:not(.settings-dirty),
+#settings-dialog .settings-row:has(> .settings-controls.restart-pending-field:not(.settings-dirty)){
+  outline:1px solid var(--line-warning,#eac883);outline-offset:5px;border-radius:5px
+}
+/* Highlight the switch row or one dependent field without enclosing its siblings. */
+#settings-dialog .settings-row:has(> .settings-controls > .settings-switch.restart-pending-field:not(.settings-dirty)),
+#settings-dialog .settings-subrow:has(> .settings-controls.restart-pending-field:not(.settings-dirty)){
+  position:relative;
+  &::after{
+    content:"";position:absolute;inset:-3px -6px;box-sizing:border-box;pointer-events:none;
+    border:1px solid var(--line-warning,#eac883);border-radius:7px
+  }
+  &.settings-row::after{grid-area:1 / 1 / 2 / -1}
+}
 .inline-feedback .notice{position:static;inset:auto;z-index:auto;display:flex;align-items:center;gap:8px;width:100%;max-width:none;min-width:0;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;color:inherit;font:inherit}
 .inline-feedback .notice>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .inline-feedback .notice>a{flex:none;color:var(--accent);font-size:inherit;white-space:nowrap}

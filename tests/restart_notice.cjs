@@ -15,10 +15,37 @@ let browser,cases=0;
 const rects=(page,ids)=>page.evaluate(ids=>ids.map(id=>{const r=document.getElementById(id).getBoundingClientRect();return [r.x,r.y,r.width,r.height];}),ids);
 async function assertPendingOutline(field) {
   const appearance=await field.evaluate(node=>{
-    const {outlineStyle,outlineColor}=getComputedStyle(node);
-    return [outlineStyle,outlineColor,getComputedStyle(node,'::after').content,node.getAttribute('data-restart-label')];
+    const row=node.closest('.settings-row');
+    const {outlineStyle,outlineColor}=getComputedStyle(row);
+    return [outlineStyle,outlineColor,getComputedStyle(row.querySelector('.settings-key'),'::before').content,
+      getComputedStyle(node,'::after').content,node.getAttribute('data-restart-label')];
   });
-  assert.deepEqual(appearance,['solid','rgb(234, 200, 131)','none',null]);
+  assert.deepEqual(appearance,['solid','rgb(234, 200, 131)','none','none',null]);
+}
+async function assertPendingLine(field) {
+  const appearance=await field.evaluate(node=>{
+    const row=node.closest('.settings-row,.settings-subrow');
+    const frame=getComputedStyle(row,'::after');
+    const bounds=row.getBoundingClientRect();
+    const left=bounds.left+parseFloat(frame.left),top=bounds.top+parseFloat(frame.top);
+    const right=left+parseFloat(frame.width),bottom=top+parseFloat(frame.height);
+    const inside=element=>{
+      const r=element.getBoundingClientRect();
+      return r.width>0&&r.left>=left&&r.right<=right&&r.top>=top&&r.bottom<=bottom;
+    };
+    const label=row.querySelector('.settings-key,.settings-subkey');
+    let next=row.querySelector('.settings-subrow')||row.nextElementSibling;
+    while(next&&!next.getClientRects().length)next=next.nextElementSibling;
+    return {
+      color:frame.borderTopColor,pointerEvents:frame.pointerEvents,controlOutline:getComputedStyle(node).outlineStyle,
+      dot:getComputedStyle(label,'::before').content,containsKey:inside(label),containsControl:inside(node.querySelector('input')),
+      overlapsNext:!!next&&bottom>next.getBoundingClientRect().top
+    };
+  });
+  assert.deepEqual(appearance,{
+    color:'rgb(234, 200, 131)',pointerEvents:'none',controlOutline:'none',dot:'none',
+    containsKey:true,containsControl:true,overlapsNext:false
+  });
 }
 async function load(page,initial={},fallback=false) {
   await page.goto('http://restart.test/');
@@ -323,10 +350,12 @@ async function run() {
   await load(page,{data_dir:'automatic-restart',connection_reload_required:true,restart_notice:{revision:1,auto_detect_supported:true,
     items:[{key:'image_analysis_mode',target:'chatgpt',group:'settings',scope:''},{key:'wsl',target:'wsl',scope:'Ubuntu'}]}});
   await page.locator('#settings-open').click();
+  await go('request-protection');
   const inlineConfirmation=page.locator('#settings-dialog > .dialog-heading #restart-notice-chatgpt');
   for(const language of ['zh','en'])for(const width of [320,420,1120]) {
     await page.setViewportSize({width,height:900});
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
+    await assertPendingLine(page.locator('[data-settings-field="image_analysis_mode"]'));
     assert.equal(await settingsPanel.locator('p').textContent(),language==='zh'?'图片解析':'Image');
     assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'?'重启 ChatGPT 后生效':'Restart ChatGPT');
     assert.equal(await inlineConfirmation.textContent(),language==='zh'?'已重启':'Restarted');
@@ -394,14 +423,15 @@ async function run() {
   await page.evaluate(()=>document.getElementById('settings-dialog').showModal());
   await go('request-protection');
   const capacityKey=page.locator('#capacity-retry-label');
-  const markerColor=()=>capacityKey.evaluate(node=>getComputedStyle(node,'::before').borderTopColor);
   const retryOutlines=page.locator('[data-settings-field^="capacity_retry_"].restart-pending-field');
-  for(const [field,enabled,expected] of [
-    ['capacity_retry_max_retries',true,'capacity_retry_max_retries'],
-    ['capacity_retry_enabled',true,'capacity_retry_enabled'],
-    [null,true,null],
-    [null,false,null],
+  for(const width of [420,1120])for(const [field,enabled] of [
+    ['capacity_retry_max_retries',true],
+    ['capacity_retry_delay_seconds',true],
+    ['capacity_retry_enabled',true],
+    [null,true],
+    [null,false],
   ]) {
+    await page.setViewportSize({width,height:900});
     await page.evaluate(([field,enabled])=>{
       const item={key:'capacity_retry',target:'chatgpt',group:'settings',scope:''};
       if(field)item.field=field;
@@ -409,28 +439,17 @@ async function run() {
       statusData.restart_notice={revision:2,items:[item]};
       notice.ingest();
     },[field,enabled]);
-    assert.equal(await markerColor(),'rgb(162, 102, 0)');
+    assert.equal(await capacityKey.evaluate(node=>getComputedStyle(node,'::before').content),'none');
     assert.deepEqual(await pendingPanels(),['request-protection-settings']);
-    assert.deepEqual(await retryOutlines.evaluateAll(nodes=>nodes.map(node=>node.dataset.settingsField)),expected?[expected]:[]);
-    if(expected)await assertPendingOutline(retryOutlines);
-    cases++;
-  }
-  for(const width of [420,1120]) {
-    await page.setViewportSize({width,height:900});
-    const {x,verticalOffset}=await capacityKey.evaluate(node=>{
-      const toggle=node.closest('.settings-row').querySelector('input[switch]').getBoundingClientRect();
-      const label=node.getBoundingClientRect();
-      const marker=getComputedStyle(node,'::before');
-      const markerCenter=label.top+parseFloat(marker.insetBlockStart)+parseFloat(marker.marginBlockStart)+parseFloat(marker.blockSize)/2;
-      return {x:parseFloat(marker.insetInlineStart),verticalOffset:markerCenter-(toggle.top+toggle.height/2)};
-    });
-    assert.equal(x,-13,'the marker sits to the left of the label');
-    assert(Math.abs(verticalOffset)<1,'the marker stays beside the switch above the dependent fields');
+    assert.deepEqual(await retryOutlines.evaluateAll(nodes=>nodes.map(node=>node.dataset.settingsField)),field?[field]:[]);
+    if(field)await assertPendingLine(retryOutlines);
+    else await assertPendingOutline(page.locator('[data-settings-field="capacity_retry"]'));
     cases++;
   }
   const countField=page.locator('[data-settings-field="capacity_retry_max_retries"]');
   await countField.evaluate(node=>node.classList.add('settings-dirty'));
-  assert.equal(await markerColor(),'rgb(49, 95, 215)','draft edits change the left marker to blue');
+  assert.equal(await capacityKey.evaluate(node=>getComputedStyle(node,'::before').borderTopColor),
+    'rgb(49, 95, 215)','draft edits still have a blue marker');
   await countField.evaluate(node=>node.classList.remove('settings-dirty'));
   await page.locator('#restart-notice-chatgpt').press('Space');
   assert.equal(await capacityKey.evaluate(node=>getComputedStyle(node,'::before').content),'none');
