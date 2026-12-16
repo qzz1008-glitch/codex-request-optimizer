@@ -224,6 +224,12 @@ async function run(){
       assert.deepEqual(names.filter(name=>/\p{Script=Han}/u.test(name)),[],'Setting names are translated');
     }
     await go('request-protection');
+    const typography=await page.evaluate(()=>{
+      const weight=selector=>Number(getComputedStyle(document.querySelector(selector)).fontWeight);
+      return ['.settings-nav [aria-selected=true]','.settings-nav [aria-selected=false]',
+        '#packet-size-protection-label','#packet-size-protection-hint','#budget-label','#budget','#budget-unit'].map(weight);
+    });
+    assert.deepEqual(typography,[600,400,600,400,400,400,400],'Only the selected category and primary labels are semibold');
     await enabled.check();assert.equal(await count.isDisabled(),false);
     const retryLayout=await layout();
     await page.locator('#bad-request-retry-count-unit').click();
@@ -256,28 +262,33 @@ async function run(){
         const [caption,controls]=row.children,key=row.querySelector('.settings-key');
         const names=caption.getBoundingClientRect(),values=controls.getBoundingClientRect();
         const label=key.getBoundingClientRect(),hint=row.querySelector('.settings-note:not([hidden])')?.getBoundingClientRect();
+        const centered=(a,b)=>Math.abs((a.top+a.bottom)-(b.top+b.bottom))<2;
+        const primary=controls.querySelector('input[switch],.settings-value-unit,.image-mode-pills,.language-toggle,input[type=number]');
         const hasDivider=node=>getComputedStyle(node,'::before').height==='1px';
         const divider=hasDivider(row)||(row===row.parentElement.firstElementChild&&hasDivider(row.parentElement));
         const subrows=[...row.querySelectorAll('.settings-subrow')].map(sub=>{
           const text=sub.querySelector('.settings-subkey').getBoundingClientRect();
           const field=sub.querySelector('.settings-value-unit,button').getBoundingClientRect();
-          return {indent:text.left-label.left,right:field.right-values.right,
+          return {indent:text.left-label.left,right:field.right-values.right,centered:centered(text,field),
             below:text.top>=Math.max(names.bottom,values.bottom),divider:hasDivider(sub)};
         });
         return {name:key.textContent,x:label.left,below:!hint||hint.top>=label.bottom&&hint.left===label.left,
           subrows,dividerCorrect:divider===(index>0),
+          centered:!primary||row.matches('.proxy-inline-row')||centered(names,primary.getBoundingClientRect()),
           aligned:Math.abs(values.right-row.getBoundingClientRect().right)<1,
           separate:names.right<values.left||names.bottom<values.top};
       }));
       const indent=rows.flatMap(row=>row.subrows)[0].indent;
-      for(const {name,x,below,aligned,separate,subrows,dividerCorrect} of rows){
+      for(const {name,x,below,aligned,separate,subrows,dividerCorrect,centered} of rows){
         assert.equal(x,rows[0].x,name+' aligns with the left column');
+        if(width>=1120)assert(centered,name+' centers controls on the full title and description');
         assert(below,name+' keeps its description beneath the title');
         assert(aligned&&separate,name+' keeps the controls on the right without overlapping the caption');
         assert(dividerCorrect,name+' has a separator only when another setting precedes it');
         for(const sub of subrows){
           assert(sub.below&&!sub.divider&&sub.indent===indent&&indent>0,name+' groups and indents secondary fields');
           assert(Math.abs(sub.right)<1,name+' aligns secondary controls with the primary control');
+          if(width>=1120)assert(sub.centered,name+' centers secondary labels and controls');
         }
       }
       await go('request-protection');

@@ -934,17 +934,19 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 /* Settings share one type scale, label column, and row spacing. */
 #settings-dialog{
-  --muted:var(--ink-secondary,#606e81);
+  --muted:var(--ink-secondary,#657186);
+  --settings-divider:var(--line-subtle,#edf0f5);
   --settings-label-size:1rem;
-  --settings-label-line-height:calc(22 / 14);
+  --settings-label-line-height:calc(20rem / 14);
+  --settings-value-size:calc(13rem / 14);
   --settings-detail-size:calc(12rem / 14);
   --settings-column-gap:12px;
   --settings-padding:20px;
-  --settings-row-gap:18px;
-  --settings-field-height:30px;
-  --settings-control-height:var(--settings-field-height);
+  --settings-row-gap:28px;
+  --settings-field-height:34px;
+  --settings-number-width:96px;
+  --settings-control-height:30px;
   --settings-control-radius:8px;
-  --settings-segment-height:calc(var(--settings-control-height) - 6px);
   --settings-segment-radius:6px;
   width:min(768px,calc(100vw - 12px));
   max-width:none;
@@ -953,8 +955,9 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   padding:0;
   overflow:hidden;
   container:settings-dialog / inline-size;
-  font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  font-family:"Segoe UI Variable Text","Segoe UI",system-ui,"Microsoft YaHei UI","Microsoft YaHei",sans-serif;
   font-size:var(--settings-label-size);
+  font-variant-numeric:tabular-nums;
   line-height:1.5;
   background:var(--panel);
 }
@@ -982,8 +985,10 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   line-height:1.4;
   letter-spacing:.02em;
 }
+/* Reserve the selected label's width so switching categories never moves the form. */
+#settings-dialog:lang(en){--settings-nav-width:204px}
 #settings-dialog>.settings-nav{
-  grid-area:nav;min-inline-size:148px;max-inline-size:208px;min-height:0;display:flex;flex-direction:column;gap:4px;
+  grid-area:nav;inline-size:var(--settings-nav-width,148px);min-height:0;display:flex;flex-direction:column;gap:4px;
   padding:16px 8px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
   background:color-mix(in srgb,var(--bg) 60%,var(--panel));border-inline-end:1px solid var(--line)
 }
@@ -995,7 +1000,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round
 }
 #settings-dialog .settings-nav button:hover{color:var(--ink);background:var(--panel)}
-#settings-dialog .settings-nav button[aria-selected=true]{color:var(--accent);background:var(--soft)}
+#settings-dialog .settings-nav button[aria-selected=true]{color:var(--accent);background:var(--soft);font-weight:600}
 #settings-dialog .settings-nav button[aria-selected=true]::before{
   content:"";position:absolute;inset-inline-start:0;block-size:18px;border-inline-start:3px solid currentColor;border-radius:3px
 }
@@ -1006,9 +1011,12 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog>.settings-content{
   grid-area:content;
   container:settings-dialog / inline-size;
+  --settings-padding:26px;
+  --settings-control-height:var(--settings-field-height);
+  --settings-segment-height:calc(var(--settings-control-height) - 6px);
   min-width:0;
   min-height:0;
-  padding:0 calc(var(--settings-padding) - 8px) 12px var(--settings-padding);
+  padding-inline:var(--settings-padding) calc(var(--settings-padding) - 8px);
   overflow-y:auto;
   overscroll-behavior:contain;
   scrollbar-gutter:stable;
@@ -1019,16 +1027,18 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(.settings-content>section,.context-grid,.record-limit-grid,#sharing-settings){
   display:grid;grid-template-columns:minmax(0,1fr);row-gap:var(--settings-row-gap)
 }
-#settings-dialog .settings-content>section{margin:0;padding:12px 0 0}
+#settings-dialog .settings-content>section{margin:0;padding-block:18px}
+#settings-dialog #request-protection-settings{
+  --settings-row-gap:18px;--settings-subrow-gap:5px;padding-block:10px
+}
 #settings-dialog :is(label,.settings-key,.settings-subkey){margin:0;color:var(--ink);font-size:var(--settings-label-size);line-height:var(--settings-label-line-height)}
 #settings-dialog .settings-key{
-  display:block;position:relative;min-inline-size:0;padding-block:calc((var(--settings-control-height) - 22px) / 2);
-  font-weight:500;overflow-wrap:anywhere
+  display:block;position:relative;min-inline-size:0;
+  font-weight:600;overflow-wrap:anywhere
 }
-#settings-dialog .settings-key:not(fieldset:disabled *){color:var(--ink-blue,#486085)}
 #settings-dialog .settings-key::before{
   content:var(--settings-marker-content,none);position:absolute;inset-inline-start:-13px;
-  inset-block-start:calc((var(--settings-control-height) - 6px) / 2);box-sizing:border-box;inline-size:6px;block-size:6px;
+  inset-block:0;margin-block:auto;box-sizing:border-box;inline-size:6px;block-size:6px;
   border:3px solid var(--settings-marker-color);border-radius:50%;pointer-events:none
 }
 #settings-dialog :is(.settings-key.restart-pending-label,.settings-row:is(.restart-pending-field,:has(.restart-pending-field)) .settings-key){
@@ -1043,11 +1053,11 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   padding:3px 10px;border-radius:var(--settings-control-radius);font-size:var(--settings-label-size);line-height:1.5
 }
 #settings-dialog :is(input:where(:not([type=checkbox],[type=radio],[type=hidden])),select,.settings-value-unit){
-  min-block-size:var(--settings-field-height);margin:0;padding:5px 10px;border:1px solid var(--line-control,var(--line));
-  border-radius:var(--settings-control-radius);background:var(--surface-field,var(--panel));color:var(--ink);
-  font-size:var(--settings-detail-size);line-height:1.5;text-align:start
+  min-block-size:var(--settings-field-height);margin:0;padding:4px 9px;border:1px solid var(--line);
+  border-radius:var(--settings-control-radius);background:var(--panel);color:var(--ink);
+  font-size:var(--settings-value-size);line-height:1.5;text-align:start
 }
-#settings-dialog input[type=number]{appearance:textfield;font-variant-numeric:tabular-nums;text-align:end}
+#settings-dialog input[type=number]{appearance:textfield;font-variant-numeric:tabular-nums}
 #settings-dialog input[type=number]::-webkit-inner-spin-button,
 #settings-dialog input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 #settings-dialog input::placeholder{color:var(--muted);opacity:1}
@@ -1059,36 +1069,59 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .help{margin:10px 0 0;overflow-wrap:anywhere}
 #settings-dialog .help.error{color:var(--danger)}
 #settings-dialog .settings-dirty{border-radius:8px;outline:2px solid var(--accent);outline-offset:3px;background-color:var(--soft)}
+#settings-dialog .settings-subrow .settings-controls:is(.settings-dirty,.restart-pending-field){
+  outline-width:1px;outline-offset:1px
+}
 #settings-dialog .settings-row{
   display:grid;grid-template-columns:minmax(0,1fr) fit-content(62%);
-  align-items:start;gap:4px 24px;min-inline-size:0
+  align-items:center;gap:var(--settings-subrow-gap,8px) 24px;min-inline-size:0
 }
 /* Continue the same dividers across nested groups, skipping hidden feedback and fields. */
 #settings-dialog :is(.settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings),.server-device,#server-empty){position:relative}
 #settings-dialog :is(.settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings),.server-device,#server-empty)::before{
   content:"";position:absolute;inset-inline:0;inset-block-start:calc(var(--settings-row-gap) / -2);
-  block-size:1px;background:var(--line);pointer-events:none
+  block-size:1px;background:var(--settings-divider);pointer-events:none
 }
 #settings-dialog .settings-subrow{
   grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;min-inline-size:0
 }
 #settings-dialog .settings-subkey{
-  margin-inline-start:18px;min-inline-size:0;color:var(--muted);overflow-wrap:anywhere
+  margin-inline-start:18px;min-inline-size:0;font-size:var(--settings-value-size);
+  color:color-mix(in srgb,var(--ink) 72%,var(--muted));overflow-wrap:anywhere
 }
 #settings-dialog .settings-wide-row{grid-template-columns:minmax(0,1fr) 62%}
-#settings-dialog .settings-caption{min-inline-size:0}
-#settings-dialog .settings-caption>.settings-key{padding-block-end:0}
-#settings-dialog :is(.settings-note,.updates-status){line-height:calc(16 / 12)}
+#settings-dialog .settings-caption{
+  position:relative;display:grid;grid-template-columns:minmax(0,1fr);row-gap:2px;min-inline-size:0
+}
+#settings-dialog .settings-caption>.settings-key{position:static}
+/* A transient update notice or proxy warning must not move the action being used. */
+#settings-dialog :is(#updates-settings,.proxy-inline-row){align-items:start}
+#settings-dialog :is(#updates-settings,.proxy-inline-row) .settings-key{
+  padding-block-start:calc((var(--settings-control-height) - var(--settings-label-line-height)) / 2)
+}
+#settings-dialog #request-protection-settings .settings-note{line-height:calc(16 / 12)}
 #settings-dialog .settings-note{display:block;margin:0;overflow-wrap:anywhere;text-align:start}
 #settings-dialog .settings-controls{
   display:flex;justify-content:flex-end;flex-wrap:wrap;align-items:center;
   gap:6px var(--settings-column-gap);min-inline-size:0
 }
-#settings-dialog .settings-switch{display:flex;align-items:center;min-block-size:var(--settings-field-height)}
-#settings-dialog :is(.language-toggle,.image-mode-pills){display:inline-flex;flex-wrap:wrap;justify-self:start;gap:2px;width:max-content;min-width:0;max-width:100%;margin:0;padding:2px;border:1px solid var(--line);border-radius:var(--settings-control-radius);background:var(--bg)}
+#settings-dialog .settings-switch{display:flex;align-items:center;min-block-size:24px;border-radius:999px}
+@media (forced-colors:none){
+  #settings-dialog input[switch]{
+    inline-size:34px;block-size:20px;border:0;background:var(--line-control,#778197);
+    color:white;box-shadow:inset 0 1px 2px #191c4212
+  }
+  #settings-dialog input[switch]::before{box-shadow:0 1px 3px #0d1c3036}
+  #settings-dialog input[switch]:checked{background:var(--accent)}
+  #settings-dialog input[switch]::after{content:"";position:absolute;inset:-5px 0}
+}
+#settings-dialog :is(.language-toggle,.image-mode-pills){
+  display:inline-flex;flex-wrap:wrap;justify-self:start;gap:2px;width:max-content;min-width:0;max-width:100%;
+  margin:0;padding:3px;border:0;border-radius:9px;background:var(--bg)
+}
 #settings-dialog :is(.language-toggle button,.image-mode-pills span){
   display:flex;align-items:center;justify-content:center;min-block-size:var(--settings-segment-height);
-  padding:0 7px;border:0;border-radius:var(--settings-segment-radius);font-size:var(--settings-label-size);
+  min-inline-size:55px;padding:0 8px;border:0;border-radius:var(--settings-segment-radius);font-size:var(--settings-value-size);
   line-height:1.5;white-space:nowrap
 }
 #settings-dialog .language-toggle button{min-width:66px}
@@ -1128,13 +1161,16 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   #settings-dialog #ui-theme input:focus-visible+span{outline-color:Highlight}
   #settings-dialog :is(#zstd-level-mode,#image-zstd-level-mode) input:checked+span{text-decoration:underline}
 }
-#settings-dialog .entry-port-row input{inline-size:84px;max-inline-size:100%}
+#settings-dialog .entry-port-row input{inline-size:var(--settings-number-width);max-inline-size:100%}
 #settings-dialog .entry-port-status{min-inline-size:0;overflow-wrap:anywhere;text-align:end}
 #settings-dialog .entry-port-status[data-state=active]{color:var(--green)}
 #settings-dialog .entry-port-status:is([data-state=pending],[data-state=unsaved]){color:var(--warn)}
 #settings-dialog .entry-port-status[data-state=error]{color:var(--danger)}
 #settings-dialog #proxy-settings{min-inline-size:0;margin:0;padding:0;border:0}
-#settings-dialog .zstd-level-trigger{min-inline-size:96px;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
+#settings-dialog .zstd-level-trigger{
+  min-inline-size:var(--settings-number-width);justify-content:space-between;gap:8px;
+  font-size:var(--settings-value-size);padding-inline:9px
+}
 #settings-dialog .zstd-level-trigger:disabled{background:var(--bg);color:var(--muted);opacity:.65}
 #zstd-level-dialog{width:min(640px,calc(100vw - 32px));max-height:min(640px,calc(100vh - 40px));padding:20px;overflow:hidden}
 #zstd-level-dialog[open]{display:flex;flex-direction:column}
@@ -1180,21 +1216,17 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 .zstd-level-option:hover{background:transparent}
 .zstd-level-check{display:inline-block;width:14px;flex:none;text-align:center}
 #settings-dialog .settings-value-unit{
-  display:flex;align-items:center;gap:4px;inline-size:96px;min-inline-size:0;max-inline-size:100%;
+  display:flex;align-items:center;gap:6px;inline-size:var(--settings-number-width);min-inline-size:0;max-inline-size:100%;
   font-variant-numeric:tabular-nums
 }
-#request-protection-settings .settings-value-unit,
-#settings-dialog .record-limit-field{gap:2px;padding-inline:2px 4px}
-#request-protection-settings .settings-value-unit{inline-size:64px}
-#settings-dialog .record-limit-field{inline-size:72px}
 #settings-dialog .settings-value-unit:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 #settings-dialog .settings-value-unit:has(input:disabled){background:var(--bg)}
 #settings-dialog .settings-value-unit input{
   flex:1;min-inline-size:0;min-block-size:0;padding:0;border:0;border-radius:0;background:transparent;
-  outline:0;box-shadow:none;font:inherit;text-align:end
+  outline:0;box-shadow:none;font:inherit;text-align:start
 }
 #settings-dialog .settings-value-unit input:disabled{background:transparent}
-#settings-dialog .settings-value-unit>span:last-child{flex:none;color:var(--muted);white-space:nowrap}
+#settings-dialog .settings-value-unit>span:last-child{flex:none;color:var(--muted);font-size:var(--settings-detail-size);white-space:nowrap}
 #settings-dialog .proxy-controls{
   display:grid;grid-template-columns:minmax(0,1fr) auto
 }
@@ -1310,7 +1342,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   color:var(--muted);white-space:nowrap
 }
 #settings-dialog .record-limit-field>.record-limit-edit{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-inline-size:0}
-#settings-dialog .record-limit-edit :is(input,.record-limit-formatted){grid-area:1/1;align-self:center;text-align:end}
+#settings-dialog .record-limit-edit :is(input,.record-limit-formatted){grid-area:1/1;align-self:center;text-align:start}
 #settings-dialog .record-limit-edit input{inline-size:100%}
 #settings-dialog .record-limit-edit .record-limit-formatted{
   color:var(--ink);visibility:hidden;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
@@ -1328,7 +1360,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog #updates-versions{
   max-inline-size:min(12em,100%);
-  font-size:var(--settings-label-size);line-height:var(--settings-label-line-height);font-variant-numeric:tabular-nums
+  font-size:var(--settings-value-size);line-height:var(--settings-label-line-height);font-variant-numeric:tabular-nums
 }
 #settings-dialog .updates-status{max-inline-size:clamp(9.75em,100% - 8.5em,28em)}
 #settings-dialog .repository-link{display:inline-grid;place-items:center;border-radius:6px;color:var(--muted)}
@@ -1418,7 +1450,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 .settings-save-spinner,.update-spinner{display:none;flex:none;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%}
 #settings-save[aria-busy=true] .settings-save-spinner,.updates-icon-button[aria-busy=true] .update-spinner{display:block;animation:update-spin .8s linear infinite}
 @container settings-dialog (max-width:590px){
-  #settings-dialog>.settings-nav{min-inline-size:0;inline-size:56px;padding-inline:7px}
+  #settings-dialog>.settings-nav{inline-size:56px;padding-inline:7px}
   #settings-dialog .settings-nav button{justify-content:center;padding-inline:0}
   #settings-dialog .settings-nav button[data-restart-pending]::after{inset-block:7px auto}
   #settings-dialog .settings-nav span{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
