@@ -372,7 +372,7 @@ async function checkSettingsOpening(context){
     const checkFit=async title=>assert(await dialog.locator('.settings-content').evaluate(el=>
       el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1),
       title+' fits the default dialog without scrolling');
-    const titles=['通用设置','请求保护','传输压缩','上下文设置','网络连接','记录与存储','SSH 连接'];
+    const titles=['通用设置','请求保护','传输压缩','上下文设置','端口与代理','记录与存储','SSH 连接'];
     assert.deepEqual(await tabs.allInnerTexts(),titles);
     assert.equal(await dialog.locator('.settings-content h3').count(),0,'Only the navigation shows the category titles');
     const frame=await dialog.boundingBox(),footer=await dialog.locator('.settings-footer').boundingBox();
@@ -401,6 +401,7 @@ async function checkSettingsOpening(context){
     }
     await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
     assert.equal(await dialog.getByRole('tabpanel',{name:'General settings',exact:true}).count(),1);
+    assert.equal(await nav.getByRole('tab',{name:'Ports and proxy',exact:true}).count(),1);
     assert(await tabs.evaluateAll(items=>items.every(tab=>document.getElementById(tab.dataset.panel).getAttribute('aria-labelledby')===tab.id)));
     await checkLabels();
     for(const tab of await tabs.all()){

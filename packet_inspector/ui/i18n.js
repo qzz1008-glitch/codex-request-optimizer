@@ -162,7 +162,7 @@ const uiI18n = (() => {
     "已重启":"Restarted",
     "ChatGPT 已重启":"Restarted ChatGPT",
     "有待重启生效的设置":"Settings pending restart",
-    "网络连接":"Network connections",
+    "端口与代理":"Ports and proxy",
     "出口代理":"Outbound proxy",
     "代理模式":"Proxy mode",
     "自动":"Auto",
