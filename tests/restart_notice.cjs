@@ -50,6 +50,18 @@ async function assertMarkedLine(field,color='rgb(234, 200, 131)') {
     containsKey:true,containsControl:true,spaced:true
   });
 }
+async function assertSettingsHintLines(panel,itemCount) {
+  const {content,items,line}=await panel.evaluate(node=>{
+    const style=getComputedStyle(node);
+    return {
+      content:node.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom),
+      items:node.querySelector('#settings-restart-items').getBoundingClientRect().height,
+      line:parseFloat(style.lineHeight)
+    };
+  });
+  assert(Math.abs(items-itemCount*line)<1,'Each pending setting keeps its own line');
+  assert(Math.abs(content-items-line)<1,'Only the title and pending items occupy the tooltip');
+}
 async function load(page,initial={},fallback=false) {
   await page.goto('http://restart.test/');
   if(fallback)await page.evaluate(()=>{
@@ -310,6 +322,7 @@ async function run() {
       assert(rect.y>=outer.y+outer.height&&rect.y-outer.y-outer.height<16&&rect.x>=0&&rect.x+rect.width<=page.viewportSize().width,
         JSON.stringify({rect,outer}));
       assert(!/Ubuntu|WSL/.test(await panel.textContent()));
+      if(panel===settingsPanel)await assertSettingsHintLines(panel,2);
       await panel.hover();
       assert(await panel.isVisible(),'moving into the reminder keeps it visible');
       await page.keyboard.press('Escape');await panel.waitFor({state:'hidden',timeout:1500});
@@ -362,6 +375,7 @@ async function run() {
   await settingsPanel.waitFor({state:'visible',timeout:2000});
   const fallbackPanel=await settingsPanel.boundingBox();
   assert(fallbackPanel.x>=0&&fallbackPanel.x+fallbackPanel.width<=760);
+  await assertSettingsHintLines(settingsPanel,2);
   await page.keyboard.press('Escape');assert(await settingsPanel.isHidden());
   await settingsDot.click();assert(await settingsPanel.isVisible());
   assert.equal(await settingsPanel.locator('button').count(),0);

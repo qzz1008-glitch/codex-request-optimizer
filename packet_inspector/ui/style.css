@@ -1655,8 +1655,10 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 .pending-settings-hint{
   --pending-hint-width:min(300px,calc(100vw - 24px));
   width:max-content;max-width:var(--pending-hint-width);max-height:calc(100dvh - 24px);
-  padding:8px 11px;white-space:pre-line
+  padding:8px 11px
 }
+/* Preserve list breaks without rendering the tooltip's HTML indentation as blank lines. */
+.connection-reconnect-hint,#settings-restart-items{white-space:pre-line}
 .connection-reconnect-hint{
   position:fixed;inset:auto;position-area:right;position-try-fallbacks:flip-inline;margin:0 12px
 }
