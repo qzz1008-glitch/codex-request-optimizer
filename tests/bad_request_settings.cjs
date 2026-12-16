@@ -291,14 +291,16 @@ async function run(){
         });
         return {name:key.textContent,x:label.left,below:!hint||hint.top>=label.bottom&&hint.left===label.left,
           subrows,dividerCorrect:divider===(index>0),
-          centered:!primary||row.matches('.proxy-inline-row')||centered(index===0?label:names,primary.getBoundingClientRect()),
+          centered:!primary||row.matches('.proxy-inline-row')||centered(names,primary.getBoundingClientRect()),
+          firstCaptionAligned:index!==0||!hint||centered(names,values),
           aligned:Math.abs(values.right-row.getBoundingClientRect().right)<1,
           separate:names.right<values.left||names.bottom<values.top};
       }));
       const indent=rows.flatMap(row=>row.subrows)[0].indent;
-      for(const {name,x,below,aligned,separate,subrows,dividerCorrect,centered} of rows){
+      for(const {name,x,below,aligned,separate,subrows,dividerCorrect,centered,firstCaptionAligned} of rows){
         assert.equal(x,rows[0].x,name+' aligns with the left column');
-        if(width>=1120)assert(centered,name+' centers controls on the first title or the full caption in later rows');
+        if(width>=1120)assert(centered,name+' centers controls on the full caption');
+        assert(firstCaptionAligned,name+' centers the first control group even when the description wraps');
         assert(below,name+' keeps its description beneath the title');
         assert(aligned&&separate,name+' keeps the controls on the right without overlapping the caption');
         assert(dividerCorrect,name+' has a separator only when another setting precedes it');

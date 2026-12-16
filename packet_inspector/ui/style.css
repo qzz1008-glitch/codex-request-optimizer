@@ -1108,11 +1108,15 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   display:grid;grid-template-columns:minmax(0,1fr) fit-content(62%);
   align-items:center;gap:var(--settings-subrow-gap) 24px;min-inline-size:0
 }
-/* Anchor the first control to its title so descriptions only extend downwards. */
+/* Keep first titles level across panels and center controls on the full caption. */
 #settings-dialog :is(.settings-content>section,.context-grid)>.settings-row:first-child{
   align-items:start;
   &>:is(.settings-key,.settings-caption){margin-block-start:var(--settings-label-offset)}
   &>.settings-controls{min-block-size:var(--settings-control-height)}
+  &:has(>.settings-caption>.settings-note:not([hidden])){
+    align-items:center;
+    &>.settings-controls{margin-block-start:var(--settings-label-offset)}
+  }
 }
 /* Continue the same dividers across nested groups, skipping hidden feedback and fields. */
 #settings-dialog .settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings){position:relative}
