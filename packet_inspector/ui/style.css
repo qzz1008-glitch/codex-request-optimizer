@@ -1034,9 +1034,14 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   display:grid;grid-template-columns:minmax(0,1fr);row-gap:var(--settings-row-gap)
 }
 #settings-dialog .settings-content>section{margin:0;padding-block:18px}
-#settings-dialog #request-protection-settings{
-  --settings-row-gap:18px;padding-block:10px
+#settings-dialog .settings-content>section:has(.settings-subrow){
+  --settings-detail-space:10px;
+  padding-block-end:var(--settings-detail-space)
 }
+#settings-dialog :is(#compression-settings,#context-settings,#request-protection-settings){
+  --settings-row-gap:calc(2 * var(--settings-detail-space))
+}
+#settings-dialog #request-protection-settings{--settings-detail-space:7px;padding-block-start:8px}
 #settings-dialog :is(label,.settings-key,.settings-subkey){margin:0;color:var(--ink);font-size:var(--settings-label-size);line-height:var(--settings-label-line-height)}
 #settings-dialog .settings-key{
   display:block;position:relative;min-inline-size:0;
@@ -1078,11 +1083,14 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .settings-subrow{
   --settings-subrow-indent:18px;
   position:relative;grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;min-inline-size:0;
-  /* Separate the parent from its dependent fields, keeping siblings together. */
-  &:nth-child(1 of .settings-subrow:not([hidden]))::before{
-    content:"";position:absolute;inset-inline:var(--settings-subrow-indent) 0;
-    inset-block-start:calc(var(--settings-subrow-gap) / -2);
-    border-block-start:1px dashed var(--settings-divider);pointer-events:none
+  /* Reserve a full divider gap only before the first dependent field. */
+  &:nth-child(1 of .settings-subrow:not([hidden])){
+    margin-block-start:calc(2 * var(--settings-detail-space) - var(--settings-subrow-gap));
+    &::before{
+      content:"";position:absolute;inset-inline:var(--settings-subrow-indent) 0;
+      inset-block-start:calc(-1 * var(--settings-detail-space) - 1px);
+      border-block-start:1px dashed var(--settings-divider);pointer-events:none
+    }
   }
 }
 #settings-dialog .settings-subkey{

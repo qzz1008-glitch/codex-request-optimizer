@@ -265,15 +265,21 @@ async function run(){
         const primary=controls.querySelector('input[switch],.settings-value-unit,.image-mode-pills,.language-toggle,input[type=number]');
         const hasDivider=node=>getComputedStyle(node,'::before').height==='1px';
         const divider=hasDivider(row)||(row===row.parentElement.firstElementChild&&hasDivider(row.parentElement));
-        const subrows=[...row.querySelectorAll('.settings-subrow')].map(sub=>{
+        const subrows=[...row.querySelectorAll('.settings-subrow')].map((sub,i,siblings)=>{
           const text=sub.querySelector('.settings-subkey').getBoundingClientRect();
           const field=sub.querySelector('.settings-value-unit,button').getBoundingClientRect();
           const rule=getComputedStyle(sub,'::before'),box=sub.getBoundingClientRect();
+          const above=i?box.top-siblings[i-1].getBoundingClientRect().bottom:-parseFloat(rule.top)-parseFloat(rule.borderTopWidth);
+          const next=nodes[index+1];
+          const end=siblings[i+1]?siblings[i+1].getBoundingClientRect().top:
+            next?next.getBoundingClientRect().top+parseFloat(getComputedStyle(next,'::before').top):
+            row.closest('section').getBoundingClientRect().bottom;
           return {indent:text.left-label.left,right:field.right-values.right,centered:centered(text,field),
             below:text.top>=Math.max(names.bottom,values.bottom),divider:rule.content!=='none',
+            above,after:end-box.bottom,
             insetDash:rule.borderBlockStartStyle==='dashed'&&rule.borderBlockStartWidth==='1px'&&
               Math.abs(box.left+parseFloat(rule.left)-text.left)<1&&parseFloat(rule.right)===0&&
-              Math.abs(parseFloat(rule.top)+parseFloat(getComputedStyle(row).rowGap)/2)<1};
+              Math.abs(box.top+parseFloat(rule.top)-Math.max(names.bottom,values.bottom)-above)<=1};
         });
         return {name:key.textContent,x:label.left,below:!hint||hint.top>=label.bottom&&hint.left===label.left,
           subrows,dividerCorrect:divider===(index>0),
@@ -292,6 +298,7 @@ async function run(){
           assert(sub.below&&sub.indent===indent&&indent>0,name+' groups and indents secondary fields');
           assert.equal(sub.divider,index===0,name+' separates the primary control from its dependent fields only once');
           if(index===0)assert(sub.insetDash,name+' uses a dashed divider aligned to the secondary label inside the gap');
+          assert(sub.above>=6&&Math.abs(sub.above-sub.after)<=1,name+' balances secondary spacing: '+sub.above+' / '+sub.after);
           assert(Math.abs(sub.right)<1,name+' aligns secondary controls with the primary control');
           if(width>=1120)assert(sub.centered,name+' centers secondary labels and controls');
         }
