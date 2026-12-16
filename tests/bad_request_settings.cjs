@@ -177,8 +177,8 @@ async function run(){
   cases++;
   const interactive='input:not([type=hidden]),select,button,a[href],[tabindex]';
   assert.deepEqual(await settings.locator('.settings-row').locator(interactive).evaluateAll(nodes=>
-    nodes.filter(node=>!node.closest('.settings-controls')).map(node=>node.id)),['context-defaults-open'],
-    'Only the inline link to the model defaults belongs in the description');
+    nodes.filter(node=>!node.closest('.settings-controls')).map(node=>node.id)),['updates-repository','context-defaults-open'],
+    'Only the GitHub and model defaults links belong in settings descriptions');
   assert.deepEqual(await settings.locator('input[type="number"]').evaluateAll(inputs=>
     inputs.filter(input=>getComputedStyle(input).appearance!=='textfield').map(input=>input.id)),[],
   'Numeric settings use an appearance without spinner controls');
@@ -261,7 +261,7 @@ async function run(){
       const hintOffsets=await measureAcrossPanels('.settings-caption > .settings-note:not([hidden])',notes=>
         notes.filter(note=>note.textContent.trim()).map(note=>{
           const text=document.createRange();
-          text.selectNodeContents(note.firstChild);
+          text.selectNodeContents([...note.childNodes].find(node=>node.textContent.trim()));
           return text.getBoundingClientRect().top-note.previousElementSibling.getBoundingClientRect().bottom;
         }));
       assert.equal(new Set(hintOffsets).size,1,`Description text lines up below each title at ${width}px in ${language}`);

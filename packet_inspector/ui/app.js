@@ -2978,7 +2978,7 @@ function renderUpdates() {
   const notesLink=$("updates-notes-open");
   notesLink.hidden=!supported||!available;
   notesLink.disabled=settingsSaving;
-  $("updates-continuity-hint").hidden=!supported||!available;
+  setText($("updates-check-hint"),t(supported?"每 6 小时自动检查更新":"仅支持手动更新"));
   const labels={idle:"可检查 GitHub 上的最新版本。",checking:"正在检查更新…",current:"已是最新版本。",available:"发现新版本，可以升级。",downloading:"正在下载并校验升级包…",upgrading:"正在升级，旧请求继续完成…"};
   const message=$("updates-message");
   const showCurrent=!!currentVersion&&u?.manually_confirmed_version===currentVersion;

@@ -101,14 +101,14 @@ async function run(){
  const notesLink=updates.locator('#updates-notes-open'),notesDialog=page.locator('#updates-notes-dialog');
  const repositoryLink=updates.locator('#updates-repository');
  const feedback=updates.locator('#updates-message'),controls=updates.locator('.updates-controls');
- const continuityHint=updates.locator('#updates-continuity-hint');
- const updateLayout=['updates-check','updates-repository','settings-dialog','settings-save','settings-restore'];
+ const checkHint=updates.locator('#updates-check-hint');
+ const updateLayout=['updates-check','updates-repository','updates-check-hint','settings-dialog','settings-save','settings-restore'];
  const checkUpdateAlignment=async()=>{
   const offsets=await updates.evaluate(row=>{
    const caption=row.querySelector('.settings-caption').getBoundingClientRect();
    const controls=row.querySelector('.settings-controls').getBoundingClientRect();
    if(controls.left<caption.right)return [];
-   return [...row.querySelectorAll('#updates-versions,#updates-message,button,a')].filter(el=>!el.hidden).map(el=>{
+   return [...row.querySelectorAll('#updates-versions,#updates-message,button')].filter(el=>!el.hidden).map(el=>{
     const rect=el.getBoundingClientRect();
     return {id:el.id,offset:(rect.top+rect.bottom-caption.top-caption.bottom)/2};
    });
@@ -123,7 +123,10 @@ async function run(){
   assert.equal(await updates.locator('#updates-versions').textContent(),'1.0.0');
   assert.equal(await installButton.isVisible(),false);
   assert.equal(await notesLink.isVisible(),false);
-  assert.equal(await continuityHint.isVisible(),false);
+  const hintText=language==='zh'?'每 6 小时自动检查更新':'Checks every 6 hours';
+  assert(await checkHint.isVisible());
+  assert.equal(await checkHint.textContent(),hintText);
+  assert.equal(await checkButton.getAttribute('aria-describedby'),'updates-check-hint');
   for(const [button,label] of [[checkButton,updateLabels[language].check],[installButton,updateLabels[language].install]]){
    assert.equal((await button.textContent()).trim(),'','The controls use icons only');
     assert.equal(await button.getAttribute('data-hint'),null);
@@ -138,17 +141,22 @@ async function run(){
   assert.deepEqual(versionFont,budgetFont,'The version uses the size limit label typography');
   assert.deepEqual(statusFont,hintFont,'The update status uses the settings hint typography');
   const before=await geometry(page,updateLayout);
-  const [button,repository]=before;
+  const [button,repository,hint]=before;
   const [current]=await geometry(page,['updates-versions']);
   const [languageToggle]=await geometry(page,['language-toggle']);
   assert.equal(button[0]+button[2],languageToggle[0]+languageToggle[2],'Update actions align with the other controls on the right');
   await checkUpdateAlignment();
-  assert(Math.abs(repository[0]-current[0]-current[2]-6)<=1,'The GitHub link sits next to the version');
-  assert(Math.abs(button[0]-repository[0]-repository[2]-6)<=1,'The check icon follows the GitHub link');
-  assert.equal(repository[1],button[1],'Both icons share the same row');
+  assert(Math.abs(button[0]-current[0]-current[2]-6)<=1,'The check icon follows the current version');
+  const title=await updates.locator('.settings-key').boundingBox();
+  assert(hint[0]===title.x&&hint[1]>=title.y+title.height,'The update description is below the title');
+  assert.equal(hint[3],16,'The update description fits on one line');
+  assert(Math.abs(repository[0]-hint[0]-hint[2]-4)<=1,'The GitHub link follows the description');
+  assert(Math.abs(repository[1]+repository[3]/2-hint[1]-hint[3]/2)<1,'The GitHub link centers on the description');
+  assert(repository[2]>=24&&repository[3]>=24,'The GitHub link keeps a usable hit target');
+  assert.equal(await repositoryLink.getAttribute('href'),'https://github.com/qzz1008-glitch/codex-request-optimizer');
   assert.equal(await repositoryLink.getAttribute('aria-label'),language==='zh'?'GitHub 仓库':'GitHub repository');
   const logo=await repositoryLink.locator('svg').boundingBox();
-  assert.deepEqual([logo.width,logo.height],[20,20]);
+  assert.deepEqual([logo.width,logo.height],[16,16]);
   for(const status of ['checking','current','available','downloading','upgrading','complete','error']){
    await page.evaluate(status=>{
     updateStatus={state:status,current_version:'1.0.0',latest_version:'1.1.0',error:'Synthetic update error '.repeat(30)};
@@ -163,7 +171,9 @@ async function run(){
    assert.equal(await checkButton.locator('.update-spinner').isVisible(),checking);
    assert.equal(await installButton.isVisible(),hasInstall);
    assert.equal(await notesLink.isVisible(),status==='available');
-   assert.equal(await continuityHint.isVisible(),status==='available');
+   assert(await checkHint.isVisible());
+   assert.equal(await checkHint.textContent(),hintText);
+   assert(await repositoryLink.isVisible());
    await checkUpdateAlignment();
    assert.equal(await installButton.getAttribute('aria-busy'),String(installing));
    if(hasInstall)assert.equal(await installButton.isDisabled(),installing);
@@ -197,11 +207,6 @@ async function run(){
      const {borderTopWidth,backgroundColor}=getComputedStyle(node);
      return borderTopWidth==='0px'&&backgroundColor==='rgba(0, 0, 0, 0)';
     }),'Release notes look like text');
-    assert.equal(await continuityHint.textContent(),language==='zh'?'升级期间中转服务平稳切换，可正常处理请求':'Requests continue as usual');
-    assert(await continuityHint.evaluate(node=>{
-     const hint=node.getBoundingClientRect(),label=node.previousElementSibling.getBoundingClientRect();
-     return hint.left===label.left&&hint.top>=label.bottom;
-    }),'Update guidance is directly below the software version label');
     assert(await controls.evaluate(node=>{
      const {left,right}=node.getBoundingClientRect(),notes=node.querySelector('#updates-notes-open');
      const priorScroll=node.scrollLeft;
@@ -322,7 +327,7 @@ async function run(){
   for(let reopen=0;reopen<2;reopen++){
    await page.evaluate(async()=>{closeSettings();await openSettings();});
    assert(await feedback.isVisible(),'an available update remains visible after reopening settings');
-   assert(await continuityHint.isVisible(),'the cached update still shows the relay notice');
+   assert(await checkHint.isVisible(),'The update description remains visible after reopening settings');
    assert((await feedback.textContent()).includes('1.1.0'));
    assert(await installButton.isVisible());
    assert.equal(await installButton.isDisabled(),false);
