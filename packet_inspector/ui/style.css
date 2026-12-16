@@ -375,7 +375,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .workspace[data-view="trends"] .trend-main{transform:translateX(0);visibility:visible;transition-delay:0s}
 /* Keep the visible SVG panel on the same layer when the slide settles. */
 @container style(--ui-motion:full){.workspace[data-view="trends"] .trend-main{will-change:transform}}
-.trend-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;flex:none;padding:6px 28px 6px 20px;border-block-end:1px solid var(--line)}
+.trend-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;flex:none;padding:6px 28px 6px 20px}
 .trend-range-control{display:flex;align-items:center;margin-inline-start:auto}
 #trend-range-slider{appearance:none;inline-size:180px;block-size:28px;margin:0;padding:0;border:0;background:transparent;cursor:default}
 #trend-range-slider:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -1254,7 +1254,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .server-table thead th:first-child{inline-size:calc(var(--settings-path-label) + var(--settings-path-gap))}
 #settings-dialog .server-table th:first-child{padding-inline-end:var(--settings-path-gap)}
 #settings-dialog .server-table thead th:last-child{inline-size:var(--server-actions-width)}
-#settings-dialog .server-actions-heading{display:flex;align-items:center;justify-content:space-between}
+#settings-dialog .server-heading{display:flex;align-items:center;gap:2px;white-space:nowrap}
 #settings-dialog #server-detect{border-color:transparent;background:transparent}
 #settings-dialog #server-detect:enabled:hover{background:var(--soft)}
 #settings-dialog #linux-settings .settings-icon-button{color:var(--muted)}
@@ -1271,13 +1271,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .server-table .server-device~.server-device>*{border-block-start:1px solid var(--settings-divider)}
 #settings-dialog .server-device :is(input,button){scroll-margin-block-start:calc(var(--settings-control-height) + 16px)}
 #settings-dialog .server-name{display:block;font-weight:600;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-#settings-dialog .server-state{display:flex;align-items:center;gap:6px;margin-block-start:2px}
-#settings-dialog .server-state::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
-#settings-dialog .server-state[data-state=connected]{color:var(--green)}
-#settings-dialog .server-state[data-state=error]{color:var(--danger)}
-#settings-dialog .server-state[data-state=pending]{color:var(--warn)}
-#settings-dialog .server-state[data-state=busy]{color:var(--accent)}
 #settings-dialog .server-actions{display:flex;align-items:center;gap:8px}
+#settings-dialog .server-actions [data-action="reconnect"]{position:relative}
 #settings-dialog .server-actions .connection-device-actions button{
   padding:0;min-block-size:var(--settings-segment-height);border-radius:var(--settings-segment-radius)
 }

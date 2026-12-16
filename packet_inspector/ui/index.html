@@ -833,11 +833,9 @@
       <table class="server-table" aria-labelledby="linux-settings-tab">
         <thead>
           <tr>
-            <th scope="col">服务器</th>
-            <th scope="col" class="server-folder-heading">数据目录</th>
-            <th scope="col" aria-labelledby="server-actions-title">
-              <div class="server-actions-heading">
-                <span id="server-actions-title">操作</span>
+            <th scope="col" aria-labelledby="server-column-title">
+              <div class="server-heading">
+                <span id="server-column-title">服务器</span>
                 <button id="server-detect" class="settings-icon-button" type="button" aria-label="刷新 SSH 连接" aria-controls="linux-storage-targets" aria-busy="false">
                   <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                     <path d="M3 11a9 9 0 0 1 15.5-5.2L21 8m0-5v5h-5M21 13a9 9 0 0 1-15.5 5.2L3 16m0 5v-5h5"/>
@@ -846,6 +844,8 @@
                 </button>
               </div>
             </th>
+            <th scope="col" class="server-folder-heading">数据目录</th>
+            <th scope="col">操作</th>
           </tr>
         </thead>
         <tbody id="linux-storage-targets" hidden></tbody>
@@ -863,7 +863,6 @@
         <tr class="server-device">
           <th scope="row">
             <span class="server-name" data-hint-overflow></span>
-            <span class="server-state settings-note"></span>
           </th>
           <td class="storage-directory-row">
             <label></label>

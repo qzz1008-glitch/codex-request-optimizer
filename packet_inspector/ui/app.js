@@ -2529,18 +2529,14 @@ async function detectServers() {
 function serverItemState(card,device) {
   const {name,state,busy,reload_required:reload,action}=device;
   const connected=state==="connected";
-  const error=device.error||device.codex_reconnect?.error;
-  const status=card.querySelector(".server-state");
-  const progress={activate:"正在接入…",restore:"正在断开…",reconnect:"正在重新连接…"};
-  const [color,message]=busy?["busy",progress[action]||"正在检查…"]:
-    device.error||state==="error"?["error","接入异常"]:
-    error?["error","重连结果未确认"]:
-    reload?["pending","待重连"]:connected?["connected","已接入"]:
-    ["idle",state==="disconnected"?"已断开":"待检查"];
-  status.dataset.state=color;
-  setText(status,t(message));
+  card.setAttribute("aria-busy",String(!!busy));
+  if(busy){
+    const progress={activate:"正在接入…",restore:"正在断开…",reconnect:"正在重新连接…"};
+    card.setAttribute("aria-description",t(progress[action]||"正在检查…"));
+  }else card.removeAttribute("aria-description");
   // Each device has a full-width feedback row immediately after its controls.
   const issue=card.nextElementSibling;
+  const error=device.error||device.codex_reconnect?.error||(state==="error"&&"接入异常");
   const detail=[device.image_storage?.error,!busy&&error].filter(Boolean);
   setText(issue.cells[0],[...new Set(detail)].map(t).join(" · "));
   issue.hidden=!issue.textContent;
@@ -2562,6 +2558,9 @@ function serverItemState(card,device) {
   const reconnect=actions.querySelector('[data-action="reconnect"]');
   reconnect.disabled=blocked||!(connected||reload);
   reconnect.setAttribute("aria-label",t("重连")+" · "+name);
+  reconnect.classList.toggle("needs-reconnect",!!reload);
+  if(reload)reconnect.setAttribute("aria-description",t("待重连"));
+  else reconnect.removeAttribute("aria-description");
 }
 function refreshServerCards() {
   for(const card of $("linux-storage-targets").querySelectorAll(".server-device")){
