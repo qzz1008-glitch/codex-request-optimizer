@@ -100,7 +100,8 @@ async function run() {
   await assertPendingOutline(page.locator('[data-settings-field="context_tokens"]'));
   await assertPendingOutline(page.locator('[data-settings-field="compact_tokens"]'));
   assert.equal(await page.locator('#connection-settings.restart-pending-field').count(),0);
-  assert.equal(await page.locator('#connection-settings h3').textContent(),'网络连接');
+  assert.equal(await page.locator('#connection-settings').getAttribute('aria-labelledby'),'connection-settings-tab');
+  assert.equal(await page.locator('#connection-settings-tab').innerText(),'网络连接');
   assert.equal(await page.locator('[data-settings-field="entry_port"].restart-pending-field').count(),0);
   const top=(await rects(page,['restart-notice']))[0];
   await page.locator('.settings-content').evaluate(node=>node.scrollTop=node.scrollHeight);

@@ -365,17 +365,20 @@ async function checkSettingsOpening(context){
     await page.setViewportSize({width:1200,height:720});
     const dialog=page.locator('#settings-dialog'),nav=dialog.getByRole('tablist');
     const tabs=nav.getByRole('tab'),panel=dialog.getByRole('tabpanel');
-    const titles=await dialog.locator('.settings-content>section h3').allTextContents();
-    assert.equal(titles.length,7);
+    const titles=['通用设置','请求保护','传输压缩','上下文设置','网络连接','记录与存储','SSH 连接'];
     assert.deepEqual(await tabs.allInnerTexts(),titles);
+    assert.equal(await dialog.locator('.settings-content h3').count(),0,'Only the navigation shows the category titles');
     const frame=await dialog.boundingBox(),footer=await dialog.locator('.settings-footer').boundingBox();
+    assert.deepEqual([frame.width,frame.height],[900,496]);
     const rail=await nav.boundingBox();
     assert(rail.height>rail.width&&frame.y>=0&&frame.y+frame.height<=720);
     await tabs.first().focus();
     for(const [i,title] of titles.entries()){
       if(i)await page.keyboard.press('ArrowDown');
       assert.equal(await panel.count(),1);
-      assert.equal(await panel.locator('h3').textContent(),title);
+      assert.equal(await dialog.getByRole('tabpanel',{name:title,exact:true}).count(),1);
+      assert(await dialog.locator('.settings-content').evaluate(el=>el.scrollHeight<=el.clientHeight+1),
+        title+' fits the default dialog without scrolling');
       assert.equal(await nav.locator('[aria-selected=true]:focus').innerText(),title);
       assert.equal(await nav.locator('button:not([tabindex="-1"])').count(),1);
       const body=await panel.boundingBox();
@@ -385,10 +388,11 @@ async function checkSettingsOpening(context){
     }
     for(const [key,position] of [['Home',0],['End',6],['ArrowUp',5],['ArrowDown',6],['ArrowDown',0]]){
       await page.keyboard.press(key);
-      assert.equal(await panel.locator('h3').textContent(),titles[position],key);
+      assert.equal(await dialog.getByRole('tabpanel',{name:titles[position],exact:true}).count(),1,key);
     }
     await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
-    assert.deepEqual(await tabs.allInnerTexts(),await dialog.locator('.settings-content>section h3').allTextContents());
+    assert.equal(await dialog.getByRole('tabpanel',{name:'General settings',exact:true}).count(),1);
+    assert(await tabs.evaluateAll(items=>items.every(tab=>document.getElementById(tab.dataset.panel).getAttribute('aria-labelledby')===tab.id)));
     assert(await tabs.evaluateAll(items=>items.every(tab=>tab.scrollWidth<=tab.clientWidth&&tab.offsetHeight===items[0].offsetHeight)));
   }finally{await page.close();}
 }
@@ -435,7 +439,7 @@ async function checkServerSettings(context){
     const detect=page.locator('#server-detect');
     const rows=page.locator('#linux-storage-targets .server-device');
     const localPath=page.locator('#record-storage-settings #storage-dir');
-    assert.equal(await page.locator('#linux-settings-title').textContent(),'SSH 连接');
+    assert(await page.getByRole('tabpanel',{name:'SSH 连接',exact:true}).isVisible());
     assert.equal(await page.locator('#server-detect-note').textContent(),'检测 ChatGPT 中配置的 SSH 服务器');
     assert.equal(await detect.getAttribute('type'),'button');
     assert.equal(await page.locator('#server-targets button').count(),1);
