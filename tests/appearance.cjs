@@ -387,6 +387,8 @@ async function checkSettingsOpening(context){
       assert.equal(await dialog.getByRole('tabpanel',{name:title,exact:true}).count(),1);
       await checkFit(title);
       assert.equal(await nav.locator('[aria-selected=true]:focus').innerText(),title);
+      assert(await tabs.evaluateAll(items=>items.every(tab=>getComputedStyle(tab.querySelector('span')).fontWeight==='600')),
+        'Selected and unselected settings categories keep the same semibold weight');
       assert.equal(await nav.locator('button:not([tabindex="-1"])').count(),1);
       const body=await panel.boundingBox();
       assert(body.x>=rail.x+rail.width&&body.x+body.width<=frame.x+frame.width);

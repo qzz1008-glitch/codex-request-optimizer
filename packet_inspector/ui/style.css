@@ -996,13 +996,13 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog .settings-nav button{
   position:relative;flex:none;justify-content:flex-start;gap:8px;min-block-size:40px;
-  padding:6px 10px;border:0;background:transparent;color:var(--muted);text-align:start;white-space:normal
+  padding:6px 10px;border:0;background:transparent;color:var(--muted);font-weight:600;text-align:start;white-space:normal
 }
 #settings-dialog .settings-nav svg{
   flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round
 }
 #settings-dialog .settings-nav button:hover{color:var(--ink);background:var(--panel)}
-#settings-dialog .settings-nav button[aria-selected=true]{color:var(--accent);background:var(--soft);font-weight:600}
+#settings-dialog .settings-nav button[aria-selected=true]{color:var(--accent);background:var(--soft)}
 #settings-dialog .settings-nav button[aria-selected=true]::before{
   content:"";position:absolute;inset-inline-start:0;block-size:18px;border-inline-start:3px solid currentColor;border-radius:3px
 }
