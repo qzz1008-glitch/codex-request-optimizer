@@ -978,7 +978,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog h2{
   flex:none;
-  margin:0;margin-inline-end:auto;
+  margin:0;
   color:var(--ink-blue,#203b6c);
   font-size:calc(20rem / 14);
   font-weight:650;
@@ -1236,12 +1236,27 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .proxy-test-result.error{color:var(--danger)}
 #settings-dialog #proxy-test-elapsed{color:var(--muted);font-variant-numeric:tabular-nums}
 #settings-dialog .proxy-address-field input{inline-size:100%;min-inline-size:0}
-#settings-dialog:has(#linux-settings[hidden]) #server-detect{display:none}
-#settings-dialog #server-detect{color:var(--muted)}
-#settings-dialog #server-detect:enabled:hover{color:var(--accent)}
-#settings-dialog #server-targets-message{margin:0}
-#settings-dialog #linux-settings:has(>#server-empty:not([hidden])){min-block-size:100%;align-content:center}
-#settings-dialog #server-empty{display:grid;justify-items:center;gap:6px}
+/* The refresh button belongs to the panel and stays in place when the list is rebuilt. */
+#settings-dialog #linux-settings{--server-action-space:calc(var(--settings-control-height) + 8px)}
+#settings-dialog #server-detect{
+  grid-area:1/1;place-self:start end;z-index:1;margin-block-start:3px
+}
+#settings-dialog #linux-settings .settings-icon-button{color:var(--muted)}
+#settings-dialog #linux-settings .settings-icon-button:enabled:hover{color:var(--accent)}
+#settings-dialog #server-targets-message{
+  grid-area:1/1;margin:0;padding-inline-end:var(--server-action-space);
+  min-block-size:var(--server-action-space);align-content:center;overflow-wrap:anywhere
+}
+#settings-dialog #server-targets-message[hidden]~:is(#linux-storage-targets,#server-empty){grid-area:1/1}
+@container settings-dialog (min-width:500px){
+  /* Keep the detection count next to refresh, without moving the server controls. */
+  #settings-dialog #server-targets-message:not(.error){place-self:start end}
+  #settings-dialog #server-targets-message:not(.error)~#linux-storage-targets{grid-area:1/1}
+}
+#settings-dialog #linux-settings:has(>#server-empty:not([hidden])){min-block-size:100%}
+#settings-dialog #server-empty{
+  display:grid;align-self:center;justify-items:center;gap:6px;padding-block:var(--server-action-space)
+}
 #settings-dialog #server-empty svg{
   width:44px;height:44px;color:var(--ink-secondary,var(--muted));margin-block-end:6px;
   stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none
@@ -1258,7 +1273,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .server-state[data-state=error]{color:var(--danger)}
 #settings-dialog .server-state[data-state=pending]{color:var(--warn)}
 #settings-dialog .server-state[data-state=busy]{color:var(--accent)}
-#settings-dialog .server-actions{flex-wrap:nowrap;gap:8px}
+#settings-dialog .server-actions{justify-content:flex-start;flex-wrap:nowrap;gap:8px}
 #settings-dialog .server-actions .connection-device-actions button{
   padding:0;min-block-size:var(--settings-segment-height);border-radius:var(--settings-segment-radius)
 }
@@ -1471,6 +1486,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 @container settings-dialog (max-width:390px){
   #settings-dialog :is(.settings-wide-row,#updates-settings){grid-template-columns:minmax(0,1fr)}
+  #settings-dialog #linux-storage-targets>li:first-child .settings-caption{padding-inline-end:var(--server-action-space)}
   #settings-dialog .settings-subkey{margin-inline-start:12px}
   /* In stacked rows the update actions must stay put when a new version is found. */
   #settings-dialog #updates-continuity-hint[hidden]{display:block!important;visibility:hidden}

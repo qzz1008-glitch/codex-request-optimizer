@@ -65,14 +65,7 @@ globalThis.InspectorConnections = {
       }
       const reconnect=element("button","connection-device-reconnect");
       reconnect.type="button";
-      const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");
-      const links=document.createElementNS(icon.namespaceURI,"path");
-      icon.setAttribute("viewBox","0 0 24 24");
-      icon.setAttribute("aria-hidden","true");
-      icon.setAttribute("focusable","false");
-      links.setAttribute("d","M10.5 13.5a4.5 4.5 0 0 0 6.36 0l3-3a4.5 4.5 0 1 0-6.36-6.36l-1.65 1.65m1.65 4.71a4.5 4.5 0 0 0-6.36 0l-3 3a4.5 4.5 0 1 0 6.36 6.36l1.65-1.65");
-      icon.append(links);
-      reconnect.append(icon);
+      reconnect.append(get("server-item").content.querySelector('[data-action="reconnect"] svg').cloneNode(true));
       reconnect.addEventListener("click",()=>confirm("reconnect",row.id));
       info.append(label);root.append(buttons,info,reconnect);list.append(root);
       const value={root,label,buttons,actions,reconnect};nodes.set(row.id,value);return value;
@@ -2566,7 +2559,6 @@ function serverItemState(card,device) {
   }
   const reconnect=actions.querySelector('[data-action="reconnect"]');
   reconnect.disabled=blocked||!(connected||reload);
-  setText(reconnect,t("重连"));
   reconnect.setAttribute("aria-label",t("重连")+" · "+name);
 }
 function refreshServerCards() {
