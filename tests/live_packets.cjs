@@ -6,6 +6,79 @@ const edge=path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)',
 const executablePath=process.env.CRO_TEST_BROWSER||(fs.existsSync(edge)?edge:chromium.executablePath());
 if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser unavailable'}));process.exit(0);}
 const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',name),'utf8');
+async function checkSessionMotion(page) {
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.evaluate(async()=>{
+    stopPacketWatch();
+    const check=(condition,message)=>{if(!condition)throw Error(message);};
+    const list=$('session-list'),search=$('session-search');
+    const row=id=>list.querySelector(`.session-row[data-session="thread:${id}"]`);
+    const draw=(...ids)=>{
+      state.sessions=ids;
+      sessionSummaries=ids.map((thread_id,i)=>({thread_id,title:'Session '+thread_id,updated_at:100-i,packet_count:1,
+        ...(thread_id==='child'?{session_kind:'subagent',parent_thread_id:'parent'}:{})}));
+      renderSessions();
+    };
+    const top=node=>node.getBoundingClientRect().top;
+    const settle=()=>Promise.all([...list.querySelectorAll('.session-row')].flatMap(node=>node.getAnimations().map(a=>a.finished)));
+    document.documentElement.dataset.clientAnimations='false';
+    state.filters.thread='thread:parent';
+    list.scrollTop=0;draw('parent','child','last');
+    check(!row('parent').getAnimations().length&&!document.querySelector('.session-exits'),'Disabled motion must update instantly');
+    delete document.documentElement.dataset.clientAnimations;
+    const parent=row('parent'),child=row('child'),initial=top(parent),button=parent.querySelector('.session-item');
+    button.focus({preventScroll:true});
+    draw('new','parent','child','last');
+    check(row('new').getAnimations().length&&Number(getComputedStyle(row('new')).opacity)<1,'A new session must fade in');
+    check(parent.getAnimations().length&&Math.abs(top(parent)-initial)<1,'Existing rows must start from their previous positions');
+    const move=parent.getAnimations()[0];
+    sessionSummaries[0].updated_at++;renderSessions();
+    check(parent.getAnimations()[0]===move,'Timestamp refresh must not replay the animation');
+    await settle();
+    check(top(parent)>initial+20,'The new row must open space');
+    const selection=window.getSelection();
+    selection.selectAllChildren(child.querySelector('.session-title'));
+    const initialChild=top(child);
+    draw('child','new','parent','last');
+    check(row('child')===child&&Math.abs(top(child)-initialChild)<1,'Reorder must reuse the row without jumping');
+    check(selection.toString()==='Session child','Moving a row must preserve selected text');
+    selection.removeAllRanges();
+    const slide=child.getAnimations()[0];
+    slide.currentTime=slide.effect.getTiming().duration/3;
+    const midway=top(child);
+    check(midway<initialChild&&midway>initial,'Reordering must interpolate the row position');
+    draw('parent','child','new','last');
+    check(Math.abs(top(child)-midway)<1&&document.activeElement===button,'Interrupted reorder must preserve visual position and focus');
+    await new Promise(requestAnimationFrame);
+    const dot=list.querySelector('circle.session-connection-node').getBoundingClientRect();
+    const label=child.querySelector('.session-heading').getBoundingClientRect();
+    check(Math.abs(dot.top+dot.height/2-label.top-label.height/2)<1,'Connection endpoint must follow its row');
+    await settle();
+    const oldTop=top(child);
+    search.value='parent';search.dispatchEvent(new Event('input'));
+    const exits=document.querySelector('.session-exits');
+    check(!row('child')&&exits?.inert&&exits.contains(child)&&exits.getAnimations().length,'Filtered rows must exit outside the active list');
+    check(Math.abs(top(child)-oldTop)<1&&getComputedStyle(exits).pointerEvents==='none','Exits must start in place without intercepting input');
+    await exits.getAnimations()[0].finished;
+    await new Promise(requestAnimationFrame);
+    check(!exits.isConnected,'Completed exits must be removed');
+    search.value='';search.dispatchEvent(new Event('input'));
+    check(row('child').getAnimations().length,'Clearing a filter must animate returning sessions');
+    await settle();
+    const removed=row('child');
+    draw('parent','new','last');
+    check(!row('child')&&document.querySelector('.session-exits')?.contains(removed),'Deleted sessions must fade separately');
+    draw('child','parent','new','last');
+    check(!document.querySelector('.session-exits')&&row('child').isConnected,'Fast reinsert must clear stale exits');
+    await settle();
+  });
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.deepEqual(await page.evaluate(()=>{
+    $('session-search').value='parent';renderSessions();
+    return [$('session-list').querySelectorAll('.session-row').length,!!document.querySelector('.session-exits'),
+      $('session-list').querySelector('.session-row').getAnimations().length];
+  }),[1,false,0],'Reduced motion must skip exits and moves');
+}
 async function run(browser){
   const page=await browser.newPage({viewport:{width:1280,height:760}}),errors=[];
   page.setDefaultTimeout(4000);
@@ -103,6 +176,7 @@ async function run(browser){
   await page.evaluate(()=>data.add(31,'s24'));
   await page.waitForFunction(()=>state.packets[0]?.id===data.rows[0].id);
   assert.equal(await first.getAttribute('data-session'),'thread:s24');
+  await checkSessionMotion(page);
   assert.deepEqual(await page.evaluate(()=>data.errors),[]);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({livePackets:'passed'}));
