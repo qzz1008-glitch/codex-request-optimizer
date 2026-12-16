@@ -235,6 +235,17 @@ class UpdateTests(unittest.TestCase):
             self.updates.poll()
             start.assert_called_once_with("check", periodic=False)
 
+    def test_only_a_manual_check_confirms_the_installed_version(self):
+        self.release["tag_name"] = "v9.1.0"
+        for options, confirmation in (({"periodic": True}, None), ({"manual": True}, "9.1.0"), ({}, None)):
+            with self.subTest(options=options):
+                self.opener.open.return_value = self.release_reply()
+                self.updates.start("check", **options)
+                self.updates.task.join(timeout=3)
+                status = self.updates.status()
+                self.assertEqual(status["state"], "current")
+                self.assertEqual(status.get("manually_confirmed_version"), confirmation)
+
     def test_periodic_check_fetches_release_at_startup_then_every_six_hours(self):
         self.updates.periodic_checks = True
         first = self.release_reply()

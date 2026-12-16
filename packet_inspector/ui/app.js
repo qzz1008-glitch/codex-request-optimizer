@@ -2905,7 +2905,10 @@ function renderUpdates() {
   $("updates-continuity-hint").hidden=!supported||!available;
   const labels={idle:"可检查 GitHub 上的最新版本。",checking:"正在检查更新…",current:"已是最新版本。",available:"发现新版本，可以升级。",downloading:"正在下载并校验升级包…",upgrading:"正在升级，旧请求继续完成…"};
   const message=$("updates-message");
-  message.hidden=supported&&(!displayedState||["idle","complete"].includes(displayedState));
+  const showCurrent=!!currentVersion&&u?.manually_confirmed_version===currentVersion;
+  message.hidden=supported&&(
+    !displayedState||["idle","complete"].includes(displayedState)||(displayedState==="current"&&!showCurrent)
+  );
   const statusText=message.hidden?""
     :!supported?t("Linux 版请通过替换安装包更新")
     :displayedState==="error"?t(u.error)

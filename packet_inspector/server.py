@@ -1218,7 +1218,7 @@ class Handler(BaseHTTPRequestHandler):
             elif data.get("action") == "configure":
                 result = updates.configure(data)
             else:
-                result = updates.start(data.get("action"))
+                result = updates.start(data.get("action"), manual=True)
             self._json(200, result)
         elif path == "/api/session-summaries" and self.command == "GET":
             updates = self.server.session_label_updates

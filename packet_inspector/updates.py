@@ -219,7 +219,7 @@ class Updates:
             pass
         return [notes[version] for version in sorted(notes, reverse=True)], complete
 
-    def check(self):
+    def check(self, *, manual=False):
         if not self.supported:
             raise ValueError("Linux 服务器版不使用 Windows EXE 更新源。")
         repository = self.settings()["repository"]
@@ -244,6 +244,8 @@ class Updates:
         result = {"state": "available" if newer else "current", "latest_version": latest,
                   "checked": time.time(), "repository": repository, "error": "",
                   "release_url": "https://github.com/" + repository + "/releases/tag/v" + latest}
+        if manual and not newer:
+            result["manually_confirmed_version"] = self.current_version
         if newer:
             asset = next((item for item in release.get("assets", []) if item.get("name") == ASSET), None)
             if asset is None:
@@ -304,12 +306,12 @@ class Updates:
         with Path(path).open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
 
-    def _check_with_status(self, previous, periodic):
+    def _check_with_status(self, previous, periodic, *, manual):
         attempted = time.time()
         try:
             atomic_json(self.state_path, {**previous, "state": "checking", "error": "",
                                           "attempted": attempted, "periodic_check": periodic})
-            return self.check()
+            return self.check(manual=manual)
         except Exception:
             state = previous.get("state")
             if state not in {"available", "current", "complete"}:
@@ -321,7 +323,7 @@ class Updates:
             atomic_json(self.state_path, cached)
             return None
 
-    def start(self, action, *, periodic=False):
+    def start(self, action, *, periodic=False, manual=False):
         if not self.supported:
             raise ValueError("Linux 服务器版请通过替换 Linux 安装包更新。")
         if action not in {"check", "install"}:
@@ -338,7 +340,7 @@ class Updates:
                             return
                         try:
                             if action == "check":
-                                checked = self._check_with_status(previous, periodic)
+                                checked = self._check_with_status(previous, periodic, manual=manual)
                                 if (periodic or checked is None or checked["state"] != "available"
                                         or not self.settings()["automatic"]):
                                     return

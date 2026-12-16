@@ -140,7 +140,11 @@ async function run(){
   const logo=await repositoryLink.locator('svg').boundingBox();
   assert.deepEqual([logo.width,logo.height],[20,20]);
   for(const status of ['checking','current','available','downloading','upgrading','complete','error']){
-   await page.evaluate(status=>{updateStatus={state:status,current_version:'1.0.0',latest_version:'1.1.0',error:'Synthetic update error '.repeat(30)};renderUpdates();},status);
+   await page.evaluate(status=>{
+    updateStatus={state:status,current_version:'1.0.0',latest_version:'1.1.0',error:'Synthetic update error '.repeat(30)};
+    if(status==='current')Object.assign(updateStatus,{latest_version:'1.0.0',manually_confirmed_version:'1.0.0'});
+    renderUpdates();
+   },status);
    const checking=status==='checking',installing=['downloading','upgrading'].includes(status);
    const busy=checking||installing;
    const hasInstall=status==='available'||installing;
@@ -222,6 +226,10 @@ async function run(){
    window.api=async(path,data)=>{
     if(path!=='/api/updates')throw Error('Unexpected request: '+path);
     updateRequests.push(data?.action||'status');
+    if(data?.action==='check'&&cachedUpdate.current_version==='1.1.0'){
+     cachedUpdate={...cachedUpdate,state:'checking'};
+     return {...cachedUpdate};
+    }
     if(data?.action==='check')cachedUpdate={state:'available',current_version:'1.0.0',latest_version:'1.1.0',release_notes:[
      {version:'1.1.0',zh:'这个版本的说明\n\n'.repeat(30)+'- **优化** <img src=x>',en:'Notes for this version\n\n'.repeat(30)+'- **Improved** <img src=x>'},
      {version:'1.0.5',en:'Earlier version notes'},
@@ -351,10 +359,25 @@ async function run(){
   assert.equal(await checkButton.isDisabled(),false);
   assert.equal(await installButton.isVisible(),false);cases++;
   await page.evaluate(async()=>{closeSettings();cachedUpdate={state:'current',current_version:'1.1.0',latest_version:'1.1.0'};updateStatus=null;await openSettings();});
-  assert(await feedback.isVisible(),'an up-to-date result is visible when settings reopen');
+  assert.equal(await feedback.isVisible(),false,'a background up-to-date result is hidden when settings open');
+  assert.equal(await feedback.textContent(),'');
+  assert.equal(await checkButton.isDisabled(),false);
+  assert.equal(await installButton.isVisible(),false);
+  await checkButton.click();
+  await page.waitForFunction(()=>updateStatus?.state==='checking'&&!updateBusy);
+  await page.evaluate(async()=>{
+   cachedUpdate={...cachedUpdate,state:'current',manually_confirmed_version:'1.1.0'};
+   await loadUpdates();
+  });
+  assert(await feedback.isVisible(),'a manual up-to-date result is visible after polling');
   assert.equal(await feedback.textContent(),language==='zh'?'已是最新版本。':'You are up to date.');
   assert.equal(await checkButton.isDisabled(),false);
   assert.equal(await installButton.isVisible(),false);cases++;
+  await page.evaluate(async()=>{
+   delete cachedUpdate.manually_confirmed_version;
+   await loadUpdates();
+  });
+  assert.equal(await feedback.isVisible(),false,'a later background result clears the manual confirmation');
   await page.evaluate(()=>closeSettings());
  }
  await page.evaluate(()=>document.getElementById('settings-dialog').showModal());
