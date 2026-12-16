@@ -64,15 +64,18 @@ async function run(){
      const rect=selector=>document.querySelector(selector).getBoundingClientRect();
      const sidebar=rect('.sessions-sidebar'),charts=rect('#trend-charts');
      const legend=rect('.trend-event-legend'),slider=rect('#trend-range-slider'),bar=rect('.trend-toolbar');
+     const divider=getComputedStyle(document.querySelector('.trend-toolbar'));
      const plot=getComputedStyle($('trend-charts')),row=getComputedStyle($('session-list').querySelector('.session-item'));
      return {
        flat: [plot,row].every(style=>style.borderRadius==='0px'&&style.boxShadow==='none'),
        fullWidth: Math.abs(charts.left-sidebar.right)<=1&&Math.abs(charts.right-innerWidth)<=1,
        aboveCharts: bar.top===sidebar.top&&bar.bottom<=charts.top&&legend.bottom<=bar.bottom&&slider.bottom<=bar.bottom,
-       sameLine: legend.right<=slider.left&&legend.bottom>slider.top&&slider.bottom>legend.top&&slider.right<=bar.right
+       sameLine: legend.right<=slider.left&&legend.bottom>slider.top&&slider.bottom>legend.top,
+       insetDivider: divider.borderBlockEndWidth==='1px'&&bar.left>charts.left&&bar.right<charts.right&&
+         Math.abs(legend.left-bar.left)<0.01&&Math.abs(slider.right-bar.right)<0.01
      };
    });
-   assert.deepEqual(layout,{flat:true,fullWidth:true,aboveCharts:true,sameLine:true});
+   assert.deepEqual(layout,{flat:true,fullWidth:true,aboveCharts:true,sameLine:true,insetDivider:true});
  }
  async function clickPoint(key,n){
    await page.click('#view-trends');
