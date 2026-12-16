@@ -961,18 +961,20 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog[open]{
   display:grid;
   grid-template-columns:auto minmax(0,1fr);
-  grid-template-rows:auto auto minmax(0,1fr) auto;
-  grid-template-areas:"heading heading" "notice notice" "nav content" "footer footer"
+  grid-template-rows:auto minmax(0,1fr) auto;
+  grid-template-areas:"heading heading" "nav content" "footer footer"
 }
 #settings-dialog>.dialog-heading{
   grid-area:heading;
   align-items:center;
+  gap:8px;
   padding-block:12px;
   padding-inline:var(--settings-padding);
   border-bottom:1px solid var(--line);
   background:var(--panel);
 }
 #settings-dialog h2{
+  flex:none;
   margin:0;
   color:var(--ink-blue,#203b6c);
   font-size:calc(20rem / 14);
@@ -996,6 +998,10 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .settings-nav button[aria-selected=true]{color:var(--accent);background:var(--soft)}
 #settings-dialog .settings-nav button[aria-selected=true]::before{
   content:"";position:absolute;inset-inline-start:0;block-size:18px;border-inline-start:3px solid currentColor;border-radius:3px
+}
+#settings-dialog .settings-nav button[data-restart-pending]::after{
+  content:"";position:absolute;inset-inline-end:3px;inset-block:0;margin-block:auto;
+  inline-size:6px;block-size:6px;border:3px solid #e49a25;border-radius:50%;pointer-events:none
 }
 #settings-dialog>.settings-content{
   grid-area:content;
@@ -1447,6 +1453,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 @container settings-dialog (max-width:590px){
   #settings-dialog>.settings-nav{min-inline-size:0;inline-size:56px;padding-inline:7px}
   #settings-dialog .settings-nav button{justify-content:center;padding-inline:0}
+  #settings-dialog .settings-nav button[data-restart-pending]::after{inset-block:7px auto}
   #settings-dialog .settings-nav span{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
 }
 @container settings-dialog (max-width:620px){
@@ -1454,6 +1461,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   #settings-dialog .proxy-test-actions{gap:6px}
 }
 @container settings-dialog (max-width:500px){
+  #settings-dialog>.dialog-heading{padding-inline:12px;gap:6px}
   #settings-dialog>.settings-nav{inline-size:44px;padding-inline:4px}
   #settings-dialog .settings-row{column-gap:12px}
   #settings-dialog .settings-feedback{grid-column:1/-1}
@@ -1750,26 +1758,14 @@ button.restart-notice-badge{
 .restart-notice-badge[data-state="error"]{--restart-badge-fill:var(--surface-error,#fff1f1);--restart-badge-stroke:var(--line-error,#e4abab);color:var(--danger)}
 .restart-notice-badge[data-state="error"]:hover{--restart-badge-fill:var(--surface-error-hover,#ffe4e4);--restart-badge-stroke:var(--line-error,#ce8989)}
 
-#settings-dialog>.restart-notice{
-  grid-area:notice;display:grid;gap:3px;margin:8px var(--settings-padding) 4px;padding:8px 14px;
-  border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--muted)
+#settings-dialog .restart-notice{
+  display:flex;align-items:center;gap:6px;min-inline-size:0;margin-inline-start:auto;
+  color:var(--theme-warn,#875309);font-size:var(--settings-detail-size);line-height:1.4
 }
-#settings-dialog>.restart-notice[data-state="pending"]{background:var(--surface-warning,#fff8eb);border-color:var(--line-warning,#eac883);color:var(--theme-warn,#875309)}
-.restart-notice-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;min-width:0}
-.restart-notice-heading strong{min-width:0;font-size:var(--settings-label-size);font-weight:600}
-.restart-notice-items{
-  display:flex;align-items:center;gap:12px;margin:0;padding:0;min-inline-size:0;
-  /* Keep room for a thin scrollbar when more pending items appear. */
-  min-block-size:calc(1lh + 8px);overflow-x:auto;overflow-y:hidden;list-style:disc inside;scrollbar-width:thin
-}
-.restart-notice-items:empty{display:none}
-#settings-dialog :is(.restart-notice-items,.restart-notice-message){font-size:var(--settings-detail-size);line-height:1.4}
-.restart-notice-items>li{flex:none;white-space:nowrap}
-.restart-notice-items>li::marker{color:var(--warn)}
-.restart-notice-message{min-inline-size:0;margin:0;overflow-wrap:anywhere}
-.restart-notice-message.error{max-block-size:4.5em;overflow:auto;scrollbar-width:thin}
+#settings-dialog .restart-notice.error{color:var(--danger)}
+#restart-notice-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #settings-dialog #restart-notice-chatgpt{
-  display:inline;min-block-size:24px;padding-block:2px;padding-inline:6px;border:1px solid var(--line-warning,#b48335);border-radius:5px;
+  flex:none;min-block-size:24px;padding-block:2px;padding-inline:6px;border:1px solid var(--line-warning,#b48335);border-radius:5px;
   background:var(--surface-warning,#fffdf8);color:var(--theme-warn,#875309);font:inherit;font-weight:600
 }
 #settings-dialog #restart-notice-chatgpt:enabled:hover{border-color:var(--warn);background:var(--surface-warning-hover,#ffedc9)}

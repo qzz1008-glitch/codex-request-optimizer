@@ -387,7 +387,8 @@ globalThis.InspectorRestartNotice = {
     const $=id=>document.getElementById(id), labels={connection:"Codex 接入",context_tokens:"有效上下文",
       compact_tokens:"自动压缩阈值",capacity_retry:"容量不足重试",image_analysis_mode:"图片解析",
       entry_port:"入口端口",sharing:"共享额度来源",storage_dir:"数据目录"};
-    const card=$("restart-notice"),badge=$("restart-notice-open");
+    const notice=$("restart-notice"),badge=$("restart-notice-open");
+    const dialog=$("settings-dialog"),tabs=dialog.querySelectorAll(".settings-nav [data-panel]");
     let ledger={revision:0,items:[]},scope="",details=null,working=false,error="",backendError="",renderKey="";
     function indicator(group) {
       const anchor=$(group+"-restart"),dot=$(group+"-restart-dot"),panel=$(group+"-restart-panel");
@@ -507,11 +508,10 @@ globalThis.InspectorRestartNotice = {
       const portPending=!!s?.entry_port?.pending,problems=InspectorRestartNotice.connectionProblems(s,details),warning=problems.length>0;
       const log=s?.active_log_dir||s?.log_dir||s?.data_dir||"";
       const failure=error||backendError,active=items.length>0||!!failure;
-      const autoDetect=!!s?.restart_notice?.auto_detect_supported;
       const pendingFields=new Set(items.map(row=>row.field||row.key));
       const nextKey=JSON.stringify([
         ledger.revision,connectionItems,items,[...pendingFields],details,s?.provider_warnings,s?.profile?.active,
-        s?.connection_resume,autoDetect,portPending,problems,log,failure,working,!!busy(),uiI18n.language
+        s?.connection_resume,portPending,problems,log,failure,working,!!busy(),uiI18n.language
       ]);
       if(nextKey===renderKey)return;renderKey=nextKey;
       connectionIndicator(connectionItems);
@@ -524,33 +524,26 @@ globalThis.InspectorRestartNotice = {
       badge.dataset.hint=warning||failure?[...problems.map(row=>[row.scope,t(row.reason),row.detail].filter(Boolean).join(" · ")),
         failure?t(failure):"",log?t("日志目录：{path}").replace("{path}",()=>log):"",t("点击打开日志目录")].filter(Boolean).join("\n"):"";
       badge.setAttribute("aria-label",[badgeLabel,badge.dataset.hint,t("打开日志目录")].filter(Boolean).join(" · "));
-      card.hidden=!active;
-      card.dataset.state=active?"pending":"ready";
-      $("restart-notice-title").textContent=t(
-        portPending?"先重启本软件，再重启 ChatGPT App":
-        optimizer&&chatgpt?"重启本软件与 ChatGPT App 后生效":
+      notice.hidden=!active;
+      notice.classList.toggle("error",!!failure);
+      const requirement=t(
+        portPending?"先重启本软件，再重启 ChatGPT":
+        optimizer&&chatgpt?"重启本软件与 ChatGPT 后生效":
         optimizer?"重启本软件后生效":
-        chatgpt?"待重启ChatGPT生效设置":failure?"待生效状态暂不可用":"配置生效状态");
-      $("restart-notice-items").replaceChildren(...items.map(row=>{
-        const item=document.createElement("li");
-        item.textContent=pendingLabel(row);
-        return item;
-      }));
-      const message=$("restart-notice-message");
-      const [messageStart,messageEnd=""]=chatgpt
-        ?t(autoDetect&&!portPending&&!failure
-          ?"检测到 ChatGPT 重启后自动清除提醒。未检测到时可手动确认 {confirm}"
-          :"重启后可选择 {confirm}，清除提醒").split("{confirm}")
-        :[optimizer?t("重启本软件后，状态会自动更新"):""];
-      $("restart-notice-message-start").textContent=failure?t(failure)+(chatgpt?" "+messageStart:""):messageStart;
-      $("restart-notice-message-end").textContent=messageEnd;
-      message.classList.toggle("error",!!failure);
+        chatgpt?"重启 ChatGPT 后生效":"");
+      $("restart-notice-title").textContent=[requirement,t(failure)].filter(Boolean).join(" · ");
       const button=$("restart-notice-chatgpt");
       button.hidden=!chatgpt;button.disabled=working||busy()||portPending;
-      for(const wrapper of document.querySelectorAll("[data-settings-field]")) {
+      for(const wrapper of dialog.querySelectorAll("[data-settings-field]")) {
         wrapper.classList.toggle("restart-pending-field",pendingFields.has(wrapper.dataset.settingsField));
       }
       $("capacity-retry-label").classList.toggle("restart-pending-label",items.some(row=>row.key==="capacity_retry"));
+      for(const tab of tabs) {
+        const pending=!!$(tab.dataset.panel).querySelector(".restart-pending-field,.restart-pending-label");
+        tab.toggleAttribute("data-restart-pending",pending);
+        if(pending)tab.setAttribute("aria-description",t("有待重启生效的设置"));
+        else tab.removeAttribute("aria-description");
+      }
     }
     async function acknowledge(group) {
       if(working||busy()||group==="settings"&&status()?.entry_port?.pending)return;

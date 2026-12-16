@@ -450,12 +450,14 @@
     <div class="button-row"><button id="exit-confirm-cancel" type="button" autofocus>取消</button><button id="exit-confirm-direct" type="button">直接退出</button><button id="exit-confirm-restore" class="primary" type="button">切换并退出</button></div>
   </dialog>
   <dialog id="settings-dialog" data-validation-feedback="settings-message" aria-labelledby="settings-title">
-    <div class="dialog-heading"><div><h2 id="settings-title">设置</h2></div><button id="settings-close" type="button" aria-label="关闭设置">✕</button></div>
-    <section id="restart-notice" class="restart-notice" data-state="ready" data-feedback-inline tabindex="-1" aria-live="polite" aria-labelledby="restart-notice-title" hidden>
-      <div class="restart-notice-heading"><strong id="restart-notice-title">配置生效状态</strong></div>
-      <ul id="restart-notice-items" class="restart-notice-items" aria-label="待生效项目"></ul>
-      <p id="restart-notice-message" class="restart-notice-message"><span id="restart-notice-message-start"></span><button id="restart-notice-chatgpt" type="button" hidden>ChatGPT 已重启</button><span id="restart-notice-message-end"></span></p>
-    </section>
+    <div class="dialog-heading">
+      <h2 id="settings-title">设置</h2>
+      <div id="restart-notice" class="restart-notice" data-feedback-inline hidden>
+        <span id="restart-notice-title" role="status" data-hint-overflow></span>
+        <button id="restart-notice-chatgpt" type="button" aria-label="ChatGPT 已重启" hidden>已重启</button>
+      </div>
+      <button id="settings-close" type="button" aria-label="关闭设置">✕</button>
+    </div>
     <div class="settings-nav" role="tablist" aria-orientation="vertical" aria-labelledby="settings-title" focusgroup="tablist block wrap nomemory">
       <button id="general-settings-tab" type="button" role="tab" data-panel="general-settings" aria-selected="true" focusgroupstart>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h8m4 0h4M4 12h3m4 0h9M4 18h10m4 0h2"/><circle cx="14" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg>

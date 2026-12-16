@@ -404,7 +404,8 @@ async function run(){
   assert.deepEqual(await geometry(page,settingsIds),beforeSave);await page.evaluate(id=>feedbackText(id,''),id);cases++;
  }
  await page.evaluate(()=>restartNotices.adopt({revision:1,items:[{key:'compact_tokens',target:'chatgpt',group:'settings'}]}));await noPopup(page);
- assert((await page.locator('#restart-notice').textContent()).includes('自动压缩阈值'));
+ assert.equal(await page.locator('.dialog-heading #restart-notice-title').textContent(),'重启 ChatGPT 后生效');
+ assert.equal(await page.locator('#context-settings-tab[data-restart-pending]').count(),1);
  assert.equal(await page.locator('#settings-restart-dialog').count(),0);
  assert(await page.locator('#restart-notice').isVisible());
  assert.deepEqual(await geometry(page,settingsIds.slice(0,3)),beforeSave.slice(0,3),'showing pending items keeps the dialog and footer stable');
