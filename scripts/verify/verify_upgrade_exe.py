@@ -33,6 +33,19 @@ def wait_for(function, seconds=45):
     raise RuntimeError("Packaged upgrade verification timed out")
 
 
+def stop_test_router(port, token):
+    # Closing WebView2 can leave a 12-second revision poll in the router.
+    # Keep the normal idle check and retry only its requests-in-flight response.
+    deadline = time.monotonic() + 20
+    while True:
+        try:
+            return local_json(port, "/__router__/stop", {}, token)
+        except ValueError as exc:
+            if str(exc) != "control HTTP 409" or time.monotonic() >= deadline:
+                raise
+            time.sleep(.25)
+
+
 def close_test_desktop(data):
     if os.name != "nt":
         return
@@ -88,7 +101,7 @@ def verify_fresh_install(release, directory):
         if state_path.exists():
             state = json.loads(state_path.read_text(encoding="utf8"))
             runtime = json.loads((data / "runtime.json").read_text(encoding="utf8"))
-            local_json(port, "/__router__/stop", {}, state["token"])
+            stop_test_router(port, state["token"])
             wait_for(lambda: not process_alive(runtime["pid"]), seconds=12)
         for descriptor in (data / "router-workers").glob("*.json"):
             if descriptor.name.endswith(".runtime.json"):
@@ -282,7 +295,7 @@ def main():
         assert all(packet["state"] == "complete" for packet in packets)
         print(json.dumps({"phase": "cold_start_restores_stable_entry"}), flush=True)
         state = json.loads((data / "router-state.json").read_text(encoding="utf8"))
-        local_json(port, "/__router__/stop", {}, state["token"])
+        stop_test_router(port, state["token"])
         wait_for(lambda: not process_alive(root_pid), seconds=12)
         worker_runtime = json.loads((data / "router-workers" / (state["active"] + ".runtime.json")).read_text(encoding="utf8"))
         control_worker(data, state["active"], "stop")
@@ -323,7 +336,7 @@ def main():
         if state_file.exists():
             state = json.loads(state_file.read_text(encoding="utf8"))
             try:
-                local_json(port, "/__router__/stop", {}, state["token"])
+                stop_test_router(port, state["token"])
                 runtime = json.loads((data / "runtime.json").read_text(encoding="utf8"))
                 wait_for(lambda: not process_alive(runtime["pid"]), seconds=10)
             except (OSError, ValueError, RuntimeError):

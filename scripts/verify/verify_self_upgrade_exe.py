@@ -16,7 +16,7 @@ from packet_inspector.managed_runtime import sha256_file
 from packet_inspector.router import control_worker, local_json, process_alive, worker_info
 from packet_inspector.updates import ASSET
 from packet_inspector.upgrade import Upgrade, free_port
-from scripts.verify.verify_upgrade_exe import close_test_desktop, verify_presentation, wait_for
+from scripts.verify.verify_upgrade_exe import close_test_desktop, stop_test_router, verify_presentation, wait_for
 from scripts.build_inspector import PUBLIC_FILES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,7 +38,7 @@ def stop_profile(data, port):
     if state_path.exists():
         state = json.loads(state_path.read_text(encoding="utf8"))
         runtime = json.loads((data / "runtime.json").read_text(encoding="utf8"))
-        local_json(port, "/__router__/stop", {}, state["token"])
+        stop_test_router(port, state["token"])
         wait_for(lambda: not process_alive(runtime["pid"]), seconds=15)
     for descriptor in (data / "router-workers").glob("*.json"):
         if descriptor.name.endswith(".runtime.json"):
