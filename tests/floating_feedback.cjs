@@ -102,7 +102,7 @@ async function run(){
  const repositoryLink=updates.locator('#updates-repository');
  const feedback=updates.locator('#updates-message'),controls=updates.locator('.updates-controls');
  const checkHint=updates.locator('#updates-check-hint');
- const updateLayout=['updates-check','updates-repository','updates-check-hint','settings-dialog','settings-save','settings-restore'];
+ const updateLayout=['updates-repository','updates-check-hint','settings-dialog','settings-save','settings-restore'];
  const checkUpdateAlignment=async()=>{
   const offsets=await updates.evaluate(row=>{
    const caption=row.querySelector('.settings-caption').getBoundingClientRect();
@@ -140,7 +140,7 @@ async function run(){
   }));
   assert.deepEqual(versionFont,budgetFont,'The version uses the size limit label typography');
   assert.deepEqual(statusFont,hintFont,'The update status uses the settings hint typography');
-  const before=await geometry(page,updateLayout);
+  const before=await geometry(page,['updates-check',...updateLayout]);
   const [button,repository,hint]=before;
   const [current]=await geometry(page,['updates-versions']);
   const [languageToggle]=await geometry(page,['language-toggle']);
@@ -170,6 +170,8 @@ async function run(){
    assert.equal(await checkButton.getAttribute('aria-busy'),String(checking));
    assert.equal(await checkButton.locator('.update-spinner').isVisible(),checking);
    assert.equal(await installButton.isVisible(),hasInstall);
+   assert.deepEqual(await geometry(page,[hasInstall?'updates-install':'updates-check',...updateLayout]),before,
+    'The last update action stays aligned to the right edge');
    assert.equal(await notesLink.isVisible(),status==='available');
    assert(await checkHint.isVisible());
    assert.equal(await checkHint.textContent(),hintText);
@@ -194,15 +196,17 @@ async function run(){
    assert(Math.abs(textGap-6)<=1,'Update feedback follows the version');
    assert(Math.abs(result[1]+result[3]/2-version[1]-version[3]/2)<=1);
    if(hasInstall){
-    const [install]=await geometry(page,['updates-install']);
-    assert(Math.abs(install[0]-result[0]-result[2]-6)<=1,'The install icon sits directly after the result');
-    assert.deepEqual(install.slice(1),button.slice(1),'Both update buttons have the same size and vertical position');
+    const [check,install]=await geometry(page,['updates-check','updates-install']);
+    assert(Math.abs(install[0]-check[0]-check[2]-6)<=1,'Install sits immediately to the right of Check');
+    assert.deepEqual(install.slice(1),check.slice(1),'Both update buttons have the same size and vertical position');
+    assert(await checkButton.evaluate(node=>node.nextElementSibling?.id==='updates-install'),
+      'The tab order follows the visible update actions');
    }
    if(status==='available'){
     assert(await installButton.locator('svg').evaluate(icon=>icon.getBBox().width>0),'The upgrade icon renders');
     assert.equal(await installButton.locator('svg circle').count(),0,'The upgrade icon has no outer ring');
-    const [notes,install]=await geometry(page,['updates-notes-open','updates-install']);
-    assert(Math.abs(notes[0]-install[0]-install[2]-6)<=1,'The notes text follows the install icon');
+    const [notes]=await geometry(page,['updates-notes-open']);
+    assert(Math.abs(notes[0]-result[0]-result[2]-6)<=1,'The notes text follows the available version');
     assert(await notesLink.evaluate(node=>{
      const {borderTopWidth,backgroundColor}=getComputedStyle(node);
      return borderTopWidth==='0px'&&backgroundColor==='rgba(0, 0, 0, 0)';
@@ -222,7 +226,6 @@ async function run(){
     assert.equal(scrollWidth,clientWidth,`The ${language} up-to-date message fits at ${width}px`);
    }
    if(width>=1120)assert(await controls.evaluate(node=>node.scrollWidth===node.clientWidth),'The desktop update row fits without scrolling');
-   assert.deepEqual(await geometry(page,updateLayout),before);
   }
   if(width===320){
    await page.evaluate(()=>{updateStatus={state:'idle',current_version:'1.0.0-'+'prerelease'.repeat(10)};renderUpdates();});
