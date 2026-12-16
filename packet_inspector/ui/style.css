@@ -1671,7 +1671,6 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   content:"";position:absolute;top:1px;right:1px;width:7px;height:7px;border-radius:50%;
   background:#e49a25;pointer-events:none
 }
-#server-list-trigger.needs-reconnect::after{top:2px;right:2px}
 @media(forced-colors:active){
   .needs-reconnect::after,.restart-dot::after{background:ButtonText}
 }
@@ -1781,7 +1780,11 @@ body[data-desktop-startup] #record-count{visibility:hidden}
   position:absolute;z-index:1;inset:-7px -6px auto auto;width:18px;height:18px;
   padding:0;border:none;background:transparent;border-radius:50%
 }
-#settings-restart .restart-dot{top:-3px;right:-3px}
+/* Anchor both markers to the button center, irrespective of the settings dot's larger hit area. */
+#server-list-trigger.needs-reconnect::after,#settings-restart .restart-dot{
+  --notice-center:calc(50% - 10.5px);
+  top:var(--notice-center);right:var(--notice-center);transform:translate(50%,-50%)
+}
 .restart-dot::after{top:5.5px;right:5.5px;box-shadow:0 0 0 1.5px var(--panel)}
 .restart-popover{
   position:fixed;inset:auto;top:var(--restart-top,49px);

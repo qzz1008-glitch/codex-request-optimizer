@@ -304,6 +304,8 @@ async function run() {
     await load(page,{data_dir:'grouped-'+language,restart_notice:mixed});
     await page.evaluate(language=>{
       document.documentElement.classList.add('desktop-titlebar');$('window-controls').hidden=false;
+      $('server-list-trigger').hidden=false;
+      $('server-list-trigger').classList.add('needs-reconnect');
       uiI18n.setLanguage(language,{persist:false});notice.render();
       updateStatus={state:'available',repository:'a/b',current_version:'1',latest_version:'2',seen_version:''};renderUpdateDot(true);
     },language);
@@ -311,11 +313,25 @@ async function run() {
     const updateVisible=()=>gear.evaluate(node=>getComputedStyle(node,'::after').content!=='none');
     const headerIds=['request-compression','view-toggle','settings-open','window-controls'];
     const bounds=await rects(page,headerIds);
+    const [serverMark,settingsMark]=await page.evaluate(()=>{
+      function position(button,marker){
+        const base=button.getBoundingClientRect(),box=marker.getBoundingClientRect();
+        const dot=getComputedStyle(marker,'::after');
+        const shift=new DOMMatrixReadOnly(dot.transform==='none'?undefined:dot.transform);
+        const x=box.right-parseFloat(dot.right)-parseFloat(dot.width)/2+shift.e;
+        const y=box.top+parseFloat(dot.top)+parseFloat(dot.height)/2+shift.f;
+        return {dx:x-base.left-base.width/2,dy:y-base.top-base.height/2,y};
+      }
+      return [position($('server-list-trigger'),$('server-list-trigger')),position($('settings-open'),$('settings-restart-dot'))];
+    });
+    assert.deepEqual(settingsMark,serverMark,'Both yellow dots align relative to their button centers and share a baseline');
+    assert.equal(serverMark.dx,10.5);
+    assert.equal(serverMark.dy,-10.5);
     assert.equal(await updateVisible(),false,'yellow dot takes priority over the green update dot');
     assert.equal(await gear.getAttribute('aria-description'),language==='zh'?'部分配置将在重启 ChatGPT 后生效':'Settings pending a ChatGPT restart');
     for(const [target,dot,panel] of [[page.locator('#request-compression'),connection,connectionPanel],[gear,settingsDot,settingsPanel]]){
       const outer=await target.boundingBox(),box=await dot.boundingBox();
-      assert(Math.abs(box.x+box.width/2-outer.x-outer.width)<=7&&Math.abs(box.y+box.height/2-outer.y)<=7);
+      if(dot===connection)assert(Math.abs(box.x+box.width/2-outer.x-outer.width)<=7&&Math.abs(box.y+box.height/2-outer.y)<=7);
       assert.equal(await dot.evaluate(node=>getComputedStyle(node,'::after').backgroundColor),'rgb(228, 154, 37)');
       await target.hover();await panel.waitFor({state:'visible',timeout:2000});
       const rect=await panel.boundingBox();
