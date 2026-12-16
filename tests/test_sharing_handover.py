@@ -76,9 +76,8 @@ class SharingHandoverTests(unittest.TestCase):
         self.addCleanup(self.close_servers)
 
     def make_worker(self, identity):
-        with patch("packet_inspector.wsl_connection.LocalWsl.running", return_value=[]):
-            server = InspectorServer(("127.0.0.1", 0), self.data, self.config, self.target,
-                                     worker_id=identity, worker_token="fixture-" + identity)
+        server = InspectorServer(("127.0.0.1", 0), self.data, self.config, self.target,
+                                 worker_id=identity, worker_token="fixture-" + identity)
         server.sharing.role = MachineSharingRole(self.role_name)
         server.sharing.authorization_factory = DummyAuthorization
         server.sharing._host_upstream = lambda _credentials: self.target
@@ -512,9 +511,7 @@ from pathlib import Path
 from urllib.request import build_opener,ProxyHandler
 from packet_inspector.server import InspectorServer
 from packet_inspector.sharing_role import MachineSharingRole
-from packet_inspector.wsl_connection import LocalWsl
 from tests.test_sharing import DummyAuthorization
-LocalWsl.running=lambda _self: []
 data,config,target,identity,role=sys.argv[1:]
 server=InspectorServer(('127.0.0.1',0),Path(data),Path(config),target,
                        worker_id=identity,worker_token='fixture-child')

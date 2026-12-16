@@ -32,30 +32,28 @@ class RuntimeSettingsTests(unittest.TestCase):
                                    "capacity_retry_max_retries": 3, "capacity_retry_delay_seconds": 50})
         self.server.startup_state_known = True
 
-    def test_server_detection_preview_and_settings_are_separate(self):
-        previous = dict(self.server.settings)
-        self.addCleanup(self.server.save_settings, previous)
-        manual = {"action": "detect", "kind": "ssh", "name": "demo@[2001:db8::1]:2222"}
-        status, preview = self.api("/api/connections", manual)
-        self.assertEqual(status, 200)
-        row, = preview["targets"]
-        self.assertEqual(row["name"], manual["name"])
-        self.assertEqual(previous["server_targets"], self.server.settings["server_targets"])
-        targets = {"ssh": [manual["name"], manual["name"]], "wsl": ["Ubuntu", "ubuntu"]}
-        directories = {row["id"]: "/srv/images"}
-        status, result = self.api("/api/settings", {"server_targets": targets, "linux_data_directories": directories})
-        self.assertEqual(status, 200)
-        expected = {"ssh": [manual["name"]], "wsl": ["Ubuntu"]}
-        self.assertEqual(result["server_targets"], expected)
-        self.assertEqual(result["linux_data_directories"], directories)
-        self.assertEqual(json.loads(self.server.settings_path.read_text(encoding="utf8"))["server_targets"], expected)
-        for kind, name in (("ssh", "-V"), ("ssh", "example.org -o Port=22"), ("ssh", "user:pass@host"),
-                           ("ssh", "name@host:0"), ("ssh", "host:65536"), ("ssh", "a@b@c"),
-                           ("ssh", "https://host"), ("wsl", "../home"), ("wsl", "--exec"), ("wsl", "")):
-            with self.subTest(kind=kind, name=name):
-                self.assertEqual(self.api("/api/connections", {**manual, "kind": kind, "name": name})[0], 400)
-                self.assertEqual(self.api("/api/settings", {"server_targets": {kind: [name]}})[0], 400)
-                self.assertEqual(self.server.settings["server_targets"], expected)
+    def test_ssh_inventory_is_read_only_and_refresh_reads_chatgpt(self):
+        manager = self.server.connections
+        identity = "remote-ssh-codex-managed:lab"
+        state = {"codex-managed-remote-connections": [{"hostId": identity, "hostname": "lab"}]}
+        with patch("packet_inspector.remote_connections.read_global_state", return_value=state), \
+                patch.object(manager, "transport", return_value={"state": "disconnected"}) as ssh:
+            status, snapshot = self.api("/api/connections?refresh=1")
+            self.assertEqual(status, 200)
+            self.assertEqual([row["id"] for row in snapshot["targets"]], ["local", identity])
+            deadline = time.monotonic() + 2
+            while not ssh.called and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertEqual(ssh.call_args.args[0].id, identity)
+            self.assertEqual(self.api("/api/connections", {"action": "detect", "kind": "ssh", "name": "other"})[0], 400)
+            self.assertEqual(self.api("/api/settings", {"server_targets": {"ssh": ["other"]}})[0], 400)
+            self.assertNotIn("server_targets", self.server.settings)
+            state.clear()
+            _, refreshed = self.api("/api/connections?refresh=1")
+            self.assertEqual([row["id"] for row in refreshed["targets"]], ["local"])
+            self.assertEqual(self.api("/api/connections", {"action": "activate", "targets": [identity],
+                                                            "revision": snapshot["revision"]})[0], 400)
+            self.assertEqual(ssh.call_count, 1)
 
     def test_linux_data_directory_updates_require_absolute_paths(self):
         previous = dict(self.server.settings)

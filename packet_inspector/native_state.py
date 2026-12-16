@@ -6,7 +6,6 @@ import re
 import sqlite3
 
 
-WSL_HOST_ID = "remote-ssh-discovered:wsl-local"
 
 
 def read_global_state(home):
@@ -86,7 +85,7 @@ def read_state(database, *, timeout=.2):
         yield db
 
 
-# Executed inside Linux for both WSL and SSH. Only requested session metadata
+# Executed on the SSH host. Only requested session metadata
 # leaves the host. SQLite continues to own its native WAL and locks.
 LABEL_READER = r'''
 def read_label_data(home, ids):

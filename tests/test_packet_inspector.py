@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".local" / "buildde
 import zstandard
 
 from packet_inspector.analyzer import (CLASSIFICATION_VERSION, JsonBytes, compare_packets, compressed_packet_size, describe_node,
-                                      encode, inspect_request, resolve, search_body)
+                                      decode_body, encode, inspect_request, resolve, search_body)
 from packet_inspector.config_link import ConfigLink, PROVIDER
 from packet_inspector.server import InspectorServer, outbound_proxies
 from tests.relay_fixture import HTTP_TIMEOUT, wait_for_idle
@@ -916,12 +916,17 @@ class RelayTests(unittest.TestCase):
             self.assertNotIn("extra-never-store",r["meta"])
         self.assertNotIn(b"body-secret-do-not-store",encode(v))
 
-    def test_wsl_relay_waits_for_image_upload_before_forwarding_and_preserves_image_on_failure(self):
+    def test_ssh_relay_waits_for_image_upload_before_forwarding_and_preserves_image_on_failure(self):
         from packet_inspector.linux_images import LinuxImageTarget
         from tests.test_linux_images import DIRECTORY, IDENTITY, NAME, image_input
 
         source = encode({"input": [{"role": "user", "content": [image_input()]}]})
-        routes = {"wsl": {"upstream": self.server.settings["upstream"], "wsl_connection_key": "fixture-account"}}
+        path = "/ssh/fixture/p/default/responses"
+
+        def forwarded_body():
+            sent = self.up.requests[-1]
+            return decode_body(sent["body"], sent["headers"].get("Content-Encoding", "identity"))
+
         entered, available = threading.Event(), threading.Event()
         sent = []
 
@@ -934,10 +939,13 @@ class RelayTests(unittest.TestCase):
             return {"directory": DIRECTORY, "confirmed": {IDENTITY: NAME}}
 
         target = LinuxImageTarget(DIRECTORY, upload)
-        with patch.dict(self.server.settings, {"provider_routes": routes, "image_isolation_enabled": True}), \
-                patch.object(self.server.wsl, "image_target", return_value=target) as locate:
+        with patch.dict(self.server.settings, {"image_isolation_enabled": True}), \
+                patch.object(self.server, "remote_relays") as ssh:
+            ssh.route.return_value = (self.server.settings["upstream"], "fixture-account")
+            locate = ssh.image_target
+            locate.return_value = target
             count = len(self.up.requests)
-            pending = threading.Thread(target=lambda: sent.append(self.relay(source, "/p/wsl/responses")))
+            pending = threading.Thread(target=lambda: sent.append(self.relay(source, path)))
             pending.start()
             try:
                 self.assertTrue(entered.wait(HTTP_TIMEOUT))
@@ -948,7 +956,7 @@ class RelayTests(unittest.TestCase):
             self.assertEqual(sent[0][0], 200)
             locate.assert_called_with("fixture-account")
             expected = [{"type": "input_text", "text": DIRECTORY + "/" + NAME}]
-            self.assertEqual(json.loads(self.up.requests[-1]["body"])["input"][0]["content"], expected)
+            self.assertEqual(json.loads(forwarded_body())["input"][0]["content"], expected)
             meta, _ = self.latest()
             self.assertEqual(meta["image_paths"], [DIRECTORY + "/" + NAME])
 
@@ -956,8 +964,8 @@ class RelayTests(unittest.TestCase):
                 raise ValueError("fixture SSH write failed")
 
             locate.return_value = LinuxImageTarget(DIRECTORY, failed)
-            self.assertEqual(self.relay(source, "/p/wsl/responses")[0], 200)
-            self.assertEqual(self.up.requests[-1]["body"], source)
+            self.assertEqual(self.relay(source, path)[0], 200)
+            self.assertEqual(forwarded_body(), source)
             meta, _ = self.latest()
             self.assertEqual(meta["image_isolation_error"], "linux_image_upload_unconfirmed")
 

@@ -345,7 +345,6 @@ class NetworkDiagnostics:
                                              for key in ("file", "provider", "reason", "detail") if key in item}
                                             for item in (result or {}).get("warnings", [])[:16]],
                       "loopback_proxy": repair,
-                      "wsl": (result or {}).get("wsl"),
                       "probe_status": "not_started" if error else "running"}
             if error:
                 record["exception"] = exception_detail(error)

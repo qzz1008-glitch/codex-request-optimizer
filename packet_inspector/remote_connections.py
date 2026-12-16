@@ -1,4 +1,4 @@
-"""Discover and control Codex's SSH and WSL targets off the UI request threads."""
+"""Discover and control ChatGPT's saved SSH targets off the UI request threads."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -16,12 +16,11 @@ import time
 from urllib.parse import quote
 
 from .linux_image_control import LINUX_IMAGE_PREVIEW_REPLY_MAX
-from .native_state import WSL_HOST_ID, managed_remote_connections, read_global_state, remote_address
+from .native_state import managed_remote_connections, read_global_state, remote_address
 from .network_diagnostics import safe_text
 from .remote_control import SCRIPT, RESULT_PREFIX
-from .server_discovery import MAX_SSH, ssh_destination
 
-MAX_TARGETS = MAX_SSH
+MAX_TARGETS = 64
 PROBE_TTL = 30
 
 
@@ -35,8 +34,7 @@ class Host:
     address: str | None = field(default=None, compare=False)
 
     def row(self):
-        return {"id": self.id, "kind": "ssh", "name": self.name,
-                "manual": self.id.startswith("remote-ssh-manual:")}
+        return {"id": self.id, "kind": "ssh", "name": self.name}
 
 
 def _destination(value):
@@ -45,7 +43,7 @@ def _destination(value):
 
 def ssh_aliases(config, *, config_hash=None):
     """Only concrete Host entries, including bounded OpenSSH Include files."""
-    aliases, visited = [], set()
+    aliases, visited = {}, set()
 
     def read(path):
         path = path.expanduser().resolve()
@@ -69,7 +67,9 @@ def ssh_aliases(config, *, config_hash=None):
                 continue
             key = fields[0].lower()
             if key == "host":
-                aliases.extend(value for value in fields[1:] if _destination(value) and value not in aliases)
+                for value in fields[1:]:
+                    if _destination(value):
+                        aliases[value] = None
             elif key == "include":
                 for value in fields[1:]:
                     pattern = Path(value).expanduser()
@@ -79,7 +79,7 @@ def ssh_aliases(config, *, config_hash=None):
                         read(Path(child))
 
     read(config)
-    return aliases[:MAX_TARGETS]
+    return list(aliases)
 
 
 def saved_hosts(codex_home, ssh_config, *, config_hash=None):
@@ -95,9 +95,8 @@ def saved_hosts(codex_home, ssh_config, *, config_hash=None):
         alias = row.get("alias")
         alias = alias.strip() if isinstance(alias, str) else ""
         destination = alias or row.get("hostname")
-        if identity == WSL_HOST_ID:
-            continue
-        if not isinstance(identity, str) or not identity.startswith("remote-ssh-") or not _destination(destination):
+        if (not isinstance(identity, str) or not identity.startswith("remote-ssh-")
+                or identity.startswith("remote-ssh-manual:") or not _destination(destination)):
             continue
         # Match Codex's SSH argv: an alias owns its OpenSSH options; only
         # destinations without an alias receive explicit -i / -p options.
@@ -127,17 +126,19 @@ def saved_hosts(codex_home, ssh_config, *, config_hash=None):
                 referenced.add(value)
             if ":remote-connection-auto-connect-by-host-id:" in key and isinstance(value, dict):
                 referenced.update(value)
+    if not hosts and not any(key.startswith("remote-ssh-discovered:") for key in referenced):
+        return []
     for alias in ssh_aliases(ssh_config, config_hash=config_hash):
+        if len(hosts) >= MAX_TARGETS:
+            break
         if any(host.destination == alias for host in hosts):
             continue
         identity = "remote-ssh-discovered:" + quote(alias, safe="-_.!~*'()")
         # An SSH config also contains Git hosts and unrelated machines. Only
         # hosts actually saved/used in Codex belong to a bulk Codex operation.
-        if identity not in referenced or identity == WSL_HOST_ID:
+        if identity not in referenced or any(host.id == identity for host in hosts):
             continue
         hosts.append(Host(identity, alias, alias))
-        if len(hosts) >= MAX_TARGETS:
-            break
     return hosts
 
 
@@ -193,14 +194,11 @@ class SshControl:
 
 
 class Connections:
-    def __init__(self, codex_home, local_profile, local_apply, *, transport=None, ssh_config=None, cache_path=None,
-                 wsl=None, ssh_targets=None):
+    def __init__(self, codex_home, local_profile, local_apply, *, transport=None, ssh_config=None, cache_path=None):
         self.codex_home = Path(codex_home)
         self.ssh_config = Path(ssh_config) if ssh_config else Path.home() / ".ssh" / "config"
         self.local_profile, self.local_apply = local_profile, local_apply
         self.transport = transport or SshControl()
-        self.wsl = wsl
-        self.ssh_targets = ssh_targets
         self.guard = threading.RLock()
         self.slots = threading.Semaphore(4)
         self.entries = {}
@@ -247,7 +245,11 @@ class Connections:
 
     def refresh_images(self, target_ids=None):
         with self.guard:
-            # The periodic probe reconciles targets currently busy or offline.
+            # A directory change can follow removal of a host in ChatGPT.
+            try:
+                self._discover()
+            except ValueError:
+                return
             for identity, entry in self.entries.items():
                 if (entry["host"] and entry.get("state") == "connected" and not entry.get("busy")
                         and (target_ids is None or identity in target_ids) and not self.closed):
@@ -263,68 +265,38 @@ class Connections:
         except Exception as exc:
             return {"state": "error", "error": type(exc).__name__, "can_connect": False, "can_disconnect": False}
 
-    @staticmethod
-    def manual_host(name):
-        destination, port = ssh_destination(name)
-        key = hashlib.sha256(json.dumps([destination, port]).encode()).hexdigest()[:24]
-        return Host("remote-ssh-manual:" + key, name, destination, port, address=remote_address(destination))
-
     def hosts(self, *, config_hash=None):
-        hosts = saved_hosts(self.codex_home, self.ssh_config, config_hash=config_hash)
-        # Prefer Codex's original identity and key file for an existing destination.
-        known = {(host.destination, host.port) for host in hosts}
-        for name in self.ssh_targets() if self.ssh_targets else ():
-            host = self.manual_host(name)
-            if (host.destination, host.port) not in known:
-                hosts.append(host)
-        return hosts
-
-    def preview(self, kind=None, name=None):
-        """Find settings candidates without connecting SSH, publishing routes or writing configuration."""
-        rows = []
-        if kind in (None, "ssh"):
-            hosts = saved_hosts(self.codex_home, self.ssh_config)
-            if kind == "ssh":
-                candidate = self.manual_host(name)
-                hosts = [next((host for host in hosts
-                               if (host.destination, host.port) == (candidate.destination, candidate.port)), candidate)]
-            rows.extend(host.row() for host in hosts)
-        if kind in (None, "wsl") and self.wsl:
-            rows.extend(self.wsl.preview(name))
-        return rows
+        return saved_hosts(self.codex_home, self.ssh_config, config_hash=config_hash)
 
     def _discover(self):
         config_hash = hashlib.sha256()
-        hosts = self.hosts(config_hash=config_hash)
+        # A cached tunnel or image target does not grant access after removal.
+        set_hosts = getattr(self.transport, "set_hosts", None)
+        try:
+            hosts = self.hosts(config_hash=config_hash)
+        except ValueError:
+            if set_hosts:
+                set_hosts(())
+            raise
+        if set_hosts:
+            set_hosts(hosts)
         ssh_revision = config_hash.hexdigest()
         source = [(host.id, host.name, host.destination, host.port, host.identity) for host in hosts]
-        distributions = self.wsl.targets() if self.wsl else []
-        source.extend((row["id"], row["state"] == "offline", bool(row.get("unavailable"))) for row in distributions)
         self.revision = hashlib.sha256(json.dumps((source, ssh_revision)).encode()).hexdigest()
-        current = {host.id for host in hosts} | {row["id"] for row in distributions} | {"local"}
+        current = {host.id for host in hosts} | {"local"}
         for identity in list(self.entries):
-            if identity not in current and (not self.entries[identity].get("busy")
-                                            or self.entries[identity].get("action") == "check"):
+            if identity not in current:
                 del self.entries[identity]
         for host in [None, *hosts]:
             identity = host.id if host else "local"
             entry = self.entries.setdefault(identity, {"id": identity, "state": "unknown", "checked": 0})
             if entry.get("host") is not None and (entry["host"] != host or entry.get("ssh_revision") != ssh_revision):
-                if entry.get("busy"):
-                    continue
-                entry.clear()
-                entry.update(id=identity, state="unknown", checked=0)
+                # Detach in-flight results from a host whose SSH settings changed.
+                entry = self.entries[identity] = {"id": identity, "state": "unknown", "checked": 0}
             hint = self.origins.get(identity, {})
             if host and isinstance(hint, dict) and hint.get("destination") == host.destination and hint.get("port") == host.port:
                 entry.setdefault("origin", hint.get("origin", ""))
             entry.update(host=host, ssh_revision=ssh_revision, **(host.row() if host else {"name": "本机", "kind": "local"}))
-        for row in distributions:
-            entry = self.entries.setdefault(row["id"], {"host": None})
-            if not entry.get("busy"):
-                entry.update(row)
-                entry["unavailable"] = bool(row.get("unavailable"))
-                if entry.get("action_error") and row["state"] != "offline":
-                    entry["error"] = entry["action_error"]
 
     def _remember_origin(self, host, result):
         origin = result.get("origin")
@@ -360,28 +332,34 @@ class Connections:
 
         def run():
             result = {}
+            # Recheck explicit operations and queued probes without parsing the
+            # entire ChatGPT state again for each immediate status probe.
+            queued = not self.slots.acquire(blocking=False)
+            if queued:
+                self.slots.acquire()
             try:
-                with self.slots:
+                with self.guard:
+                    if host and not self.closed and (queued or action):
+                        self._discover()
                     if self.closed or self.entries.get(identity) is not entry:
                         return
-                    if entry["kind"] == "wsl":
-                        result = self.wsl.operate(identity, action)
-                    elif host:
-                        result = self.transport(host, action, origin)
-                    else:
-                        details = self.local_apply(action == "activate")
-                        result = {**self._local(), "reload_required": bool(details.get("reload_required")),
-                                  "local_result": details}
-                    if result.get("state") not in {"connected", "disconnected", "error"}:
-                        raise ValueError("服务器返回的接入状态无效。")
-                    if action == "reconnect" and not isinstance(result.get("codex_reconnect"), dict):
-                        result["codex_reconnect"] = {"state": "unconfirmed", "error": "服务器未确认 Codex 重载结果，请刷新状态后检查。"}
-                    if action in {"activate", "restore"} and result["state"] != ("connected" if action == "activate" else "disconnected"):
-                        result["error"] = result.get("error") or "接入配置未完全更新，请查看设备状态。"
+                if host:
+                    result = self.transport(host, action, origin)
+                else:
+                    details = self.local_apply(action == "activate")
+                    result = {**self._local(), "reload_required": bool(details.get("reload_required")),
+                              "local_result": details}
+                if result.get("state") not in {"connected", "disconnected", "error"}:
+                    raise ValueError("服务器返回的接入状态无效。")
+                if action == "reconnect" and not isinstance(result.get("codex_reconnect"), dict):
+                    result["codex_reconnect"] = {"state": "unconfirmed", "error": "服务器未确认 Codex 重载结果，请刷新状态后检查。"}
+                if action in {"activate", "restore"} and result["state"] != ("connected" if action == "activate" else "disconnected"):
+                    result["error"] = result.get("error") or "接入配置未完全更新，请查看设备状态。"
             except Exception as exc:
                 detail = safe_text(str(exc), (), 1500)
                 result = {"codex_reconnect": {"state": "unconfirmed", "error": detail}} if action == "reconnect" else {"state": "error", "error": detail}
             finally:
+                self.slots.release()
                 with self.guard:
                     if host and self.entries.get(identity) is entry:
                         self._remember_origin(host, result)
@@ -395,14 +373,14 @@ class Connections:
 
     def snapshot(self, *, refresh=False):
         with self.guard:
-            if self.wsl and not self.closed:
-                self.wsl.refresh(refresh)
-            discovering = bool(self.wsl and self.wsl.scanning)
             try:
                 self._discover()
                 catalog_error = ""
             except ValueError as exc:
                 catalog_error = str(exc)
+                # A previous snapshot is not an authorization to contact old hosts.
+                self.entries = {key: value for key, value in self.entries.items() if key == "local"}
+                self.revision = ""
                 self.entries.setdefault("local", {"id": "local", "name": "本机", "kind": "local", "host": None})
             rows = []
             for entry in self.entries.values():
@@ -415,8 +393,7 @@ class Connections:
                     self._launch(entry)
                 rows.append({key: value for key, value in entry.items() if key not in {
                     "host", "origin", "checked", "local_result", "action_error", "ssh_revision", "account_key"}})
-            return {"targets": rows, "error": catalog_error, "revision": self.revision,
-                    "discovering": discovering}
+            return {"targets": rows, "error": catalog_error, "revision": self.revision}
 
     def apply(self, identities, action, *, revision=None):
         if action not in {"activate", "restore", "reconnect"} or not isinstance(identities, list) or not identities or len(identities) > MAX_TARGETS + 1:
@@ -431,10 +408,6 @@ class Connections:
                 raise ValueError("设备列表已变化，请重新确认影响范围。")
             if any(identity not in self.entries for identity in identities):
                 raise ValueError("设备列表已变化，请重新确认影响范围。")
-            if any(self.entries[key].get("state") == "offline" for key in identities):
-                raise ValueError("WSL 未运行，请先启动该发行版。")
-            if any(self.entries[key].get("unavailable") for key in identities):
-                raise ValueError("未找到该 WSL 用户的 Codex 配置。")
             if action == "reconnect" and (len(identities) != 1 or identities[0] == "local"):
                 raise ValueError("请选择一台服务器重新连接 Codex。")
             if any(self.entries[identity].get("busy") for identity in identities):

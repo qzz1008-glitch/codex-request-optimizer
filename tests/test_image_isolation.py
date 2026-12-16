@@ -905,7 +905,7 @@ class ImageRelayTests(unittest.TestCase):
         upstream = self.server.settings["upstream"]
         routes = {"wsl": {"upstream": upstream, "wsl_connection_key": "wsl-fixture"}}
         with (patch.dict(self.server.settings, {"provider_routes": routes, "packet_size_protection_enabled": True}),
-              patch.object(self.server, "remote_relays") as ssh, patch.object(self.server, "wsl") as wsl,
+              patch.object(self.server, "remote_relays") as ssh,
               patch.object(self.server.linux_images, "rewrite") as rewrite,
               patch.object(self.server.overflow, "prepare") as compact):
             ssh.route.return_value = (upstream, "ssh-fixture")
@@ -918,7 +918,6 @@ class ImageRelayTests(unittest.TestCase):
                                      if key.lower() == "content-encoding"), "identity")
                     self.assertEqual(decode_body(outgoing["body"], encoding), raw)
                     self.assertTrue(self.latest()[0]["image_isolation_worker"])
-            wsl.image_target.assert_not_called()
             ssh.image_target.assert_not_called()
             rewrite.assert_not_called()
             compact.assert_not_called()

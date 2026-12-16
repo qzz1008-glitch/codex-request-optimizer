@@ -20,10 +20,8 @@ class ConnectionResume:
         self.guard = threading.RLock()
         self.ready = False
         self.pending = not bool(server.worker_id)
-        self.deferred_wsl = set()
-        self.waiting_wsl = set()
         self.waiting_local = False
-        self.next_wsl_scan = 0
+        self.next_migration_check = 0
         self.attempt = 0
         self.retry_at = 0
         self.current = {"id": "", "state": "pending" if self.pending else "idle", "result": {}, "error": ""}
@@ -42,12 +40,11 @@ class ConnectionResume:
 
     def cancel_local(self):
         with self.guard:
-            retry_wsl = self.retry_at and self.current.get("result", {}).get("wsl", {}).get("warnings")
-            self.pending = bool(retry_wsl or self.pending and self.server.wsl.has_installations())
+            self.pending = False
             self.retry_at = 0
             self.attempt = 0
             self.waiting_local = False
-            self.current = {"id": "", "state": "pending" if self.pending else "idle", "result": {}, "error": ""}
+            self.current = {"id": "", "state": "idle", "result": {}, "error": ""}
 
     def is_active(self):
         server = self.server
@@ -63,16 +60,9 @@ class ConnectionResume:
 
     def retry(self):
         with self.server.provider_guard:
-            if not (self.server.settings["auto_detect_providers"] and self.server.connection_profile()["active"]
-                    or self.server.wsl.active_keys):
+            if not (self.server.settings["auto_detect_providers"] and self.server.connection_profile()["active"]):
                 raise ValueError("当前未接入，无需同步。")
             return self.schedule()
-
-    def _publish_routes(self, routes):
-        if not self.is_active():
-            raise ValueError("当前后台已切换，已停止同步。")
-        with self.server.guard:
-            self.server.save_settings({**self.server.settings, "provider_routes": routes})
 
     def diagnostics(self):
         server = self.server
@@ -94,37 +84,14 @@ class ConnectionResume:
                       "connection_snapshot": str(server.data_dir / "connection-resume.json"),
                       "connection": self.status(), "provider_error": server.provider_sync_error,
                       "provider_warnings": server.provider_sync_result.get("warnings", []),
-                      "wsl": self._wsl_result(server.wsl.result),
                       "network": server.network_diagnostics.export()})
 
-    @staticmethod
-    def _wsl_result(result):
-        return {"changed": bool(result.get("changed")), "reload_required": bool(result.get("reload_required")),
-                **{key: result.get(key, [])[:16] for key in ("targets", "detected", "warnings", "deferred")}}
-
-    def track_migrations(self, local, wsl):
-        self.deferred_wsl = {item["distribution"] for item in wsl.get("deferred", [])}
-        self.waiting_local = bool(local.get("waiting_for_reload"))
-        self.waiting_wsl = {target["distribution"] for target in wsl.get("targets", [])
-                            if target.get("migration_waiting")}
-        self.next_wsl_scan = time.monotonic() + 30
-
     def _watch_deferred(self):
-        if (not (self.deferred_wsl or self.waiting_wsl or self.waiting_local)
-                or time.monotonic() < self.next_wsl_scan or not self.is_active()):
-            return
-        self.next_wsl_scan = time.monotonic() + 30
-        server = self.server
-        with server.provider_guard:
-            try:
+        if self.waiting_local and time.monotonic() >= self.next_migration_check and self.is_active():
+            self.next_migration_check = time.monotonic() + 30
+            with self.server.provider_guard:
                 if self.waiting_local:
                     self.schedule()
-                    return
-                running = set(server.wsl.running())
-            except (OSError, ValueError):
-                return
-            if running & (self.deferred_wsl | self.waiting_wsl):
-                self.schedule()
 
     def step(self):
         # Called by the background thread, never the HTTP/control handler.
@@ -150,8 +117,6 @@ class ConnectionResume:
                                 "attempt": self.attempt, "max_attempts": len(RECOVERY_DELAYS) + 1}
             started = time.monotonic()
             result, error = {"active": False, "reload_required": False, "local_reload_required": False}, ""
-            wsl = {}
-            previously_waiting_wsl = self.waiting_wsl
             try:
                 if server.settings["auto_detect_providers"] and server.connection_profile()["active"]:
                     provider = server.sync_providers()
@@ -184,36 +149,16 @@ class ConnectionResume:
                     if local_reload and (local_changed or not self.waiting_local):
                         server.restart_notices.mark("connection")
             except Exception as exc:
-                # A broken Windows profile must not prevent an independent WSL recovery.
                 error = safe_text(type(exc).__name__ + ": " + str(exc), (server.settings["relay_token"],), limit=1000)
-            try:
-                wsl = server.wsl.reconcile_sessions(server.endpoint, server.settings["upstream"],
-                    server.settings["provider_routes"], self._publish_routes,
-                    retry_limit=server.settings["capacity_retry_max_retries"]
-                    if server.settings["capacity_retry_enabled"] else None)
-                result["changed"] = bool(result.get("changed") or wsl.get("changed"))
-                result["reload_required"] |= bool(wsl.get("reload_required"))
-                result["wsl"] = self._wsl_result(wsl)
-                self.track_migrations(result.get("session_migration", {}), wsl)
-            except Exception as exc:
-                # Keep serving already-published routes and report the repair.
-                error = safe_text(" ".join(filter(None, (error, "WSL " + type(exc).__name__ + ": " + str(exc)))),
-                                  (server.settings["relay_token"],), limit=1000)
-            for target in result.get("wsl", {}).get("targets", []):
-                distribution = str(target.get("distribution", ""))
-                if (target.get("reload_required", target.get("changed"))
-                        and (target.get("changed") or distribution not in previously_waiting_wsl)):
-                    server.restart_notices.mark("wsl", target="wsl", scope=distribution[:160])
+            self.waiting_local = bool(result.get("session_migration", {}).get("waiting_for_reload"))
+            self.next_migration_check = time.monotonic() + 30
             result["restart_notice"] = server.restart_notices.snapshot()
-            attention = bool(error or result.get("warnings") or result.get("wsl", {}).get("warnings"))
-            waiting = self.waiting_local or bool(self.waiting_wsl)
-            recoverable = bool(error or any(row.get("reason") not in {"config_not_found", "restore_pending"}
-                                           for row in result.get("wsl", {}).get("warnings", [])))
+            attention = bool(error or result.get("warnings"))
             with self.guard:
                 delay = (RECOVERY_DELAYS[self.attempt - 1]
-                         if attention and recoverable and self.attempt <= len(RECOVERY_DELAYS) else 0)
+                         if error and self.attempt <= len(RECOVERY_DELAYS) else 0)
                 self.retry_at = time.monotonic() + delay if delay else 0
-                state = "recovering" if delay else "attention" if attention else "awaiting_reload" if waiting else "complete"
+                state = "recovering" if delay else "attention" if attention else "awaiting_reload" if self.waiting_local else "complete"
                 self.current = {**self.current, "state": state,
                                 "result": result, "error": error,
                                 "retry_in_seconds": delay, "updated": time.time(),

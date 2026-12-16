@@ -12,8 +12,7 @@ LINUX_IMAGE_SCRIPT = "\n".join(Path(__file__).with_name(name).read_text(encoding
                                for name in ("image_names.py", "linux_image_control.py"))
 PROVIDER_MIGRATION_WORKER = Path(__file__).with_name("provider_migration_worker.py").read_text(encoding="utf-8")
 
-# Both WSL and SSH must verify the same Linux user, control socket and process
-# before reloading Codex. WSL needs none of the SSH tunnel or file operations.
+# Verify the SSH login, control socket and process before reloading Codex.
 NATIVE_CODEX_SCRIPT = r'''
 from contextlib import contextmanager, suppress
 import base64, hashlib, json, os, pathlib, re, select, shutil, signal, socket, stat, struct, subprocess, tempfile, time

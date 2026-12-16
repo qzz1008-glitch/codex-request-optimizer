@@ -273,6 +273,7 @@ class RemoteRelays:
         self.gateway = None
         self.processes = {}
         self.current_accounts = {}
+        self.configured_devices = None
         self.image_settings = image_settings
         self.retry_limit = retry_limit or (lambda: None)
         self.image_targets = {}
@@ -294,12 +295,21 @@ class RemoteRelays:
             except (OSError, TypeError, ValueError, KeyError):
                 continue
 
+    def set_hosts(self, hosts):
+        # Publish a complete snapshot. Existing streams can finish normally.
+        self.configured_devices = frozenset(self.key(host) for host in hosts)
+
+    def _configured(self, key):
+        devices = self.configured_devices
+        return devices is None or key.partition("-")[0] in devices
+
     def find(self, token):
-        return next((record for _, record in self.records() if record["token"] == token), None)
+        return next((record for key, record in self.records()
+                     if record["token"] == token and self._configured(key)), None)
 
     def route(self, token, identifier):
         for key, record in self.records():
-            if record["token"] == token:
+            if record["token"] == token and self._configured(key):
                 return record.get("routes", {}).get(identifier), key
         return None, None
 
@@ -349,7 +359,7 @@ class RemoteRelays:
     def image_target(self, key, *, preview=False):
         with self.guard:
             entry = self.image_targets.get(key)
-            if entry and key in self.current_accounts.values():
+            if entry and key in self.current_accounts.values() and self._configured(key):
                 target = entry[2]
                 if preview or target.directory:
                     return target
@@ -368,6 +378,8 @@ class RemoteRelays:
             return None
 
         def send(operation, **options):
+            if not self._configured(key):
+                raise ValueError("设备列表已变化，请重新确认影响范围。")
             return self._call(host, operation, **account, **options)
 
         status = {"data_dir": data_dir, "directory": "", "error": ""}

@@ -23,11 +23,8 @@ from .analyzer import (MAX_BODY, clean_text, describe_node, encode, inspect_requ
                        classify_request, decode_body, thread_identity, resolve, safe_path, search_body)
 from .config_link import ConfigLink, validate_upstream
 from .providers import ProviderManager, config_paths, connection_digest
-from .wsl_connection import WslConnection
-from .wsl_devices import WslDevices
 from .connection_resume import ConnectionResume
 from .remote_connections import Connections
-from .server_discovery import server_names, server_targets
 from .remote_relay import RemoteRelays
 from .entry_port import port_status, save_port, validate_port
 from .service_options import argument_parser
@@ -140,8 +137,7 @@ def retention_settings(saved):
 
 def protection_settings(saved, *, default_enabled=False):
     values = dict(saved)
-    if "server_targets" in saved:
-        values["server_targets"] = server_targets(saved["server_targets"], loading=True)
+    values.pop("server_targets", None)  # Remote inventory belongs to ChatGPT.
     values.pop("request_compression", None)  # Legacy analysis/optimization modes.
     values.pop("image_upload_optimization_enabled", None)
     if "packet_size_protection_enabled" not in values:
@@ -254,11 +250,6 @@ class InspectorServer(ThreadingHTTPServer):
         self.provider_next_scan = 0
         self.upgrade_draining = False
         self.session_label_updates = SessionLabelUpdates()
-        self.wsl = WslConnection(self.data_dir, label_updates=self.session_label_updates,
-                                 image_settings=self.linux_image_settings,
-                                 wsl_targets=lambda: self.settings["server_targets"]["wsl"])
-        if "server_targets" not in self.settings:
-            self.settings["server_targets"] = {"wsl": self.wsl.remembered_names(), "ssh": []}
         self.linux_images = LinuxImageTransfer()
         self.token_windows = TokenWindows()
         self.cache_dir = resolve_directory(self.data_dir, self.settings["cache_dir"])
@@ -321,13 +312,12 @@ class InspectorServer(ThreadingHTTPServer):
             if os.name == "nt" else None
         )
         self.connections = Connections(self.link.config.parent, self.connection_profile, self.set_connection,
-                                       transport=self.remote_relays, wsl=WslDevices(self),
-                                       ssh_targets=lambda: self.settings["server_targets"]["ssh"],
+                                       transport=self.remote_relays,
                                        cache_path=self.cache_dir / "remote-connections.json")
         ssh_labels = (SshSessionLabels(self.remote_relays, self.connections.codex_home, self.connections.ssh_config,
                                        updates=self.session_label_updates, host_source=self.connections.hosts)
                       if self.remote_relays is not None else None)
-        self.session_summaries = SessionSummaries(self.token_windows, wsl_labels=self.wsl.labels, ssh_labels=ssh_labels,
+        self.session_summaries = SessionSummaries(self.token_windows, ssh_labels=ssh_labels,
                                                   ssh_origins=ssh_labels.route_origins if ssh_labels else None)
         self.analysis_thread = threading.Thread(target=self._classify_pending, daemon=True)
         self.analysis_thread.start()
@@ -659,9 +649,6 @@ class InspectorServer(ThreadingHTTPServer):
                 notice = self.restart_notices.connection_change(prior_routes, connection_digest(self.link.config))
                 pending = self.restart_notices.connection_pending(notice)
                 result.update(local_reload_required=pending, reload_required=pending)
-        for target in result.get("wsl", {}).get("targets", []):
-            if target.get("reload_required", target.get("changed")):
-                self.restart_notices.mark("wsl", target="wsl", scope=str(target.get("distribution", ""))[:160])
         result["restart_notice"] = self.restart_notices.snapshot()
 
     def _diagnostic_profile(self):
@@ -733,10 +720,6 @@ class InspectorServer(ThreadingHTTPServer):
             key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
         if targets is None or targets:
             self.connections.refresh_images(targets)
-            with self.provider_guard:
-                changed = self.wsl.refresh_images(targets)
-                if changed:
-                    self._record_connection_notice({"wsl": {"targets": changed}})
 
     @property
     def ui_url(self):
@@ -835,7 +818,6 @@ class InspectorServer(ThreadingHTTPServer):
                                           != self.image_isolation.directory),
                 "image_isolation_enabled": self.settings["image_isolation_enabled"],
                 "linux_data_directories": self.settings["linux_data_directories"],
-                "server_targets": self.settings["server_targets"],
                 "image_analysis_mode": self.settings["image_analysis_mode"],
                 "image_analysis_modes": list(self.image_config.available_modes()),
                 "image_isolation_supported": True, "image_tool": self.image_config.status(),
@@ -863,7 +845,6 @@ class InspectorServer(ThreadingHTTPServer):
                 "provider_count": self.provider_sync_result.get("provider_count", len({r["provider"] for r in self.settings["provider_routes"].values()})),
                 "provider_sync_error": self.provider_sync_error,
                 "provider_warnings": self.provider_sync_result.get("warnings", []),
-                "wsl_connection": {**self.wsl.visible_result(), "metadata_error": self.wsl.metadata_error},
                 "connection_resume": self.connection_resume.status(),
                 "connection_diagnostics_supported": True,
                 "desktop_tray": bool(getattr(self, "desktop_tray", False)),
@@ -1019,9 +1000,6 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "app": "codex-packet-inspector", "version": VERSION,
                              "worker_id": self.server.worker_id, "pid": os.getpid()})
             return
-        if path == "/api/wsl-probe" and self.command == "GET":
-            self._json(200, {"instance": hashlib.sha256(self.server.endpoint.encode()).hexdigest()})
-            return
         try:
             self._api(path)
         except (KeyError, IndexError):
@@ -1057,8 +1035,6 @@ class Handler(BaseHTTPRequestHandler):
                 target = None
                 if ssh and self.server.remote_relays:
                     target = self.server.remote_relays.image_target(ssh, preview=True)
-                elif wsl and not ssh:
-                    target = self.server.wsl.image_target(wsl, preview=True)
                 if target is None:
                     raise ValueError("对应的远端图片连接不可用。")
                 data = target.preview(image_path)
@@ -1081,13 +1057,6 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self.server.connections.snapshot(refresh=one("refresh") == "1"))
         elif path == "/api/connections" and self.command == "POST":
             data = json.loads(self._body(16384))
-            if isinstance(data, dict) and data.get("action") == "detect":
-                kind = data.get("kind")
-                if kind not in (None, "wsl", "ssh"):
-                    raise ValueError("接入设备列表无效。")
-                name = server_names(kind, [data.get("name")])[0] if kind else None
-                self._json(200, {"targets": self.server.connections.preview(kind, name)})
-                return
             if not isinstance(data, dict) or not isinstance(data.get("revision"), str):
                 raise ValueError("接入操作无效。")
             self._json(202, self.server.connections.apply(data.get("targets"), data.get("action"), revision=data["revision"]))
@@ -1341,7 +1310,7 @@ class Handler(BaseHTTPRequestHandler):
                 candidate = dict(self.server.settings)
                 candidate.update(checked_paths)
                 if "server_targets" in data:
-                    candidate["server_targets"] = server_targets(data["server_targets"])
+                    raise ValueError("请在 ChatGPT 中管理 SSH 连接。")
                 if "linux_data_directories" in data:
                     candidate["linux_data_directories"] = linux_data_directories(
                         data["linux_data_directories"], previous=self.server.settings["linux_data_directories"]
@@ -1457,7 +1426,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.restart_notices.change("capacity_retry",
                         previous["capacity_retry_max_retries"] if previous["capacity_retry_enabled"] else None,
                         candidate["capacity_retry_max_retries"] if candidate["capacity_retry_enabled"] else None)
-                if retry_changed and (retry_config_applied or self.server.wsl.active_keys):
+                if retry_changed and retry_config_applied:
                     self.server.connection_resume.schedule()
                 self.server.store.configure_limits(self.server.settings["max_storage_bytes"],
                                                    self.server.settings["max_packets"])
@@ -1738,8 +1707,9 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.guard:
             # Disconnected clients may briefly retain an old relay URL until
             # ChatGPT restarts. Keep forwarding them without extra zstd work.
-            connected = (wsl_origin in self.server.wsl.active_keys if wsl_origin
-                         else self.server.settings["auto_detect_providers"])
+            # Old direct WSL route IDs are passive only. Never open local files
+            # or run a distribution on behalf of a stale remote request.
+            connected = not wsl_origin and self.server.settings["auto_detect_providers"]
             compression = "zstd" if connected or shared_client or ssh_upstream else "off"
             json_image = is_json_image_request(suffix, self.headers)
             zstd_level = self.server.settings["image_zstd_level" if json_image else "zstd_level"]
@@ -1813,8 +1783,7 @@ class Handler(BaseHTTPRequestHandler):
             rewritten = None
             if image_enabled and not image_worker and writes_responses:
                 if image_origin:
-                    target = (self.server.remote_relays.image_target(ssh_origin) if ssh_origin
-                              else self.server.wsl.image_target(wsl_origin))
+                    target = self.server.remote_relays.image_target(ssh_origin) if ssh_origin else None
                     if target:
                         try:
                             rewritten = self.server.linux_images.rewrite(body, headers, target, image_origin)

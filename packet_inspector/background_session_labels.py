@@ -8,7 +8,7 @@ from .session_summary import MAX_SESSIONS
 
 
 class SessionLabelUpdates:
-    """Wake sidebar requests after shared SSH and WSL cache changes."""
+    """Wake sidebar requests after SSH session label changes."""
 
     def __init__(self):
         self._condition = threading.Condition()

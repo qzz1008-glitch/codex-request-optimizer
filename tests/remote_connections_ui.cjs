@@ -476,8 +476,8 @@ const localControls=[
         uiI18n.setLanguage('en',{persist:false});
       });
       await reopenPanel();
-      assert.equal(await panel.getAttribute('aria-label'),'Server connections');
-      assert.equal(await trigger.getAttribute('aria-label'),'Server connections');
+      assert.equal(await panel.getAttribute('aria-label'),'SSH connections');
+      assert.equal(await trigger.getAttribute('aria-label'),'SSH connections');
       assert.equal((await panel.boundingBox()).width,bounds.width,'Translation preserves the compact width');
       await assertAlignment(true);
       assert.equal((await localToggle.boundingBox()).width,pinnedBounds.width,'Language changes do not resize the switch');
@@ -528,41 +528,31 @@ const localControls=[
       await page.evaluate(()=>{
         fixture.needsReload=true;
         fixture.rows.push({id:'wsl:one',name:'WSL · Ubuntu',kind:'wsl',state:'disconnected'},
-          {id:'wsl:two',name:'WSL · Debian',kind:'wsl',state:'offline'});
+          {id:'remote-ssh-manual:debian',name:'Debian',kind:'ssh',state:'offline'},
+          {id:'remote-ssh-discovered:wsl-local',name:'wsl-local',kind:'ssh',state:'disconnected'});
       });
       await localConnect.hover();await trigger.waitFor({state:'visible'});
       assert(await panel.isHidden(),'Discovery of a new server must not interrupt local controls');
       await trigger.click();await panel.waitFor({state:'visible'});
-      const ubuntu=panel.locator('.connection-device').filter({hasText:'Ubuntu'});
-      const debian=panel.locator('.connection-device').filter({hasText:'Debian'});
-      assert.equal(await debian.locator('button:disabled').count(),3);
-      assert.equal(await debian.locator('strong').getAttribute('data-status'),'offline');
+      const alias=panel.locator('.connection-device').filter({hasText:'wsl-local'});
+      assert.equal(await panel.locator('.connection-device').count(),1);
+      assert.doesNotMatch(await panel.textContent(),/Ubuntu|Debian/);
       const localBefore=await page.evaluate(()=>fixture.localCalls.length);
-      await ubuntu.locator('.connection-device-actions button').last().click();
-      assert.match(await page.locator('#devices-confirm-title').textContent(),/WSL/);
+      await alias.locator('.connection-device-actions button').last().click();
+      assert.doesNotMatch(await page.locator('#devices-confirm-title').textContent(),/WSL/);
       await page.locator('#devices-confirm-apply').click();
       await page.waitForFunction(()=>document.querySelector('#devices-confirm-apply').textContent==='Reconnect now');
       await page.locator('#devices-confirm-apply').click();
       await page.waitForFunction(()=>document.querySelector('#devices-confirm-apply').hidden);
       assert.deepEqual(await page.evaluate(()=>fixture.calls.slice(-2).map(call=>[call.action,...call.targets])),
-        [['activate','wsl:one'],['reconnect','wsl:one']]);
+        [['activate','remote-ssh-discovered:wsl-local'],['reconnect','remote-ssh-discovered:wsl-local']]);
       assert.equal(await page.evaluate(()=>fixture.localCalls.length),localBefore);
       await page.locator('#devices-confirm-cancel').click();
-      await page.evaluate(()=>{
-        Object.assign(fixture.rows[1],{distribution:'Ubuntu',reload_required:true,notice_revision:43,pending_settings:['wsl']});
-        Object.assign(fixture.rows[2],{reload_required:true,pending_settings:['wsl']});
-      });
-      await reopenPanel();
-      await ubuntu.locator('.connection-device-reconnect').click();
-      await page.locator('#devices-confirm-wsl-done').click();
-      await page.locator('#devices-confirm-dialog').waitFor({state:'hidden'});
-      assert.deepEqual(await page.evaluate(()=>fixture.confirmed),{target:'wsl-device',revision:43,scope:'Ubuntu'});
-      assert(await page.evaluate(()=>fixture.rows[2].reload_required),'Manually confirming one WSL distribution preserves the other');
-      assert.equal(await trigger.getAttribute('aria-description'),null,'Offline devices do not request a reconnect');
+      assert.equal(await page.locator('#devices-confirm-wsl-done').count(),0);
       await page.evaluate(()=>fixture.rows.push({id:'new-device',name:'192.0.2.9',kind:'ssh',state:'connected'}));
       await trigger.click();
       await panel.locator('.connection-device').filter({hasText:'192.0.2.9'}).waitFor();
-      assert.equal(await panel.locator('.connection-device').count(),3);
+      assert.equal(await panel.locator('.connection-device').count(),2);
       assert.deepEqual(errors,[]);
       await page.close();
     }

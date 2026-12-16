@@ -1,4 +1,4 @@
-"""Image configuration and synchronous staging for connected SSH and WSL Codex."""
+"""Image configuration and synchronous staging for Codex on connected SSH servers."""
 from __future__ import annotations
 
 import base64

@@ -34,7 +34,8 @@ let browser,cases=0;
     $('storage-limit').value=500;$('packet-limit').value=10000;
     $('settings-dialog').showModal();
   });
-  await page.addScriptTag({content:source.slice(source.indexOf('function renderSettingsIndicator('),source.indexOf('const $ = (id)'))+
+  await page.addScriptTag({content:source.slice(source.indexOf('function chatGptSshTarget('),source.indexOf('globalThis.InspectorConnections ='))+
+    source.slice(source.indexOf('function renderSettingsIndicator('),source.indexOf('const $ = (id)'))+
     '\n'+source.slice(source.indexOf('function setText('),source.indexOf('function renderNodeKey('))+
     '\n'+source.slice(source.indexOf('function imageAnalysisMode('),source.indexOf('function fillZstdLevel('))+
     '\n'+source.slice(source.indexOf('function storageDirectoryBytes('),source.indexOf('function fillDirectoryOpenButtons('))+
@@ -104,19 +105,21 @@ let browser,cases=0;
   await page.evaluate(()=>{
     uiI18n.floatingFeedback();
     state.status={image_analysis_mode:'native',storage_dir_supported:true,storage_dir_max_bytes:111,
-      linux_data_directories:{'ssh-build':'~/saved','offline':'~/offline'},
-      wsl_connection:{targets:[{id:'wsl:ubuntu',distribution:'Ubuntu',
-        image_storage:{data_dir:'',directory:'/home/test/.cache/codex-request-optimizer/images'}}]}};
+      linux_data_directories:{'ssh-build':'~/saved','offline':'~/offline'}};
     settingsEditing=false;settingsBaseline=null;
     renderLinuxStorageTargets({targets:[{kind:'ssh',id:'ssh-build',name:'192.0.2.10',
-      image_storage:{data_dir:'~/saved',directory:'/home/test/saved/images',error:'Storage error'}}]});
+      image_storage:{data_dir:'~/saved',directory:'/home/test/saved/images',error:'Storage error'}},
+      {kind:'wsl',id:'wsl:ubuntu',name:'Ubuntu'},
+      {kind:'ssh',id:'remote-ssh-discovered:wsl-local',name:'wsl-local',
+       image_storage:{data_dir:'',directory:'/home/test/.cache/codex-request-optimizer/images'}}]});
     fillImageAnalysisMode();settingsBaseline=readSettingsDraft();settingsEditing=true;updateSettingsSaveState();
   });
   const folderName={name:'Data folder',exact:true};
-  const directories=page.locator('#linux-settings').getByRole('list',{name:'WSL / Remote Linux'});
+  const directories=page.locator('#linux-settings').getByRole('list',{name:'SSH connections'});
   const localFolder=page.locator('#record-storage-settings').getByRole('textbox',folderName);
   const sshFolder=directories.getByRole('textbox',{name:'192.0.2.10 Data folder',exact:true});
-  const wslFolder=directories.getByRole('textbox',{name:'Ubuntu Data folder',exact:true});
+  const wslFolder=directories.getByRole('textbox',{name:'wsl-local Data folder',exact:true});
+  assert.equal(await directories.getByRole('textbox').count(),2);
   const checkTargetRow=async folder=>{
     const input=await folder.boundingBox();
     const label=await folder.locator('xpath=../label').boundingBox();
@@ -180,15 +183,15 @@ let browser,cases=0;
   await sshFolder.fill('');await wslFolder.fill(' /srv/cache path ');
   await page.evaluate(()=>{updateSettingsSaveState();return saveSettings();});
   assert.deepEqual(await page.evaluate(()=>imageSaves.splice(0)),
-    [{path:'/api/settings',values:{linux_data_directories:{offline:'~/offline','wsl:ubuntu':'/srv/cache path'}}}]);cases++;
+    [{path:'/api/settings',values:{linux_data_directories:{offline:'~/offline','remote-ssh-discovered:wsl-local':'/srv/cache path'}}}]);cases++;
   for(const width of [600,320]){
     await page.setViewportSize({width,height:900});
     await checkDirectoryAlignment();
   }
   assert.equal(await toggle.evaluate(node=>node.closest('.settings-controls').scrollWidth<=node.closest('.settings-controls').clientWidth+1),true);
-  await page.evaluate(()=>{state.status.wsl_connection={};renderLinuxStorageTargets(null);});
+  await page.evaluate(()=>renderLinuxStorageTargets(null));
   assert.equal(await page.locator('#linux-storage-targets').isVisible(),false);
-  assert.equal(await page.locator('#linux-settings').isVisible(),false);
+  assert(await page.locator('#server-empty').isVisible()&&await page.locator('#server-detect').isVisible());
   assert(await localFolder.isVisible());
   await page.evaluate(()=>{settingsSaving=true;fillImageAnalysisMode();renderUpdates();});
   assert.equal(await toggle.isDisabled(),true);cases++;

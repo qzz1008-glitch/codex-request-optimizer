@@ -1,6 +1,6 @@
 """Migrate provider configuration in native indexes, never message histories.
 
-This stdlib-only worker also runs inside WSL so SQLite uses native WAL locks.
+This stdlib-only worker also runs on SSH hosts so SQLite uses native WAL locks.
 """
 from contextlib import closing
 import hashlib

@@ -13,7 +13,7 @@ from .request_context import (AUTOMATED_REQUEST_KINDS, INDEX_TASK_PREFIX, input_
                               is_conversation_generation, last_user_text, request_session_context,
                               session_id, temporary_kind_from_metadata, temporary_request_kind)
 from .response_usage import packet_usage
-from .native_state import WSL_HOST_ID, read_state, state_databases, thread_origins
+from .native_state import read_state, state_databases, thread_origins
 from .token_estimate import estimate_usage, overflow_applied
 from .token_window import is_token_request
 from .usage_trigger import REPORTED_INPUT_TOKENS
@@ -231,9 +231,9 @@ def _previous_token_window(db, latest, last_native):
 
 
 class SessionSummaries:
-    def __init__(self, token_windows, *, wsl_labels=None, ssh_labels=None, ssh_origins=None):
+    def __init__(self, token_windows, *, ssh_labels=None, ssh_origins=None):
         self.tokens = token_windows
-        self.connection_labels = {kind: reader for kind, reader in (("wsl", wsl_labels), ("ssh", ssh_labels)) if reader}
+        self.connection_labels = {"ssh": ssh_labels} if ssh_labels else {}
         self.ssh_origins = ssh_origins
         self._cursor = 0
         self._token_states = {}
@@ -247,7 +247,7 @@ class SessionSummaries:
         captured_origins = captured_origins or {}
         native_origins = native_origins or {}
         local_ids = [thread for thread in ids if captured_origins.get(thread) == ("local", None)
-                     or (thread not in captured_origins and native_origins.get(thread, (None, None))[0] != WSL_HOST_ID)]
+                     or thread not in captured_origins]
         found, resolved, parent_candidates = {}, set(), {}
         for database in state_databases(self.tokens.home):
             remaining = [thread for thread in local_ids if thread not in resolved]
@@ -320,10 +320,7 @@ class SessionSummaries:
                     requests[kind][thread] = (key, None)
                 continue
             host_id, display = native_origins.get(thread, (None, None))
-            if host_id == WSL_HOST_ID:
-                if "wsl" in requests:
-                    requests["wsl"][thread] = (None, host_id)
-            elif host_id is None and thread not in found and thread not in resolved:
+            if host_id is None and thread not in found and thread not in resolved:
                 for pending in requests.values():
                     pending[thread] = (None, None)
             elif host_id not in (None, "local") and "ssh" in requests:

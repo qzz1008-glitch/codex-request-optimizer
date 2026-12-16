@@ -35,7 +35,6 @@ class ImagePreviewTests(unittest.TestCase):
         backend.store = self.store = Store(self.root)
         backend.image_preview_slots = threading.BoundedSemaphore(2)
         backend.remote_relays = SimpleNamespace(image_target=Mock(return_value=None))
-        backend.wsl = SimpleNamespace(image_target=Mock(return_value=None))
         self.backend = backend
         backend_thread = threading.Thread(target=backend.serve_forever, args=(.02,), daemon=True)
         backend_thread.start()
@@ -67,26 +66,30 @@ class ImagePreviewTests(unittest.TestCase):
         self.assertEqual(self.request_preview(packet, str(source))[0], 404)
         self.assertEqual(self.request_preview(packet, str(path), {"Sec-Fetch-Site": "cross-site"})[0], 403)
 
-    def test_remote_preview_uses_only_the_recorded_ssh_or_wsl_account(self):
+    def test_remote_preview_uses_only_the_recorded_ssh_account(self):
         path = "/home/test/.cache/codex-request-optimizer/images/73k3.jpg"
         files_before = set(self.root.iterdir())
-        for key, connections in (("ssh_connection_key", self.backend.remote_relays),
-                                 ("wsl_connection_key", self.backend.wsl)):
-            with self.subTest(key=key):
-                send = Mock(return_value={"data": base64.b64encode(self.image).decode("ascii")})
-                connections.image_target.return_value = LinuxImageTarget("", send)
-                packet = self.store.add({key: "connected-account", "image_isolation_applied": True, "image_paths": [path]})
-                self.assertEqual(self.request_preview(packet, "/tmp/unrelated.jpg")[0], 404)
-                connections.image_target.assert_not_called()
-                with patch("packet_inspector.server.read_local_image") as local:
-                    status, data, _ = self.request_preview(packet, path)
-                    self.assertEqual(status, 200)
-                    self.assertTrue(data == self.image)
-                    local.assert_not_called()
-                connections.image_target.assert_called_once_with("connected-account", preview=True)
-                send.assert_called_once_with("image_preview", path=path)
-                connections.image_target.return_value = None
-                self.assertEqual(self.request_preview(packet, path)[0], 400)
+        key, connections = "ssh_connection_key", self.backend.remote_relays
+        send = Mock(return_value={"data": base64.b64encode(self.image).decode("ascii")})
+        connections.image_target.return_value = LinuxImageTarget("", send)
+        packet = self.store.add({key: "connected-account", "image_isolation_applied": True, "image_paths": [path]})
+        self.assertEqual(self.request_preview(packet, "/tmp/unrelated.jpg")[0], 404)
+        connections.image_target.assert_not_called()
+        with patch("packet_inspector.server.read_local_image") as local:
+            status, data, _ = self.request_preview(packet, path)
+            self.assertEqual(status, 200)
+            self.assertTrue(data == self.image)
+            local.assert_not_called()
+        connections.image_target.assert_called_once_with("connected-account", preview=True)
+        send.assert_called_once_with("image_preview", path=path)
+        connections.image_target.return_value = None
+        self.assertEqual(self.request_preview(packet, path)[0], 400)
+        connections.image_target.reset_mock()
+        legacy = self.store.add({"wsl_connection_key": "legacy", "image_isolation_applied": True, "image_paths": [path]})
+        with patch("packet_inspector.server.read_local_image") as local:
+            self.assertEqual(self.request_preview(legacy, path)[0], 400)
+            local.assert_not_called()
+        connections.image_target.assert_not_called()
         self.assertEqual(set(self.root.iterdir()), files_before)
 
     def test_legacy_analysis_source_is_read_from_record_and_non_image_is_rejected(self):

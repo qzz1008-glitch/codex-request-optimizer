@@ -204,7 +204,7 @@
         </section>
       </div>
       <span id="compression-hint" hidden></span>
-      <button id="server-list-trigger" type="button" aria-label="服务器接入" aria-controls="connection-panel" aria-keyshortcuts="ArrowDown" popovertarget="connection-panel" aria-expanded="false" hidden>
+      <button id="server-list-trigger" type="button" aria-label="SSH 连接" aria-controls="connection-panel" aria-keyshortcuts="ArrowDown" popovertarget="connection-panel" aria-expanded="false" hidden>
         <svg viewBox="0 0 18 18" aria-hidden="true" focusable="false">
           <rect x="2" y="1.9" width="14" height="5.7" rx="1.8"/>
           <rect x="2" y="10.4" width="14" height="5.7" rx="1.8"/>
@@ -214,7 +214,7 @@
         </svg>
       </button>
     </div>
-    <section id="connection-panel" class="connection-panel" popover="auto" aria-label="服务器接入">
+    <section id="connection-panel" class="connection-panel" popover="auto" aria-label="SSH 连接">
       <div class="connection-panel-body">
         <div id="connection-devices-list"></div>
         <p id="connection-devices-status" class="help connection-error" role="status" hidden></p>
@@ -419,7 +419,7 @@
     <h2 id="devices-confirm-title">确认接入范围</h2><p id="devices-confirm-description"></p>
     <ul id="devices-confirm-targets" class="connection-confirm-targets"></ul>
     <p id="devices-confirm-hint" class="hint"></p><p id="devices-confirm-error" class="connection-error" role="status" hidden></p>
-    <div class="button-row"><button id="devices-confirm-wsl-done" type="button" hidden>已手动重连</button><button id="devices-confirm-cancel" type="button" autofocus>取消</button><button id="devices-confirm-apply" class="primary" type="button">确认接入</button></div>
+    <div class="button-row"><button id="devices-confirm-cancel" type="button" autofocus>取消</button><button id="devices-confirm-apply" class="primary" type="button">确认接入</button></div>
   </dialog>
   <dialog id="compression-confirm-dialog" aria-labelledby="compression-confirm-title" aria-describedby="compression-confirm-description compression-confirm-hint">
     <h2 id="compression-confirm-title">取消接入</h2>
@@ -750,29 +750,17 @@
     </section>
     <section id="linux-settings" aria-labelledby="linux-settings-title">
       <div class="server-heading">
-        <h3 id="linux-settings-title">WSL / 远程 Linux</h3>
-        <div id="server-targets" role="group" aria-label="设备管理" data-settings-field="server_targets" hidden>
-          <button id="server-detect" type="button">
+        <h3 id="linux-settings-title">SSH 连接</h3>
+        <div id="server-targets">
+          <span id="server-detect-note" class="help">检测 ChatGPT 中配置的 SSH 服务器</span>
+          <button id="server-detect" type="button" aria-describedby="server-detect-note">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M3 12h18"/></svg>
-            <span id="server-detect-label">自动检测</span>
-          </button>
-          <button id="server-add" type="button" aria-expanded="false" aria-controls="server-editor">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
-            <span id="server-add-label">手动新增</span>
+            <span id="server-detect-label">检测</span>
           </button>
         </div>
       </div>
-      <div id="server-editor" hidden>
-        <fieldset class="image-mode-pills">
-          <legend class="sr-only">服务器类型</legend>
-          <label><input type="radio" name="server-kind" value="ssh" checked><span>SSH</span></label>
-          <label><input type="radio" name="server-kind" value="wsl"><span>WSL</span></label>
-        </fieldset>
-        <input id="server-address" type="text" aria-label="服务器地址或发行版名称" maxlength="255" autocomplete="off" spellcheck="false">
-        <button id="server-append" type="button" class="primary">添加</button>
-      </div>
       <p id="server-targets-message" data-feedback-inline class="help muted" role="status" hidden></p>
-      <p id="server-empty" hidden>暂无设备</p>
+      <p id="server-empty" hidden>暂无 SSH 连接</p>
       <ul id="linux-storage-targets" aria-labelledby="linux-settings-title" hidden></ul>
       <template id="server-item">
         <li><article class="server-device">
@@ -780,9 +768,8 @@
             <span class="server-kind">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path class="server-ssh-icon" d="M5 3h14q2 0 2 2v4q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Zm0 10h14q2 0 2 2v4q0 2-2 2H5q-2 0-2-2v-4q0-2 2-2ZM7 7h1m-1 10h1"/>
-                <path class="server-wsl-icon" d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Zm2 5 3 3-3 3m6 0h4"/>
               </svg>
-              <span></span>
+              <span>SSH</span>
             </span>
             <h4 data-hint-overflow></h4>
             <span class="server-state"></span>
@@ -790,7 +777,6 @@
               <button type="button" data-action="activate"></button>
               <button type="button" data-action="reconnect"></button>
               <button type="button" data-action="restore"></button>
-              <button type="button" class="server-remove" data-action="remove"></button>
             </div>
           </header>
           <div class="storage-directory-row">

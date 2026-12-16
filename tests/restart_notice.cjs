@@ -139,7 +139,7 @@ async function run() {
   assert.equal(await page.locator('#restart-notice-open img').count(),0);
   assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('HTTPS required'));
   const problems=await page.evaluate(()=>InspectorRestartNotice.connectionProblems(statusData));
-  assert.equal(problems.length,2);assert(problems.some(row=>row.detail.includes('connection refused')));
+  assert.equal(problems.length,1);assert(problems[0].detail.includes('HTTPS required'),'Legacy WSL warnings are ignored');
   await page.evaluate(()=>report('compact_tokens'));
   assert((await page.locator('#restart-notice-items').textContent()).includes('自动压缩阈值'));
   assert(!(await page.locator('#restart-notice-items').textContent()).includes('Ubuntu'));cases++;
@@ -168,8 +168,7 @@ async function run() {
   assert.equal(await page.locator('dialog[open]').count(),0,'automatic synchronization must not open a result window');
   assert.equal(await page.locator('#connection-resume-dialog').count(),0);
   assert(await settingsDot.isHidden()&&await connection.isHidden(),'WSL alone does not require a local restart');
-  assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('WSL'));
-  assert((await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('C:/fixture/logs'));
+  assert(!(await page.locator('#restart-notice-open').getAttribute('data-hint')).includes('WSL'));
   assert.equal(await page.locator('a[href*="connection-diagnostics"]').count(),0);
   await page.evaluate(()=>{
     statusData.wsl_connection={targets:[],warnings:[]};statusData.connection_resume={id:'sync-2',state:'complete',result:{changed:false,reload_required:true}};

@@ -1,5 +1,10 @@
 "use strict";
 
+// Older workers can still report manual hosts and directly managed distributions.
+function chatGptSshTarget(row) {
+  return row.kind==="ssh"&&typeof row.id==="string"&&!row.manual&&!row.id.startsWith("remote-ssh-manual:");
+}
+
 globalThis.InspectorConnections = {
   create({request,onDevicesChange}) {
     const get=id=>document.getElementById(id), tr=value=>uiI18n.t(value);
@@ -8,7 +13,6 @@ globalThis.InspectorConnections = {
     const servers=get("server-list-trigger");
     const dialog=get("devices-confirm-dialog"), list=get("connection-devices-list");
     const applyButton=get("devices-confirm-apply"), cancelButton=get("devices-confirm-cancel");
-    const wslDone=get("devices-confirm-wsl-done");
     const nativePopover="popover" in HTMLElement.prototype;
     const nativeExit=nativePopover&&CSS.supports("overlay: auto")&&CSS.supports("transition-behavior: allow-discrete");
     const nativeHints=nativePopover&&"interestForElement" in HTMLButtonElement.prototype&&CSS.supports("position-area: right");
@@ -27,7 +31,7 @@ globalThis.InspectorConnections = {
     const completed=(row,action)=>action==="reconnect"?row.codex_reconnect?.state==="reloaded":row.state===desired(action);
     const unavailable=row=>row.state==="offline"||row.unavailable;
     const needsReconnect=row=>row.reload_required&&!row.error&&!unavailable(row);
-    const pendingLabels={connection:"Codex 接入",capacity_retry:"容量重试次数",image_analysis_mode:"图片解析",wsl:"WSL 配置",unrecorded:"设置项未记录"};
+    const pendingLabels={connection:"Codex 接入",capacity_retry:"容量重试次数",image_analysis_mode:"图片解析",unrecorded:"设置项未记录"};
     function pendingTooltip(row) {
       if(!row.reload_required||row.id==="local"||unavailable(row))return "";
       const pending=new Set(Array.isArray(row.pending_settings)?row.pending_settings:[]);
@@ -35,7 +39,6 @@ globalThis.InspectorConnections = {
       return [tr("待重连生效设置："),...(names.length?names:[tr("设置项未记录")]).map(name=>"• "+name)].join("\n");
     }
     function stateText(row) {
-      if(row.state==="offline")return tr("WSL 未运行，请先启动该发行版。");
       if(row.busy)return tr(row.action==="reconnect"?"正在重新连接…":row.action==="activate"?"正在接入…":row.action==="restore"?"正在断开…":"正在检查…");
       if(row.error||row.state==="error")return tr("接入异常");
       const value=tr(row.state==="connected"?"已接入":row.state==="disconnected"?"已断开":"待检查");
@@ -157,8 +160,6 @@ globalThis.InspectorConnections = {
       const running=selected.some(row=>pending.has(row.id));
       const failed=finished&&selected.some(row=>operationError(row,plan.action)||!completed(row,plan.action));
       const followup=plan.followup&&!plan.submitted;
-      wslDone.hidden=!plan.wslNotice||!!plan.submitted||!selected[0].reload_required;
-      wslDone.disabled=submitting||running||selected.some(busy)||!!catalogError;
       applyButton.hidden=finished&&!failed;
       applyButton.disabled=submitting||running||selected.some(busy)||selected.some(unavailable)||!!catalogError;
       text(applyButton,tr(submitting||running?"正在执行…":failed?"重试":followup?"立即重连":
@@ -238,7 +239,7 @@ globalThis.InspectorConnections = {
         const value=await request("/api/connections");
         if(!Array.isArray(value.targets))throw Error(tr("无法读取设备接入状态。"));
         discovering=!!value.discovering;
-        rows=value.targets.filter(row=>row.kind==="ssh"||row.kind==="wsl");
+        rows=value.targets.filter(chatGptSshTarget);
         hasServers=rows.length>0;catalogError=value.error||"";revision=value.revision;
         if(!hasServers)hide();
         for(const [id,{operationId,action}] of observed) {
@@ -292,21 +293,12 @@ globalThis.InspectorConnections = {
     function openConfirmation(action,target,followup=false,fromSettings=false) {
       hide();finished=false;plan={action,targets:[{id:target.id,name:target.name}],revision,submitted:false,followup,fromSettings,error:""};
       confirmNodes.clear();get("devices-confirm-targets").replaceChildren();
-      const wsl=target.kind==="wsl",reconnect=action==="reconnect",activate=action==="activate";
-      if(wsl&&reconnect&&target.reload_required&&target.distribution&&Number.isInteger(target.notice_revision)){
-        plan.wslNotice={target:"wsl-device",scope:target.distribution,revision:target.notice_revision};
-      }
-      const title=wsl?(activate?"接入 WSL":"断开 WSL"):(activate?"接入服务器":"断开服务器");
+      const reconnect=action==="reconnect",title=action==="activate"?"接入服务器":"断开服务器";
       text(get("devices-confirm-title"),tr(followup?"现在重新连接 Codex？":reconnect?"重新连接 Codex":title));
-      const description=wsl
-        ?reconnect?"将重载该发行版当前用户的 Codex 后台，正在执行或排队的任务可能中断。":
-          activate?"将验证该发行版与本机中转的连接，备份并更新其 Codex 配置。":"该发行版的 Codex 请求将停止通过本软件转发，其他设备不受影响。"
-        :reconnect?"将重载所选服务器当前账号的 Codex 后台，使配置生效。该账号正在执行或排队的任务可能中断。":
-          activate?"软件会先验证连接，再备份并更新此服务器的 Codex 配置。":"将恢复此服务器的原始出口并开启 Codex 原生压缩。中转服务保持运行。";
+      const description=reconnect?"将重载所选服务器当前账号的 Codex 后台，使配置生效。该账号正在执行或排队的任务可能中断。":
+        action==="activate"?"软件会先验证连接，再备份并更新此服务器的 Codex 配置。":"将恢复此服务器的原始出口并开启 Codex 原生压缩。中转服务保持运行。";
       text(get("devices-confirm-description"),tr(description));
-      text(get("devices-confirm-hint"),tr(wsl
-        ?reconnect?"仅重新连接该发行版的 Codex，中转服务保持运行。":"配置变更后，请重新连接该发行版的 Codex。"
-        :reconnect?"ChatGPT 将短暂断开该服务器并尝试自动恢复连接。中转服务保持运行。":"配置变更后，请重新连接该服务器的 Codex。"));
+      text(get("devices-confirm-hint"),tr(reconnect?"ChatGPT 将短暂断开该服务器并尝试自动恢复连接。中转服务保持运行。":"配置变更后，请重新连接该服务器的 Codex。"));
       renderConfirmation();
       if(dialog.open)cancelButton.focus();
       else dialog.showModal();
@@ -336,7 +328,7 @@ globalThis.InspectorConnections = {
     }
     if(!nativePopover){panel.hidden=true;panel.classList.add("connection-panel-fallback");}
     else panel.addEventListener("toggle",()=>{if(!isOpen()&&servers.getAttribute("aria-expanded")==="true")hide();});
-    // Discover the first SSH or WSL target without covering the local switch.
+    // Discover the first SSH target without covering the local switch.
     for(const event of ["pointerenter","focusin"])controls.addEventListener(event,()=>{
       if(!hasServers)poll();
     });
@@ -376,17 +368,6 @@ globalThis.InspectorConnections = {
     });
     globalThis.addEventListener("resize",place);
     applyButton.addEventListener("click",apply);
-    wslDone.addEventListener("click",async()=>{
-      const current=plan;
-      if(!current?.wslNotice||submitting||wslDone.disabled)return;
-      submitting=true;current.error="";render();
-      try {
-        const notice=await request("/api/restart-notice",current.wslNotice);
-        globalThis.inspectorRestartNotices?.adopt(notice);
-        if(plan===current)dialog.close();
-      } catch(error) {current.error=error.message;}
-      finally {submitting=false;render();poll();}
-    });
     cancelButton.addEventListener("click",()=>dialog.close());
     document.addEventListener("close",event=>{
       if(event.target instanceof HTMLDialogElement)offerReconnect();
@@ -410,17 +391,13 @@ globalThis.InspectorRestartNotice = {
       session_provider_ambiguous:"会话提供商配置存在冲突，未自动迁移。"};
     for(const row of s?.provider_warnings??event?.result?.warnings??details?.warnings??[])
       add(row.provider||row.file||"Provider",providerReasons[row.reason]||"上游配置不支持接入",row.detail||row.reason);
-    const wsl=s?.wsl_connection??event?.result?.wsl??{warnings:details?.wslWarnings};
-    const reasons={relay_unreachable:"WSL 无法访问本机中转，未修改配置。",relay_instance_mismatch:"WSL 连接到其他服务，未修改配置。",
-      config_not_found:"未找到该 WSL 用户的 Codex 配置。",restore_pending:"WSL 配置尚未恢复。",...providerReasons};
-    for(const row of wsl.warnings||[])add("WSL · "+row.distribution,reasons[row.reason]||"WSL 接入失败",row.detail||row.reason);
     if(!rows.length&&event?.state==="attention")add("","接入配置同步失败");
     return rows.slice(0,32);
   },
   create({status, request, busy=()=>false, openLogs=()=>{}}) {
     const $=id=>document.getElementById(id), labels={connection:"Codex 接入",context_tokens:"有效上下文",
       compact_tokens:"自动压缩阈值",capacity_retry:"容量不足重试",image_analysis_mode:"图片解析",
-      entry_port:"入口端口",sharing:"共享额度来源",wsl:"WSL 配置",storage_dir:"数据目录"};
+      entry_port:"入口端口",sharing:"共享额度来源",storage_dir:"数据目录"};
     const card=$("restart-notice"),badge=$("restart-notice-open");
     let ledger={revision:0,items:[]},scope="",details=null,working=false,error="",backendError="",renderKey="";
     function indicator(group) {
@@ -510,7 +487,7 @@ globalThis.InspectorRestartNotice = {
     }
     function connection(which,result={}) {
       error="";
-      details={warnings:result.warnings,wslWarnings:result.wsl?.warnings};
+      details={warnings:result.warnings};
       adopt(result.restart_notice);
     }
     function sharing(result) {adopt(result.restart_notice);}
@@ -545,7 +522,7 @@ globalThis.InspectorRestartNotice = {
       const pendingFields=new Set(items.map(row=>row.field||row.key));
       const nextKey=JSON.stringify([
         ledger.revision,connectionItems,items,[...pendingFields],details,s?.provider_warnings,s?.profile?.active,
-        s?.wsl_connection,s?.connection_resume,autoDetect,portPending,problems,log,failure,working,!!busy(),uiI18n.language
+        s?.connection_resume,autoDetect,portPending,problems,log,failure,working,!!busy(),uiI18n.language
       ]);
       if(nextKey===renderKey)return;renderKey=nextKey;
       connectionIndicator(connectionItems);
@@ -1964,7 +1941,6 @@ function fillSettings() {
   $("startup-hint").textContent=t(s.start_on_login_supported?(s.startup_state_known===false?"无法读取开机启动状态，请重新保存设置":"登录 Windows 后自动启动"):"开机启动仅支持已安装的 Windows 版本");
   renderConnectionActions();
   renderCompressionMode();renderLanguageSelection();fillStorageDirectories();fillPacketProtection();syncContextControls();
-  if(!settingsEditing&&s.server_targets)resetServerTargets();
   updateSettingsSaveState(false);
 }
 function renderSharingTabHint() {
@@ -2442,94 +2418,39 @@ function fillStorageDirectories() {
 let serverList=null;
 function resetServerTargets() {
   serverList?.request?.abort();
-  const saved=state.status.server_targets;
-  $("server-targets").hidden=!saved;
+  serverList={rows:new Map(),ready:false,request:null};
   $("server-empty").hidden=true;
-  serverList=saved?{targets:{wsl:[...saved.wsl],ssh:[...saved.ssh]},rows:new Map(),request:null}:null;
-  if(!serverList)return;
-  serverEditor(false);
-  serverBusy(false);
+  serverFeedback("");serverBusy(false);
 }
 function serverFeedback(message,error=false) {
   const node=$("server-targets-message");
   node.hidden=!message;node.textContent=message;node.className="help "+(error?"error":"muted");
 }
-function serverBusy(busy,manual=false) {
-  for(const id of ["server-detect","server-add","server-append","server-address"])$(id).disabled=busy;
-  $("server-editor").inert=busy;
-  $("server-targets").setAttribute("aria-busy",String(busy));
-  uiI18n.text($("server-detect-label"),busy&&!manual?"检测中…":"自动检测");
-  uiI18n.text($("server-append"),busy&&manual?"检查中…":"添加");
-  for(const actions of $("linux-storage-targets").querySelectorAll(".server-actions"))actions.inert=busy;
+function serverBusy(busy) {
+  $("server-detect").disabled=busy;
+  $("server-detect").setAttribute("aria-busy",String(busy));
+  uiI18n.text($("server-detect-label"),busy?"检测中…":"检测");
 }
-function serverEditor(open) {
-  $("server-editor").hidden=!open;
-  $("server-add").setAttribute("aria-expanded",String(open));
-  uiI18n.text($("server-add-label"),open?"取消":"手动新增");
-  const input=$("server-address"),wsl=$("server-editor").querySelector("input:checked").value==="wsl";
-  input.value="";input.maxLength=wsl?128:255;
-  input.placeholder=t(wsl?"发行版名称":"SSH 别名或 用户@主机:端口");
-  if(open)input.focus();
-  $("server-empty").hidden=open||!serverList?.saved||serverList.rows.size>0;
-  serverFeedback("");
-}
-function updateServerRows() {
-  const values=JSON.parse(linuxStorageDraft());
-  renderLinuxStorageTargets({targets:[...serverList.rows.values()]},values);
-  updateSettingsSaveState();
-}
-function removeServer(row) {
-  if(!serverList||serverList.request||settingsSaving||row.busy||row.state==="connected")return;
-  const kind=row.kind,key=kind==="wsl"?row.distribution:row.name;
-  serverList.targets[kind]=serverList.targets[kind].filter(value=>value!==key);
-  serverList.rows.delete(row.id);
-  updateServerRows();
-  serverFeedback("");
-  $("server-add").focus({preventScroll:true});
-}
-async function detectServers(manual=false) {
+async function detectServers() {
   const list=serverList;
   if(!list||list.request||!settingsEditing||settingsSaving)return;
-  const data={action:"detect"};
-  if(manual){
-    data.kind=$("server-editor").querySelector("input:checked").value;
-    data.name=$("server-address").value.trim();
-    if(!data.name){$("server-address").focus();return;}
-  }
   const request=list.request=new AbortController();
-  serverBusy(true,manual);serverFeedback("");updateSettingsSaveState();
+  serverBusy(true);serverFeedback("");updateSettingsSaveState(false);
   try {
-    const result=await api("/api/connections",data,request.signal);
-    if(request.signal.aborted)return;
-    let added=0;
-    for(const row of result.targets){
-      if(list.rows.has(row.id))continue;
-      const name=row.kind==="wsl"?row.distribution:row.manual?row.name:null;
-      if(name&&!list.targets[row.kind].includes(name))list.targets[row.kind].push(name);
-      list.rows.set(row.id,row);added++;
-    }
-    if(added)updateServerRows();
-    if(added)serverEditor(false);
-    serverFeedback(added?t("已新增 {count} 台").replace("{count}",added):t(manual?"服务器已在列表中":"未发现新服务器"));
-  } catch(error) {
-    if(!request.signal.aborted)serverFeedback(t(error.message),true);
+    await loadSettingsTargets(request.signal,true);
   } finally {
-    if(!request.signal.aborted){
+    if(!request.signal.aborted&&list===serverList){
       list.request=null;serverBusy(false);updateSettingsSaveState(false);
-      if(manual&&!$("server-editor").hidden)$("server-address").focus();
     }
   }
 }
 function serverItemState(card,device) {
-  const {kind,name,state,busy,unavailable,reload_required:reload,action}=device;
-  const writable=!!serverList&&(kind==="wsl"||device.manual);
-  const draft=writable&&!serverList.saved?.targets?.some(row=>row.id===device.id);
-  const offline=state==="offline",connected=state==="connected";
+  const {name,state,busy,unavailable,reload_required:reload,action}=device;
+  const connected=state==="connected";
   const error=device.error||device.codex_reconnect?.error;
   const status=card.querySelector(".server-state");
   const progress={activate:"正在接入…",restore:"正在断开…",reconnect:"正在重新连接…"};
-  const [color,message]=draft?["pending","待保存"]:offline?["offline","未运行"]:
-    busy?["busy",progress[action]||"正在检查…"]:
+  const [color,message]=busy?["busy",progress[action]||"正在检查…"]:
     device.error||state==="error"||unavailable?["error","接入异常"]:
     error?["error","重连结果未确认"]:
     reload?["pending","待重连"]:connected?["connected","已接入"]:
@@ -2537,23 +2458,22 @@ function serverItemState(card,device) {
   status.dataset.state=color;
   setText(status,t(message));
   const issue=card.querySelector(".server-error");
-  const detail=[device.image_storage?.error,!offline&&!busy&&error].filter(Boolean);
+  const detail=[device.image_storage?.error,!busy&&error].filter(Boolean);
   setText(issue,[...new Set(detail)].map(t).join(" · "));
   issue.hidden=!issue.textContent;
   const field=card.querySelector("input");
   if(issue.hidden)field.removeAttribute("aria-describedby");
   else field.setAttribute("aria-describedby",issue.id);
-  const canManage=!!serverList&&!draft&&!offline&&!unavailable;
+  const canManage=!unavailable;
   const actions=card.querySelector(".server-actions");
   const visible={
     activate:canManage&&!connected,
     reconnect:canManage&&(connected||reload),
-    restore:canManage&&(connected||state==="error"),
-    remove:writable&&!connected
+    restore:canManage&&(connected||state==="error")
   };
   const labels=uiI18n.language==="en"
-    ?{activate:"Connect",reconnect:"Reconnect",restore:"Disconnect",remove:"Remove"}
-    :{activate:"接入",reconnect:"重连",restore:"断开",remove:"移除"};
+    ?{activate:"Connect",reconnect:"Reconnect",restore:"Disconnect"}
+    :{activate:"接入",reconnect:"重连",restore:"断开"};
   for(const button of actions.children){
     const key=button.dataset.action;
     button.hidden=!visible[key];
@@ -2572,44 +2492,37 @@ function refreshServerCards() {
 }
 function syncServerStates(devices) {
   const list=serverList;
-  if(!settingsEditing||!list?.saved)return;
-  // Replace only the saved status snapshots. Keep all draft inputs and focus intact.
-  const byId=new Map(devices.map(row=>[row.id,row]));
-  list.saved.targets=(list.saved.targets||[]).map(row=>byId.get(row.id)??row);
-  for(const row of list.saved.targets)if(list.rows.has(row.id))list.rows.set(row.id,row);
+  if(!settingsEditing||!list?.ready||list.request)return;
+  const current=devices.filter(chatGptSshTarget);
+  if(current.length!==list.rows.size||current.some(row=>list.rows.get(row.id)?.name!==row.name)){
+    renderLinuxStorageTargets({targets:current},JSON.parse(linuxStorageDraft()));
+    updateSettingsSaveState(false);
+    return;
+  }
+  // A status refresh must not replace the user's directory inputs.
+  for(const row of current)list.rows.set(row.id,row);
   refreshServerCards();
 }
 async function serverAction(id,action) {
   const list=serverList,device=list?.rows.get(id);
   if(!device||device.busy||settingsSaving||list.request)return;
-  if(action==="remove"){removeServer(device);return;}
   serverFeedback("");
   try {await globalThis.InspectorConnectionControls.confirm(action,id,true);}
   catch(error){if(serverList===list)serverFeedback(t(error.message),true);}
 }
 function renderLinuxStorageTargets(remote,values=state.status.linux_data_directories) {
-  const status=state.status;
-  const wsl=status.wsl_connection||{},targets=new Map();
-  for(const row of remote?.targets||[]) {
-    if(row.kind==="ssh"||row.kind==="wsl")targets.set(row.id,row);
-  }
-  for(const row of [...(wsl.deferred||[]),...(wsl.detected||[]),...(wsl.targets||[])]) {
-    if(!row.id||status.server_targets&&!targets.has(row.id))continue;
-    targets.set(row.id,{kind:"wsl",name:"WSL · "+row.distribution,...row,...targets.get(row.id),
-      image_storage:row.image_storage??targets.get(row.id)?.image_storage});
-  }
+  const targets=new Map((remote?.targets||[]).filter(chatGptSshTarget).map(row=>[row.id,row]));
   if(serverList)serverList.rows=targets;
   const list=$("linux-storage-targets"),rows=[];
-  list.hidden=!status.linux_data_directories||!targets.size;
-  $("server-empty").hidden=!serverList||targets.size>0||!$("server-editor").hidden;
+  list.hidden=!targets.size;
+  $("server-empty").hidden=targets.size>0||!!remote?.error;
   for(const [identity,device] of targets) {
     const {name,image_storage:storage}=device;
     const row=$("server-item").content.firstElementChild.cloneNode(true);
     const card=row.querySelector("article"),title=row.querySelector("h4");
-    card.dataset.kind=device.kind;card.dataset.deviceId=identity;
-    title.id="server-name-"+rows.length;title.textContent=device.distribution||name;
+    card.dataset.deviceId=identity;
+    title.id="server-name-"+rows.length;title.textContent=name;
     card.setAttribute("aria-labelledby",title.id);
-    row.querySelector(".server-kind span").textContent=device.kind.toUpperCase();
     const input=row.querySelector("input"),label=row.querySelector("label");
     input.id="linux-data-dir-"+rows.length;input.name=input.id;label.htmlFor=input.id;
     label.id=input.id+"-label";label.textContent=t("数据目录");
@@ -2784,7 +2697,6 @@ function readSettingsDraft() {
     bad_request_retry_max_retries:$("bad-request-retry").checked?$("bad-request-retry-count").value:String(state.status.bad_request_retry_max_retries??3),
     image_analysis_mode:selectedImageAnalysisMode(),
     storage_dir:$("storage-dir").value,
-    server_targets:state.status.server_targets?JSON.stringify(serverList?.targets??state.status.server_targets):"{}",
     linux_data_directories:state.status.linux_data_directories?linuxStorageDraft():"{}",
     max_storage_mb:$("storage-limit").value,
     max_packets:$("packet-limit").value,
@@ -2838,7 +2750,7 @@ function updateSettingsSaveState(clearMessage=true) {
       (!target||node.value.trim()!==(state.status?.linux_data_directories?.[target]||"")));
   }
   const canSave=dirty||(settingsEditing&&legacyImageAnalysisPending());
-  $("settings-save").disabled=settingsSaving||!!linkSaving||!canSave||!!(state.status?.server_targets&&serverList?.request);
+  $("settings-save").disabled=settingsSaving||!!linkSaving||!canSave||!!serverList?.request;
   $("settings-restore").disabled=settingsSaving||!dirty;$("settings-close").disabled=settingsSaving;
   if(clearMessage&&settingsEditing&&!settingsSaving)setSettingsMessage(dirty?"有未保存的修改":"");
   if(state.status)renderEntryPortStatus();
@@ -2849,7 +2761,7 @@ function finishSettingsSave() {
   restartNotices.ingest();
 }
 async function saveSettings() {
-  if(!settingsEditing||settingsSaving||linkSaving||!settingsBaseline||state.status?.server_targets&&serverList?.request)return;
+  if(!settingsEditing||settingsSaving||linkSaving||!settingsBaseline||serverList?.request)return;
   const draft=readSettingsDraft(),changed=new Set(changedSettings(draft)),s=state.status;
   if(legacyImageAnalysisPending())changed.add("image_analysis_mode");
   if(!changed.size)return;
@@ -2884,7 +2796,6 @@ async function saveSettings() {
     ["bad_request_retry_max_retries","bad_request_retry_max_retries",Number(draft.bad_request_retry_max_retries)],
     ["image_analysis_mode","image_analysis_mode",draft.image_analysis_mode,imageAnalysisModeSupported(draft.image_analysis_mode,s)],
     ["storage_dir","storage_dir",draft.storage_dir===s.data_dir?"":draft.storage_dir],
-    ["server_targets","server_targets",JSON.parse(draft.server_targets),!!s.server_targets],
     ["linux_data_directories","linux_data_directories",JSON.parse(draft.linux_data_directories),!!s.linux_data_directories],
     ["max_storage_mb","max_storage_bytes",storage.toBackend(draft.max_storage_mb)],
     ["max_packets","max_packets",Number(draft.max_packets)]
@@ -2915,12 +2826,8 @@ async function saveSettings() {
         const values=Object.fromEntries(entries.map(([,key,value])=>[key,value]));
         const result=await api("/api/settings",values);
         state.status={...state.status,...result};
-        if(changed.has("server_targets")){
-          serverList.saved={targets:[...serverList.rows.values()]};
-          serverFeedback("");
-        }
         restartNotices.ingest();
-        if(entries.some(([field])=>["image_analysis_mode","capacity_retry_enabled","capacity_retry_max_retries","linux_data_directories","server_targets"].includes(field)))
+        if(entries.some(([field])=>["image_analysis_mode","capacity_retry_enabled","capacity_retry_max_retries","linux_data_directories"].includes(field)))
           globalThis.InspectorConnectionControls?.poll?.();
         for(const [field] of entries)settingsBaseline[field]=draft[field];
         saved++;
@@ -2970,7 +2877,7 @@ async function saveSettings() {
     $("settings-dialog").setAttribute("aria-busy","false");
     renderSettingsSaveProgress();
     fillSettings();renderUpdates();renderStatus();updateSettingsSaveState(false);
-    if(s.server_targets)refreshServerCards();
+    if(s.linux_data_directories)refreshServerCards();
     if(error)setSettingsMessage(()=>t(saved?"部分设置已保存，剩余修改未保存：":"保存失败：")+t(error.message),true);
     else finishSettingsSave();
   }
@@ -3129,33 +3036,23 @@ async function performUpdate(which) {
   catch(error){if(which==="install")updateStatus={...updateStatus,state:"error",error:error.message};}
   finally {updateBusy=false;updateAction="";renderUpdates();}
 }
-async function loadSettingsTargets(signal) {
-  if(!state.status.linux_data_directories)return;
+async function loadSettingsTargets(signal,refresh=false) {
   const list=serverList;
-  const snapshot=()=>api("/api/connections",undefined,signal).catch(()=>null);
-  let remote=await snapshot();
-  // The first snapshot can precede the background WSL inventory. Do not
-  // overwrite additions or edits made while this section was loading.
-  for(let i=0;list&&remote?.discovering&&i<12;i++){
-    if(signal.aborted||list!==serverList)return;
-    await new Promise(resolve=>setTimeout(resolve,250));
-    if(signal.aborted||list!==serverList)return;
-    remote=await snapshot();
+  if(!state.status.linux_data_directories||!list)return;
+  let remote;
+  try {
+    remote=await api(refresh?"/api/connections?refresh=1":"/api/connections",undefined,signal);
+    if(!Array.isArray(remote?.targets))throw Error(t("无法读取设备接入状态。"));
+  } catch(error) {
+    remote={targets:[],error:error.message||"无法读取设备接入状态。"};
   }
-  if(signal.aborted||list!==serverList)return;
-  if(list){
-    if(list.saved)return;
-    list.saved=remote||{targets:[]};
-    const rows=new Map(list.rows);
-    for(const row of remote?.targets||[])rows.set(row.id,row);
-    renderLinuxStorageTargets({targets:[...rows.values()]},JSON.parse(linuxStorageDraft()));
-    if(!remote||remote.error)serverFeedback(t(remote?.error||"无法读取设备接入状态。"),true);
-    if(remote?.targets?.some(row=>row.busy&&row.kind!=="local"))globalThis.InspectorConnectionControls?.poll();
-    updateSettingsSaveState(false);
-  }else{
-    renderLinuxStorageTargets(remote);
-    settingsBaseline.linux_data_directories=linuxStorageDraft();
-  }
+  if(signal.aborted||list!==serverList||(!refresh&&(list.ready||list.request)))return;
+  list.ready=true;
+  renderLinuxStorageTargets(remote,JSON.parse(linuxStorageDraft()));
+  if(remote.error)serverFeedback(t(remote.error),true);
+  else if(refresh&&list.rows.size)serverFeedback(t("已检测到 {count} 台服务器").replace("{count}",list.rows.size));
+  if(refresh||[...list.rows.values()].some(row=>row.busy))globalThis.InspectorConnectionControls?.poll();
+  updateSettingsSaveState(false);
 }
 function cancelSettingsLoad() {
   if(!settingsOpening)return;
@@ -3170,6 +3067,7 @@ async function openSettings() {
   try {
     // Show the latest poll immediately. After a suspended window, refresh before taking edits.
     const stale=!state.status||Date.now()-state.statusUpdatedAt>2*statusPollInterval;
+    resetServerTargets();
     const targets=$("linux-storage-targets");
     targets.hidden=true;targets.replaceChildren();
     if(state.status)fillSettings();
@@ -4402,12 +4300,8 @@ function discardSettingsDraft() {
 }
 function restoreSettings() {
   if(!settingsEditing||settingsSaving)return;
-  const remote=state.status?.server_targets&&serverList?.saved;
   discardSettingsDraft();
-  if(state.status?.server_targets&&serverList){
-    serverList.saved=remote;
-    renderLinuxStorageTargets(remote);
-  }
+  if(serverList?.ready)renderLinuxStorageTargets({targets:[...serverList.rows.values()]});
   settingsLanguage=uiI18n.language;settingsBaseline=readSettingsDraft();settingsEditing=true;
   renderLanguageSelection();renderConnectionActions();updateSettingsSaveState();
 }
@@ -4425,18 +4319,12 @@ $("proxy-mode").addEventListener("change",()=>{fillProxySettings();updateSetting
 $("proxy-settings").addEventListener("input",()=>setProxyTestStatus());
 action("storage-dir-open",()=>openSettingsDirectory("storage-dir"));
 action("server-detect",()=>detectServers());
-action("server-add",()=>serverEditor($("server-editor").hidden));
-action("server-append",()=>detectServers(true));
-$("server-editor").addEventListener("change",event=>{
-  if(event.target.name==="server-kind")serverEditor(true);
-});
-$("server-address").addEventListener("keydown",event=>{
-  if(event.key==="Enter"&&!event.isComposing){event.preventDefault();void detectServers(true);}
-  if(event.key==="Escape"&&!event.isComposing){event.preventDefault();serverEditor(false);$("server-add").focus();}
-});
 $("settings-dialog").addEventListener("cancel",event=>{event.preventDefault();closeSettings();});
 $("settings-dialog").addEventListener("close",()=>{
-  if(!$("settings-dialog").open){cancelSettingsLoad();closeZstdLevelPicker(false);discardSettingsDraft();}
+  if(!$("settings-dialog").open){
+    serverList?.request?.abort();serverList=null;
+    cancelSettingsLoad();closeZstdLevelPicker(false);discardSettingsDraft();
+  }
 });
 $("ui-theme").addEventListener("click",({target})=>{
   if(!settingsEditing||settingsSaving||!target.matches("input:checked"))return;

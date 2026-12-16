@@ -126,8 +126,7 @@ class RestartNoticeApiTests(unittest.TestCase):
     def setUp(self):
         # Network probes have their own suite. Do not let a detached diagnostic
         # writer outlive this reminder-only API fixture and its SQLite files.
-        for name, value in (("packet_inspector.wsl_connection.LocalWsl.running", []),
-                            ("packet_inspector.provider_migration.local_writer_before", False),
+        for name, value in (("packet_inspector.provider_migration.local_writer_before", False),
                             ("packet_inspector.server.repair_loopback_proxy", {"changed": False}),
                             ("packet_inspector.network_diagnostics.NetworkDiagnostics.connection", None)):
             mock = patch(name, return_value=value)
@@ -293,13 +292,11 @@ class RestartNoticeApiTests(unittest.TestCase):
             self.assertEqual(code, 403)
             retry.assert_called_once()
 
-    def test_wsl_only_change_does_not_ask_for_chatgpt_restart(self):
-        with patch.object(self.server.wsl, "apply", return_value={"changed": True, "reload_required": True,
-                 "targets": [{"distribution": "Ubuntu", "changed": True, "active": True}], "warnings": []}):
-            self.server.connections.wsl.operate("wsl:ubuntu", "activate")
-        result = self.server.status()
-        self.assertEqual(self.keys(result), {"wsl"})
-        self.assertEqual(result["restart_notice"]["items"][0]["target"], "wsl")
+    def test_direct_distribution_is_not_an_actionable_target(self):
+        before = self.server.restart_notices.snapshot()
+        with self.assertRaisesRegex(ValueError, "设备列表已变化"):
+            self.server.connections.apply(["wsl:ubuntu"], "activate")
+        self.assertEqual(self.server.restart_notices.snapshot(), before)
 
     def test_native_retry_and_immediate_settings_are_classified_separately(self):
         result = self.server.set_connection(True)

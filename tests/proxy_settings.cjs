@@ -16,7 +16,7 @@ let browser,cases=0;
   await page.addScriptTag({content:read('i18n.js')});
   await page.evaluate(()=>{
     window.$=id=>document.getElementById(id);
-    window.settingsEditing=false;window.settingsSaving=false;window.settingsRevision=0;window.linkSaving=false;
+    window.serverList=null;window.settingsEditing=false;window.settingsSaving=false;window.settingsRevision=0;window.linkSaving=false;
     window.settingsLanguage='zh';window.settingsBaseline=null;window.contextSettings=null;
     window.settingsSaveProgress={total:0,steps:[]};window.requests=[];window.failure=false;window.holdSave=false;
     window.holdTest=false;window.testState='ok';

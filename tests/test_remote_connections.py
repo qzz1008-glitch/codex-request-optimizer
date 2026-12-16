@@ -79,14 +79,42 @@ class RemoteConnectionsTests(unittest.TestCase):
             time.sleep(.005)
         self.fail("Connection tasks did not settle")
 
-    def test_only_codex_servers_are_discovered_not_unrelated_ssh_or_wsl(self):
+    def test_only_chatgpt_servers_including_ssh_alias_for_wsl_are_discovered(self):
         (self.root / "included").write_text("Host server-c\nHost wsl-local\n", encoding="utf8")
         with self.ssh.open("a", encoding="utf8") as stream:
             stream.write("Include included\n")
         self.catalog(self.rows, **{"remote-projects": [{"hostId": "remote-ssh-discovered:server-c"}, {"hostId": "remote-ssh-discovered:wsl-local"}]})
         hosts = saved_hosts(self.home, self.ssh)
-        self.assertEqual([host.destination for host in hosts], ["server-a", "192.0.2.2", "server-c"])
+        self.assertEqual([host.destination for host in hosts], ["server-a", "192.0.2.2", "server-c", "wsl-local"])
         self.assertEqual(hosts[1].port, 2202)
+
+    def test_only_referenced_aliases_count_towards_the_limit(self):
+        self.ssh.write_text("".join(f"Host unrelated-{i}\n" for i in range(80)) + "Host wsl-local\n", encoding="utf8")
+        self.catalog([])
+        self.assertEqual(self.manager.hosts(), [])
+        identity = "remote-ssh-discovered:wsl-local"
+        self.catalog([], **{"remote-projects": [{"hostId": identity}]})
+        self.remote_active[identity] = False
+        self.assertEqual(self.settled()[identity]["kind"], "ssh")
+        for action in ("activate", "reconnect", "restore"):
+            self.manager.apply([identity], action, revision=self.manager.revision)
+            self.settled()
+        self.assertEqual(self.remote_calls, [(identity, action) for action in (None, "activate", "reconnect", "restore")])
+
+    def test_resume_only_uses_current_ssh_inventory(self):
+        self.catalog(self.rows[:1])
+        def transport(*args):
+            return self.transport(*args)
+        transport.needs_resume = lambda host=None: True
+        self.manager.transport = transport
+        self.manager.resume()
+        self.settled()
+        self.assertEqual(self.remote_calls, [(self.rows[0]["hostId"], None)])
+        self.catalog([])
+        self.manager.resume_after = 0
+        self.manager.resume()
+        self.assertEqual(list(self.settled()), ["local"])
+        self.assertEqual(len(self.remote_calls), 1)
 
     def test_malformed_and_duplicate_native_entries_cannot_become_ssh_options(self):
         self.catalog([*self.rows, self.rows[0], {"hostId": "remote-ssh-codex-managed:x", "hostname": "-oProxyCommand=bad"},
@@ -94,25 +122,53 @@ class RemoteConnectionsTests(unittest.TestCase):
                       {"hostId": "remote-ssh-codex-managed:z", "hostname": "valid", "sshPort": True}])
         self.assertEqual(len(saved_hosts(self.home, self.ssh)), 2)
 
-    def test_manual_servers_are_additive_and_preview_does_not_connect(self):
-        first = self.manager.preview("ssh", "server-a")[0]
-        self.assertEqual(first["id"], self.rows[0]["hostId"])
-        self.assertEqual(self.manager.preview("ssh", "192.0.2.2:2202")[0]["id"], self.rows[1]["hostId"])
-        manual = self.manager.preview("ssh", "tester@lab:2222")[0]
+    def test_removed_and_manual_entries_cannot_be_used_for_any_action(self):
+        key = self.rows[0]["hostId"]
+        self.remote_active[key] = True
+        self.settled()
+        self.remote_calls.clear()
+        self.catalog([{"hostId": "remote-ssh-manual:old", "hostname": "old"}])
+        self.manager.refresh_images()
+        for identity in (key, "remote-ssh-manual:old", "wsl:ubuntu"):
+            for action in ("activate", "restore", "reconnect"):
+                with self.assertRaisesRegex(ValueError, "设备列表已变化"):
+                    self.manager.apply([identity], action)
+        self.assertEqual(list(self.settled()), ["local"])
+        self.assertEqual(self.remote_calls, [])
+
+    def test_unreadable_catalog_blocks_old_routes_and_refresh_recovers(self):
+        def transport(*args):
+            return self.transport(*args)
+        available = []
+        transport.set_hosts = lambda hosts: available.append([host.id for host in hosts])
+        self.manager.transport = transport
+        self.settled()
+        self.remote_calls.clear()
+        (self.home / ".codex-global-state.json").write_text("{", encoding="utf8")
+        broken = self.manager.snapshot(refresh=True)
+        self.assertTrue(broken["error"])
+        self.assertEqual([row["id"] for row in broken["targets"]], ["local"])
+        self.assertEqual(available[-1], [])
         self.assertFalse(self.remote_calls)
-        self.assertNotIn(manual["id"], {h.id for h in self.manager.hosts()})
-        self.manager.ssh_targets = lambda: ["server-a", "tester@lab:2222"]
-        self.remote_active[manual["id"]] = False
-        hosts = self.manager.hosts()
-        self.assertEqual(len(hosts), 3)
-        self.assertEqual((hosts[-1].destination, hosts[-1].port), ("tester@lab", 2222))
-        self.assertEqual(self.settled()[manual["id"]]["state"], "disconnected")
-        self.assertTrue(all(action is None for _, action in self.remote_calls))
-        revision = self.manager.revision
-        self.manager.ssh_targets = lambda: []
-        with self.assertRaisesRegex(ValueError, "设备列表已变化"):
-            self.manager.apply([manual["id"]], "activate", revision=revision)
-        self.assertNotIn(manual["id"], self.settled())
+        self.catalog(self.rows[:1])
+        self.settled()
+        self.assertEqual(available[-1], [self.rows[0]["hostId"]])
+
+    def test_waiting_action_skips_host_changed_in_chatgpt(self):
+        self.settled()
+        key = self.rows[0]["hostId"]
+        self.remote_calls.clear()
+        self.manager.slots = threading.Semaphore(0)
+        self.manager.apply([key], "activate")
+        previous = self.manager.entries[key]
+        self.catalog([{**self.rows[0], "alias": "moved"}])
+        self.manager.slots.release()
+        deadline = time.monotonic() + 2
+        while previous.get("busy") and time.monotonic() < deadline:
+            time.sleep(.005)
+        self.assertFalse(previous.get("busy"))
+        self.assertFalse(self.remote_calls)
+        self.assertEqual(self.manager.entries[key]["host"].destination, "moved")
 
     def test_alias_options_and_explicit_identity_match_native_ssh_resolution(self):
         self.rows[0].update(sshPort=9999, identity="ignored-with-alias")
@@ -753,8 +809,7 @@ class ConnectionApiTests(unittest.TestCase):
                 with opener.open(req, timeout=5) as response:
                     return response.status, json.load(response)
             try:
-                with patch.object(server.wsl, "apply", return_value={"changed": False, "reload_required": False, "targets": [], "warnings": []}), \
-                     patch("packet_inspector.server.repair_loopback_proxy", return_value={"changed": False}), \
+                with patch("packet_inspector.server.repair_loopback_proxy", return_value={"changed": False}), \
                      patch.object(server.network_diagnostics, "connection"):
                     code, snapshot = request("/api/connections")
                     self.assertEqual(code, 200)
@@ -973,6 +1028,15 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         key = connected["account_key"]
         self.assertIsNone(self.relays.image_target(key))
         self.assertIsNotNone(self.relays.image_target(key, preview=True))
+        record = dict(self.relays.records())[key]
+        token, provider = record["token"], next(iter(record["routes"]))
+        self.relays.set_hosts([])
+        self.assertIsNone(self.relays.image_target(key, preview=True))
+        self.assertIsNone(self.relays.find(token))
+        self.assertEqual(self.relays.route(token, provider), (None, None))
+        self.relays.set_hosts([self.host])
+        self.assertIsNotNone(self.relays.find(token))
+        self.assertEqual(self.relays.route(token, provider)[1], key)
         settings[0] = "optimized"
         result = self.relays(self.host, "images")
         self.assertTrue(result["reload_required"])

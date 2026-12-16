@@ -11,12 +11,12 @@ A local request analysis and optimization tool for Codex on Windows x64 (64-bit)
 - **🗜️ Lossless compression**: reduce upload sizes for conversations, image generation, and image editing while retaining their content. Choose automatic compression or a manual level.
 - **🛡️ Size protection**: control request size with a configurable limit. Predictive protection triggers context compaction early; overflow protection condenses history before forwarding.
 - **🧠 Context settings**: adjust the context window and automatic compaction threshold, or restore model defaults.
-- **🖼️ Image optimization**: separate-session image analysis reduces image content in the main context. It works with local, WSL, and connected SSH Codex sessions. Turn it off to use native image analysis. Size protection can downscale oversized image requests, which may lose detail.
+- **🖼️ Image optimization**: separate-session image analysis reduces image content in the main context. It works with local and connected SSH Codex sessions. Turn it off to use native image analysis. Size protection can downscale oversized image requests, which may lose detail.
 - **🔁 Capacity retries**: let Codex wait and retry automatically when a model is at capacity. Set the retry count and delay.
 - **🔁 Request error retries**: the relay can retry a generic 400 containing only `Bad Request`. Set the limit from one to nine additional attempts, with a default of three on new installations. Field and parameter errors pass through unchanged.
 - **🔎 Analysis and trends** Inspect request sizes, token usage, and errors by session. Read conversations, expand tool calls, preview images, browse redacted JSON, and see trends and protection events.
 - **🤝 LAN sharing**: lend or borrow Codex quota and network exits independently. Manage credentials, expiry, reference spending limits, and weekly resets.
-- **🖥️ Device connections** let you detect or manually add WSL distributions and SSH servers in Settings. Connect or disconnect Windows and each device independently. WSL connects directly to the local optimizer. Remote servers forward requests over SSH.
+- **🖥️ SSH connections** Select **Detect** under **Settings → SSH connections** to refresh the SSH servers configured in ChatGPT. Connect, disconnect, reconnect, or set the data folder for each server independently. To use WSL, configure it as an SSH connection in ChatGPT.
 
 Capacity retries handle: `Selected model is at capacity. Please try a different model.`
 
@@ -55,7 +55,7 @@ These previews use the real frontend with fictional sample data.
 
 Includes Chinese/English language switching, tray operation, and start on login. Upgrades preserve records and settings, automatically synchronize existing connections, and clearly prompt when a restart or attention is needed.
 
-Automatically detect an outbound proxy or configure an HTTP/HTTPS address in Settings, and test connectivity before saving. See the [usage guide](https://github.com/qzz1008-glitch/codex-request-optimizer/blob/main/docs/usage.md) for local, WSL, SSH server, and sharing instructions.
+Automatically detect an outbound proxy or configure an HTTP/HTTPS address in Settings, and test connectivity before saving. See the [usage guide](https://github.com/qzz1008-glitch/codex-request-optimizer/blob/main/docs/usage.md) for local, SSH server, and sharing instructions.
 
 ## 🐧 Linux server build (under validation)
 

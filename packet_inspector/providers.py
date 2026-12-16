@@ -127,11 +127,10 @@ class ProviderPlan:
 
 
 class ProviderManager:
-    def __init__(self, link, endpoint, default_upstream, *, wsl_connection_key=None):
+    def __init__(self, link, endpoint, default_upstream):
         self.link = link
         self.endpoint = endpoint.rstrip("/")
         self.default_upstream = default_upstream
-        self.wsl_connection_key = wsl_connection_key
 
     def sync(self, saved_routes, publish, *, retry_limit=None, session_migrator=None, plan=None):
         """Publish routes/recovery first, then atomically update each TOML file.
@@ -169,8 +168,7 @@ class ProviderManager:
     def plan(self, saved_routes, *, retry_limit=None, switch_revision=None):
         """Resolve the complete known configuration batch without side effects.
 
-        Connect, automatic resync and upgrade use this same plan. WSL supplies
-        its own config root and metadata worker to the same implementation.
+        Connect, automatic resync and upgrade use this same plan.
         """
         recovery = ConfigSnapshot.read(self.link.state_path)
         prior = json.loads(recovery.text) if recovery.content is not None else {}
@@ -216,10 +214,7 @@ class ProviderManager:
         if route_id is None:
             route_id = secrets.token_hex(12)
         routes[route_id] = {"identity": identity, "provider": provider_id, "upstream": upstream}
-        if self.wsl_connection_key:
-            routes[route_id]["wsl_connection_key"] = self.wsl_connection_key
-        else:
-            routes[route_id]["local_connection"] = True
+        routes[route_id]["local_connection"] = True
         return self.endpoint + "/p/" + route_id
 
     def _original(self, current, provider_id, routes):
@@ -256,7 +251,7 @@ class ProviderManager:
 
 def prepare_provider_files(sources, native, recovery_fields, original_upstream, route, *,
                            retry_limit=None, check_upstream=validate_upstream, switch_to_native=False):
-    """Build the same provider configuration for local, WSL, and SSH Codex."""
+    """Build the same provider configuration for local and SSH Codex."""
     primary = sources[0].path
     plans, warnings, prepared = [], [], []
     detected = set()

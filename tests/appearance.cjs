@@ -375,133 +375,84 @@ async function checkServerSettings(context){
     await page.waitForFunction(()=>state.status&&!state.polling&&!updateStatusLoading&&!firstRunChecking);
     await page.evaluate(async()=>{
       clearInterval(pollTimer);
-      state.status={...state.status,server_targets:{wsl:[],ssh:[]},storage_dir_supported:true,
+      state.status={...state.status,storage_dir_supported:true,
         storage_dir:'C:/local',linux_data_directories:{'offline':'/saved'}};
       state.statusUpdatedAt=Date.now();
       const wsl={kind:'wsl',distribution:'Ubuntu',name:'WSL · Ubuntu',id:'wsl:test',state:'disconnected'};
       const ssh={kind:'ssh',name:'tester@lab:2202',id:'remote-ssh-manual:lab',manual:true,state:'disconnected'};
-      window.serverWrites=[];window.serverOps=[];window.testDevices=[wsl,ssh];
+      window.serverWrites=[];window.serverOps=[];window.detections=0;
+      window.testDevices=[wsl,ssh,{kind:'ssh',id:'remote-ssh-codex-managed:lab',name:'lab',state:'disconnected'}];
       const previous=api;
       api=async(path,data,signal)=>{
-        if(path==='/api/connections'){
-          if(!data)return {revision:'list-v1',targets:serverWrites.length?structuredClone(testDevices):[]};
-          if(data.action!=='detect'){
-            serverOps.push(data);
-            const device=testDevices.find(row=>row.id===data.targets[0]);
-            device.operation_id='test-'+serverOps.length;
-            if(data.action==='reconnect'){
-              device.codex_reconnect={state:'reloaded'};device.reload_required=false;
-            }else{
-              device.state=data.action==='activate'?'connected':'disconnected';
-              device.reload_required=device.kind==='ssh';
-            }
-            return {accepted:{[device.id]:device.operation_id}};
+        if(path.startsWith('/api/connections')){
+          if(path==='/api/connections?refresh=1')detections++;
+          if(!data)return {revision:'list-v1',targets:structuredClone(testDevices)};
+          serverOps.push(data);
+          const device=testDevices.find(row=>row.id===data.targets[0]);
+          device.operation_id='test-'+serverOps.length;
+          if(data.action==='reconnect'){
+            device.codex_reconnect={state:'reloaded'};device.reload_required=false;
+          }else{
+            device.state=data.action==='activate'?'connected':'disconnected';
+            device.reload_required=true;
           }
-          if(data.name==='bad')throw Error('Invalid host');
-          return {targets:[data.kind==='ssh'?ssh:wsl]};
+          return {accepted:{[device.id]:device.operation_id}};
         }
         if(path==='/api/settings'){serverWrites.push(data);return data;}
         return previous(path,data,signal);
       };
       await openSettings();
     });
-    const detect=page.locator('#server-detect'),add=page.locator('#server-add'),input=page.locator('#server-address');
+    const detect=page.locator('#server-detect');
     const rows=page.locator('#linux-storage-targets .server-device');
     const localPath=page.locator('#record-storage-settings #storage-dir');
-    const empty=page.locator('#server-empty');
-    assert.equal(await localPath.inputValue(),'C:/local');
-    assert(await localPath.isVisible());
-    assert(await empty.isVisible());
-    assert.equal(await input.isVisible(),false);
-    await add.click();
-    await input.press('Escape');
-    assert(await page.locator('#settings-dialog').isVisible());
-    assert(await empty.isVisible());
+    assert.equal(await page.locator('#linux-settings-title').textContent(),'SSH 连接');
+    assert.equal(await page.locator('#server-detect-note').textContent(),'检测 ChatGPT 中配置的 SSH 服务器');
+    assert.equal(await detect.getAttribute('type'),'button');
+    assert.equal(await page.locator('#server-add,#server-address,#server-editor,.server-remove').count(),0);
+    assert.equal(await rows.count(),1);
+    const lab=rows.first();
+    assert.equal(await lab.locator('h4').textContent(),'lab');
+    await lab.locator('input').fill('/srv/lab');
+    await page.evaluate(()=>testDevices.push({id:'remote-ssh-discovered:wsl-local',name:'wsl-local',kind:'ssh',state:'disconnected'}));
     await detect.click();
-    assert.equal(await rows.count(),1);
-    assert.equal(await empty.isVisible(),false);
-    assert.equal(await rows.first().locator('h4').textContent(),'Ubuntu');
-    assert.equal(await rows.first().locator('.server-state').textContent(),'待保存');
-    assert.equal(await rows.first().locator('[data-action=activate]').isVisible(),false);
-    assert.equal(await rows.first().locator('label').textContent(),'数据目录');
-    await rows.first().locator('input').fill('/srv/wsldata');
-    await add.click();
-    for(const width of [320,600,1200]){
-      await page.setViewportSize({width,height:800});
-      assert(await page.locator('#server-editor').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
-      assert(await page.locator('#linux-settings').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
-    }
-    await input.fill('bad');await input.press('Enter');
-    await page.locator('#server-targets-message').filter({hasText:'Invalid host'}).waitFor();
-    await input.fill('tester@lab:2202');await page.locator('#server-append').click();
-    await detect.click();
-    assert.equal(await rows.count(),2);
-    assert.equal(await rows.first().locator('input').inputValue(),'/srv/wsldata');
-    assert.deepEqual(await page.evaluate(()=>serverWrites),[]);
-    await rows.last().locator('.server-remove').click();
-    assert.equal(await rows.count(),1);
-    await add.click();
-    await page.locator('#server-editor label').filter({hasText:'WSL'}).click();
-    await input.fill('Ubuntu');await input.press('Enter');
-    assert.equal(await rows.count(),1);
-    await page.locator('#server-editor label').filter({hasText:'SSH'}).click();
-    await input.fill('tester@lab:2202');await input.press('Enter');
+    await rows.nth(1).waitFor();
+    assert.equal(await rows.last().locator('h4').textContent(),'wsl-local');
+    assert.equal(await lab.locator('input').inputValue(),'/srv/lab');
+    assert.deepEqual(await page.evaluate(()=>[detections,serverOps.length,serverWrites.length]),[1,0,0]);
     await page.locator('#settings-save').click();
     await page.waitForFunction(()=>!settingsSaving&&serverWrites.length);
-    assert.deepEqual(await page.evaluate(()=>serverWrites),[{server_targets:{wsl:['Ubuntu'],ssh:['tester@lab:2202']},
-      linux_data_directories:{offline:'/saved','wsl:test':'/srv/wsldata'}}]);
+    assert.deepEqual(await page.evaluate(()=>serverWrites),[{linux_data_directories:{
+      offline:'/saved','remote-ssh-codex-managed:lab':'/srv/lab'}}]);
     assert.equal(await localPath.inputValue(),'C:/local');
     await localPath.fill('D:/local');
     await page.locator('#settings-save').click();
     await page.waitForFunction(()=>!settingsSaving&&serverWrites.length===2);
     assert.deepEqual(await page.evaluate(()=>serverWrites[1]),{storage_dir:'D:/local'});
     await localPath.fill('E:/unsaved');
-    await rows.last().locator('.server-remove').click();
+    await lab.locator('input').fill('/unsaved');
     await page.locator('#settings-restore').click();
     assert.equal(await localPath.inputValue(),'D:/local');
-    assert.equal(await rows.first().locator('input').inputValue(),'/srv/wsldata');
+    assert.equal(await lab.locator('input').inputValue(),'/srv/lab');
     assert.equal(await rows.count(),2);
     assert.equal(await page.locator('#settings-save').isDisabled(),true);
-    const ubuntu=rows.first(),activate=ubuntu.locator('[data-action=activate]');
-    const modal=page.locator('#devices-confirm-dialog');
-    await ubuntu.locator('input').fill('/still-a-draft');
-    assert.equal(await page.locator('#linux-storage-targets input.settings-dirty').count(),1);
+    const ssh=rows.last(),activate=ssh.locator('[data-action=activate]');
+    await lab.locator('input').fill('/still-a-draft');
     await activate.click();
-    await modal.waitFor({state:'visible'});
-    assert.equal(await page.locator('#devices-confirm-title').textContent(),'接入 WSL');
+    await page.locator('#devices-confirm-dialog').waitFor({state:'visible'});
     assert.deepEqual(await page.evaluate(()=>serverOps),[]);
     await page.locator('#devices-confirm-cancel').click();
-    assert(await page.locator('#settings-dialog').isVisible());
-    assert.equal(await ubuntu.locator('input').inputValue(),'/still-a-draft');
-    for(const action of ['activate','reconnect','restore']){
-      await ubuntu.locator('[data-action='+action+']').click();
-      await modal.waitFor({state:'visible'});
-      await page.locator('#devices-confirm-apply').click();
-      await page.locator('#devices-confirm-apply').waitFor({state:'hidden'});
-      await page.locator('#devices-confirm-cancel').click();
-      assert.equal(await ubuntu.locator('.server-state').textContent(),action==='restore'?'已断开':'已接入');
-      assert.equal(await ubuntu.locator('input').inputValue(),'/still-a-draft');
-    }
-    assert.deepEqual(await page.evaluate(()=>serverOps),['activate','reconnect','restore'].map(action=>({
-      targets:['wsl:test'],action,revision:'list-v1'
-    })));
-    assert.equal(await page.evaluate(()=>serverWrites.length),2);
-    await page.evaluate(async()=>{testDevices[0].state='offline';await InspectorConnectionControls.poll();});
-    assert.equal(await ubuntu.locator('.server-state').textContent(),'未运行');
-    assert.equal(await activate.isVisible(),false);
-    assert.equal(await ubuntu.locator('input').inputValue(),'/still-a-draft');
-    const ssh=rows.last();
     await ssh.locator('[data-action=activate]').click();
     await page.locator('#devices-confirm-apply').click();
     await page.locator('#devices-confirm-title').filter({hasText:'现在重新连接 Codex？'}).waitFor();
-    assert.equal(await page.evaluate(()=>serverOps.length),4,'Follow-up reconnect still needs confirmation');
+    assert.deepEqual(await page.evaluate(()=>serverOps.map(op=>[op.action,...op.targets])),
+      [['activate','remote-ssh-discovered:wsl-local']]);
     await page.locator('#devices-confirm-cancel').click();
     assert.equal(await ssh.locator('.server-state').textContent(),'待重连');
-    assert.equal(await ssh.locator('.server-remove').isVisible(),false);
-    assert.equal(await ubuntu.locator('input').inputValue(),'/still-a-draft');
+    assert.equal(await lab.locator('input').inputValue(),'/still-a-draft');
     await page.evaluate(async()=>{
       await setInterfaceLanguage('en',{persist:false});
-      document.querySelector('#linux-storage-targets li:first-child h4').textContent='Long-distribution-name-'.repeat(5);
+      document.querySelector('#linux-storage-targets li:first-child h4').textContent='Long-server-name-'.repeat(5);
     });
     assert.equal(await ssh.locator('[data-action=reconnect]').textContent(),'Reconnect');
     assert.equal(await ssh.locator('label').textContent(),'Data folder');
@@ -514,6 +465,11 @@ async function checkServerSettings(context){
           controls.slice(i+1).every(b=>a.right<=b.left+1||a.bottom<=b.top+1));
       })),`Device controls overlap at ${width}px`);
     }
+    await page.evaluate(()=>testDevices.splice(2));
+    await detect.click();
+    await page.locator('#server-empty').waitFor();
+    assert.equal(await rows.count(),0);
+    assert.equal(await page.evaluate(()=>serverOps.length),1);
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }

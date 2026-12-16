@@ -61,9 +61,6 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(self.seen, [("/responses", b'{"input":[]}', "Bearer remote-fixture")])
 
     def setUp(self):
-        wsl = patch("packet_inspector.wsl_connection.LocalWsl.running", return_value=[])
-        wsl.start()
-        self.addCleanup(wsl.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
@@ -213,7 +210,7 @@ class RouterTests(unittest.TestCase):
                 response.read()
         self.assertEqual(self.seen, [])
 
-    def test_background_wsl_reconciliation_after_cutover_keeps_relay_requests_running(self):
+    def test_background_reconciliation_after_cutover_keeps_relay_requests_running(self):
         self.enterContext(patch("packet_inspector.provider_migration.local_writer_before", return_value=False))
         self.first.save_settings({**self.first.settings, "auto_detect_providers": True})
         self.first.sync_providers()
@@ -232,7 +229,7 @@ class RouterTests(unittest.TestCase):
             checking.set()
             release.wait(10)
             return {"targets": [], "warnings": [], "changed": False, "reload_required": False}
-        with patch.object(second.wsl, "reconcile_sessions", side_effect=synchronize):
+        with patch.object(second, "sync_providers", side_effect=synchronize):
             self.assertEqual(self.switch(second.worker_id)[0], 200)
             self.assertTrue(checking.wait(5), "New worker should reconcile after the committed switch")
             self.assertEqual(observed, [(second.worker_id, False)])
