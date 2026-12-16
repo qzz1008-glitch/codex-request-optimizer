@@ -23,6 +23,52 @@ function contrastRatio(first,second){
   return (Math.max(...levels)+.05)/(Math.min(...levels)+.05);
 }
 
+async function checkActionPalette(context){
+  const page=await context.newPage();
+  try{
+    await page.goto('http://appearance.test/');
+    await page.locator('#compression-connect[aria-pressed=true]').waitFor();
+    await page.locator('#view-sharing').click();
+    await page.locator('#quota-generate').waitFor({state:'visible'});
+    for(const theme of ['light','dark']){
+      await page.evaluate(theme=>uiAppearance.previewTheme(theme),theme);
+      for(const reduced of [false,true]){
+        await page.emulateMedia({reducedMotion:reduced?'reduce':'no-preference'});
+        const result=await page.evaluate(()=>{
+          const groups=[document.querySelector('#request-compression'),...document.querySelectorAll('.sharing-switch')];
+          const resolveMotion=()=>{
+            for(const group of groups)for(const effect of group.getAnimations({subtree:true}))effect.finish();
+          };
+          resolveMotion();
+          const targets=groups.slice(1).map(group=>group.querySelector('[aria-pressed=false]'));
+          const initial=targets.map(node=>node.offsetLeft);
+          for(const button of targets)button.click();
+          const slides=groups.slice(1).map(group=>group.getAnimations({subtree:true}).some(a=>a.transitionProperty==='translate'));
+          resolveMotion();
+          const markers=groups.map(group=>{
+            const active=group.querySelector('[aria-pressed=true]'),marker=getComputedStyle(group,'::before');
+            return {fits:parseFloat(marker.width)===active.offsetWidth&&parseFloat(marker.height)===active.offsetHeight,
+              visible:marker.opacity==='1',shifted:marker.translate!=='none',last:active===group.lastElementChild,
+              background:marker.backgroundColor,text:getComputedStyle(active).color};
+          });
+          return {markers,slides,stable:targets.every((node,i)=>node.offsetLeft===initial[i]&&node.getAttribute('aria-pressed')==='true')};
+        });
+        assert(result.stable,'Sharing actions keep their hit targets while switching');
+        assert.deepEqual(result.slides,[!reduced,!reduced]);
+        for(const marker of result.markers){
+          assert(marker.visible&&marker.fits&&marker.shifted===marker.last,'Selection covers only its own button');
+          assert(contrastRatio(marker.text,marker.background)>=4.5);
+        }
+        const action=await styles(page,reduced?'#quota-generate':'#quota-activate');
+        assert(contrastRatio(action.text,action.background)>=4.5);
+        assert.equal(luminance(action.background)>luminance(action.text),theme==='light','The button uses a tinted surface in both themes');
+      }
+    }
+    // This context also checks the initial Records → Trends transition on a new page.
+    await page.locator('#view-records').click();
+  }finally{await page.close();}
+}
+
 async function checkLogoMotion(page){
   await page.bringToFront();
   await page.locator('#compression-connect[aria-pressed=true]').waitFor();
@@ -740,6 +786,7 @@ async function run(){
     await checkServerSettings(context);
     await checkServerSettings(context,{fallback:true});
     status.profile.active=true;
+    await checkActionPalette(context);
     const page=await context.newPage(),tray=await context.newPage(),errors=[];
     for(const view of [page,tray])view.on('pageerror',error=>errors.push(error.message));
     await Promise.all([page.goto('http://appearance.test/'),tray.goto('http://appearance.test/tray.html')]);
