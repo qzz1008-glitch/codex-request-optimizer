@@ -58,9 +58,25 @@ async function run(){
  const footer=page.locator('.record-summary:not([inert]):visible > span');
  const recordsFooter=await footer.allTextContents();
  assert.equal(recordsFooter[1],'2 个会话');
+ async function checkTrendLayout(){
+   await page.waitForFunction(()=>workspaceView==='trends'&&$('token-trend-view').getBoundingClientRect().right<=innerWidth+1);
+   const layout=await page.evaluate(()=>{
+     const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+     const sidebar=rect('.sessions-sidebar'),charts=rect('#trend-charts'),axis=rect('#trend-time-axis');
+     const legend=rect('.trend-event-legend'),slider=rect('#trend-range-slider'),bar=rect('.trend-toolbar');
+     const plot=getComputedStyle($('trend-charts')),row=getComputedStyle($('session-list').querySelector('.session-item'));
+     return {
+       flat: [plot,row].every(style=>style.borderRadius==='0px'&&style.boxShadow==='none'),
+       fullWidth: Math.abs(charts.left-sidebar.right)<=1&&Math.abs(charts.right-innerWidth)<=1,
+       belowAxis: axis.bottom<=bar.top&&bar.bottom===sidebar.bottom&&legend.top>=bar.top&&slider.top>=bar.top,
+       sameLine: legend.right<=slider.left&&legend.bottom>slider.top&&slider.bottom>legend.top&&slider.right<=bar.right
+     };
+   });
+   assert.deepEqual(layout,{flat:true,fullWidth:true,belowAxis:true,sameLine:true});
+ }
  async function clickPoint(key,n){
    await page.click('#view-trends');
-   await page.waitForFunction(()=>workspaceView==='trends'&&$('token-trend-view').getBoundingClientRect().right<=innerWidth+1);
+   await checkTrendLayout();
    assert.deepEqual(await footer.allTextContents(),['保护次数 1,234','平均上下文 146,790 Token']);
    const {x,y}=await page.evaluate(({key,n})=>{
      tokenTrendView.render();
@@ -96,12 +112,14 @@ async function run(){
  assert.equal(await page.evaluate(()=>state.packets.at(-1).id===state.selected&&state.packets[0].id===fixture.rows[179].id),true);
  assert.deepEqual(await page.evaluate(()=>fixture.opened),['test-180','test-22']);
  assert.equal(await page.evaluate(()=>fixture.summaryCalls),1);
+ await page.setViewportSize({width:1200,height:720});
  await page.evaluate(()=>{
    uiI18n.setLanguage('en',{persist:false});
    state.status.storage.count=0;
    renderRecordScope();
    setWorkspaceView('trends');
  });
+ await checkTrendLayout();
  assert.deepEqual(await footer.allTextContents(),['Protection triggers 0','Average context — Token']);
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({navigation:'passed'}));
