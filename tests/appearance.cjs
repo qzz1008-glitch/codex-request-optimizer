@@ -376,7 +376,7 @@ async function checkSettingsOpening(context){
     assert.deepEqual(await tabs.allInnerTexts(),titles);
     assert.equal(await dialog.locator('.settings-content h3').count(),0,'Only the navigation shows the category titles');
     const frame=await dialog.boundingBox(),footer=await dialog.locator('.settings-footer').boundingBox();
-    assert.deepEqual([frame.width,frame.height],[640,496]);
+    assert.deepEqual([frame.width,frame.height],[768,496]);
     const rail=await nav.boundingBox();
     assert(rail.height>rail.width&&frame.y>=0&&frame.y+frame.height<=720);
     await checkLabels();

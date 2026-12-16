@@ -559,16 +559,16 @@
           <span id="packet-size-protection-label" class="settings-key">大小保护</span>
           <p id="packet-size-protection-hint" class="settings-note">通过大小预测、超限压缩等机制控制请求大小</p>
         </div>
-        <div class="settings-controls settings-compound-controls">
+        <div class="settings-controls">
           <div class="settings-switch" data-settings-field="packet_size_protection_enabled"><input id="packet-size-protection" type="checkbox" switch role="switch" aria-labelledby="packet-size-protection-label" aria-controls="budget" aria-describedby="packet-size-protection-hint"></div>
-          <div class="settings-inline-fields">
-            <div class="settings-inline-field" data-settings-field="budget">
-              <label id="budget-label" for="budget">大小上限</label>
-              <label class="settings-value-unit">
-                <input id="budget" type="number" min="50.001" max="134217.728" step="0.001" value="1000" aria-labelledby="budget-label" aria-describedby="budget-unit" required disabled>
-                <span id="budget-unit">KB</span>
-              </label>
-            </div>
+        </div>
+        <div class="settings-subrow">
+          <label class="settings-subkey" id="budget-label" for="budget">大小上限</label>
+          <div class="settings-controls" data-settings-field="budget">
+            <label class="settings-value-unit">
+              <input id="budget" type="number" min="50.001" max="134217.728" step="0.001" value="1000" aria-labelledby="budget-label" aria-describedby="budget-unit" required disabled>
+              <span id="budget-unit">KB</span>
+            </label>
           </div>
         </div>
       </div>
@@ -589,23 +589,25 @@
           <span id="capacity-retry-label" class="settings-key">容量重试</span>
           <p id="capacity-retry-hint" class="settings-note">模型容量不足时等待后重试</p>
         </div>
-        <div class="settings-controls settings-compound-controls">
+        <div class="settings-controls">
           <div class="settings-switch" data-settings-field="capacity_retry_enabled"><input id="capacity-retry" type="checkbox" switch role="switch" aria-labelledby="capacity-retry-label" aria-controls="capacity-retry-count capacity-retry-delay" aria-describedby="capacity-retry-hint"></div>
-          <div class="settings-inline-fields">
-            <div class="settings-inline-field" data-settings-field="capacity_retry_max_retries">
-              <label id="capacity-retry-count-label" for="capacity-retry-count">重试次数</label>
-              <label class="settings-value-unit">
-                <input id="capacity-retry-count" type="number" min="1" max="99" step="1" value="15" inputmode="numeric" aria-labelledby="capacity-retry-count-label" aria-describedby="capacity-retry-count-unit" required disabled>
-                <span id="capacity-retry-count-unit">次</span>
-              </label>
-            </div>
-            <div class="settings-inline-field" data-settings-field="capacity_retry_delay_seconds">
-              <label id="capacity-retry-delay-label" for="capacity-retry-delay">等待时间</label>
-              <label class="settings-value-unit">
-                <input id="capacity-retry-delay" type="number" min="1" max="99" step="1" value="30" inputmode="numeric" aria-labelledby="capacity-retry-delay-label" aria-describedby="capacity-retry-delay-unit" required disabled>
-                <span id="capacity-retry-delay-unit">秒</span>
-              </label>
-            </div>
+        </div>
+        <div class="settings-subrow">
+          <label class="settings-subkey" id="capacity-retry-count-label" for="capacity-retry-count">重试次数</label>
+          <div class="settings-controls" data-settings-field="capacity_retry_max_retries">
+            <label class="settings-value-unit">
+              <input id="capacity-retry-count" type="number" min="1" max="99" step="1" value="15" inputmode="numeric" aria-labelledby="capacity-retry-count-label" aria-describedby="capacity-retry-count-unit" required disabled>
+              <span id="capacity-retry-count-unit">次</span>
+            </label>
+          </div>
+        </div>
+        <div class="settings-subrow">
+          <label class="settings-subkey" id="capacity-retry-delay-label" for="capacity-retry-delay">等待时间</label>
+          <div class="settings-controls" data-settings-field="capacity_retry_delay_seconds">
+            <label class="settings-value-unit">
+              <input id="capacity-retry-delay" type="number" min="1" max="99" step="1" value="30" inputmode="numeric" aria-labelledby="capacity-retry-delay-label" aria-describedby="capacity-retry-delay-unit" required disabled>
+              <span id="capacity-retry-delay-unit">秒</span>
+            </label>
           </div>
         </div>
       </div>
@@ -614,16 +616,16 @@
           <span id="bad-request-retry-label" class="settings-key">异常重试</span>
           <p id="bad-request-retry-hint" class="settings-note">遇到通用 Bad Request 时自动重试</p>
         </div>
-        <div class="settings-controls settings-compound-controls">
+        <div class="settings-controls">
           <div class="settings-switch" data-settings-field="bad_request_retry_enabled" data-hint="仅重试通用 Bad Request；字段或参数错误保持原样"><input id="bad-request-retry" type="checkbox" switch role="switch" aria-labelledby="bad-request-retry-label" aria-controls="bad-request-retry-count" aria-describedby="bad-request-retry-hint"></div>
-          <div class="settings-inline-fields">
-            <div class="settings-inline-field" data-settings-field="bad_request_retry_max_retries">
-              <label id="bad-request-retry-count-label" for="bad-request-retry-count">重试次数</label>
-              <label class="settings-value-unit">
-                <input id="bad-request-retry-count" type="number" min="1" max="9" step="1" value="3" inputmode="numeric" aria-labelledby="bad-request-retry-count-label" aria-describedby="bad-request-retry-count-unit" required disabled>
-                <span id="bad-request-retry-count-unit">次</span>
-              </label>
-            </div>
+        </div>
+        <div class="settings-subrow">
+          <label class="settings-subkey" id="bad-request-retry-count-label" for="bad-request-retry-count">重试次数</label>
+          <div class="settings-controls" data-settings-field="bad_request_retry_max_retries">
+            <label class="settings-value-unit">
+              <input id="bad-request-retry-count" type="number" min="1" max="9" step="1" value="3" inputmode="numeric" aria-labelledby="bad-request-retry-count-label" aria-describedby="bad-request-retry-count-unit" required disabled>
+              <span id="bad-request-retry-count-unit">次</span>
+            </label>
           </div>
         </div>
       </div>
@@ -641,7 +643,12 @@
             <label for="manual-zstd-level"><input id="manual-zstd-level" type="radio" name="zstd-level-mode" value="manual" checked disabled><span>手动</span></label>
           </fieldset>
           <input id="zstd-level" type="hidden" value="3" disabled>
-          <button id="zstd-level-open" class="zstd-level-trigger" type="button" data-settings-field="zstd_level" aria-labelledby="zstd-level-label zstd-level-value" aria-haspopup="dialog" aria-controls="zstd-level-dialog" aria-expanded="false" disabled><span id="zstd-level-value">3级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="settings-subrow">
+          <span id="zstd-level-key" class="settings-subkey">压缩等级</span>
+          <div class="settings-controls">
+            <button id="zstd-level-open" class="zstd-level-trigger" type="button" data-settings-field="zstd_level" aria-labelledby="zstd-level-label zstd-level-key zstd-level-value" aria-haspopup="dialog" aria-controls="zstd-level-dialog" aria-expanded="false" disabled><span id="zstd-level-value">3级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          </div>
         </div>
       </div>
       <div class="settings-row">
@@ -656,7 +663,12 @@
             <label for="manual-image-zstd-level"><input id="manual-image-zstd-level" type="radio" name="image-zstd-level-mode" value="manual" checked disabled><span>手动</span></label>
           </fieldset>
           <input id="image-zstd-level" type="hidden" value="6" disabled>
-          <button id="image-zstd-level-open" class="zstd-level-trigger" type="button" data-settings-field="image_zstd_level" aria-labelledby="image-zstd-level-label image-zstd-level-value" aria-haspopup="dialog" aria-controls="zstd-level-dialog" aria-expanded="false" disabled><span id="image-zstd-level-value">6级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="settings-subrow">
+          <span id="image-zstd-level-key" class="settings-subkey">压缩等级</span>
+          <div class="settings-controls">
+            <button id="image-zstd-level-open" class="zstd-level-trigger" type="button" data-settings-field="image_zstd_level" aria-labelledby="image-zstd-level-label image-zstd-level-key image-zstd-level-value" aria-haspopup="dialog" aria-controls="zstd-level-dialog" aria-expanded="false" disabled><span id="image-zstd-level-value">6级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          </div>
         </div>
       </div>
     </section>
@@ -668,10 +680,15 @@
             <p id="context-window-hint" class="settings-note">单次请求可用的上下文上限，未设置时使用<button id="context-defaults-open" type="button" aria-haspopup="dialog" aria-controls="context-defaults-dialog">模型默认值</button></p>
           </div>
           <div class="settings-controls">
-            <div class="context-value-controls">
+            <div class="settings-switch">
               <input id="context-custom" type="checkbox" switch role="switch" aria-labelledby="context-label" aria-controls="context-tokens" aria-describedby="context-window-hint" disabled>
+            </div>
+          </div>
+          <div class="settings-subrow">
+            <label id="context-tokens-label" class="settings-subkey" for="context-tokens">窗口大小</label>
+            <div class="settings-controls">
               <label class="context-value settings-value-unit">
-                <input id="context-tokens" type="number" min="4" max="10000" step="0.001" placeholder="默认" required aria-labelledby="context-label" aria-describedby="context-unit context-window-hint" disabled>
+                <input id="context-tokens" type="number" min="4" max="10000" step="0.001" placeholder="默认" required aria-labelledby="context-tokens-label" aria-describedby="context-unit context-window-hint" disabled>
                 <span id="context-unit">k</span>
               </label>
             </div>
@@ -683,10 +700,15 @@
             <p id="context-compact-hint" class="settings-note">触发会话压缩的上下文阈值，未设置时为窗口上限的 90%</p>
           </div>
           <div class="settings-controls">
-            <div class="context-value-controls">
+            <div class="settings-switch">
               <input id="compact-custom" type="checkbox" switch role="switch" aria-labelledby="compact-label" aria-controls="compact-tokens" aria-describedby="context-compact-hint" disabled>
+            </div>
+          </div>
+          <div class="settings-subrow">
+            <label id="compact-tokens-label" class="settings-subkey" for="compact-tokens">触发用量</label>
+            <div class="settings-controls">
               <label class="context-value settings-value-unit">
-                <input id="compact-tokens" type="number" min="1" max="10000" step="0.001" placeholder="默认" required aria-labelledby="compact-label" aria-describedby="compact-unit context-compact-hint" disabled>
+                <input id="compact-tokens" type="number" min="1" max="10000" step="0.001" placeholder="默认" required aria-labelledby="compact-tokens-label" aria-describedby="compact-unit context-compact-hint" disabled>
                 <span id="compact-unit">k</span>
               </label>
             </div>
@@ -733,24 +755,29 @@
             <span id="proxy-settings-label" class="settings-key">出口代理</span>
             <p id="proxy-detection-warning" class="settings-note" role="status" hidden></p>
           </div>
-          <div class="settings-controls proxy-controls">
+          <div class="settings-controls">
             <fieldset id="proxy-mode" class="image-mode-pills">
               <legend class="sr-only">代理模式</legend>
               <label><input type="radio" name="proxy-mode" value="auto" checked><span>自动</span></label>
               <label><input type="radio" name="proxy-mode" value="manual"><span>手动</span></label>
             </fieldset>
-            <div id="proxy-detected" class="proxy-address-field">
-              <label class="sr-only" for="proxy-detected-address">代理地址</label><input id="proxy-detected-address" type="text" aria-describedby="proxy-detection-warning" placeholder="直接连接" disabled>
-            </div>
-            <div id="proxy-manual" class="proxy-address-field" hidden>
-              <label class="sr-only" for="proxy-address">代理地址</label><input id="proxy-address" name="proxy-address" type="text" inputmode="url" maxlength="2048" placeholder="http://proxy:8080" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" required disabled>
-            </div>
-            <div class="proxy-test-actions">
-              <output id="proxy-test-result" class="proxy-test-result" role="status" aria-live="polite" aria-atomic="true">
-                <span id="proxy-test-state"></span>
-                <span id="proxy-test-elapsed" hidden></span>
-              </output>
-              <button id="proxy-test" type="button" data-hint="测试当前配置，不保存；不发送对话或 Codex 登录凭据">测试</button>
+          </div>
+          <div class="settings-subrow">
+            <label class="settings-subkey" id="proxy-address-label" for="proxy-detected-address">代理地址</label>
+            <div class="settings-controls proxy-controls">
+              <div id="proxy-detected" class="proxy-address-field">
+                <input id="proxy-detected-address" type="text" aria-describedby="proxy-detection-warning" placeholder="直接连接" disabled>
+              </div>
+              <div id="proxy-manual" class="proxy-address-field" hidden>
+                <input id="proxy-address" name="proxy-address" type="text" inputmode="url" maxlength="2048" placeholder="http://proxy:8080" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" required disabled>
+              </div>
+              <div class="proxy-test-actions">
+                <output id="proxy-test-result" class="proxy-test-result" role="status" aria-live="polite" aria-atomic="true">
+                  <span id="proxy-test-state"></span>
+                  <span id="proxy-test-elapsed" hidden></span>
+                </output>
+                <button id="proxy-test" type="button" data-hint="测试当前配置，不保存；不发送对话或 Codex 登录凭据">测试</button>
+              </div>
             </div>
           </div>
         </div>

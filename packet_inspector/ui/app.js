@@ -2064,6 +2064,7 @@ function fillProxySettings(force=false) {
   }
   const manual=selectedProxyMode()==="manual",detected=proxy.detected;
   $("proxy-manual").hidden=!manual;$("proxy-detected").hidden=manual;
+  $("proxy-address-label").htmlFor=manual?"proxy-address":"proxy-detected-address";
   for(const input of $("proxy-mode").querySelectorAll("input"))input.disabled=settingsSaving;
   $("proxy-address").disabled=settingsSaving||!manual;
   const testing=$("proxy-test").getAttribute("aria-busy")==="true";

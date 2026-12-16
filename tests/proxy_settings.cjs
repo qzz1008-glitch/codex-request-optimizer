@@ -188,6 +188,9 @@ let browser,cases=0;
       assert.equal(await page.locator('#proxy-detection-warning').isVisible(),mode==='auto');
       await page.locator('#proxy-test').scrollIntoViewIfNeeded();
       const address=mode==='auto'?'#proxy-detected-address':'#proxy-address';
+      const addressLabel=proxyRow.locator('#proxy-address-label');
+      assert(await addressLabel.isVisible());
+      assert.equal(await addressLabel.evaluate(label=>'#'+label.control.id),address);
       const controls=await proxyRow.locator('#proxy-settings-label,#proxy-mode,'+address+',#proxy-test').evaluateAll(nodes=>nodes.map(node=>{
         const {x,y,width,height}=node.getBoundingClientRect();
         if(node.id!=='proxy-settings-label')return {x,y,width,height};

@@ -215,6 +215,9 @@ async function run(){
   for(const language of ['zh','en']){
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});renderContextPlaceholders();settingsLanguage=language;settingsBaseline=readSettingsDraft();},language);
     const names=await settings.locator('.settings-key').allTextContents();
+    assert.deepEqual(await settings.locator('.settings-subkey').allTextContents(),language==='zh'
+      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','窗口大小','触发用量','代理地址']
+      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Window size','Token threshold','Proxy address']);
     if(language==='zh'){
       assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),[],'Every Chinese setting name has four characters');
     }else{
@@ -245,25 +248,40 @@ async function run(){
     for(const width of [320,540,600,1120]){
       await page.setViewportSize({width,height:900});
       await go('compression');
-      assert(await settings.locator('#compression-settings .settings-controls').evaluateAll(groups=>groups.every(group=>{
+      assert(await settings.locator('#compression-settings .settings-row').evaluateAll(groups=>groups.length===2&&groups.every(group=>{
         const [mode,level]=[group.querySelector('fieldset'),group.querySelector('button')].map(node=>node.getBoundingClientRect());
         return mode.bottom<level.top&&Math.abs(mode.right-level.right)<1;
       })),`Compression levels follow their mode selectors at ${width}px in ${language}`);
-      const rows=await measureAcrossPanels('.settings-row',nodes=>nodes.map(row=>{
+      const rows=await measureAcrossPanels('.settings-row',nodes=>nodes.map((row,index)=>{
         const [caption,controls]=row.children,key=row.querySelector('.settings-key');
         const names=caption.getBoundingClientRect(),values=controls.getBoundingClientRect();
         const label=key.getBoundingClientRect(),hint=row.querySelector('.settings-note:not([hidden])')?.getBoundingClientRect();
+        const hasDivider=node=>getComputedStyle(node,'::before').height==='1px';
+        const divider=hasDivider(row)||(row===row.parentElement.firstElementChild&&hasDivider(row.parentElement));
+        const subrows=[...row.querySelectorAll('.settings-subrow')].map(sub=>{
+          const text=sub.querySelector('.settings-subkey').getBoundingClientRect();
+          const field=sub.querySelector('.settings-value-unit,button').getBoundingClientRect();
+          return {indent:text.left-label.left,right:field.right-values.right,
+            below:text.top>=Math.max(names.bottom,values.bottom),divider:hasDivider(sub)};
+        });
         return {name:key.textContent,x:label.left,below:!hint||hint.top>=label.bottom&&hint.left===label.left,
+          subrows,dividerCorrect:divider===(index>0),
           aligned:Math.abs(values.right-row.getBoundingClientRect().right)<1,
           separate:names.right<values.left||names.bottom<values.top};
       }));
-      for(const {name,x,below,aligned,separate} of rows){
+      const indent=rows.flatMap(row=>row.subrows)[0].indent;
+      for(const {name,x,below,aligned,separate,subrows,dividerCorrect} of rows){
         assert.equal(x,rows[0].x,name+' aligns with the left column');
         assert(below,name+' keeps its description beneath the title');
         assert(aligned&&separate,name+' keeps the controls on the right without overlapping the caption');
+        assert(dividerCorrect,name+' has a separator only when another setting precedes it');
+        for(const sub of subrows){
+          assert(sub.below&&!sub.divider&&sub.indent===indent&&indent>0,name+' groups and indents secondary fields');
+          assert(Math.abs(sub.right)<1,name+' aligns secondary controls with the primary control');
+        }
       }
       await go('request-protection');
-      const groups=await settings.locator('.settings-compound-controls').evaluateAll(nodes=>nodes.map(group=>
+      const groups=await settings.locator('#request-protection-settings .settings-row:has(.settings-subrow)').evaluateAll(nodes=>nodes.map(group=>
         [...group.querySelectorAll('input[switch],.settings-value-unit')].map(node=>{
           const {top,right,bottom}=node.getBoundingClientRect();
           return {top,right,bottom};
@@ -274,11 +292,11 @@ async function run(){
         if(index)assert(rect.top>group[index-1].bottom,'Each dependent value occupies a line below the switch');
       }
       await go('context');
-      const contextRows=await settings.locator('.context-value-controls').evaluateAll(rows=>rows.map(row=>{
-        const [toggle,field]=Array.from(row.children,child=>child.getBoundingClientRect());
+      const contextRows=await settings.locator('#context-settings .settings-row').evaluateAll(rows=>rows.map(row=>{
+        const [toggle,field]=Array.from(row.querySelectorAll('input[switch],.settings-value-unit'),child=>child.getBoundingClientRect());
         return {fieldLeft:field.left,aligned:toggle.bottom<field.top&&Math.abs(toggle.right-field.right)<1};
       }));
-      assert(contextRows.every(row=>row.aligned&&row.fieldLeft===contextRows[0].fieldLeft),'Context fields line up below their switches');
+      assert(contextRows.length===2&&contextRows.every(row=>row.aligned&&row.fieldLeft===contextRows[0].fieldLeft),'Context fields line up below their switches');
       const unitFields=await measureAcrossPanels('.settings-value-unit',fields=>fields.map(field=>{
         const [input,unit]=field.children;
         const box=field.getBoundingClientRect(),number=input.getBoundingClientRect(),suffix=unit.getBoundingClientRect();

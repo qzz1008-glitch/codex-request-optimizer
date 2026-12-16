@@ -1123,6 +1123,8 @@ const uiI18n = (() => {
     "上下文设置":"Context settings",
     "有效上下文":"Context window",
     "窗口上限":"Context window",
+    "窗口大小":"Window size",
+    "触发用量":"Token threshold",
     "窗口上限（k）":"Context window (k)",
     "压缩阈值（k）":"Compaction threshold (k)",
     "单次请求可用的上下文上限，未设置时使用":"Maximum usable context per request. If unset, uses ",
