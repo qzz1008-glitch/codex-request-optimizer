@@ -29,13 +29,14 @@ async function checkActionFocus(page,tray){
   const checkFocus=async (button,keyboard=true)=>{
     const actual=await button.evaluate(node=>{
       const style=getComputedStyle(node);
-      return {focused:node===document.activeElement,outline:style.outlineStyle,
-        visible:node.matches(':focus-visible'),marker:style.boxShadow.includes('inset')};
+      return {focused:node===document.activeElement,visible:node.matches(':focus-visible'),
+        outline:style.outlineStyle,shadow:style.boxShadow,decoration:style.textDecorationLine};
     });
     assert.ok(actual.focused,button.toString());
     assert.equal(actual.outline,'none',button.toString());
     if(keyboard)assert.ok(actual.visible,button.toString());
-    assert.equal(actual.marker,actual.visible,button.toString());
+    assert.equal(actual.shadow,'none',button.toString());
+    assert.equal(actual.decoration,'none',button.toString());
   };
   await gear.click();
   await dialog.waitFor({state:'visible'});
@@ -43,6 +44,9 @@ async function checkActionFocus(page,tray){
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
   await checkFocus(gear);
+  await page.emulateMedia({forcedColors:'active'});
+  await checkFocus(gear);
+  await page.emulateMedia({forcedColors:'none'});
   await page.keyboard.press('Enter');
   await dialog.waitFor({state:'visible'});
   await checkFocus(close);
@@ -56,8 +60,10 @@ async function checkActionFocus(page,tray){
   await close.click();
   await dialog.waitFor({state:'hidden'});
   await checkFocus(gear,false);
+  const idle=await styles(tray,'#tray-restart');
   await tray.locator('#tray-open').press('ArrowDown');
   await checkFocus(tray.locator('#tray-restart'));
+  assert.deepEqual(await styles(tray,'#tray-restart'),idle,'Keyboard focus leaves tray button colors unchanged');
 }
 
 async function checkActionPalette(context){

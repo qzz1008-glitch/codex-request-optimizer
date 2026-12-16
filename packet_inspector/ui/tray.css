@@ -49,8 +49,7 @@ button{display:flex;align-items:center;gap:10px;width:100%;min-height:28px;borde
 button+hr{margin:3px 6px}
 button:hover{background:var(--tray-hover,#f2f4f7)}
 button:active{background:var(--tray-active,#e9edf2)}
-button:focus-visible{outline:none;background:var(--tray-hover,#f2f4f7);box-shadow:inset 0 -2px currentColor}
-@media(forced-colors:active){button:focus-visible{outline:1px dotted CanvasText;outline-offset:-2px}}
+button:focus-visible{outline:none}
 button:disabled{opacity:.6}
 button svg{height:14px;width:14px;flex:none;color:var(--tray-muted,#657083)}
 [data-feedback-source]{display:none!important}
