@@ -77,7 +77,7 @@ async function run(){
   "window.updateRevision=0;window.updateStatusLoading=false;window.settingsOpening=false;window.compressionSaving=false;window.exitSaving=false;window.connectSaving=false;window.connectChecking=false;",
   "window.firstRunChecking=false;window.refreshStatus=async()=>{};window.loadContextSettings=async()=>{};window.readSettingsDraft=()=>({});",
   "window.statusPollInterval=2000;window.fillSettings=()=>{};window.settingsEditing=false;",
-  "window.settingsSaveProgress={total:0,steps:[]};window.renderLanguageSelection=()=>{};window.renderThemeSelection=()=>{};",
+  "window.renderLanguageSelection=()=>{};window.renderThemeSelection=()=>{};",
   "window.renderConnectionActions=()=>{};window.updateSettingsSaveState=()=>{};",
   "window.closeZstdLevelPicker=()=>{};window.discardSettingsDraft=()=>{};",
   "window.fail=error=>{throw error;};",
@@ -90,7 +90,7 @@ async function run(){
   app.match(/^action\("updates-(?:check|install|notes-open)",.*$/gm).join('\n'),
   extract('globalThis.InspectorRestartNotice = {','\nconst $ ='),
   "window.restartNotices=InspectorRestartNotice.create({status:()=>state.status,request:async()=>{},openSettings:async()=>{}});",
-  extract('function setSettingsMessage(','async function runSettingsSaveStep('),
+  extract('function setSettingsMessage(','function updateSettingsSaveState('),
   extract('function finishSettingsSave()','async function saveSettings()'),
   extract('function closeSettings()','const openImagePreview='),
   extract('function message(','function fail(')
@@ -380,8 +380,8 @@ async function run(){
  await page.setViewportSize({width:1280,height:900});
  await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
  const settingsIds=['settings-dialog','settings-save','settings-restore','context-settings'],beforeSave=await geometry(page,settingsIds);
- const checkFooterMessage=async(selector='.help')=>{
-  const aligned=await page.locator('#settings-inline-feedback '+selector).evaluate(node=>{
+ const checkFooterMessage=async()=>{
+  const aligned=await page.locator('#settings-inline-feedback .help').evaluate(node=>{
    const range=document.createRange();range.selectNodeContents(node);
    const text=range.getBoundingClientRect(),restore=document.getElementById('settings-restore').getBoundingClientRect();
    const gap=parseFloat(getComputedStyle(node.closest('.settings-footer')).columnGap);
@@ -393,24 +393,19 @@ async function run(){
  await checkFooterMessage();
  await page.evaluate(()=>{
   settingsSaving=true;
-  settingsSaveProgress={total:6,steps:Array.from({length:6},(_,i)=>({label:'Saving section '+i,state:i===5?'error':i===4?'running':'done'}))};
   renderSettingsSaveProgress();setSettingsMessage('正在保存设置… 2/3');
  });
- await noPopup(page);assert.equal(await page.locator('#settings-inline-feedback').getAttribute('role'),'alert');
- assert.equal(await page.locator('#settings-inline-feedback .settings-save-log li').count(),6);
+ await noPopup(page);
+ const footerMessage=page.locator('#settings-inline-feedback');
+ assert.equal(await footerMessage.getAttribute('role'),'status');
+ assert.equal(await footerMessage.textContent(),'正在保存设置… 2/3');
  await checkFooterMessage();
- await checkFooterMessage('.settings-save-log li:last-child .settings-step-label');
- assert.equal(/处理中|已保存|失败/.test(await page.locator('#settings-inline-feedback .settings-save-log').textContent()),false,'progress rows have no separate status text');
- assert.equal(await page.locator('.settings-step-state').count(),0);
  assert.equal(await page.locator('#settings-inline-feedback [id]').count(),0);
  assert.deepEqual(await geometry(page,settingsIds),beforeSave);
- await page.evaluate(()=>{settingsSaving=false;finishSettingsSave();});
+ await page.evaluate(()=>{settingsSaving=false;renderSettingsSaveProgress();finishSettingsSave();});
  await noPopup(page);assert(await page.locator('#settings-dialog').evaluate(node=>node.open));
- assert.equal((await page.locator('#settings-inline-feedback').textContent()).trim(),'设置已保存。');
- assert.equal(await page.locator('#settings-inline-feedback .settings-save-log').count(),0,'successful saves leave only the confirmation');
+ assert.equal(await footerMessage.textContent(),'设置已保存。');
  await checkFooterMessage();
- assert.equal(await page.locator('#settings-save-log li').count(),0);
- assert.equal(await page.locator('#settings-save-log').evaluate(node=>node.hidden),true);
  assert.deepEqual(await geometry(page,settingsIds),beforeSave);cases++;
  for(const id of ['entry-port-message','context-message','image-isolation-message','storage-dir-message']){
   await page.evaluate(id=>{setSettingsMessage('');feedbackText(id,'Synthetic field error: '+id,true);},id);await noPopup(page);
@@ -431,6 +426,13 @@ async function run(){
  assert.equal(await page.locator('#settings-restart-dialog').count(),0);
  assert(await page.locator('#restart-notice').isVisible());
  assert.deepEqual(await geometry(page,settingsIds.slice(0,3)),beforeSave.slice(0,3),'showing pending items keeps the dialog and footer stable');
+ const longFailure='保存失败：\n'+'无法写入设置目录。'.repeat(20);
+ await page.evaluate(text=>setSettingsMessage(text,true),longFailure);await noPopup(page);
+ assert.equal(await footerMessage.getAttribute('role'),'alert');
+ assert.equal(await footerMessage.textContent(),longFailure);
+ assert(await footerMessage.evaluate(node=>node.scrollWidth>node.clientWidth&&node.scrollHeight<=node.clientHeight+1&&
+  getComputedStyle(node).textOverflow==='ellipsis'&&node.hasAttribute('data-hint-overflow')),'long errors use one line and keep the full hover text');
+ assert.deepEqual(await geometry(page,settingsIds.slice(0,3)),beforeSave.slice(0,3));cases++;
  await page.evaluate(()=>closeSettings());await noPopup(page);
  assert(await page.locator('#settings-restart-dot').isVisible());
  assert.equal(await page.locator('#connection-inline-feedback').count(),0);cases++;

@@ -624,7 +624,6 @@ let settingsEditing = false, settingsSaving = false, settingsOpening = null, set
 let linkSaving = "", linkRevision = 0;
 let settingsBaseline = null, settingsLanguage = null;
 let interfaceLanguageRevision = 0;
-let settingsSaveProgress = {total:0,steps:[]};
 const directoryOpening = new Set();
 // Offline benchmarks, three randomized passes per level. Columns: level,
 // size reduction below / at least 1,500,000 B (%), single-compression median (ms).
@@ -2803,27 +2802,6 @@ function setSettingsMessage(text,error=false) {
 function renderSettingsSaveProgress() {
   $("settings-save").setAttribute("aria-busy",String(settingsSaving));
   $("settings-save-label").textContent=t(settingsSaving?"保存中":"保存");
-  const log=$("settings-save-log"),icons={running:"…",done:"✓",error:"×"};
-  log.replaceChildren(...settingsSaveProgress.steps.map(step=>{
-    const item=el("li");item.dataset.state=step.state;
-    const icon=el("span","settings-step-icon",icons[step.state]);icon.setAttribute("aria-hidden","true");
-    item.append(icon,el("span","settings-step-label",t(step.label)));
-    return item;
-  }));
-  log.hidden=!settingsSaveProgress.steps.length;log.scrollTop=log.scrollHeight;
-  if(settingsSaving) {
-    const completed=settingsSaveProgress.steps.filter(step=>step.state==="done").length;
-    setSettingsMessage(()=>t("正在保存设置…")+" "+completed+"/"+settingsSaveProgress.total);
-  }
-}
-function resetSettingsSaveProgress() {
-  settingsSaveProgress={total:0,steps:[]};renderSettingsSaveProgress();
-}
-async function runSettingsSaveStep(label,apply) {
-  const step={label,state:"running"};settingsSaveProgress.steps.push(step);renderSettingsSaveProgress();
-  try {await apply();step.state="done";}
-  catch(error) {step.state="error";throw error;}
-  finally {renderSettingsSaveProgress();}
 }
 function updateSettingsSaveState(clearMessage=true) {
   const changed=new Set(settingsEditing?changedSettings():[]),dirty=changed.size>0;
@@ -2841,7 +2819,6 @@ function updateSettingsSaveState(clearMessage=true) {
   if(state.status)renderEntryPortStatus();
 }
 function finishSettingsSave() {
-  resetSettingsSaveProgress();
   setSettingsMessage("设置已保存。");
   restartNotices.ingest();
 }
@@ -2888,70 +2865,57 @@ async function saveSettings() {
   const contextChanged=contextSettings&&["context_tokens","compact_tokens"].some(key=>changed.has(key));
   const portChanged=s.entry_port&&changed.has("entry_port");
   const proxyChanged=s.proxy_settings&&changed.has("proxy_settings");
+  const steps=[];
+  if(proxyChanged)steps.push(async()=>{
+    state.status.proxy_settings=await api("/api/proxy-settings",JSON.parse(draft.proxy_settings));
+    fillProxySettings(true);
+    settingsBaseline.proxy_settings=proxySettingsDraft();
+  });
+  if(entries.length)steps.push(async()=>{
+    const values=Object.fromEntries(entries.map(([,key,value])=>[key,value]));
+    const result=await api("/api/settings",values);
+    state.status={...state.status,...result};
+    restartNotices.ingest();
+    if(entries.some(([field])=>["image_analysis_mode","capacity_retry_enabled","capacity_retry_max_retries","linux_data_directories"].includes(field)))
+      globalThis.InspectorConnectionControls?.poll?.();
+    for(const [field] of entries)settingsBaseline[field]=draft[field];
+  });
+  if(contextChanged)steps.push(async()=>{
+    const values=Object.fromEntries(["context_tokens","compact_tokens"].map(key=>[key,draft[key]===null?null:Math.round(Number(draft[key])*1000)]));
+    contextSettings=await api("/api/context-settings",values);
+    restartNotices.adopt(contextSettings.restart_notice);
+    settingsBaseline.context_tokens=draft.context_tokens;settingsBaseline.compact_tokens=draft.compact_tokens;
+  });
+  if(portChanged)steps.push(async()=>{
+    state.status.entry_port=await api("/api/entry-port",{port:Number(draft.entry_port)});
+    restartNotices.adopt(state.status.entry_port.restart_notice);
+    settingsBaseline.entry_port=draft.entry_port;
+  });
+  if(changed.has("language"))steps.push(async()=>{
+    const result=await api("/api/settings",{ui_language:draft.language});
+    if(result.ui_language!==draft.language)throw Error("语言设置未保存，请重试。");
+    state.status={...state.status,...result};
+    try {await setInterfaceLanguage(draft.language);}
+    finally {if(uiI18n.language===draft.language)settingsBaseline.language=draft.language;}
+  });
+  if(changed.has("theme"))steps.push(async()=>{
+    const result=await api("/api/appearance",{theme:draft.theme});
+    if(result.theme!==draft.theme)throw Error("界面主题未保存，请重试。");
+    uiAppearance.setTheme(draft.theme);
+    settingsBaseline.theme=draft.theme;
+  });
   const controls=new Map([...$("settings-dialog").querySelectorAll("input,select,button")].map(node=>[node,node.disabled]));
   let saved=0,error=null;
-  settingsSaveProgress={total:Number(!!entries.length)+Number(!!contextChanged)+Number(!!portChanged)+Number(!!proxyChanged)+Number(changed.has("language"))+Number(changed.has("theme")),steps:[]};
   settingsSaving=true;settingsRevision++;
   $("linux-storage-targets").inert=true;
   for(const node of controls.keys())node.disabled=true;
   $("settings-dialog").setAttribute("aria-busy","true");renderSettingsSaveProgress();
   try {
-    if(proxyChanged) {
-      await runSettingsSaveStep("出口代理",async()=>{
-        state.status.proxy_settings=await api("/api/proxy-settings",JSON.parse(draft.proxy_settings));
-        fillProxySettings(true);
-        settingsBaseline.proxy_settings=proxySettingsDraft();saved++;
-      });
-    }
-    if(entries.length) {
-      const label=entries.some(([field])=>["storage_dir","linux_data_directories"].includes(field))?"存储位置":
-        entries.some(([field])=>field==="image_analysis_mode")?"图片与运行设置":
-        entries.some(([field])=>field==="start_on_login")?"开机启动与运行设置":"运行设置";
-      await runSettingsSaveStep(label,async()=>{
-        const values=Object.fromEntries(entries.map(([,key,value])=>[key,value]));
-        const result=await api("/api/settings",values);
-        state.status={...state.status,...result};
-        restartNotices.ingest();
-        if(entries.some(([field])=>["image_analysis_mode","capacity_retry_enabled","capacity_retry_max_retries","linux_data_directories"].includes(field)))
-          globalThis.InspectorConnectionControls?.poll?.();
-        for(const [field] of entries)settingsBaseline[field]=draft[field];
-        saved++;
-      });
-    }
-    if(contextChanged) {
-      await runSettingsSaveStep("上下文设置",async()=>{
-        const values=Object.fromEntries(["context_tokens","compact_tokens"].map(key=>[key,draft[key]===null?null:Math.round(Number(draft[key])*1000)]));
-        contextSettings=await api("/api/context-settings",values);
-        restartNotices.adopt(contextSettings.restart_notice);
-        settingsBaseline.context_tokens=draft.context_tokens;settingsBaseline.compact_tokens=draft.compact_tokens;
-        saved++;
-      });
-    }
-    if(portChanged) {
-      await runSettingsSaveStep("入口端口",async()=>{
-        state.status.entry_port=await api("/api/entry-port",{port:Number(draft.entry_port)});
-        restartNotices.adopt(state.status.entry_port.restart_notice);
-        settingsBaseline.entry_port=draft.entry_port;saved++;
-      });
-    }
-    if(changed.has("language")) {
-      await runSettingsSaveStep("语言",async()=>{
-        const result=await api("/api/settings",{ui_language:draft.language});
-        if(result.ui_language!==draft.language)throw Error("语言设置未保存，请重试。");
-        state.status={...state.status,...result};
-        try {await setInterfaceLanguage(draft.language);}
-        finally {if(uiI18n.language===draft.language)settingsBaseline.language=draft.language;}
-        saved++;
-      });
-    }
-    if(changed.has("theme")) {
-      await runSettingsSaveStep("界面主题",async()=>{
-        const result=await api("/api/appearance",{theme:draft.theme});
-        if(result.theme!==draft.theme)throw Error("界面主题未保存，请重试。");
-        uiAppearance.setTheme(draft.theme);
-        settingsBaseline.theme=draft.theme;
-        saved++;
-      });
+    for(const apply of steps) {
+      const progress=steps.length>1?` ${saved}/${steps.length}`:"";
+      setSettingsMessage(()=>t("正在保存设置…")+progress);
+      await apply();
+      saved++;
     }
     if(changedSettings().length||legacyImageAnalysisPending())throw Error("有未保存的修改");
   } catch(failure) {error=failure;}
@@ -3196,7 +3160,7 @@ async function openSettings() {
     if(state.status)fillSettings();
     content.inert=stale;
     renderThemeSelection();
-    resetSettingsSaveProgress();
+    renderSettingsSaveProgress();
     renderUpdates();dialog.showModal();restartNotices.render();
     void loadUpdates();
     if(stale){
@@ -4415,7 +4379,7 @@ function discardSettingsDraft() {
   uiAppearance.previewTheme(null);
   renderThemeSelection();
   const restore=setInterfaceLanguage(language,{persist:false});
-  resetSettingsSaveProgress();
+  renderSettingsSaveProgress();
   setProxyTestStatus();
   if(state.status)fillSettings();if(contextSettings)fillContextSettings(contextSettings);renderUpdates();
   setSettingsMessage("");

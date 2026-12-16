@@ -30,7 +30,7 @@ class FeedbackMarkup(HTMLParser):
                 self.targets.add(target)
             else:
                 self.unrouted.append(identifier or attrs.get('class', tag))
-        if (identifier.endswith('-message') or identifier in {'notice', 'tray-error', 'list-loading', 'settings-save-log'}) and not covered:
+        if (identifier.endswith('-message') or identifier in {'notice', 'tray-error', 'list-loading'}) and not covered:
             self.uncovered.append(identifier)
         if tag not in {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'}:
             self.stack.append(covered)

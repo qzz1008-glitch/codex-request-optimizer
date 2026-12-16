@@ -17,7 +17,7 @@ let browser,cases=0;
     window.$=id=>document.getElementById(id);window.settingsSaving=false;window.settingsEditing=false;
     window.state={status:{image_analysis_mode:'native',image_isolation_supported:true,image_analysis_modes:['native','disabled']}};
     Object.assign(window,{linkSaving:false,settingsLanguage:null,settingsBaseline:null,settingsRevision:0,contextSettings:null,
-      settingsSaveProgress:{total:0,steps:[]},imageSaves:[],imageRestarts:null});
+      imageSaves:[],imageRestarts:null});
     window.storageLimitSettings=()=>({toBackend:value=>Number(value)*1000000});
     window.renderEntryPortStatus=()=>{};
     window.renderStatus=()=>{};

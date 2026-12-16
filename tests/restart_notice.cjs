@@ -379,7 +379,10 @@ async function run() {
   const inlineConfirmation=footer.locator('#restart-notice-chatgpt');
   for(const language of ['zh','en'])for(const width of [320,420,520,640,1120]) {
     await page.setViewportSize({width,height:900});
-    await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
+    await page.evaluate(language=>{
+      uiI18n.setLanguage(language,{persist:false});notice.render();
+      document.getElementById('settings-message').textContent=t('有未保存的修改');
+    },language);
     await assertMarkedLine(page.locator('[data-settings-field="image_analysis_mode"]'));
     assert.equal(await settingsItems.textContent(),language==='zh'?'• 解图优化':'• Image analysis optimization');
     assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'?'部分配置将在重启 ChatGPT 后生效':'Settings pending a ChatGPT restart');
@@ -393,8 +396,8 @@ async function run() {
       return [textDecorationLine,borderTopStyle,borderTopWidth];
     });
     assert.deepEqual(appearance,['none','solid','1px']);
-    const [text,action,restore,save,reminder]=await rects(page,[
-      'restart-notice-title','restart-notice-chatgpt','settings-restore','settings-save','restart-notice'
+    const [text,action,restore,save,message]=await rects(page,[
+      'restart-notice-title','restart-notice-chatgpt','settings-restore','settings-save','settings-inline-feedback'
     ]);
     const footerBox=await footer.boundingBox();
     const padding=await footer.evaluate(node=>parseFloat(getComputedStyle(node).paddingLeft));
@@ -403,21 +406,19 @@ async function run() {
     assert(action[3]>=24,'the confirmation has a 24px minimum height');
     assert(Math.abs(text[0]-footerBox.x-padding)<1,'the reminder starts at the left edge of the footer content');
     assert(text[0]+text[2]<=action[0]&&Math.abs(centerY(text)-centerY(action))<1,'the reminder and confirmation share one line');
-    if(width<=620){
-      assert(reminder[1]+reminder[3]<=restore[1],'the narrow footer gives the reminder its own row');
-    }else{
-      assert(action[0]+action[2]<=restore[0]&&Math.abs(centerY(action)-centerY(save))<1,'the reminder aligns with the footer actions');
-    }
+    assert(message[2]>0&&action[0]+action[2]<=message[0]&&message[0]+message[2]<=restore[0],'the feedback fits between the reminder and Restore');
+    assert([action,message,restore].every(box=>Math.abs(centerY(box)-centerY(save))<1),'the footer stays on one line');
     const overflow=await page.locator('#restart-notice-title').evaluate(node=>({
       inline:node.scrollWidth>node.clientWidth,
       block:node.scrollHeight>node.clientHeight,
       ellipsis:getComputedStyle(node).textOverflow
     }));
     assert.equal(overflow.block,false,'the status text never wraps');
-    if(width>320)assert.equal(overflow.inline,false,`the ${language} notice fits at ${width}px`);
+    if(width>=640)assert.equal(overflow.inline,false,`the ${language} notice fits at ${width}px`);
     if(overflow.inline)assert.equal(overflow.ellipsis,'ellipsis');
     cases++;
   }
+  await page.evaluate(()=>{document.getElementById('settings-message').textContent='';});
   await page.evaluate(()=>{statusData.restart_notice={revision:2,auto_detect_supported:true,items:[{key:'wsl',target:'wsl',scope:'Ubuntu'}]};notice.ingest();});
   assert.equal(await page.locator('#restart-notice-chatgpt').evaluate(node=>node.hidden),true);
   assert(await settingsDot.isHidden()&&await connection.isHidden());

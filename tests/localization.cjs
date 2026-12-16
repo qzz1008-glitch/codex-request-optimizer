@@ -60,7 +60,7 @@ Object.assign(context,{
 });
 for(const name of ['renderStatus','renderContextPlaceholders','renderSettingsSaveProgress','renderUpdates',
   'renderConnectPrompt','renderExitRequest','showTab','renderOverview','renderHeaders',
-  'renderLanguageSelection','renderThemeSelection','refreshServerCards','updateSettingsSaveState','resetSettingsSaveProgress','fillSettings',
+  'renderLanguageSelection','renderThemeSelection','refreshServerCards','updateSettingsSaveState','fillSettings',
   'fillContextSettings','setSettingsMessage','setProxyTestStatus'])context[name]=(...args)=>calls.push([name,...args]);
 function extract(start,end) {
   const first=app.indexOf(start),last=app.indexOf(end,first);

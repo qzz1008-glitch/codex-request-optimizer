@@ -647,7 +647,6 @@ const uiI18n = (() => {
     "托盘入口启动失败：":"The tray could not start: ",
     "检查或升级失败：":"Update check or upgrade failed: ",
     "无法读取入口端口配置：":"Unable to read the entry port configuration: ",
-    "存储位置":"Storage location",
     "数据目录":"Data folder",
     "数据目录须为 Linux 绝对路径。":"Enter an absolute Linux path starting with /.",
     "数据目录须为 Linux 绝对路径或以 ~/ 开头。":"Enter an absolute Linux path or start with ~/.",
@@ -921,12 +920,9 @@ const uiI18n = (() => {
     "有未保存的修改":"Unsaved changes",
     "正在保存设置…":"Saving settings…",
     "保存中":"Saving",
-    "保存进度":"Save progress",
     "处理中":"Working",
     "已保存":"Saved",
     "失败":"Failed",
-    "图片与运行设置":"Image and runtime settings",
-    "开机启动与运行设置":"Startup and runtime settings",
     "保存失败：":"Could not save: ",
     "部分设置已保存，剩余修改未保存：":"Some settings were saved; remaining changes were not saved: ",
     "设置已保存，重启 ChatGPT App 生效。":"Settings saved. Restart the ChatGPT App to apply.",
@@ -999,7 +995,6 @@ const uiI18n = (() => {
     "共享功能":"Sharing features",
     "显示额度与网络共享页面":"Show the quota and network sharing page",
     "隐藏额度与网络共享页面":"Hide the quota and network sharing page",
-    "运行设置":"Runtime settings",
     "开机启动":"Start with Windows",
     "登录 Windows 后自动启动":"Start automatically when you sign in to Windows",
     "开机启动仅支持已安装的 Windows 版本":"Start with Windows requires the installed Windows version",
@@ -1524,7 +1519,6 @@ const uiI18n = (() => {
         host.setAttribute("role",selected?.value.error?"alert":"status");
         if(selected)host.dataset.hintOverflow="";
         else delete host.dataset.hintOverflow;
-        for(const log of host.querySelectorAll(".settings-save-log"))log.scrollTop=log.scrollHeight;
       }
       if(active&&(!snapshot(active.entry)||active.entry.node.dataset.feedbackTarget))hide();
       candidates.sort((a,b)=>b.value.priority-a.value.priority);

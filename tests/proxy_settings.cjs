@@ -18,7 +18,7 @@ let browser,cases=0;
     window.$=id=>document.getElementById(id);
     window.serverList=null;window.settingsEditing=false;window.settingsSaving=false;window.settingsRevision=0;window.linkSaving=false;
     window.settingsLanguage='zh';window.settingsBaseline=null;window.contextSettings=null;
-    window.settingsSaveProgress={total:0,steps:[]};window.requests=[];window.failure=false;window.holdSave=false;
+    window.requests=[];window.failure=false;window.holdSave=false;
     window.holdTest=false;window.testState='ok';
     window.state={status:{proxy_settings_supported:true,proxy_settings:{mode:'auto',
       manual:{address:'',bypass:'localhost,127.0.0.1,::1,*.saved.invalid'},
@@ -27,12 +27,12 @@ let browser,cases=0;
       effective:{}}}};
     window.storageLimitSettings=()=>({toBackend:Number});
     window.fillSettings=()=>fillProxySettings();window.renderContextPlaceholders=()=>{};window.renderUpdates=()=>{};
-    window.renderStatus=()=>{};window.renderSettingsSaveProgress=()=>{};window.resetSettingsSaveProgress=()=>{};
+    window.renderStatus=()=>{};window.renderSettingsSaveProgress=()=>{};
     window.renderLanguageSelection=()=>{};window.renderConnectionActions=()=>{};window.updateSettingsSaveState=()=>{};
     window.renderSharingTabHint=()=>{};window.renderThemeSelection=()=>{};
     window.setInterfaceLanguage=async language=>uiI18n.setLanguage(language,{persist:false});
     window.setSettingsMessage=text=>{$('settings-message').textContent=typeof text==='function'?text():text;};
-    window.runSettingsSaveStep=async(label,apply)=>apply();window.restartNotices={ingest(){}};
+    window.restartNotices={ingest(){}};
     window.action=(id,fn)=>$(id).addEventListener('click',fn);
     window.fail=error=>{throw error;};
     window.api=async(url,data)=>{
@@ -105,6 +105,7 @@ let browser,cases=0;
   assert.equal(await page.evaluate(()=>requests.filter(r=>r.data).length),0,'Changing mode and typing must not auto-save');
   await page.evaluate(()=>{holdSave=true;window.saving=saveSettings();});
   assert.equal(await manualAddress.isDisabled(),true);
+  assert.equal(await page.locator('#settings-message').textContent(),'正在保存设置…');
   await page.evaluate(async()=>{releaseSave();await saving;holdSave=false;});
   assert.deepEqual(await page.evaluate(()=>requests.at(-1).data),{mode:'manual',address:'http://manual.invalid:8080'});
   assert.equal(await page.evaluate(()=>state.status.proxy_settings.manual.bypass),'localhost,127.0.0.1,::1,*.saved.invalid');
