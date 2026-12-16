@@ -313,10 +313,11 @@ async function run(){
         const style=getComputedStyle(field),border=parseFloat(style.borderRightWidth);
         const unitIsInside=border>0&&number.width>0&&number.right<suffix.left&&suffix.top>=box.top&&suffix.bottom<=box.bottom
           &&Math.abs(box.right-suffix.right-border-parseFloat(style.paddingRight))<1;
-        return {id:field.querySelector('input').id,unitIsInside};
+        return {id:field.querySelector('input').id,height:box.height,unitIsInside};
       }));
       assert.equal(unitFields.length,8);
-      for(const {id,unitIsInside} of unitFields){
+      for(const {id,height,unitIsInside} of unitFields){
+        assert.equal(height,30,id+' keeps the compact input height');
         assert(unitIsInside,id+' shows its unit on the right inside the field');
       }
       await go('record-storage');

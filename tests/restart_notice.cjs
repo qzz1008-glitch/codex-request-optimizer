@@ -36,15 +36,18 @@ async function assertMarkedLine(field,color='rgb(234, 200, 131)') {
     const label=row.querySelector('.settings-key,.settings-subkey');
     let next=row.querySelector('.settings-subrow')||row.nextElementSibling;
     while(next&&!next.getClientRects().length)next=next.nextElementSibling;
+    const nextFrame=next&&getComputedStyle(next,'::after');
+    let nextTop=next?next.getBoundingClientRect().top:Infinity;
+    if(nextFrame&&nextFrame.content!=='none')nextTop+=parseFloat(nextFrame.top);
     return {
       color:frame.borderTopColor,pointerEvents:frame.pointerEvents,controlOutline:getComputedStyle(node).outlineStyle,
       dot:getComputedStyle(label,'::before').content,containsKey:inside(label),containsControl:inside(node.querySelector('input')),
-      overlapsNext:!!next&&bottom>next.getBoundingClientRect().top
+      spaced:nextTop-bottom>=4
     };
   });
   assert.deepEqual(appearance,{
     color,pointerEvents:'none',controlOutline:'none',dot:'none',
-    containsKey:true,containsControl:true,overlapsNext:false
+    containsKey:true,containsControl:true,spaced:true
   });
 }
 async function load(page,initial={},fallback=false) {
@@ -495,13 +498,13 @@ async function run() {
   assert.equal(await page.locator('[data-settings-field="capacity_retry"]').evaluate(node=>getComputedStyle(node).outlineStyle),
     'none','a specific edit takes priority over an older reminder for the whole group');
   await assertMarkedLine(countField,blue);
-  for(const field of ['capacity_retry_enabled','capacity_retry_max_retries']){
+  for(const field of ['capacity_retry_enabled','capacity_retry_delay_seconds','capacity_retry_max_retries']){
     await page.evaluate(field=>notice.adopt({revision:3,items:[{key:'capacity_retry',group:'settings',target:'chatgpt',field}]}),field);
     assert.deepEqual(await ring(pendingTabs),[blue,...yellowRing.slice(1)]);
     assert.equal(await pendingTabs.getAttribute('aria-description'),'有未保存的修改');
     assert.equal(await capacityKey.evaluate(node=>getComputedStyle(node,'::before').content),'none');
     await assertMarkedLine(countField,blue);
-    if(field==='capacity_retry_enabled')await assertMarkedLine(retryOutlines);
+    if(field!=='capacity_retry_max_retries')await assertMarkedLine(retryOutlines);
     cases++;
   }
   await setDraft(false);

@@ -947,7 +947,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --settings-column-gap:12px;
   --settings-padding:20px;
   --settings-row-gap:28px;
-  --settings-field-height:34px;
+  --settings-field-height:30px;
   --settings-number-width:96px;
   --settings-control-height:30px;
   --settings-control-radius:8px;
@@ -1018,7 +1018,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --settings-path-label:8rem;
   --settings-path-gap:12px;
   --settings-padding:26px;
-  --settings-control-height:var(--settings-field-height);
+  --settings-control-height:34px;
   --settings-segment-height:calc(var(--settings-control-height) - 6px);
   min-width:0;
   min-height:0;
@@ -1035,7 +1035,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog .settings-content>section{margin:0;padding-block:18px}
 #settings-dialog #request-protection-settings{
-  --settings-row-gap:18px;--settings-subrow-gap:5px;padding-block:10px
+  --settings-row-gap:18px;padding-block:10px
 }
 #settings-dialog :is(label,.settings-key,.settings-subkey){margin:0;color:var(--ink);font-size:var(--settings-label-size);line-height:var(--settings-label-line-height)}
 #settings-dialog .settings-key{
@@ -1066,7 +1066,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .help.error{color:var(--danger)}
 #settings-dialog .settings-row{
   display:grid;grid-template-columns:minmax(0,1fr) fit-content(62%);
-  align-items:center;gap:var(--settings-subrow-gap,8px) 24px;min-inline-size:0
+  align-items:center;gap:8px 24px;min-inline-size:0
 }
 /* Continue the same dividers across nested groups, skipping hidden feedback and fields. */
 #settings-dialog .settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings){position:relative}
@@ -1284,7 +1284,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   &::after{
     content:"";position:absolute;pointer-events:none;
     inset:10px 16px 10px calc(0px - var(--settings-path-label) - var(--settings-path-gap));
-    outline:1px solid var(--accent);outline-offset:5px;border-radius:5px
+    outline:1px solid var(--accent);outline-offset:3px;border-radius:5px
   }
 }
 #settings-dialog .server-table .server-error td{padding-block-start:0;color:var(--danger);overflow-wrap:anywhere}
@@ -1839,14 +1839,14 @@ button.restart-notice-badge{
 #settings-dialog .settings-row.restart-pending-field:not(:has(.settings-dirty)),
 #settings-dialog :is(.settings-row,#proxy-settings).settings-dirty,
 #settings-dialog .settings-row:has(> .settings-controls:is(.restart-pending-field,.settings-dirty)){
-  outline:1px solid var(--settings-frame-color);outline-offset:5px;border-radius:5px
+  outline:1px solid var(--settings-frame-color);outline-offset:3px;border-radius:5px
 }
 /* Highlight the switch row or one dependent field without enclosing its siblings. */
 #settings-dialog .settings-row:has(> .settings-controls > :is(.restart-pending-field,.settings-dirty)),
 #settings-dialog .settings-subrow:has(.restart-pending-field,.settings-dirty){
   position:relative;
   &::after{
-    content:"";position:absolute;inset:-3px -6px;box-sizing:border-box;pointer-events:none;
+    content:"";position:absolute;inset:-2px -6px;box-sizing:border-box;pointer-events:none;
     border:1px solid var(--settings-frame-color);border-radius:7px
   }
   &.settings-row::after{grid-area:1 / 1 / 2 / -1}
