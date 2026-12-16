@@ -76,7 +76,7 @@ globalThis.InspectorConnections = {
       reconnect.setAttribute("aria-label",tr("重连")+" Codex · "+value.label.textContent);
       if(pending&&nativeHints){
         if(!value.hint){
-          const hint=element("div","connection-reconnect-hint");
+          const hint=element("div","connection-reconnect-hint pending-settings-hint");
           hint.id="reconnect-hint-"+(++hintId);
           hint.setAttribute("popover","hint");
           hint.setAttribute("role","tooltip");
@@ -377,15 +377,16 @@ globalThis.InspectorRestartNotice = {
     return rows.slice(0,32);
   },
   create({status, request, busy=()=>false, openLogs=()=>{}}) {
-    const $=id=>document.getElementById(id), labels={connection:"Codex 接入",context_tokens:"有效上下文",
-      compact_tokens:"自动压缩阈值",capacity_retry:"容量不足重试",image_analysis_mode:"图片解析",
-      entry_port:"入口端口",sharing:"共享额度来源",storage_dir:"数据目录"};
+    const $=id=>document.getElementById(id), labels={connection:"Codex 接入",context_tokens:"窗口上限",
+      compact_tokens:"压缩阈值",capacity_retry:"容量重试",image_analysis_mode:"解图优化",
+      entry_port:"中转入口",sharing:"共享额度来源",storage_dir:"数据目录"};
     const notice=$("restart-notice"),badge=$("restart-notice-open");
     const dialog=$("settings-dialog"),tabs=dialog.querySelectorAll(".settings-nav [data-panel]");
     let ledger={revision:0,items:[]},scope="",details=null,working=false,error="",backendError="",renderKey="";
     function indicator(group) {
       const anchor=$(group+"-restart"),dot=$(group+"-restart-dot"),panel=$(group+"-restart-panel");
-      const control=anchor.firstElementChild,title=panel.querySelector("strong"),body=panel.querySelector("p"),clear=panel.querySelector("button");
+      const control=anchor.firstElementChild,title=$(group+"-restart-title"),body=title.nextElementSibling;
+      const clear=panel.querySelector("button");
       const native="popover" in HTMLElement.prototype;
       const open=()=>native?panel.matches(":popover-open"):!panel.hidden;
       const sync=()=>dot.setAttribute("aria-expanded",String(open()));
@@ -435,19 +436,22 @@ globalThis.InspectorRestartNotice = {
       anchor.addEventListener("focusout",event=>{if(!anchor.contains(event.relatedTarget))hide();});
       dot.addEventListener("focus",()=>{if(dot.matches(":focus-visible"))show();});
       control.addEventListener("click",hide);
-      clear.addEventListener("click",()=>acknowledge(group));
-      return (items,portPending=false)=>{
-        const active=items.length>0;
+      clear?.addEventListener("click",()=>acknowledge(group));
+      return (heading,description)=>{
+        const active=!!description;
+        const label=active?heading:"";
         dot.hidden=!active;
         control.classList.toggle("has-restart",active);
         if(!active)hide();
-        const label=active?(portPending?t("先重启本软件，再重启 ChatGPT App"):restartLabel(items)):"";
         title.textContent=label;
-        body.textContent=pendingDescription(items);
-        dot.setAttribute("aria-label",[label,body.textContent].filter(Boolean).join(" · "));
-        clear.hidden=!items.some(row=>row.target==="chatgpt");
-        clear.disabled=working||busy()||portPending;
-        clear.setAttribute("aria-label",t(group==="connection"?"清除接入提醒":"清除设置提醒"));
+        body.textContent=description;
+        dot.setAttribute("aria-label",[label,description].filter(Boolean).join(" · "));
+        if(clear){
+          clear.hidden=!active;
+          clear.disabled=working||busy();
+          clear.setAttribute("aria-label",t("清除接入提醒"));
+        }
+        if(open())place();
         if(group==="settings")renderSettingsIndicator(control,label);
       };
     }
@@ -474,23 +478,9 @@ globalThis.InspectorRestartNotice = {
       adopt(result.restart_notice);
     }
     function sharing(result) {adopt(result.restart_notice);}
-    function pendingLabel(row) {return t(labels[row.key])+(row.scope?" · "+row.scope:"");}
-    function restartLabel(items) {
-      const chatgpt=items.some(row=>row.target==="chatgpt"),optimizer=items.some(row=>row.target==="optimizer");
-      return t(chatgpt&&optimizer?"ChatGPT 与本软件待重启":chatgpt?"ChatGPT 待重启":"本软件待重启");
-    }
-    function pendingDescription(items) {
-      const separator=uiI18n.language==="en"?", ":"、";
-      const byTarget=new Map();
-      for(const row of items){
-        if(!byTarget.has(row.target))byTarget.set(row.target,[]);
-        byTarget.get(row.target).push(pendingLabel(row));
-      }
-      return [...byTarget].map(([target,names])=>{
-        const list=names.join(separator);
-        if(byTarget.size===1)return list;
-        return target==="chatgpt"?"ChatGPT · "+list:t("本软件：{items}").replace("{items}",()=>list);
-      }).join("\n");
+    function pendingLabel(row) {
+      const label=row.field==="capacity_retry_max_retries"?"容量重试次数":labels[row.key];
+      return t(label)+(row.scope?" · "+row.scope:"");
     }
     function render() {
       const s=status();
@@ -507,8 +497,18 @@ globalThis.InspectorRestartNotice = {
         s?.connection_resume,portPending,problems,log,failure,working,!!busy(),uiI18n.language
       ]);
       if(nextKey===renderKey)return;renderKey=nextKey;
-      connectionIndicator(connectionItems);
-      settingsIndicator(items,portPending);
+      const both=optimizer&&chatgpt;
+      const requirement=t(
+        portPending?"先重启本软件，再重启 ChatGPT":
+        both?"重启本软件与 ChatGPT 后生效":
+        optimizer?"重启本软件后生效":
+        chatgpt?"部分配置将在重启 ChatGPT 后生效":"");
+      const settingsLines=items.map(row=>{
+        const target=both?" · "+(row.target==="optimizer"?t("本软件"):"ChatGPT"):"";
+        return "• "+pendingLabel(row)+target;
+      });
+      connectionIndicator(t("ChatGPT 待重启"),connectionItems.map(pendingLabel).join(uiI18n.language==="en"?", ":"、"));
+      settingsIndicator(requirement,settingsLines.join("\n"));
       // Keep diagnostics accessible even when one or both restart dots are visible.
       badge.dataset.visible=String(warning||!!failure);badge.tabIndex=warning||failure?0:-1;
       badge.dataset.state=warning||failure?"error":"ready";
@@ -519,11 +519,6 @@ globalThis.InspectorRestartNotice = {
       badge.setAttribute("aria-label",[badgeLabel,badge.dataset.hint,t("打开日志目录")].filter(Boolean).join(" · "));
       notice.hidden=!active;
       notice.classList.toggle("error",!!failure);
-      const requirement=t(
-        portPending?"先重启本软件，再重启 ChatGPT":
-        optimizer&&chatgpt?"重启本软件与 ChatGPT 后生效":
-        optimizer?"重启本软件后生效":
-        chatgpt?"部分配置将在重启 ChatGPT 后生效":"");
       $("restart-notice-title").textContent=[requirement,t(failure)].filter(Boolean).join(" · ");
       const button=$("restart-notice-chatgpt");
       button.hidden=!chatgpt;button.disabled=working||busy()||portPending;

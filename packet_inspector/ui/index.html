@@ -231,10 +231,9 @@
       <div class="restart-anchor" id="settings-restart">
         <button id="settings-open" class="settings-button" type="button" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3-.6 2.3-1.7 1-2.3-.6-2.5 4.3 1.7 1.7v2l-1.7 1.7 2.5 4.3 2.3-.6 1.7 1 .6 2.3h5l.6-2.3 1.7-1 2.3.6 2.5-4.3-1.7-1.7v-2l1.7-1.7-2.5-4.3-2.3.6-1.7-1L14.5 3z"/><circle cx="12" cy="12.7" r="3"/></svg></button>
         <button id="settings-restart-dot" type="button" class="restart-dot" aria-expanded="false" popovertarget="settings-restart-panel" popovertargetaction="show" hidden></button>
-        <section id="settings-restart-panel" class="restart-popover" popover="auto" aria-labelledby="settings-restart-title" hidden>
-          <strong id="settings-restart-title"></strong>
-          <p></p>
-          <button type="button">清除提醒</button>
+        <section id="settings-restart-panel" class="restart-popover pending-settings-hint" popover="auto" role="tooltip" aria-labelledby="settings-restart-title" hidden>
+          <span id="settings-restart-title"></span>
+          <div id="settings-restart-items"></div>
         </section>
       </div>
     </div>

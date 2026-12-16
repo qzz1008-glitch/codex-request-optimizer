@@ -101,6 +101,7 @@ async function run() {
   await page.evaluate(()=>report('connection'));
   const connection=page.locator('#connection-restart-dot'),settingsDot=page.locator('#settings-restart-dot');
   const connectionPanel=page.locator('#connection-restart-panel'),settingsPanel=page.locator('#settings-restart-panel');
+  const settingsItems=settingsPanel.locator('#settings-restart-items');
   assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false');
   assert(await connection.isVisible());assert(await settingsDot.isHidden());
   assert.deepEqual(await rects(page,headerIds),header,'pending dots do not move the controls');
@@ -181,17 +182,19 @@ async function run() {
   assert.equal(await page.locator('#restart-notice-title').textContent(),'部分配置将在重启 ChatGPT 后生效');cases++;
 
   await load(page,{data_dir:'paths',storage_paths_pending:true,log_dir:'new-log',active_log_dir:'old-log',cache_dir:'cache',active_cache_dir:'cache'});
-  assert.equal(await page.locator('#settings-restart-title').textContent(),'本软件待重启');
+  assert.equal(await page.locator('#settings-restart-title').textContent(),'重启本软件后生效');
+  assert.equal(await settingsItems.textContent(),'• 数据目录');
   assert.equal(await page.locator('#restart-notice-title').textContent(),'重启本软件后生效');
   assert.equal(await page.locator('#restart-notice-chatgpt').evaluate(node=>node.hidden),true);
   assert.deepEqual(await pendingPanels(),['record-storage-settings']);
   await assertPendingOutline(page.locator('[data-settings-field="storage_dir"]'));
   await page.evaluate(()=>report('compact_tokens'));
-  assert.equal(await page.locator('#settings-restart-title').textContent(),'ChatGPT 与本软件待重启');
+  assert.equal(await page.locator('#settings-restart-title').textContent(),'重启本软件与 ChatGPT 后生效');
+  assert.equal(await settingsItems.textContent(),'• 压缩阈值 · ChatGPT\n• 数据目录 · 本软件');
   assert.equal(await page.locator('#restart-notice-title').textContent(),'重启本软件与 ChatGPT 后生效');
   assert.deepEqual(await pendingPanels(),['context-settings','record-storage-settings']);
   await page.evaluate(()=>report());
-  assert.equal(await page.locator('#settings-restart-title').textContent(),'本软件待重启');
+  assert.equal(await page.locator('#settings-restart-title').textContent(),'重启本软件后生效');
   await page.evaluate(()=>{statusData.storage_paths_pending=false;notice.ingest();});
   assert.deepEqual(await pendingPanels(),[]);
   assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false');cases++;
@@ -229,7 +232,8 @@ async function run() {
     entry_port:{pending:true,current_port:47844,configured_port:47848}});
   await page.evaluate(()=>document.getElementById('settings-dialog').showModal());
   await go('connection');
-  assert.equal(await page.locator('#settings-restart-title').textContent(),'先重启本软件，再重启 ChatGPT App');
+  assert.equal(await page.locator('#settings-restart-title').textContent(),'先重启本软件，再重启 ChatGPT');
+  assert.equal(await settingsItems.textContent(),'• 中转入口');
   assert.equal(await page.locator('#restart-notice-title').textContent(),'先重启本软件，再重启 ChatGPT');
   assert.deepEqual(await pendingPanels(),['connection-settings']);
   await assertPendingOutline(page.locator('[data-settings-field="entry_port"]'));
@@ -237,7 +241,7 @@ async function run() {
   await page.evaluate(()=>notice.acknowledge('settings'));
   assert.equal(await page.evaluate(()=>calls.length),0,'port changes cannot be acknowledged before applying the port');
   await page.evaluate(()=>{statusData.entry_port.pending=false;notice.ingest();});
-  assert.equal(await page.locator('#settings-restart-title').textContent(),'ChatGPT 待重启');
+  assert.equal(await page.locator('#settings-restart-title').textContent(),'部分配置将在重启 ChatGPT 后生效');
   assert.equal(await page.locator('#restart-notice-chatgpt').isDisabled(),false);
   await page.evaluate(()=>{requestFailure='配置又有变更，请确认最新待生效项目后重试。';});
   await page.locator('#restart-notice-chatgpt').click();
@@ -278,6 +282,7 @@ async function run() {
     {target:'chatgpt',group:'connection',key:'connection',scope:''},
     {target:'chatgpt',group:'connection',key:'sharing',scope:''},
     {target:'chatgpt',group:'settings',key:'compact_tokens',scope:''},
+    {target:'chatgpt',group:'settings',key:'context_tokens',scope:''},
     {target:'wsl',key:'wsl',scope:'Ubuntu'}]};
   for(const language of ['zh','en']) {
     await load(page,{data_dir:'grouped-'+language,restart_notice:mixed});
@@ -291,7 +296,7 @@ async function run() {
     const headerIds=['request-compression','view-toggle','settings-open','window-controls'];
     const bounds=await rects(page,headerIds);
     assert.equal(await updateVisible(),false,'yellow dot takes priority over the green update dot');
-    assert.equal(await gear.getAttribute('aria-description'),language==='zh'?'ChatGPT 待重启':'ChatGPT needs a restart');
+    assert.equal(await gear.getAttribute('aria-description'),language==='zh'?'部分配置将在重启 ChatGPT 后生效':'Settings pending a ChatGPT restart');
     for(const [target,dot,panel] of [[page.locator('#request-compression'),connection,connectionPanel],[gear,settingsDot,settingsPanel]]){
       const outer=await target.boundingBox(),box=await dot.boundingBox();
       assert(Math.abs(box.x+box.width/2-outer.x-outer.width)<=7&&Math.abs(box.y+box.height/2-outer.y)<=7);
@@ -301,19 +306,29 @@ async function run() {
       assert(rect.y>=outer.y+outer.height&&rect.y-outer.y-outer.height<16&&rect.x>=0&&rect.x+rect.width<=page.viewportSize().width,
         JSON.stringify({rect,outer}));
       assert(!/Ubuntu|WSL/.test(await panel.textContent()));
-      await panel.locator('button').hover();
-      assert(await panel.isVisible(),'pointer moves to the dismiss button without closing the panel');
+      await panel.hover();
+      assert(await panel.isVisible(),'moving into the reminder keeps it visible');
       await page.keyboard.press('Escape');await panel.waitFor({state:'hidden',timeout:1500});
     }
     assert.match(await connectionPanel.textContent(),/Codex/);
     assert(!/Codex/.test(await settingsPanel.textContent()));
+    assert.equal(await settingsItems.textContent(),language==='zh'?'• 压缩阈值\n• 窗口上限':'• Auto-compaction threshold\n• Context window');
+    assert.equal(await settingsPanel.locator('button').count(),0,'the settings hover is informational');
     assert.equal(await page.evaluate(()=>calls.length),0,'hover never acknowledges a reminder');
     await gear.click();await page.evaluate(()=>$('settings-dialog').close());
     assert.deepEqual(await page.evaluate(()=>calls),[],'opening settings does not consume a hidden update dot');
     const first=language==='zh'?'connection':'settings',last=language==='zh'?'settings':'connection';
     for(const group of [first,last]){
       const dot=page.locator('#'+group+'-restart-dot'),panel=page.locator('#'+group+'-restart-panel');
-      await dot.press('Enter');await panel.locator('button').press('Space');
+      await dot.press('Enter');await panel.waitFor({state:'visible',timeout:2000});
+      if(group==='connection')await panel.locator('button').press('Space');
+      else {
+        await page.keyboard.press('Escape');
+        assert(await dot.isVisible(),'closing the hover preserves the pending setting');
+        await gear.click();
+        await page.locator('#restart-notice-chatgpt').press('Space');
+        await page.evaluate(()=>$('settings-dialog').close());
+      }
       assert(await dot.isHidden());assert(await panel.isHidden());
       if(group===first)assert(await page.locator('#'+last+'-restart-dot').isVisible());
       assert.deepEqual(await rects(page,headerIds),bounds);
@@ -344,7 +359,12 @@ async function run() {
   const fallbackPanel=await settingsPanel.boundingBox();
   assert(fallbackPanel.x>=0&&fallbackPanel.x+fallbackPanel.width<=760);
   await page.keyboard.press('Escape');assert(await settingsPanel.isHidden());
-  await settingsDot.click();await settingsPanel.locator('button').click();
+  await settingsDot.click();assert(await settingsPanel.isVisible());
+  assert.equal(await settingsPanel.locator('button').count(),0);
+  assert.deepEqual(await page.evaluate(()=>calls.map(call=>call[1].target)),['connection']);
+  await page.locator('#settings-open').click();
+  await page.locator('#restart-notice-chatgpt').click();
+  await page.evaluate(()=>$('settings-dialog').close());
   assert.deepEqual(await page.evaluate(()=>calls.map(call=>call[1].target)),['connection','settings']);cases++;
 
   await load(page,{data_dir:'automatic-restart',connection_reload_required:true,restart_notice:{revision:1,auto_detect_supported:true,
@@ -356,7 +376,7 @@ async function run() {
     await page.setViewportSize({width,height:900});
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
     await assertPendingLine(page.locator('[data-settings-field="image_analysis_mode"]'));
-    assert.equal(await settingsPanel.locator('p').textContent(),language==='zh'?'图片解析':'Image');
+    assert.equal(await settingsItems.textContent(),language==='zh'?'• 解图优化':'• Image analysis optimization');
     assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'?'部分配置将在重启 ChatGPT 后生效':'Settings pending a ChatGPT restart');
     assert.equal(await inlineConfirmation.textContent(),language==='zh'?'已重启':'Restarted');
     assert.equal(await inlineConfirmation.getAttribute('aria-label'),language==='zh'?'ChatGPT 已重启':'Restarted ChatGPT');
