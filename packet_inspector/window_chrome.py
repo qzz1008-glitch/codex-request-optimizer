@@ -30,8 +30,12 @@ SPI_SETWORKAREA = 0x002F
 WTS_CONSOLE_CONNECT = 1
 WTS_REMOTE_CONNECT = 3
 WTS_SESSION_UNLOCK = 8
+WTS_CURRENT_SESSION = 0xFFFFFFFF
+WTS_CLIENT_PROTOCOL_TYPE = 16
+WTS_PROTOCOL_RDP = 2
 SPI_GETCLIENTAREAANIMATION = 0x1042
 SPI_SETCLIENTAREAANIMATION = 0x1043
+CLIENT_AREA_ANIMATION_BIT = 1 << 33
 HTCLIENT = 1
 HTTOP = 12
 DWMWA_BORDER_COLOR = 34
@@ -51,21 +55,65 @@ def enable_per_monitor_dpi():
     return bool(set_context(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 
 
+@lru_cache(maxsize=1)
+def _session_api():
+    wts = ctypes.WinDLL("wtsapi32", use_last_error=True)
+    wts.WTSRegisterSessionNotification.argtypes = [wintypes.HWND, wintypes.DWORD]
+    wts.WTSUnRegisterSessionNotification.argtypes = [wintypes.HWND]
+    wts.WTSQuerySessionInformationW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+    wts.WTSQuerySessionInformationW.restype = wintypes.BOOL
+    wts.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+    wts.WTSFreeMemory.restype = None
+    return wts
+
+
+def _is_rdp_session():
+    try:
+        wts = _session_api()
+        data, size = ctypes.c_void_p(), wintypes.DWORD()
+        if not wts.WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTS_CLIENT_PROTOCOL_TYPE,
+                                               ctypes.byref(data), ctypes.byref(size)) or not data:
+            return False
+        try:
+            return (size.value >= ctypes.sizeof(wintypes.WORD)
+                    and wintypes.WORD.from_address(data.value).value == WTS_PROTOCOL_RDP)
+        finally:
+            wts.WTSFreeMemory(data)
+    except (OSError, AttributeError):
+        return False
+
+
+def _saved_client_animations():
+    """Only interpret the known eight-byte Windows desktop effects mask."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop") as key:
+            mask, kind = winreg.QueryValueEx(key, "UserPreferencesMask")
+    except (ImportError, OSError):
+        return None
+    if kind != winreg.REG_BINARY or not isinstance(mask, bytes) or len(mask) != 8:
+        return None
+    return bool(int.from_bytes(mask, "little") & CLIENT_AREA_ANIMATION_BIT)
+
+
 def _client_animations():
     if os.name != "nt":
         return None
     enabled = wintypes.BOOL()
-    if _window_api().SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(enabled), 0):
-        return bool(enabled.value)
-    return None
+    if not _window_api().SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(enabled), 0):
+        return None
+    # RDP can suppress live animations without changing the user's saved choice.
+    if not enabled.value and _is_rdp_session():
+        return _saved_client_animations() is True
+    return bool(enabled.value)
 
 
 def _watch_session(hwnd):
     """A desktop reconnect can leave both window focus and resolution unchanged."""
     try:
-        wts = ctypes.WinDLL("wtsapi32", use_last_error=True)
-        wts.WTSRegisterSessionNotification.argtypes = [wintypes.HWND, wintypes.DWORD]
-        wts.WTSUnRegisterSessionNotification.argtypes = [wintypes.HWND]
+        wts = _session_api()
         if wts.WTSRegisterSessionNotification(hwnd, 0):  # NOTIFY_FOR_THIS_SESSION
             return wts
     except (OSError, AttributeError):

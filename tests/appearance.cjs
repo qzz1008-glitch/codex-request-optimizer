@@ -73,6 +73,8 @@ async function checkActionPalette(context){
     await page.locator('#compression-connect[aria-pressed=true]').waitFor();
     await page.locator('#view-sharing').click();
     await page.locator('#quota-generate').waitFor({state:'visible'});
+    // The controls are visible before the first sharing response enables switching.
+    await page.locator('#exit-credential-count:not(:empty)').waitFor({state:'attached'});
     const fadingOnThemeChange=await page.evaluate(()=>{
       const controls=document.querySelectorAll('#quota-generate,#request-compression,.sharing-switch');
       return ['dark','light'].some(theme=>{
@@ -369,13 +371,20 @@ async function checkSessionMotion(page){
   await page.evaluate(()=>{
     window.pywebview={api:{window_state:async()=>({enabled:false,clientAnimations:window.sessionMotion})}};
   });
-  for(const enabled of [true,false]){
+  for(const [enabled,event] of [[true,'focus'],[false,'focus'],[true,'desktop-window-state']]){
     await page.emulateMedia({reducedMotion:enabled?'reduce':'no-preference'});
-    await page.evaluate(value=>{
-      window.sessionMotion=value;
-      window.dispatchEvent(new Event('focus'));
-    },enabled);
-    await page.waitForFunction(value=>document.documentElement.dataset.clientAnimations===String(value),enabled);
+    await page.evaluate(([value,event])=>{
+      if(event==='focus'){
+        window.sessionMotion=value;
+        window.dispatchEvent(new Event('focus'));
+      }else{
+        window.dispatchEvent(new CustomEvent(event,{detail:{clientAnimations:value}}));
+        window.sessionMotion=value;
+      }
+    },[enabled,event]);
+    // A restored window can receive the notification before the previous view has settled.
+    await page.waitForFunction(value=>document.documentElement.dataset.clientAnimations===String(value)
+      &&getComputedStyle(document.getElementById('token-trend-view')).visibility==='hidden',enabled);
     const result=await page.evaluate(()=>{
       const trend=document.getElementById('token-trend-view'),sharing=document.getElementById('sharing-view');
       const slide=target=>target.getAnimations().some(a=>a.transitionProperty==='transform');
@@ -396,6 +405,7 @@ async function checkSessionMotion(page){
     });
     assert.deepEqual(result,Array(5).fill(enabled),'Windows session preference applies to scripts, both slides, the logo and the server menu');
   }
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await page.evaluate(async()=>{
     window.sessionMotion=null;
     await initializeWindowControls();

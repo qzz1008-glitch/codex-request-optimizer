@@ -4,7 +4,7 @@ import ctypes
 from ctypes import wintypes
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from packet_inspector import window_chrome as chrome
 
@@ -42,6 +42,7 @@ class DisplayTests(unittest.TestCase):
     def test_window_state_reads_current_preference_and_distinguishes_query_failure(self):
         api = Mock()
         state = chrome.WindowChrome()
+        self.enterContext(patch.object(chrome, "_is_rdp_session", return_value=False))
         with patch.object(chrome, "os", SimpleNamespace(name="nt")), patch.object(chrome, "_window_api", return_value=api):
             def query(action, size, output, flags):
                 self.assertEqual(action, chrome.SPI_GETCLIENTAREAANIMATION)
@@ -52,6 +53,56 @@ class DisplayTests(unittest.TestCase):
             for enabled in (False, True, None):
                 self.assertIs(state.window_state()["clientAnimations"], enabled)
 
+    def test_rdp_suppression_and_return_to_console_without_restarting(self):
+        state = chrome.WindowChrome()
+        user, wts = Mock(), Mock()
+        protocol = wintypes.WORD(0)
+        self.enterContext(patch.object(chrome, "os", SimpleNamespace(name="nt")))
+        self.enterContext(patch.object(chrome, "_window_api", return_value=user))
+        self.enterContext(patch.object(chrome, "_session_api", return_value=wts))
+        saved = self.enterContext(patch.object(chrome, "_saved_client_animations", return_value=True))
+
+        def query(server, session, kind, output, size):
+            self.assertEqual((server, session, kind), (None, 0xFFFFFFFF, 16))
+            output._obj.value = ctypes.addressof(protocol)
+            size._obj.value = length
+            return True
+
+        wts.WTSQuerySessionInformationW.side_effect = query
+        user.SystemParametersInfoW.return_value = True  # Live BOOL stays false.
+        length = ctypes.sizeof(protocol)
+        self.assertIs(state.window_state()["clientAnimations"], False)
+        saved.assert_not_called()
+        protocol.value = 2
+        for preference in (True, False, None):
+            saved.return_value = preference
+            self.assertIs(state.window_state()["clientAnimations"], preference is True)
+        saved.return_value = True
+        protocol.value = 0
+        self.assertIs(state.window_state()["clientAnimations"], False)
+        protocol.value, length = 2, 1
+        self.assertIs(state.window_state()["clientAnimations"], False)
+        wts.WTSQuerySessionInformationW.side_effect = OSError()
+        self.assertIs(state.window_state()["clientAnimations"], False)
+        self.assertEqual(wts.WTSFreeMemory.call_count, 6)
+        self.assertEqual(saved.call_count, 3)
+
+    def test_saved_animation_bit_requires_a_readable_known_mask(self):
+        registry = MagicMock(REG_BINARY=3)
+        with patch.dict("sys.modules", winreg=registry):
+            for mask, kind, expected in [
+                (bytes.fromhex("00000000 02000000"), 3, True),
+                (bytes.fromhex("ffffffff fdffffff"), 3, False),
+                (bytes(4), 3, None), (None, 3, None), (bytes(8), 1, None),
+            ]:
+                registry.QueryValueEx.return_value = (mask, kind)
+                self.assertIs(chrome._saved_client_animations(), expected)
+            registry.OpenKey.assert_called_with(registry.HKEY_CURRENT_USER, r"Control Panel\Desktop")
+            registry.QueryValueEx.assert_called_with(registry.OpenKey.return_value.__enter__.return_value,
+                                                     "UserPreferencesMask")
+            registry.OpenKey.side_effect = PermissionError()
+            self.assertIsNone(chrome._saved_client_animations())
+
     def install_frame(self):
         state = chrome.WindowChrome()
         state._window = Mock()
@@ -60,6 +111,7 @@ class DisplayTests(unittest.TestCase):
         self.user.IsZoomed.return_value = self.user.IsIconic.return_value = False
         self.enterContext(patch.object(chrome, "os", SimpleNamespace(name="nt")))
         self.enterContext(patch.object(chrome, "_window_api", return_value=self.user))
+        self.enterContext(patch.object(chrome, "_is_rdp_session", return_value=False))
         self.enterContext(patch.object(chrome, "window_subclass_api", return_value=(self.common, lambda f: f)))
         self.enterContext(patch.object(chrome, "_watch_session", return_value=self.session))
         self.enterContext(patch.object(chrome.ctypes, "WinDLL", create=True))
