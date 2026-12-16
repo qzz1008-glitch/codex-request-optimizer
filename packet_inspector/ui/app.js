@@ -832,7 +832,10 @@ function reconcileNodes(root,content) {
     if(current?.nodeType!==next.nodeType || current?.nodeName!==next.nodeName)current=null;
     if(!current) {root.insertBefore(next,cursor);current=next;}
     else {
-      if(current!==cursor)root.insertBefore(current,cursor);
+      if(current!==cursor) {
+        if(root.moveBefore&&current.dataset?.session!==undefined)root.moveBefore(current,cursor);
+        else root.insertBefore(current,cursor);
+      }
       if(current.nodeType===Node.ELEMENT_NODE) {
         for(const attribute of Array.from(current.attributes))if(!next.hasAttribute(attribute.name))current.removeAttribute(attribute.name);
         for(const attribute of next.attributes)if(current.getAttribute(attribute.name)!==attribute.value)current.setAttribute(attribute.name,attribute.value);
@@ -1115,32 +1118,45 @@ function renderSessionConnections() {
   }));
   const connections=sessionConnections(sessionGroups(),state.filters.thread).filter(link=>nodes.has("thread:"+link.parent)&&nodes.has("thread:"+link.child));
   if(!connections.length)return;
-  const bounds=items.getBoundingClientRect(),svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
   svg.setAttribute("class","session-connections");svg.setAttribute("aria-hidden","true");
-  svg.setAttribute("width","14");svg.setAttribute("height",String(bounds.height));
+  svg.setAttribute("width","14");svg.setAttribute("height","100%");
   const add=(tag,attributes)=>{
     const node=document.createElementNS(svg.namespaceURI,tag);
     for(const [name,value] of Object.entries(attributes))node.setAttribute(name,String(value));
     svg.append(node);return node;
   };
-  const positions=new Map(),parents=[...new Set(connections.map(link=>link.parent))];
+  const parents=[...new Set(connections.map(link=>link.parent))];
   // The incoming parent uses the outer rail; this session's children use the inner rail.
   parents.sort((a,b)=>Number("thread:"+a===state.filters.thread)-Number("thread:"+b===state.filters.thread));
+  const paths=connections.map(({parent,child})=>({
+    parent,child,rail:2+parents.indexOf(parent)*4,path:add("path",{class:"session-connection-path"})
+  }));
+  const points=new Map();
   for(const id of new Set(connections.flatMap(link=>[link.parent,link.child]))) {
-    const item=nodes.get("thread:"+id),heading=item.querySelector(".session-heading,.session-id").getBoundingClientRect();
-    positions.set(id,Math.round((heading.top-bounds.top+Math.min(heading.height,20)/2)*2)/2);
+    const item=nodes.get("thread:"+id),heading=item.querySelector(".session-heading,.session-id");
     item.classList.add("session-linked");
-  }
-  for(const {parent,child} of connections) {
-    const rail=2+parents.indexOf(parent)*4;
-    add("path",{class:"session-connection-path",d:`M 9 ${positions.get(parent)} H ${rail} V ${positions.get(child)} H 9`});
-  }
-  for(const [id,y] of positions) {
     const selected="thread:"+id===state.filters.thread,attributes={class:"session-connection-node"+(selected?" selected":"")};
-    if(parents.includes(id))add("rect",{...attributes,x:7,y:y-2,width:4,height:4,rx:.7});
-    else add("circle",{...attributes,cx:9,cy:y,r:2});
+    const dot=parents.includes(id)?add("rect",{...attributes,x:7,y:-2,width:4,height:4,rx:.7}):add("circle",{...attributes,cx:9,r:2});
+    points.set(id,{heading,row:item.parentElement,dot});
   }
   items.append(svg);
+  // Transforms move headings without firing ResizeObserver. Track only the linked rows.
+  function positionLinks() {
+    if(!svg.isConnected)return;
+    const top=items.getBoundingClientRect().top;
+    let moving=false;
+    for(const point of points.values()) {
+      const rect=point.heading.getBoundingClientRect();
+      point.y=Math.round((rect.top-top+Math.min(rect.height,20)/2)*2)/2;
+      moving ||= point.row.getAnimations?.().some(animation=>animation.id==="session-row"&&animation.playState==="running");
+    }
+    for(const {parent,child,rail,path} of paths)
+      path.setAttribute("d",`M 9 ${points.get(parent).y} H ${rail} V ${points.get(child).y} H 9`);
+    for(const {dot,y} of points.values())dot.setAttribute("transform",`translate(0 ${y})`);
+    if(moving)requestAnimationFrame(positionLinks);
+  }
+  positionLinks();
 }
 function showCopyFeedback(status,result) {
   status.dataset.copyFeedback=result;
@@ -1231,6 +1247,70 @@ function bindSessionTitleTooltip(list,popup) {
   return hide;
 }
 const hideSessionTitleTooltip=bindSessionTitleTooltip($("session-list"),$("session-title-tooltip"));
+function prepareSessionMotion(list,items,fragment) {
+  const next=fragment.querySelectorAll(".session-row");
+  // Metadata and selection refreshes must not restart an in-flight move.
+  if(items.length===next.length&&items.every((item,i)=>item.dataset.session===next[i].dataset.session&&
+    item.parentElement.className===next[i].className))return;
+  hideSessionTitleTooltip();
+  list.parentElement.querySelector(".session-exits")?.remove();
+  if(!list.animate||!list.getAnimations)return;
+  const active=list.getAnimations({subtree:true}).filter(animation=>animation.id==="session-row");
+  if(document.hidden||list.closest("[inert]")||!motionEnabled()) {
+    for(const animation of active)animation.cancel();
+    return;
+  }
+
+  // Measure the current visual positions before cancelling interrupted animations.
+  // Scroll anchoring below uses the untransformed layout, even during a second reorder.
+  const bounds=list.getBoundingClientRect(),before=new Map();
+  for(const item of items) {
+    const row=item.parentElement,rect=row.getBoundingClientRect();
+    const visible=rect.bottom>bounds.top&&rect.top<bounds.bottom;
+    const opacity=visible&&active.length?Number(getComputedStyle(row).opacity):1;
+    before.set(row,{rect,visible,opacity});
+  }
+  for(const animation of active)animation.cancel();
+
+  return updatedItems=>{
+    const viewport=list.getBoundingClientRect();
+    const after=updatedItems.map(item=>({row:item.parentElement,rect:item.parentElement.getBoundingClientRect()}));
+    // Retire detached rows outside the scroller. They cannot take focus, match a
+    // session lookup or change scrollHeight while the remaining rows close the gap.
+    let exits;
+    for(const [row,{rect,visible,opacity}] of before) {
+      if(!visible||row.isConnected)continue;
+      if(!exits) {
+        exits=el("div","session-exits");exits.inert=true;exits.setAttribute("aria-hidden","true");
+        Object.assign(exits.style,{left:list.offsetLeft+"px",top:list.offsetTop+"px",width:list.clientWidth+"px",height:list.clientHeight+"px"});
+      }
+      Object.assign(row.style,{left:rect.left-bounds.left+"px",top:rect.top-bounds.top+"px",width:rect.width+"px",opacity});
+      exits.append(row);
+    }
+    if(exits) {
+      list.after(exits);
+      const exit=exits.animate([{opacity:1,transform:"none"},{opacity:0,transform:"translateX(-9px)"}],
+        {duration:135,easing:"ease-in",fill:"forwards"});
+      exit.onfinish=exit.oncancel=()=>exits.remove();
+      list.querySelector(".session-empty")?.animate([{opacity:0},{opacity:1}],{duration:140,delay:100,fill:"backwards"});
+    }
+    for(const {row,rect} of after) {
+      const old=before.get(row);
+      if(!old?.visible&&(rect.bottom<=viewport.top||rect.top>=viewport.bottom))continue;
+      const delta=old?old.rect.top-rect.top:0;
+      if(!old||(!old.visible&&Math.abs(delta)>rect.height*2)) {
+        // A distant session coming into view should not fly across the entire list.
+        const shift=old?Math.sign(delta)*16:-9;
+        row.animate([{opacity:0,transform:`translateY(${shift}px)`},{opacity:1,transform:"none"}],
+          {id:"session-row",duration:210,delay:exits?90:before.size?45:0,fill:"backwards",easing:"ease-out"});
+      } else if(Math.abs(delta)>=.5||old.opacity<1) {
+        const zIndex=delta>0?1:0;
+        row.animate([{transform:`translateY(${delta}px)`,opacity:old.opacity,zIndex},{transform:"none",opacity:1,zIndex}],
+          {id:"session-row",duration:260,delay:exits?65:0,fill:"backwards",easing:"cubic-bezier(.22,.72,.26,1)"});
+      }
+    }
+  };
+}
 function renderSessions() {
   const list=$("session-list");
   if(!state.status)return;
@@ -1243,13 +1323,7 @@ function renderSessions() {
   const signature=JSON.stringify([ids,selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query]);
   if(signature===state.sessionVersion)return;
   state.sessionVersion=signature;
-  const scrollTop=list.scrollTop, bounds=list.getBoundingClientRect();
   const items=Array.from(list.querySelectorAll(".session-item"));
-  const visible=item=>{const rect=item.getBoundingClientRect();return rect.bottom>bounds.top&&rect.top<bounds.bottom;};
-  // Keep a visible selected session in place when metadata changes the ordering.
-  const selectedItem=items.find(item=>item.dataset.session===selected);
-  const anchor=selectedItem&&visible(selectedItem)?selectedItem:items.find(visible);
-  const anchorId=anchor?.dataset.session, anchorOffset=anchor?anchor.getBoundingClientRect().top-bounds.top:0;
   const focused=list.contains(document.activeElement)?document.activeElement:null;
   const focusedId=focused?.closest(".session-row")?.dataset.session;
   const copyFocused=focused?.dataset.sessionCopy;
@@ -1317,12 +1391,16 @@ function renderSessions() {
       empty.setAttribute("role","status");fragment.append(empty);
     }
   }
+  const playMotion=prepareSessionMotion(list,items,fragment);
+  const scrollTop=list.scrollTop, bounds=list.getBoundingClientRect();
+  const visible=item=>{const rect=item.getBoundingClientRect();return rect.bottom>bounds.top&&rect.top<bounds.bottom;};
+  // Keep a visible selected session in place when metadata changes the ordering.
+  const selectedItem=items.find(item=>item.dataset.session===selected);
+  const anchor=selectedItem&&visible(selectedItem)?selectedItem:items.find(visible);
+  const anchorId=anchor?.dataset.session, anchorOffset=anchor?anchor.getBoundingClientRect().top-bounds.top:0;
   sessionConnectionObserver.disconnect();
   list.setAttribute("aria-busy",String(!sessionMetadataAt));
   reconcileContent(list,fragment);
-  renderSessionConnections();
-  const sessionItems=list.querySelector(".session-items");
-  if(sessionItems)sessionConnectionObserver.observe(sessionItems);
   const updatedItems=Array.from(list.querySelectorAll(".session-item"));
   const nextAnchor=updatedItems.find(item=>item.dataset.session===anchorId);
   const focusedItem=updatedItems.find(item=>item.dataset.session===focusedId);
@@ -1336,6 +1414,10 @@ function renderSessions() {
     :scrollTop;
   // Keep an in-progress smooth scroll when the refreshed rows have the same position.
   if(Math.abs(restoredScroll-currentScroll)>=.5)list.scrollTop=restoredScroll;
+  playMotion?.(updatedItems);
+  renderSessionConnections();
+  const sessionItems=list.querySelector(".session-items");
+  if(sessionItems)sessionConnectionObserver.observe(sessionItems);
   tokenTrendView?.scheduleRender();
 }
 async function selectSession(value,targetId=null) {
