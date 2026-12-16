@@ -22,7 +22,7 @@ async function assertPendingOutline(field) {
   });
   assert.deepEqual(appearance,['solid','rgb(234, 200, 131)','none','none',null]);
 }
-async function assertPendingLine(field) {
+async function assertMarkedLine(field,color='rgb(234, 200, 131)') {
   const appearance=await field.evaluate(node=>{
     const row=node.closest('.settings-row,.settings-subrow');
     const frame=getComputedStyle(row,'::after');
@@ -43,7 +43,7 @@ async function assertPendingLine(field) {
     };
   });
   assert.deepEqual(appearance,{
-    color:'rgb(234, 200, 131)',pointerEvents:'none',controlOutline:'none',dot:'none',
+    color,pointerEvents:'none',controlOutline:'none',dot:'none',
     containsKey:true,containsControl:true,overlapsNext:false
   });
 }
@@ -123,11 +123,12 @@ async function run() {
   assert.deepEqual(await rects(page,settingsIds),settings,'adding pending settings must not move the form');
   assert.deepEqual(await pendingPanels(),['context-settings']);
   assert.equal(await pendingTabs.getAttribute('aria-description'),'有待重启生效的设置');
-  const dot=await pendingTabs.evaluate(node=>{
-    const {borderTopColor,inlineSize,blockSize}=getComputedStyle(node,'::after');
-    return [borderTopColor,inlineSize,blockSize];
+  const ring=tab=>tab.evaluate(node=>{
+    const style=getComputedStyle(node,'::after');
+    return [style.borderTopColor,style.inlineSize,style.blockSize,style.borderTopWidth,style.boxSizing,style.backgroundColor];
   });
-  assert.deepEqual(dot,['rgb(228, 154, 37)','6px','6px']);
+  const yellowRing=['rgb(228, 154, 37)','6px','6px','3px','content-box','rgba(0, 0, 0, 0)'];
+  assert.deepEqual(await ring(pendingTabs),yellowRing);
   await assertPendingOutline(page.locator('[data-settings-field="context_tokens"]'));
   await assertPendingOutline(page.locator('[data-settings-field="compact_tokens"]'));
   assert.equal(await page.locator('#connection-settings.restart-pending-field').count(),0);
@@ -136,7 +137,7 @@ async function run() {
   assert.equal(await page.locator('[data-settings-field="entry_port"].restart-pending-field').count(),0);
   const top=(await rects(page,['restart-notice']))[0];
   await page.locator('.settings-content').evaluate(node=>node.scrollTop=node.scrollHeight);
-  assert.deepEqual((await rects(page,['restart-notice']))[0],top,'the restart notice stays in the title bar when settings scroll');cases++;
+  assert.deepEqual((await rects(page,['restart-notice']))[0],top,'the restart notice stays in the footer when settings scroll');cases++;
 
   await load(page,{restart_notice:await page.evaluate(()=>statusData.restart_notice)});
   assert.deepEqual(await pendingPanels(),['context-settings']);
@@ -376,7 +377,7 @@ async function run() {
   for(const language of ['zh','en'])for(const width of [320,420,520,1120]) {
     await page.setViewportSize({width,height:900});
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
-    await assertPendingLine(page.locator('[data-settings-field="image_analysis_mode"]'));
+    await assertMarkedLine(page.locator('[data-settings-field="image_analysis_mode"]'));
     assert.equal(await settingsItems.textContent(),language==='zh'?'• 解图优化':'• Image analysis optimization');
     assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'?'部分配置将在重启 ChatGPT 后生效':'Settings pending a ChatGPT restart');
     assert.equal(await inlineConfirmation.textContent(),language==='zh'?'已重启':'Restarted');
@@ -479,15 +480,33 @@ async function run() {
     assert.equal(await capacityKey.evaluate(node=>getComputedStyle(node,'::before').content),'none');
     assert.deepEqual(await pendingPanels(),['request-protection-settings']);
     assert.deepEqual(await retryOutlines.evaluateAll(nodes=>nodes.map(node=>node.dataset.settingsField)),field?[field]:[]);
-    if(field)await assertPendingLine(retryOutlines);
+    if(field)await assertMarkedLine(retryOutlines);
     else await assertPendingOutline(page.locator('[data-settings-field="capacity_retry"]'));
     cases++;
   }
   const countField=page.locator('[data-settings-field="capacity_retry_max_retries"]');
-  await countField.evaluate(node=>node.classList.add('settings-dirty'));
-  assert.equal(await capacityKey.evaluate(node=>getComputedStyle(node,'::before').borderTopColor),
-    'rgb(49, 95, 215)','draft edits still have a blue marker');
-  await countField.evaluate(node=>node.classList.remove('settings-dirty'));
+  const setDraft=dirty=>countField.evaluate((node,dirty)=>{
+    node.classList.toggle('settings-dirty',dirty);
+    renderSettingsTabMarkers(node.closest('dialog'));
+  },dirty);
+  const blue='rgb(49, 95, 215)';
+  await setDraft(true);
+  assert.equal(await page.locator('[data-settings-field="capacity_retry"]').evaluate(node=>getComputedStyle(node).outlineStyle),
+    'none','a specific edit takes priority over an older reminder for the whole group');
+  await assertMarkedLine(countField,blue);
+  for(const field of ['capacity_retry_enabled','capacity_retry_max_retries']){
+    await page.evaluate(field=>notice.adopt({revision:3,items:[{key:'capacity_retry',group:'settings',target:'chatgpt',field}]}),field);
+    assert.deepEqual(await ring(pendingTabs),[blue,...yellowRing.slice(1)]);
+    assert.equal(await pendingTabs.getAttribute('aria-description'),'有未保存的修改');
+    assert.equal(await capacityKey.evaluate(node=>getComputedStyle(node,'::before').content),'none');
+    await assertMarkedLine(countField,blue);
+    if(field==='capacity_retry_enabled')await assertMarkedLine(retryOutlines);
+    cases++;
+  }
+  await setDraft(false);
+  assert.deepEqual(await ring(pendingTabs),yellowRing);
+  assert.equal(await pendingTabs.getAttribute('aria-description'),'有待重启生效的设置');
+  await assertMarkedLine(countField);
   await page.locator('#restart-notice-chatgpt').press('Space');
   assert.equal(await capacityKey.evaluate(node=>getComputedStyle(node,'::before').content),'none');
   assert.deepEqual(await pendingPanels(),[]);

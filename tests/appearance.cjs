@@ -501,6 +501,16 @@ async function checkServerSettings(context){
     assert(await lab.locator('input').evaluate(input=>input===document.activeElement&&input.value==='relative/path'));
     assert.equal(await page.evaluate(()=>serverWrites.length),0);
     await lab.locator('input').fill('/srv/lab');
+    const dirtyTabs=page.locator('.settings-nav [data-settings-dirty]');
+    assert.equal(await dirtyTabs.getAttribute('data-panel'),'linux-settings');
+    const pathFrame=()=>lab.evaluate(row=>{
+      const cell=row.querySelector('.storage-directory-row'),frame=getComputedStyle(cell,'::after');
+      const label=cell.querySelector('label').getClientRects().length?cell.querySelector('label'):row.querySelector('.server-name');
+      const left=cell.getBoundingClientRect().left+parseFloat(frame.left);
+      return frame.outlineColor==='rgb(49, 95, 215)'&&frame.outlineWidth==='1px'
+        &&left<=label.getBoundingClientRect().left&&left+parseFloat(frame.width)>=cell.querySelector('input').getBoundingClientRect().right;
+    });
+    assert(await pathFrame(),'An SSH path edit frames the path and its label together');
     await page.evaluate(()=>testDevices.push({id:'remote-ssh-discovered:wsl-local',name:'wsl-local',kind:'ssh',state:'disconnected'}));
     const actionsBeforeDetection=await serverToggle.boundingBox();
     await detect.click();
@@ -509,10 +519,12 @@ async function checkServerSettings(context){
     assert.match(await page.locator('#server-targets-message').textContent(),/已检测到 2 台服务器/);
     assert.equal(await rows.last().evaluate(row=>getComputedStyle(row.cells[0]).borderTopWidth),'1px');
     assert.equal(await rows.last().locator('.server-name').textContent(),'wsl-local');
+    assert.equal(await rows.last().locator('.storage-directory-row').evaluate(cell=>getComputedStyle(cell,'::after').content),'none');
     assert.equal(await lab.locator('input').inputValue(),'/srv/lab');
     assert.deepEqual(await page.evaluate(()=>[detections,serverOps.length,serverWrites.length]),[1,0,0]);
     await page.locator('#settings-save').click();
     await page.waitForFunction(()=>!settingsSaving&&serverWrites.length);
+    assert.equal(await dirtyTabs.count(),0);
     assert.deepEqual(await page.evaluate(()=>serverWrites),[{linux_data_directories:{
       offline:'/saved','remote-ssh-codex-managed:lab':'/srv/lab'}}]);
     assert.equal(await localPath.inputValue(),'C:/local');
@@ -524,7 +536,9 @@ async function checkServerSettings(context){
     await localPath.fill('E:/unsaved');
     await sshTab.click();
     await lab.locator('input').fill('/unsaved');
+    assert.deepEqual(await dirtyTabs.evaluateAll(nodes=>nodes.map(node=>node.dataset.panel)),['record-storage-settings','linux-settings']);
     await page.locator('#settings-restore').click();
+    assert.equal(await dirtyTabs.count(),0);
     assert.equal(await localPath.inputValue(),'D:/local');
     assert.equal(await lab.locator('input').inputValue(),'/srv/lab');
     assert.equal(await rows.count(),2);
@@ -572,6 +586,7 @@ async function checkServerSettings(context){
     assert.equal(await detect.getAttribute('aria-label'),'Refresh SSH connections');
     for(const width of [320,375,470,600,768,1200]){
       await page.setViewportSize({width,height:800});
+      assert(await pathFrame(),'The SSH path and its label stay together at '+width+'px');
       assert(await englishTable.evaluate(table=>{
         const header=table.tHead.getBoundingClientRect(),refresh=table.querySelector('#server-detect').getBoundingClientRect();
         const bounds=table.getBoundingClientRect(),panel=table.closest('section');

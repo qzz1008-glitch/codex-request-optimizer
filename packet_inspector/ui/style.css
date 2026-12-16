@@ -1003,10 +1003,11 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .settings-nav button[aria-selected=true]::before{
   content:"";position:absolute;inset-inline-start:0;block-size:18px;border-inline-start:3px solid currentColor;border-radius:3px
 }
-#settings-dialog .settings-nav button[data-restart-pending]::after{
+#settings-dialog .settings-nav button:is([data-restart-pending],[data-settings-dirty])::after{
   content:"";position:absolute;inset-inline-end:3px;inset-block:0;margin-block:auto;
-  inline-size:6px;block-size:6px;border:3px solid #e49a25;border-radius:50%;pointer-events:none
+  box-sizing:content-box;inline-size:6px;block-size:6px;border:3px solid #e49a25;border-radius:50%;pointer-events:none
 }
+#settings-dialog .settings-nav button[data-settings-dirty]::after{border-color:var(--accent)}
 #settings-dialog>.settings-content{
   grid-area:content;
   container:settings-dialog / inline-size;
@@ -1037,11 +1038,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   display:block;position:relative;min-inline-size:0;
   font-weight:600;overflow-wrap:anywhere
 }
-#settings-dialog :is(.settings-row:is(.settings-dirty,:has(.settings-dirty)),.settings-dirty>.settings-row) .settings-key::before{
-  content:"";position:absolute;inset-inline-start:-13px;
-  inset-block:0;margin-block:auto;box-sizing:border-box;inline-size:6px;block-size:6px;
-  border:3px solid var(--accent);border-radius:50%;pointer-events:none
-}
 #settings-dialog :is(button,input,select){font:inherit}
 #settings-dialog button{
   display:inline-flex;align-items:center;justify-content:center;min-block-size:var(--settings-control-height);
@@ -1063,10 +1059,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog .help{margin:10px 0 0;overflow-wrap:anywhere}
 #settings-dialog .help.error{color:var(--danger)}
-#settings-dialog .settings-dirty{border-radius:8px;outline:2px solid var(--accent);outline-offset:3px;background-color:var(--soft)}
-#settings-dialog .settings-subrow .settings-controls.settings-dirty{
-  outline-width:1px;outline-offset:1px
-}
 #settings-dialog .settings-row{
   display:grid;grid-template-columns:minmax(0,1fr) fit-content(62%);
   align-items:center;gap:var(--settings-subrow-gap,8px) 24px;min-inline-size:0
@@ -1159,7 +1151,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .entry-port-row input{inline-size:var(--settings-number-width);max-inline-size:100%}
 #settings-dialog .entry-port-status{min-inline-size:0;overflow-wrap:anywhere;text-align:end}
 #settings-dialog .entry-port-status[data-state=active]{color:var(--green)}
-#settings-dialog .entry-port-status:is([data-state=pending],[data-state=unsaved]){color:var(--warn)}
+#settings-dialog .entry-port-status[data-state=pending]{color:var(--warn)}
+#settings-dialog .entry-port-status[data-state=unsaved]{color:var(--accent)}
 #settings-dialog .entry-port-status[data-state=error]{color:var(--danger)}
 #settings-dialog #proxy-settings{min-inline-size:0;margin:0;padding:0;border:0}
 #settings-dialog .zstd-level-trigger{
@@ -1286,6 +1279,15 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog .storage-directory-row>label{display:none}
 #settings-dialog .storage-directory-row>input{inline-size:100%;min-inline-size:0}
+/* On wide layouts the SSH path's visible label is the server in the previous cell. */
+#settings-dialog .storage-directory-row:has(.settings-dirty){
+  position:relative;
+  &::after{
+    content:"";position:absolute;pointer-events:none;
+    inset:10px 16px 10px calc(0px - var(--settings-path-label) - var(--settings-path-gap));
+    outline:1px solid var(--accent);outline-offset:5px;border-radius:5px
+  }
+}
 #settings-dialog .server-table .server-error td{padding-block-start:0;color:var(--danger);overflow-wrap:anywhere}
 @container settings-dialog (max-width:420px){
   #settings-dialog .server-table,
@@ -1303,6 +1305,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
     grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:8px;padding:0 0 12px
   }
   #settings-dialog .storage-directory-row>label{display:block;flex:none;color:var(--muted);font-size:var(--settings-detail-size)}
+  #settings-dialog .storage-directory-row:has(.settings-dirty)::after{inset:0 0 12px}
 }
 #settings-dialog #storage-dir-message{margin:0}
 #settings-dialog #packet-size-protection-row{margin-inline-start:-8px;padding-inline-start:8px}
@@ -1492,7 +1495,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 @container settings-dialog (max-width:590px){
   #settings-dialog>.settings-nav{inline-size:56px;padding-inline:7px}
   #settings-dialog .settings-nav button{justify-content:center;padding-inline:0}
-  #settings-dialog .settings-nav button[data-restart-pending]::after{inset-block:7px auto}
+  #settings-dialog .settings-nav button:is([data-restart-pending],[data-settings-dirty])::after{inset-block:7px auto}
   #settings-dialog .settings-nav span{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
 }
 @container settings-dialog (max-width:620px){
@@ -1816,17 +1819,26 @@ button.restart-notice-badge{
 #settings-dialog #restart-notice-chatgpt:enabled:hover{border-color:var(--warn);background:var(--surface-warning-hover,#ffedc9)}
 #settings-dialog #restart-notice-chatgpt:enabled:active{background:var(--surface-warning-active,#ffe3ad)}
 #settings-dialog #restart-notice-chatgpt:focus-visible{outline-offset:-1px}
-#settings-dialog .settings-row.restart-pending-field:not(.settings-dirty),
-#settings-dialog .settings-row:has(> .settings-controls.restart-pending-field:not(.settings-dirty)){
-  outline:1px solid var(--line-warning,#eac883);outline-offset:5px;border-radius:5px
+/* Resolve the color per line so a draft does not recolor a pending sibling. */
+#settings-dialog :is(.settings-row,.settings-subrow,#proxy-settings){
+  --settings-frame-color:var(--line-warning,#eac883);
+  &.settings-dirty,&:has(> .settings-dirty,> .settings-controls > .settings-dirty){
+    --settings-frame-color:var(--accent)
+  }
+}
+/* A legacy group reminder yields to a more specific unsaved field inside it. */
+#settings-dialog .settings-row.restart-pending-field:not(:has(.settings-dirty)),
+#settings-dialog :is(.settings-row,#proxy-settings).settings-dirty,
+#settings-dialog .settings-row:has(> .settings-controls:is(.restart-pending-field,.settings-dirty)){
+  outline:1px solid var(--settings-frame-color);outline-offset:5px;border-radius:5px
 }
 /* Highlight the switch row or one dependent field without enclosing its siblings. */
-#settings-dialog .settings-row:has(> .settings-controls > .settings-switch.restart-pending-field:not(.settings-dirty)),
-#settings-dialog .settings-subrow:has(> .settings-controls.restart-pending-field:not(.settings-dirty)){
+#settings-dialog .settings-row:has(> .settings-controls > :is(.restart-pending-field,.settings-dirty)),
+#settings-dialog .settings-subrow:has(.restart-pending-field,.settings-dirty){
   position:relative;
   &::after{
     content:"";position:absolute;inset:-3px -6px;box-sizing:border-box;pointer-events:none;
-    border:1px solid var(--line-warning,#eac883);border-radius:7px
+    border:1px solid var(--settings-frame-color);border-radius:7px
   }
   &.settings-row::after{grid-area:1 / 1 / 2 / -1}
 }

@@ -381,7 +381,7 @@ globalThis.InspectorRestartNotice = {
       compact_tokens:"压缩阈值",capacity_retry:"容量重试",image_analysis_mode:"解图优化",
       entry_port:"中转入口",sharing:"共享额度来源",storage_dir:"数据目录"};
     const notice=$("restart-notice"),badge=$("restart-notice-open");
-    const dialog=$("settings-dialog"),tabs=dialog.querySelectorAll(".settings-nav [data-panel]");
+    const dialog=$("settings-dialog");
     let ledger={revision:0,items:[]},scope="",details=null,working=false,error="",backendError="",renderKey="";
     function indicator(group) {
       const anchor=$(group+"-restart"),dot=$(group+"-restart-dot"),panel=$(group+"-restart-panel");
@@ -525,12 +525,7 @@ globalThis.InspectorRestartNotice = {
       for(const wrapper of dialog.querySelectorAll("[data-settings-field]")) {
         wrapper.classList.toggle("restart-pending-field",pendingFields.has(wrapper.dataset.settingsField));
       }
-      for(const tab of tabs) {
-        const pending=!!$(tab.dataset.panel).querySelector(".restart-pending-field");
-        tab.toggleAttribute("data-restart-pending",pending);
-        if(pending)tab.setAttribute("aria-description",t("有待重启生效的设置"));
-        else tab.removeAttribute("aria-description");
-      }
+      renderSettingsTabMarkers(dialog);
     }
     async function acknowledge(group) {
       if(working||busy()||group==="settings"&&status()?.entry_port?.pending)return;
@@ -561,6 +556,17 @@ function renderSettingsIndicator(button,label=document.getElementById("settings-
   const description=label||(button.classList.contains("has-update")?t("发现新版本，可以升级。"):"");
   if(description)button.setAttribute("aria-description",description);
   else button.removeAttribute("aria-description");
+}
+function renderSettingsTabMarkers(dialog) {
+  for(const tab of dialog.querySelectorAll(".settings-nav [data-panel]")) {
+    const panel=document.getElementById(tab.dataset.panel);
+    const dirty=!!panel.querySelector(".settings-dirty");
+    const pending=!!panel.querySelector(".restart-pending-field");
+    tab.toggleAttribute("data-settings-dirty",dirty);
+    tab.toggleAttribute("data-restart-pending",pending);
+    if(dirty||pending)tab.setAttribute("aria-description",t(dirty?"有未保存的修改":"有待重启生效的设置"));
+    else tab.removeAttribute("aria-description");
+  }
 }
 const $ = (id) => document.getElementById(id);
 function motionEnabled() {
@@ -2822,11 +2828,13 @@ async function runSettingsSaveStep(label,apply) {
 }
 function updateSettingsSaveState(clearMessage=true) {
   const changed=new Set(settingsEditing?changedSettings():[]),dirty=changed.size>0;
-  for(const node of $("settings-dialog").querySelectorAll("[data-settings-field]")){
+  const dialog=$("settings-dialog");
+  for(const node of dialog.querySelectorAll("[data-settings-field]")){
     const target=node.dataset.linuxStorageTarget;
     node.classList.toggle("settings-dirty",changed.has(node.dataset.settingsField)&&
       (!target||node.value.trim()!==(state.status?.linux_data_directories?.[target]||"")));
   }
+  renderSettingsTabMarkers(dialog);
   const canSave=dirty||(settingsEditing&&legacyImageAnalysisPending());
   $("settings-save").disabled=settingsSaving||!!linkSaving||!canSave||!!serverList?.request;
   $("settings-restore").disabled=settingsSaving||!dirty;$("settings-close").disabled=settingsSaving;
