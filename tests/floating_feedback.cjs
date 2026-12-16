@@ -131,8 +131,8 @@ async function run(){
   const [languageToggle]=await geometry(page,['language-toggle']);
   const labelTop=await updates.locator('.settings-key').evaluate(node=>
    node.getBoundingClientRect().top+parseFloat(getComputedStyle(node).paddingBlockStart));
-  assert.equal(current[0],languageToggle[0],'The version starts at the shared controls column');
-  assert(Math.abs(current[1]-labelTop)<=1,'The version lines up with the first line of its label');
+  assert.equal(button[0]+button[2],languageToggle[0]+languageToggle[2],'Update actions align with the other controls on the right');
+  if(width>=1120)assert(Math.abs(current[1]-labelTop)<=1,'The version lines up with the first line of its label');
   assert(Math.abs(repository[0]-current[0]-current[2]-6)<=1,'The GitHub link sits next to the version');
   assert(Math.abs(button[0]-repository[0]-repository[2]-6)<=1,'The check icon follows the GitHub link');
   assert.equal(repository[1],button[1],'Both icons share the same row');
@@ -164,13 +164,13 @@ async function run(){
    assert.equal(await feedback.getAttribute('title'),null);
    assert.equal(await feedback.getAttribute('data-hint-overflow'),'','Only clipped feedback needs a hint');
    const [version,result]=await geometry(page,hasFeedback?['updates-versions','updates-message']:['updates-versions']);
-   assert.deepEqual(version,current,'The version stays left-aligned when feedback appears');
+   assert.deepEqual(version.slice(1),current.slice(1),'The version stays on the same line when feedback appears');
    if(!hasFeedback){
     assert.equal(feedbackText,'','Completion clears the status text and tooltip');
     continue;
    }
-   const textGap=result[0]-(button[0]+button[2]);
-   assert(Math.abs(textGap-6)<=1,'Update feedback follows the check icon');
+   const textGap=result[0]-(version[0]+version[2]);
+   assert(Math.abs(textGap-6)<=1,'Update feedback follows the version');
    assert(Math.abs(result[1]+result[3]/2-version[1]-version[3]/2)<=1);
    if(hasInstall){
     const [install]=await geometry(page,['updates-install']);
@@ -187,14 +187,10 @@ async function run(){
      return borderTopWidth==='0px'&&backgroundColor==='rgba(0, 0, 0, 0)';
     }),'Release notes look like text');
     assert.equal(await continuityHint.textContent(),language==='zh'?'升级期间中转服务平稳切换，可正常处理请求':'Requests continue as usual');
-    const hintAtEnd=await continuityHint.evaluate(node=>
-     Math.abs(node.parentElement.getBoundingClientRect().right-node.getBoundingClientRect().right)<=1);
-    assert(hintAtEnd,'The continuity hint is aligned to the right of the controls column');
-    if(width>=1120){
-     const [hint,install]=await geometry(page,['updates-continuity-hint','updates-install']);
-     assert(hint[0]>=install[0]+install[2],'The hint follows the install button');
-     assert(Math.abs(hint[1]+hint[3]/2-install[1]-install[3]/2)<=1,'The desktop hint shares the version row');
-    }
+    assert(await continuityHint.evaluate(node=>{
+     const hint=node.getBoundingClientRect(),label=node.previousElementSibling.getBoundingClientRect();
+     return hint.left===label.left&&hint.top>=label.bottom;
+    }),'Update guidance is directly below the software version label');
     assert(await controls.evaluate(node=>{
      const {left,right}=node.getBoundingClientRect(),notes=node.querySelector('#updates-notes-open');
      const priorScroll=node.scrollLeft;

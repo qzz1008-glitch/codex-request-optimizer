@@ -142,7 +142,7 @@ let browser,cases=0;
   assert.equal(await testStatus.getAttribute('role'),'status');
   assert.equal(await testStatus.getAttribute('aria-live'),'polite');
   assert.equal(await testStatus.getAttribute('aria-atomic'),'true');
-  assert.equal(await testStatus.evaluate(node=>node.previousElementSibling?.id),'proxy-test');
+  assert.equal(await testStatus.evaluate(node=>node.nextElementSibling?.id),'proxy-test');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
   assert.equal(await testStateText.textContent(),'Reachable');
   assert.equal(await testElapsed.textContent(),'32 ms');
@@ -191,14 +191,20 @@ let browser,cases=0;
       const controls=await proxyRow.locator('#proxy-settings-label,#proxy-mode,'+address+',#proxy-test').evaluateAll(nodes=>nodes.map(node=>{
         const {x,y,width,height}=node.getBoundingClientRect();
         if(node.id!=='proxy-settings-label')return {x,y,width,height};
-        // The key stretches across the warning. Its first line aligns with the controls.
+        // Compare the title line to the mode selector, independent of the warning.
         const style=getComputedStyle(node);
         return {x,y:y+parseFloat(style.paddingTop),width,height:parseFloat(style.lineHeight)};
       }));
       assert(controls.slice(1).every(r=>r.width>=24&&r.height>=24),'Controls remain usable');
-      assert(controls.slice(1).every(r=>r.x>=controls[0].x+controls[0].width),'Proxy actions stay to the right of the key');
+      const [key,selector,addressBox,test]=controls;
+      assert(Math.abs(selector.x+selector.width-test.x-test.width)<1,'Test and mode selector align on the right');
+      assert(addressBox.y>=selector.y+selector.height,'The address follows the mode selector');
+      if(width>=600){
+        assert(controls.slice(1).every(r=>r.x>=key.x+key.width),'Proxy actions stay to the right of the key');
+        assert(Math.abs(key.y+key.height/2-selector.y-selector.height/2)<1,'The proxy mode lines up with its title');
+      }
       if(width>=420){
-        const inlineControls=width>=600?controls:controls.slice(2);
+        const inlineControls=controls.slice(2);
         const rowCenter=inlineControls[0].y+inlineControls[0].height/2;
         assert(inlineControls.every(r=>Math.abs(r.y+r.height/2-rowCenter)<1),`Proxy controls align vertically at ${width}px (${language}, ${mode})`);
         for(let i=1;i<inlineControls.length;i++){
@@ -214,8 +220,8 @@ let browser,cases=0;
         const portLabel=await page.locator('#entry-port-label').boundingBox();
         const port=await page.locator('#entry-port').boundingBox();
         assert.equal(controls[0].x,portLabel.x,'The proxy label aligns with settings labels');
-        assert.equal(controls[1].x,port.x,'The proxy controls start in the same column as the port input');
-        assert.equal(controls[1].x,localFolder.x,'The proxy and directory controls start in the same column');
+        assert.equal(selector.x+selector.width,port.x+port.width,'The proxy mode and port input share a right edge');
+        assert.equal(addressBox.x,localFolder.x,'Proxy and directory addresses start in the same column');
       }
       assert.equal(controls[3].width,openDirectory.width,'The test and open buttons share a width');
       if(width>=1120){
@@ -235,7 +241,7 @@ let browser,cases=0;
       assert.equal(await testElapsed.textContent(),'453 ms');
       assert.deepEqual(await page.locator('#proxy-test').boundingBox(),beforeTest,'The result does not shift the button');
       const statusBox=await testStatus.boundingBox();
-      assert(statusBox.x>=beforeTest.x+beforeTest.width,'The result is after the button');
+      assert(statusBox.x+statusBox.width<=beforeTest.x,'The result stays beside the fixed action');
       assert(Math.abs(statusBox.y+statusBox.height/2-(beforeTest.y+beforeTest.height/2))<1,'The result is centered beside the button');
       const stateBox=await testStateText.boundingBox();
       const elapsedBox=await testElapsed.boundingBox();

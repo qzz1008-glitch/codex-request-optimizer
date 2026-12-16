@@ -52,6 +52,11 @@ async function run(){
     $('settings-dialog').showModal();
   });
   const go=await require('./fixtures/settings_navigation.cjs')(page,source);
+  const layout=()=>page.locator('.settings-content>section:not([hidden]) :is(.settings-row,input[switch],.settings-value-unit)')
+    .evaluateAll(nodes=>nodes.map(node=>{
+      const {x,y,width,height}=node.getBoundingClientRect();
+      return [x,y,width,height];
+    }));
   const enabled=page.locator('#bad-request-retry'),count=page.locator('#bad-request-retry-count');
   assert.equal(await enabled.isChecked(),false);assert.equal(await enabled.isDisabled(),false);
   assert.equal(await count.inputValue(),'3');assert.equal(await count.isDisabled(),true);cases++;
@@ -59,10 +64,12 @@ async function run(){
   const compactSwitch=page.locator('#compact-custom'),compact=page.locator('#compact-tokens');
   assert.equal(await contextSwitch.isChecked(),false);assert.equal(await context.isDisabled(),true);
   await go('context');
+  const contextLayout=await layout();
   await page.locator('#context-unit').click({force:true});
   assert.equal(await contextSwitch.isChecked(),false,'A disabled input cannot enable the window override');
   await contextSwitch.press('Space');
   assert.equal(await context.isDisabled(),false);
+  assert.deepEqual(await layout(),contextLayout);
   assert.equal(await context.evaluate(node=>node.validity.valueMissing),true);
   await context.fill('250.5');
   assert.equal(await page.evaluate(()=>readSettingsDraft().context_tokens),'250.5');
@@ -75,7 +82,9 @@ async function run(){
   await compactSwitch.uncheck();assert.equal(await compact.isDisabled(),true);
   assert.equal(await page.evaluate(()=>readSettingsDraft().compact_tokens),null);
   await compactSwitch.check();assert.equal(await compact.inputValue(),'220');cases++;
+  assert.deepEqual(await layout(),contextLayout,'Toggling overrides preserves both rows');
   await go('request-protection');
+  const protectionLayout=await layout();
   for(const [toggleId,fieldIds] of [
     ['packet-size-protection',['budget']],
     ['capacity-retry',['capacity-retry-count','capacity-retry-delay']],
@@ -83,12 +92,14 @@ async function run(){
     const toggle=page.locator('#'+toggleId);
     for(const id of fieldIds)assert.equal(await page.locator('#'+id).isDisabled(),true);
     await toggle.check();
+    assert.deepEqual(await layout(),protectionLayout);
     for(const id of fieldIds){
       const field=page.locator('#'+id);
       assert.equal(await field.isDisabled(),false);
       await field.fill('');
     }
     await toggle.uncheck();
+    assert.deepEqual(await layout(),protectionLayout);
     for(const id of fieldIds)assert.equal(await page.locator('#'+id).isDisabled(),true);
     assert.deepEqual(await page.evaluate(()=>changedSettings()),[],'Disabled inputs do not replace saved values');
     cases++;
@@ -166,7 +177,8 @@ async function run(){
   cases++;
   const interactive='input:not([type=hidden]),select,button,a[href],[tabindex]';
   assert.deepEqual(await settings.locator('.settings-row').locator(interactive).evaluateAll(nodes=>
-    nodes.filter(node=>!node.closest('.settings-controls')).map(node=>node.id)),[]);
+    nodes.filter(node=>!node.closest('.settings-controls')).map(node=>node.id)),['context-defaults-open'],
+    'Only the inline link to the model defaults belongs in the description');
   assert.deepEqual(await settings.locator('input[type="number"]').evaluateAll(inputs=>
     inputs.filter(input=>getComputedStyle(input).appearance!=='textfield').map(input=>input.id)),[],
   'Numeric settings use an appearance without spinner controls');
@@ -210,6 +222,7 @@ async function run(){
     }
     await go('request-protection');
     await enabled.check();assert.equal(await count.isDisabled(),false);
+    const retryLayout=await layout();
     await page.locator('#bad-request-retry-count-unit').click();
     assert.equal(await count.evaluate(input=>input===document.activeElement),true,'The unit focuses the number field');
     await count.fill('4');
@@ -232,36 +245,40 @@ async function run(){
     for(const width of [320,540,600,1120]){
       await page.setViewportSize({width,height:900});
       await go('compression');
-      assert(await compressionHints.evaluateAll(hints=>hints.every(hint=>{
-        const bounds=hint.getBoundingClientRect(),controls=hint.parentElement.getBoundingClientRect();
-        return getComputedStyle(hint).textAlign==='end'&&Math.abs(bounds.right-controls.right)<1;
-      })),`Both compression hints align to the right at ${width}px in ${language}`);
+      assert(await settings.locator('#compression-settings .settings-controls').evaluateAll(groups=>groups.every(group=>{
+        const [mode,level]=[group.querySelector('fieldset'),group.querySelector('button')].map(node=>node.getBoundingClientRect());
+        return mode.bottom<level.top&&Math.abs(mode.right-level.right)<1;
+      })),`Compression levels follow their mode selectors at ${width}px in ${language}`);
       const rows=await measureAcrossPanels('.settings-row',nodes=>nodes.map(row=>{
-        const [key,controls]=row.children;
-        const names=key.getBoundingClientRect(),values=controls.getBoundingClientRect();
-        return [key.textContent,names.x,names.right,values.x,values.right,row.getBoundingClientRect().right];
+        const [caption,controls]=row.children,key=row.querySelector('.settings-key');
+        const names=caption.getBoundingClientRect(),values=controls.getBoundingClientRect();
+        const label=key.getBoundingClientRect(),hint=row.querySelector('.settings-note:not([hidden])')?.getBoundingClientRect();
+        return {name:key.textContent,x:label.left,below:!hint||hint.top>=label.bottom&&hint.left===label.left,
+          aligned:Math.abs(values.right-row.getBoundingClientRect().right)<1,
+          separate:names.right<values.left||names.bottom<values.top};
       }));
-      for(const [name,keyX,keyRight,controlsX,controlsRight,rowRight] of rows){
-        assert.equal(keyX,rows[0][1],name+' aligns with the left column');
-        assert.equal(controlsX,rows[0][3],name+' aligns with the right column');
-        assert(keyRight<controlsX&&controlsRight<=rowRight+1,name+' keeps distinct columns');
+      for(const {name,x,below,aligned,separate} of rows){
+        assert.equal(x,rows[0].x,name+' aligns with the left column');
+        assert(below,name+' keeps its description beneath the title');
+        assert(aligned&&separate,name+' keeps the controls on the right without overlapping the caption');
       }
       await go('request-protection');
-      const columns=await page.evaluate(()=>[
-        ['#packet-size-protection','#budget-label','#budget'],
-        ['#capacity-retry','#capacity-retry-count-label','#capacity-retry-count'],
-        ['#bad-request-retry','#bad-request-retry-count-label','#bad-request-retry-count'],
-      ].map(([toggle,label,input])=>[
-        document.querySelector(toggle),document.querySelector(label),document.querySelector(input).closest('.settings-value-unit'),
-      ].map(element=>element.getBoundingClientRect().left)));
-      const [sizeLimit,...retryLimits]=columns;
-      for(const limit of retryLimits)assert.deepEqual(limit,sizeLimit,'The switches, number labels and fields share columns');
+      const groups=await settings.locator('.settings-compound-controls').evaluateAll(nodes=>nodes.map(group=>
+        [...group.querySelectorAll('input[switch],.settings-value-unit')].map(node=>{
+          const {top,right,bottom}=node.getBoundingClientRect();
+          return {top,right,bottom};
+        })));
+      assert.deepEqual(groups.map(group=>group.length),[2,3,2]);
+      for(const group of groups)for(const [index,rect] of group.entries()){
+        assert.equal(rect.right,groups[0][0].right,'Switches and numeric inputs share a right edge');
+        if(index)assert(rect.top>group[index-1].bottom,'Each dependent value occupies a line below the switch');
+      }
       await go('context');
       const contextRows=await settings.locator('.context-value-controls').evaluateAll(rows=>rows.map(row=>{
         const [toggle,field]=Array.from(row.children,child=>child.getBoundingClientRect());
-        return {fieldLeft:field.left,aligned:toggle.right<field.left&&Math.abs(toggle.top+toggle.height/2-field.top-field.height/2)<1};
+        return {fieldLeft:field.left,aligned:toggle.bottom<field.top&&Math.abs(toggle.right-field.right)<1};
       }));
-      assert(contextRows.every(row=>row.aligned&&row.fieldLeft===contextRows[0].fieldLeft),'Context fields line up next to their switches');
+      assert(contextRows.every(row=>row.aligned&&row.fieldLeft===contextRows[0].fieldLeft),'Context fields line up below their switches');
       const unitFields=await measureAcrossPanels('.settings-value-unit',fields=>fields.map(field=>{
         const [input,unit]=field.children;
         const box=field.getBoundingClientRect(),number=input.getBoundingClientRect(),suffix=unit.getBoundingClientRect();
@@ -293,6 +310,7 @@ async function run(){
     await go('request-protection');
     await enabled.uncheck();await count.evaluate(node=>{node.value='';});
     assert.equal(await count.isDisabled(),true);
+    assert.deepEqual(await layout(),retryLayout,'Disabled retry fields keep their position');
     assert.deepEqual(await page.evaluate(()=>changedSettings()),[],'an unchecked count does not leave a dirty draft');cases++;
   }
   await go('context');
@@ -317,7 +335,7 @@ async function run(){
       await defaultsTrigger.click();
     }else{
       await contextSwitch.focus();
-      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
       assert(await defaultsTrigger.evaluate(node=>node.matches(':focus-visible')));
       assert.notEqual(await protectionBackground(),idle,'Keyboard focus also highlights size protection');
       await page.keyboard.press('Enter');

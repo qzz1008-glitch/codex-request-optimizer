@@ -405,14 +405,14 @@ async function run() {
   for(const width of [420,1120]) {
     await page.setViewportSize({width,height:900});
     const {x,verticalOffset}=await capacityKey.evaluate(node=>{
-      const row=node.closest('.settings-row').getBoundingClientRect();
+      const toggle=node.closest('.settings-row').querySelector('input[switch]').getBoundingClientRect();
       const label=node.getBoundingClientRect();
       const marker=getComputedStyle(node,'::before');
       const markerCenter=label.top+parseFloat(marker.insetBlockStart)+parseFloat(marker.marginBlockStart)+parseFloat(marker.blockSize)/2;
-      return {x:parseFloat(marker.insetInlineStart),verticalOffset:markerCenter-(row.top+row.height/2)};
+      return {x:parseFloat(marker.insetInlineStart),verticalOffset:markerCenter-(toggle.top+toggle.height/2)};
     });
     assert.equal(x,-13,'the marker sits to the left of the label');
-    assert(Math.abs(verticalOffset)<1,'the marker is centered on the row, including when controls wrap');
+    assert(Math.abs(verticalOffset)<1,'the marker stays beside the switch above the dependent fields');
     cases++;
   }
   const countField=page.locator('[data-settings-field="capacity_retry_max_retries"]');

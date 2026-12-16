@@ -56,7 +56,9 @@ let browser,cases=0;
     const modeBox=await toggle.boundingBox();
     const protectionBox=await page.locator('#packet-size-protection').boundingBox();
     assert.equal(modeBox.x,protectionBox.x,'The image switch aligns with the other protection switches');
-    assert((await hint.boundingBox()).x>=modeBox.x+modeBox.width,'The mode hint sits beside the switch');
+    const labelBox=await page.locator('#image-analysis-mode-label').boundingBox(),hintBox=await hint.boundingBox();
+    assert(hintBox.x===labelBox.x&&hintBox.y>=labelBox.y+labelBox.height&&hintBox.x+hintBox.width<modeBox.x,
+      'The mode hint sits under its label, clear of the switch');
     assert.equal(await toggle.isChecked(),false);
     assert.equal(await toggle.isDisabled(),true);
     assert.equal(await hint.textContent(),lang==='zh'?'由独立会话解析图片，使用请求大小保护时建议开启':englishHint);

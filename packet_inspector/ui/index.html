@@ -508,33 +508,31 @@
         </div>
       </div>
       <div class="settings-row" data-settings-field="start_on_login">
-        <span id="start-on-login-label" class="settings-key">开机启动</span>
+        <div class="settings-caption">
+          <span id="start-on-login-label" class="settings-key">开机启动</span>
+          <p id="startup-hint" class="settings-note">登录 Windows 后自动启动</p>
+        </div>
         <div class="settings-controls">
           <div class="settings-switch"><input id="start-on-login" type="checkbox" switch role="switch" aria-labelledby="start-on-login-label" aria-describedby="startup-hint"></div>
-          <p id="startup-hint" class="muted help runtime-inline-hint">登录 Windows 后自动启动</p>
         </div>
       </div>
       <div id="sharing-tab-setting" class="settings-row" data-settings-field="sharing_tab_enabled">
-        <span id="sharing-tab-label" class="settings-key">共享功能</span>
+        <div class="settings-caption">
+          <span id="sharing-tab-label" class="settings-key">共享功能</span>
+          <p id="sharing-tab-hint" class="settings-note">隐藏额度与网络共享页面</p>
+        </div>
         <div class="settings-controls">
           <div class="settings-switch"><input id="sharing-tab-enabled" type="checkbox" switch role="switch" aria-labelledby="sharing-tab-label" aria-describedby="sharing-tab-hint" disabled></div>
-          <p id="sharing-tab-hint" class="muted help runtime-inline-hint">隐藏额度与网络共享页面</p>
         </div>
       </div>
       <div id="updates-settings" class="settings-row">
-        <span class="settings-key">软件版本</span>
+        <div class="settings-caption">
+          <span class="settings-key">软件版本</span>
+          <span id="updates-continuity-hint" class="settings-note" hidden>升级期间中转服务平稳切换，可正常处理请求</span>
+        </div>
         <div class="settings-controls">
           <div class="updates-controls">
             <p id="updates-versions" class="muted help"></p>
-            <a id="updates-repository" class="repository-link" href="https://github.com/qzz1008-glitch/codex-request-optimizer" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库">
-              <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
-                <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
-              </svg>
-            </a>
-            <button id="updates-check" class="updates-icon-button" type="button" aria-label="检查更新" aria-busy="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5"/></svg>
-              <span class="update-spinner" aria-hidden="true"></span>
-            </button>
             <span id="updates-message" data-feedback-inline class="help updates-status" role="status" aria-atomic="true" hidden></span>
             <button id="updates-install" class="updates-icon-button" type="button" aria-label="立即升级" aria-describedby="updates-continuity-hint" aria-busy="false" hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -544,13 +542,24 @@
             </button>
             <button id="updates-notes-open" class="link-button" type="button" aria-haspopup="dialog" aria-controls="updates-notes-dialog" hidden>更新内容</button>
           </div>
-          <span id="updates-continuity-hint" class="muted help runtime-inline-hint" hidden>升级期间中转服务平稳切换，可正常处理请求</span>
+          <a id="updates-repository" class="repository-link" href="https://github.com/qzz1008-glitch/codex-request-optimizer" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库">
+            <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+            </svg>
+          </a>
+          <button id="updates-check" class="updates-icon-button" type="button" aria-label="检查更新" aria-busy="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5"/></svg>
+            <span class="update-spinner" aria-hidden="true"></span>
+          </button>
         </div>
       </div>
     </section>
     <section id="request-protection-settings" role="tabpanel" aria-labelledby="request-protection-title" hidden><h3 id="request-protection-title">请求保护</h3>
       <div id="packet-size-protection-row" class="settings-row">
-        <span id="packet-size-protection-label" class="settings-key">大小保护</span>
+        <div class="settings-caption">
+          <span id="packet-size-protection-label" class="settings-key">大小保护</span>
+          <p id="packet-size-protection-hint" class="settings-note">通过大小预测、超限压缩等机制控制请求大小</p>
+        </div>
         <div class="settings-controls settings-compound-controls">
           <div class="settings-switch" data-settings-field="packet_size_protection_enabled"><input id="packet-size-protection" type="checkbox" switch role="switch" aria-labelledby="packet-size-protection-label" aria-controls="budget" aria-describedby="packet-size-protection-hint"></div>
           <div class="settings-inline-fields">
@@ -561,22 +570,26 @@
                 <span id="budget-unit">KB</span>
               </label>
             </div>
-            <p id="packet-size-protection-hint" class="muted help runtime-inline-hint">通过大小预测、超限压缩等机制控制请求大小</p>
           </div>
         </div>
       </div>
       <div class="settings-row">
-        <span id="image-analysis-mode-label" class="settings-key">解图优化</span>
+        <div class="settings-caption">
+          <span id="image-analysis-mode-label" class="settings-key">解图优化</span>
+          <p id="image-isolation-hint" class="settings-note">由独立会话解析图片，使用请求大小保护时建议开启</p>
+        </div>
         <div class="settings-controls">
           <div class="settings-switch" data-settings-field="image_analysis_mode">
             <input id="image-analysis-mode" type="checkbox" switch role="switch" aria-labelledby="image-analysis-mode-label" aria-describedby="image-isolation-hint">
           </div>
-          <p id="image-isolation-hint" class="muted help runtime-inline-hint">由独立会话解析图片，使用请求大小保护时建议开启</p>
         </div>
       </div>
       <p id="image-isolation-message" data-feedback-source data-feedback-target="settings-inline-feedback" class="help" role="status" hidden></p>
       <div class="settings-row">
-        <span id="capacity-retry-label" class="settings-key">容量重试</span>
+        <div class="settings-caption">
+          <span id="capacity-retry-label" class="settings-key">容量重试</span>
+          <p id="capacity-retry-hint" class="settings-note">模型容量不足时等待后重试</p>
+        </div>
         <div class="settings-controls settings-compound-controls">
           <div class="settings-switch" data-settings-field="capacity_retry_enabled"><input id="capacity-retry" type="checkbox" switch role="switch" aria-labelledby="capacity-retry-label" aria-controls="capacity-retry-count capacity-retry-delay" aria-describedby="capacity-retry-hint"></div>
           <div class="settings-inline-fields">
@@ -594,12 +607,14 @@
                 <span id="capacity-retry-delay-unit">秒</span>
               </label>
             </div>
-          <p id="capacity-retry-hint" class="muted help runtime-inline-hint">模型容量不足时等待后重试</p>
           </div>
         </div>
       </div>
       <div class="settings-row">
-        <span id="bad-request-retry-label" class="settings-key">异常重试</span>
+        <div class="settings-caption">
+          <span id="bad-request-retry-label" class="settings-key">异常重试</span>
+          <p id="bad-request-retry-hint" class="settings-note">遇到通用 Bad Request 时自动重试</p>
+        </div>
         <div class="settings-controls settings-compound-controls">
           <div class="settings-switch" data-settings-field="bad_request_retry_enabled" data-hint="仅重试通用 Bad Request；字段或参数错误保持原样"><input id="bad-request-retry" type="checkbox" switch role="switch" aria-labelledby="bad-request-retry-label" aria-controls="bad-request-retry-count" aria-describedby="bad-request-retry-hint"></div>
           <div class="settings-inline-fields">
@@ -610,7 +625,6 @@
                 <span id="bad-request-retry-count-unit">次</span>
               </label>
             </div>
-          <p id="bad-request-retry-hint" class="muted help runtime-inline-hint">遇到通用 Bad Request 时自动重试</p>
           </div>
         </div>
       </div>
@@ -618,7 +632,10 @@
     <section id="compression-settings" role="tabpanel" aria-labelledby="compression-settings-title" hidden>
       <h3 id="compression-settings-title">传输压缩</h3>
       <div class="settings-row">
-        <span id="zstd-level-label" class="settings-key">对话压缩</span>
+        <div class="settings-caption">
+          <span id="zstd-level-label" class="settings-key">对话压缩</span>
+          <span id="auto-zstd-level-hint" class="settings-note">手动选择 zstd 压缩等级。开启大小保护后可切换为自动</span>
+        </div>
         <div class="settings-controls">
           <fieldset id="zstd-level-mode" class="image-mode-pills" data-settings-field="auto_zstd_level_enabled" aria-describedby="auto-zstd-level-hint">
             <legend class="sr-only">对话压缩</legend>
@@ -627,11 +644,13 @@
           </fieldset>
           <input id="zstd-level" type="hidden" value="3" disabled>
           <button id="zstd-level-open" class="zstd-level-trigger" type="button" data-settings-field="zstd_level" aria-labelledby="zstd-level-label zstd-level-value" aria-haspopup="dialog" aria-controls="zstd-level-dialog" aria-expanded="false" disabled><span id="zstd-level-value">3级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-          <span id="auto-zstd-level-hint" class="compression-level-hint">手动选择 zstd 压缩等级。开启大小保护后可切换为自动</span>
         </div>
       </div>
       <div class="settings-row">
-        <span id="image-zstd-level-label" class="settings-key">图片压缩</span>
+        <div class="settings-caption">
+          <span id="image-zstd-level-label" class="settings-key">图片压缩</span>
+          <span id="image-zstd-level-hint" class="settings-note">手动选择 zstd 压缩等级。开启大小保护后可切换为自动</span>
+        </div>
         <div class="settings-controls">
           <fieldset id="image-zstd-level-mode" class="image-mode-pills" data-settings-field="auto_image_zstd_level_enabled" aria-describedby="image-zstd-level-hint">
             <legend class="sr-only">图片压缩</legend>
@@ -640,7 +659,6 @@
           </fieldset>
           <input id="image-zstd-level" type="hidden" value="6" disabled>
           <button id="image-zstd-level-open" class="zstd-level-trigger" type="button" data-settings-field="image_zstd_level" aria-labelledby="image-zstd-level-label image-zstd-level-value" aria-haspopup="dialog" aria-controls="zstd-level-dialog" aria-expanded="false" disabled><span id="image-zstd-level-value">6级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-          <span id="image-zstd-level-hint" class="compression-level-hint">手动选择 zstd 压缩等级。开启大小保护后可切换为自动</span>
         </div>
       </div>
     </section>
@@ -648,7 +666,10 @@
       <h3 id="context-settings-title">上下文设置</h3>
       <div class="context-grid">
         <div class="settings-row" role="group" aria-labelledby="context-label" data-settings-field="context_tokens">
-          <span id="context-label" class="settings-key">窗口上限</span>
+          <div class="settings-caption">
+            <span id="context-label" class="settings-key">窗口上限</span>
+            <p id="context-window-hint" class="settings-note">单次请求可用的上下文上限，未设置时使用<button id="context-defaults-open" type="button" aria-haspopup="dialog" aria-controls="context-defaults-dialog">模型默认值</button></p>
+          </div>
           <div class="settings-controls">
             <div class="context-value-controls">
               <input id="context-custom" type="checkbox" switch role="switch" aria-labelledby="context-label" aria-controls="context-tokens" aria-describedby="context-window-hint" disabled>
@@ -657,11 +678,13 @@
                 <span id="context-unit">k</span>
               </label>
             </div>
-            <p id="context-window-hint" class="muted help runtime-inline-hint">单次请求可用的上下文上限，未设置时使用<button id="context-defaults-open" type="button" aria-haspopup="dialog" aria-controls="context-defaults-dialog">模型默认值</button></p>
           </div>
         </div>
         <div class="settings-row" role="group" aria-labelledby="compact-label" data-settings-field="compact_tokens">
-          <span id="compact-label" class="settings-key">压缩阈值</span>
+          <div class="settings-caption">
+            <span id="compact-label" class="settings-key">压缩阈值</span>
+            <p id="context-compact-hint" class="settings-note">触发会话压缩的上下文阈值，未设置时为窗口上限的 90%</p>
+          </div>
           <div class="settings-controls">
             <div class="context-value-controls">
               <input id="compact-custom" type="checkbox" switch role="switch" aria-labelledby="compact-label" aria-controls="compact-tokens" aria-describedby="context-compact-hint" disabled>
@@ -670,7 +693,6 @@
                 <span id="compact-unit">k</span>
               </label>
             </div>
-            <p id="context-compact-hint" class="muted help runtime-inline-hint">触发会话压缩的上下文阈值，未设置时为窗口上限的 90%</p>
           </div>
         </div>
       </div>
@@ -679,35 +701,42 @@
     <section id="connection-settings" role="tabpanel" aria-labelledby="connection-settings-title" hidden>
       <h3 id="connection-settings-title">网络连接</h3>
       <div class="settings-row entry-port-row" data-settings-field="entry_port">
-        <span id="entry-port-label" class="settings-key">中转入口</span>
+        <div class="settings-caption">
+          <span id="entry-port-label" class="settings-key">中转入口</span>
+          <small id="entry-port-hint" class="settings-note">本机 Codex 连接中转服务的端口</small>
+        </div>
         <div class="settings-controls">
+          <span id="link-status" class="entry-port-status" role="status" aria-live="polite" hidden></span>
           <input id="entry-port" type="number" min="1024" max="65535" step="1" value="47844" required aria-labelledby="entry-port-label" aria-describedby="entry-port-hint link-status">
-          <div class="entry-port-details">
-            <span id="link-status" class="entry-port-status" role="status" aria-live="polite" hidden></span>
-            <small id="entry-port-hint" class="entry-port-hint">本机 Codex 连接中转服务的端口</small>
-          </div>
         </div>
       </div>
       <p id="entry-port-message" data-feedback-source data-feedback-target="settings-inline-feedback" class="help" role="status" hidden></p>
       <div id="sharing-settings">
         <div class="settings-row entry-port-row" data-settings-field="sharing_port">
-          <span id="sharing-port-label" class="settings-key">额度共享</span>
+          <div class="settings-caption">
+            <span id="sharing-port-label" class="settings-key">额度共享</span>
+            <small id="sharing-port-hint" class="settings-note">局域网设备借用本机 Codex 额度的端口</small>
+          </div>
           <div class="settings-controls">
             <input id="sharing-port" type="number" min="1" max="65535" step="1" value="47846" required aria-labelledby="sharing-port-label" aria-describedby="sharing-port-hint">
-            <small id="sharing-port-hint" class="entry-port-hint">局域网设备借用本机 Codex 额度的端口</small>
           </div>
         </div>
         <div class="settings-row entry-port-row" data-settings-field="egress_port">
-          <span id="exit-port-label" class="settings-key">出口共享</span>
+          <div class="settings-caption">
+            <span id="exit-port-label" class="settings-key">出口共享</span>
+            <small id="exit-port-hint" class="settings-note">局域网设备经本机网络访问 Codex 的端口</small>
+          </div>
           <div class="settings-controls">
             <input id="exit-port" type="number" min="1" max="65535" step="1" value="47847" required aria-labelledby="exit-port-label" aria-describedby="exit-port-hint">
-            <small id="exit-port-hint" class="entry-port-hint">局域网设备经本机网络访问 Codex 的端口</small>
           </div>
         </div>
       </div>
       <fieldset id="proxy-settings" data-settings-field="proxy_settings" aria-labelledby="proxy-settings-label" hidden>
-        <div class="settings-row proxy-inline-row">
-          <span id="proxy-settings-label" class="settings-key">出口代理</span>
+        <div class="settings-row settings-wide-row proxy-inline-row">
+          <div class="settings-caption">
+            <span id="proxy-settings-label" class="settings-key">出口代理</span>
+            <p id="proxy-detection-warning" class="settings-note" role="status" hidden></p>
+          </div>
           <div class="settings-controls proxy-controls">
             <fieldset id="proxy-mode" class="image-mode-pills">
               <legend class="sr-only">代理模式</legend>
@@ -715,37 +744,41 @@
               <label><input type="radio" name="proxy-mode" value="manual"><span>手动</span></label>
             </fieldset>
             <div id="proxy-detected" class="proxy-address-field">
-              <label class="sr-only" for="proxy-detected-address">代理地址</label><input id="proxy-detected-address" type="text" placeholder="直接连接" disabled>
+              <label class="sr-only" for="proxy-detected-address">代理地址</label><input id="proxy-detected-address" type="text" aria-describedby="proxy-detection-warning" placeholder="直接连接" disabled>
             </div>
             <div id="proxy-manual" class="proxy-address-field" hidden>
               <label class="sr-only" for="proxy-address">代理地址</label><input id="proxy-address" name="proxy-address" type="text" inputmode="url" maxlength="2048" placeholder="http://proxy:8080" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" required disabled>
             </div>
             <div class="proxy-test-actions">
-              <button id="proxy-test" type="button" data-hint="测试当前配置，不保存；不发送对话或 Codex 登录凭据">测试</button>
               <output id="proxy-test-result" class="proxy-test-result" role="status" aria-live="polite" aria-atomic="true">
                 <span id="proxy-test-state"></span>
                 <span id="proxy-test-elapsed" hidden></span>
               </output>
+              <button id="proxy-test" type="button" data-hint="测试当前配置，不保存；不发送对话或 Codex 登录凭据">测试</button>
             </div>
-            <p id="proxy-detection-warning" class="help" role="status" hidden></p>
           </div>
         </div>
       </fieldset>
     </section>
     <section id="record-storage-settings" role="tabpanel" aria-labelledby="record-storage-title" hidden>
       <h3 id="record-storage-title">记录与存储</h3>
-      <div class="settings-row">
-        <span id="storage-dir-label" class="settings-key">数据目录</span>
+      <div class="settings-row settings-wide-row">
+        <div class="settings-caption">
+          <span id="storage-dir-label" class="settings-key">数据目录</span>
+          <p id="storage-paths-hint" class="settings-note" hidden></p>
+        </div>
         <div class="settings-controls" data-settings-field="storage_dir">
-          <input id="storage-dir" type="text" aria-labelledby="storage-dir-label" spellcheck="false" autocomplete="off">
+          <input id="storage-dir" type="text" aria-labelledby="storage-dir-label" aria-describedby="storage-paths-hint" spellcheck="false" autocomplete="off">
           <button id="storage-dir-open" type="button" aria-label="打开数据目录" disabled>打开</button>
           <p id="storage-dir-message" data-feedback-source data-feedback-target="settings-inline-feedback" class="help" role="status" hidden></p>
-          <p id="storage-paths-hint" class="help muted" hidden></p>
         </div>
       </div>
       <div class="record-limit-grid">
         <div class="settings-row" data-settings-field="max_packets">
-          <span id="packet-limit-label" class="settings-key">记录条数</span>
+          <div class="settings-caption">
+            <span id="packet-limit-label" class="settings-key">记录条数</span>
+            <p id="packet-limit-hint" class="settings-note">保留请求记录的数量上限</p>
+          </div>
           <div class="settings-controls">
             <div class="record-limit-value">
               <span class="record-limit-prefix"><span id="packet-limit-usage">—</span><span aria-hidden="true">/</span></span>
@@ -757,11 +790,13 @@
                 <span id="packet-limit-unit" data-i18n="settings.unit.requests">条</span>
               </label>
             </div>
-            <p id="packet-limit-hint" class="muted help runtime-inline-hint">保留请求记录的数量上限</p>
           </div>
         </div>
         <div class="settings-row" data-settings-field="max_storage_mb">
-          <span id="storage-limit-label" class="settings-key">存储容量</span>
+          <div class="settings-caption">
+            <span id="storage-limit-label" class="settings-key">存储容量</span>
+            <p id="storage-limit-hint" class="settings-note">请求记录占用的空间上限</p>
+          </div>
           <div class="settings-controls">
             <div class="record-limit-value">
               <span class="record-limit-prefix"><span id="storage-limit-usage">—</span><span aria-hidden="true">/</span></span>
@@ -773,16 +808,17 @@
                 <span id="storage-limit-unit">MB</span>
               </label>
             </div>
-            <p id="storage-limit-hint" class="muted help runtime-inline-hint">请求记录占用的空间上限</p>
           </div>
         </div>
       </div>
     </section>
     <section id="linux-settings" role="tabpanel" aria-labelledby="linux-settings-title" hidden>
       <div class="server-heading">
-        <h3 id="linux-settings-title">SSH 连接</h3>
+        <div class="settings-caption">
+          <h3 id="linux-settings-title">SSH 连接</h3>
+          <span id="server-detect-note" class="settings-note">检测 ChatGPT 中配置的 SSH 服务器</span>
+        </div>
         <div id="server-targets">
-          <span id="server-detect-note" class="help">检测 ChatGPT 中配置的 SSH 服务器</span>
           <button id="server-detect" type="button" aria-describedby="server-detect-note">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M3 12h18"/></svg>
             <span id="server-detect-label">检测</span>
