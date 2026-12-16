@@ -302,25 +302,47 @@ async function run(){
         assert(below,name+' keeps its description beneath the title');
         assert(aligned&&separate,name+' keeps the controls on the right without overlapping the caption');
         assert(dividerCorrect,name+' has a separator only when another setting precedes it');
+        if(subrows.length){
+          const before=subrows[0].above,after=subrows.at(-1).after;
+          assert(before>=6&&Math.abs(before-after)<=1,name+' balances space outside the dependent fields');
+        }
         for(const [index,sub] of subrows.entries()){
           assert(sub.below&&sub.indent===indent&&indent>0,name+' groups and indents secondary fields');
           assert.equal(sub.divider,index===0,name+' separates the primary control from its dependent fields only once');
           if(index===0)assert(sub.insetDash,name+' uses a dashed divider aligned to the secondary label inside the gap');
-          assert(sub.above>=6&&Math.abs(sub.above-sub.after)<=1,name+' balances secondary spacing: '+sub.above+' / '+sub.after);
+          else assert.equal(sub.above,8,name+' leaves 4px between adjacent status frames');
           assert(Math.abs(sub.right)<1,name+' aligns secondary controls with the primary control');
           if(width>=1120)assert(sub.centered,name+' centers secondary labels and controls');
         }
       }
       await go('request-protection');
+      if(width===1120&&language==='zh')assert(await settings.evaluate(node=>node.scrollHeight<=node.clientHeight),
+        'The default request protection panel fits without scrolling');
       const groups=await settings.locator('#request-protection-settings .settings-row:has(.settings-subrow)').evaluateAll(nodes=>nodes.map(group=>
         [...group.querySelectorAll('input[switch],.settings-value-unit')].map(node=>{
           const {top,right,bottom}=node.getBoundingClientRect();
-          return {top,right,bottom};
+          const row=node.closest('.settings-subrow');
+          if(!row)return {top,right,bottom};
+          const control=node.closest('[data-settings-field]'),original=control.className;
+          const gaps=['settings-dirty','restart-pending-field'].map(state=>{
+            control.classList.remove('settings-dirty','restart-pending-field');
+            control.classList.add(state);
+            const frame=getComputedStyle(row,'::after');
+            const frameTop=row.getBoundingClientRect().top+parseFloat(frame.top);
+            const frameBottom=frameTop+parseFloat(frame.height);
+            return [top-frameTop-parseFloat(frame.borderTopWidth),frameBottom-parseFloat(frame.borderBottomWidth)-bottom];
+          });
+          control.className=original;
+          return {top,right,bottom,gaps};
         })));
       assert.deepEqual(groups.map(group=>group.length),[2,3,2]);
       for(const group of groups)for(const [index,rect] of group.entries()){
         assert.equal(rect.right,groups[0][0].right,'Switches and numeric inputs share a right edge');
-        if(index)assert(rect.top>group[index-1].bottom,'Each dependent value occupies a line below the switch');
+        if(index){
+          assert(rect.top>group[index-1].bottom,'Each dependent value occupies a line below the switch');
+          for(const [above,below] of rect.gaps)assert(above>=1&&above===below,
+            `Expected equal input gaps at ${width}px in ${language}, got ${above}px and ${below}px`);
+        }
       }
       await go('context');
       const contextRows=await settings.locator('#context-settings .settings-row').evaluateAll(rows=>rows.map(row=>{

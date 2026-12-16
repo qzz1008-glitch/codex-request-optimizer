@@ -1072,7 +1072,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#compression-settings,#context-settings,#request-protection-settings){
   --settings-row-gap:calc(2 * var(--settings-detail-space))
 }
-#settings-dialog #request-protection-settings{--settings-detail-space:6px;--settings-subrow-gap:7px}
+#settings-dialog #request-protection-settings{--settings-detail-space:6px}
 #settings-dialog :is(label,.settings-key,.settings-subkey){margin:0;color:var(--ink);font-size:var(--settings-label-size);line-height:var(--settings-label-line-height)}
 #settings-dialog .settings-key{
   display:block;position:relative;min-inline-size:0;
@@ -1910,13 +1910,12 @@ button.restart-notice-badge{
 #settings-dialog .settings-row:has(> .settings-controls > :is(.restart-pending-field,.settings-dirty)),
 #settings-dialog .settings-subrow:has(.restart-pending-field,.settings-dirty){
   position:relative;
+  /* A 2px outset leaves 1px inside each border and 4px between frames in the 8px gap. */
   &::after{
     content:"";position:absolute;inset:-2px -6px;box-sizing:border-box;pointer-events:none;
     border:1px solid var(--settings-frame-color);border-radius:7px
   }
   &.settings-row::after{grid-area:1 / 1 / 2 / -1}
-  /* Leave 4px between adjoining status frames. */
-  &.settings-subrow::after{inset-block:calc((4px - var(--settings-subrow-gap)) / 2)}
 }
 .inline-feedback .notice{position:static;inset:auto;z-index:auto;display:flex;align-items:center;gap:8px;width:100%;max-width:none;min-width:0;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;color:inherit;font:inherit}
 .inline-feedback .notice>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
