@@ -458,7 +458,7 @@ async function checkServerSettings(context){
     assert.equal(await page.locator('#server-targets,#server-detect-note,#server-detect-label').count(),0);
     assert.equal((await detect.textContent()).trim(),'');
     const table=page.getByRole('table',{name:'SSH 连接',exact:true});
-    assert(await table.locator('thead #server-detect').isVisible());
+    assert(await table.getByRole('columnheader',{name:'服务器',exact:true}).locator('#server-detect').isVisible());
     assert.deepEqual((await table.getByRole('columnheader').allInnerTexts()).map(text=>text.trim()),['服务器','数据目录','操作']);
     assert.equal(await detect.getAttribute('aria-controls'),'linux-storage-targets');
     assert.equal(await page.locator('#settings-dialog > .dialog-heading #server-detect').count(),0);
@@ -473,6 +473,8 @@ async function checkServerSettings(context){
     assert.equal(await rows.count(),1);
     const lab=rows.first();
     assert(await lab.getByRole('rowheader').locator('.server-name').filter({hasText:'lab'}).isVisible());
+    assert.equal((await lab.getByRole('rowheader').innerText()).trim(),'lab');
+    assert.equal(await table.locator('.needs-reconnect').count(),0);
     const serverToggle=lab.locator('.connection-device-actions');
     assert.equal(await serverToggle.getAttribute('aria-labelledby'),await lab.locator('.server-name').getAttribute('id'));
     assert.deepEqual(await lab.locator('.server-actions button').evaluateAll(buttons=>buttons.map(b=>b.dataset.action)),
@@ -489,11 +491,12 @@ async function checkServerSettings(context){
       const table=row.closest('table'),headers=table.tHead.rows[0].cells;
       const rect=selector=>row.querySelector(selector).getBoundingClientRect();
       const refresh=table.querySelector('#server-detect').getBoundingClientRect();
+      const title=table.querySelector('#server-column-title').getBoundingClientRect();
       return getComputedStyle(table).borderLeftWidth==='0px'&&getComputedStyle(table).borderRightWidth==='0px'
         &&['.server-name','input','.connection-device-actions'].every((selector,i)=>
           Math.abs(rect(selector).left-headers[i].getBoundingClientRect().left)<1)
-        &&Math.abs(rect('[data-action=reconnect]').right-refresh.right)<1&&refresh.bottom<=row.getBoundingClientRect().top;
-    }),'The SSH table aligns each field with its column heading and keeps refresh above the device actions');
+        &&refresh.left>=title.right&&refresh.left-title.right<=4&&refresh.bottom<=row.getBoundingClientRect().top;
+    }),'The SSH table aligns the fields with their headings and places refresh directly after the server heading');
     await lab.locator('input').fill('relative/path');
     await page.locator('.settings-nav [data-panel="general-settings"]').click();
     await page.locator('#settings-save').click();
@@ -555,22 +558,36 @@ async function checkServerSettings(context){
     assert.deepEqual(await page.evaluate(()=>serverOps.map(op=>[op.action,...op.targets])),
       [['activate','remote-ssh-discovered:wsl-local']]);
     await page.locator('#devices-confirm-cancel').click();
-    assert.equal(await ssh.locator('.server-state').textContent(),'待重连');
+    assert.equal((await ssh.getByRole('rowheader').innerText()).trim(),'wsl-local');
     assert.equal(await activate.getAttribute('aria-pressed'),'true');
     assert(await activate.isDisabled());
     const restore=ssh.locator('[data-action=restore]'),reconnect=ssh.locator('[data-action=reconnect]');
     assert(await restore.isEnabled()&&await reconnect.isEnabled());
+    assert.equal(await table.locator('.needs-reconnect').count(),1);
+    assert.equal(await reconnect.getAttribute('aria-description'),'待重连');
+    assert(await reconnect.evaluate(button=>{
+      const dot=getComputedStyle(button,'::after');
+      const homeDot=getComputedStyle(document.querySelector('.connection-device-reconnect.needs-reconnect'),'::after');
+      return button.classList.contains('needs-reconnect')&&getComputedStyle(button).position==='relative'
+        &&dot.position==='absolute'&&dot.content!=='none'&&parseFloat(dot.width)>0
+        &&['width','height','top','right','backgroundColor'].every(key=>dot[key]===homeDot[key]);
+    }),'Pending SSH reconnect uses the same yellow dot as the main view');
+    const pendingBounds=await reconnect.boundingBox();
     await reconnect.click();
     await page.locator('#devices-confirm-apply').click();
     await page.waitForFunction(()=>document.querySelector('#devices-confirm-apply').hidden);
     await page.locator('#devices-confirm-cancel').click();
-    assert.equal(await ssh.locator('.server-state').textContent(),'已接入');
+    assert.equal(await table.locator('.needs-reconnect').count(),0);
+    assert.equal(await reconnect.getAttribute('aria-description'),null);
+    assert.deepEqual(await reconnect.boundingBox(),pendingBounds);
+    assert.equal((await ssh.getByRole('rowheader').innerText()).trim(),'wsl-local');
     await restore.click();
     await page.locator('#devices-confirm-apply').click();
     await page.locator('#devices-confirm-title').filter({hasText:'现在重新连接 Codex？'}).waitFor();
     await page.locator('#devices-confirm-cancel').click();
     assert.equal(await restore.getAttribute('aria-pressed'),'true');
     assert(await restore.isDisabled()&&await activate.isEnabled()&&await reconnect.isEnabled());
+    assert(await reconnect.evaluate(button=>button.classList.contains('needs-reconnect')));
     assert.deepEqual(await page.evaluate(()=>serverOps.map(op=>op.action)),['activate','reconnect','restore']);
     assert.equal(await lab.locator('input').inputValue(),'/still-a-draft');
     await page.evaluate(async()=>{
@@ -578,6 +595,7 @@ async function checkServerSettings(context){
       document.querySelector('#linux-storage-targets .server-name').textContent='Long-server-name-'.repeat(5);
     });
     assert.equal(await reconnect.getAttribute('aria-label'),'Reconnect · wsl-local');
+    assert.equal(await reconnect.getAttribute('aria-description'),'Reconnect needed');
     assert.equal((await reconnect.textContent()).trim(),'');
     assert(await reconnect.locator('svg').isVisible());
     const englishTable=page.getByRole('table',{name:'SSH connections',exact:true});
@@ -589,8 +607,10 @@ async function checkServerSettings(context){
       assert(await pathFrame(),'The SSH path and its label stay together at '+width+'px');
       assert(await englishTable.evaluate(table=>{
         const header=table.tHead.getBoundingClientRect(),refresh=table.querySelector('#server-detect').getBoundingClientRect();
-        const bounds=table.getBoundingClientRect(),panel=table.closest('section');
-        return panel.scrollWidth<=panel.clientWidth+1&&Math.abs(refresh.right-bounds.right)<1
+        const first=table.tHead.rows[0].cells[0],panel=table.closest('section');
+        const title=first.querySelector('#server-column-title').getBoundingClientRect();
+        return panel.scrollWidth<=panel.clientWidth+1&&refresh.right<=first.getBoundingClientRect().right+1
+          &&refresh.left>=title.right&&refresh.left-title.right<=4
           &&refresh.top>=header.top&&refresh.bottom<=header.bottom&&header.bottom<=table.tBodies[0].getBoundingClientRect().top+1;
       }),"Refresh must stay within the table header at "+width+"px");
       assert(await rows.evaluateAll(rows=>rows.every(row=>{

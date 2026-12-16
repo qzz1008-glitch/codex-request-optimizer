@@ -131,6 +131,8 @@ let browser,cases=0;
     const label=folder.locator('xpath=../label');
     const host=await row.locator('.server-name').boundingBox();
     const toggle=await row.locator('.connection-device-actions').boundingBox();
+    assert(Math.abs(host.y+host.height/2-toggle.y-toggle.height/2)<1,'The server name stays centered on the action row');
+    assert.equal((await row.getByRole('rowheader').innerText()).trim(),await row.locator('.server-name').textContent());
     assert(input.width>=100);
     if(await label.isVisible()){
       const text=await label.boundingBox();
