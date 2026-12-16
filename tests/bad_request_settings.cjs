@@ -257,6 +257,13 @@ async function run(){
         const [mode,level]=[group.querySelector('fieldset'),group.querySelector('button')].map(node=>node.getBoundingClientRect());
         return mode.bottom<level.top&&Math.abs(mode.right-level.right)<1;
       })),`Compression levels follow their mode selectors at ${width}px in ${language}`);
+      const hintOffsets=await measureAcrossPanels('.settings-caption > .settings-note:not([hidden])',notes=>
+        notes.filter(note=>note.textContent.trim()).map(note=>{
+          const text=document.createRange();
+          text.selectNodeContents(note.firstChild);
+          return text.getBoundingClientRect().top-note.previousElementSibling.getBoundingClientRect().bottom;
+        }));
+      assert.equal(new Set(hintOffsets).size,1,`Description text lines up below each title at ${width}px in ${language}`);
       const rows=await measureAcrossPanels('.settings-row',nodes=>nodes.map((row,index)=>{
         const [caption,controls]=row.children,key=row.querySelector('.settings-key');
         const names=caption.getBoundingClientRect(),values=controls.getBoundingClientRect();
@@ -367,6 +374,7 @@ async function run(){
     const draft=await page.evaluate(()=>readSettingsDraft());
     assert.equal(await windowHelp.textContent(),windowText);
     assert.equal(await compactHelp.textContent(),compactText);
+    assert((await defaultsTrigger.boundingBox()).height>=24,'Model defaults retains its click target');
     await page.mouse.move(0,0);
     const idle=await protectionBackground();
     if(language==='zh'){

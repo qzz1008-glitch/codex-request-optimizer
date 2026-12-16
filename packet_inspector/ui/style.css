@@ -950,6 +950,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --settings-padding:20px;
   --settings-top-space:16px;
   --settings-row-gap:28px;
+  --settings-subrow-gap:8px;
   --settings-field-height:30px;
   --settings-number-width:96px;
   --settings-control-height:30px;
@@ -1045,7 +1046,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#compression-settings,#context-settings,#request-protection-settings){
   --settings-row-gap:calc(2 * var(--settings-detail-space))
 }
-#settings-dialog #request-protection-settings{--settings-detail-space:7px}
+#settings-dialog #request-protection-settings{--settings-detail-space:6px;--settings-subrow-gap:7px}
 #settings-dialog :is(label,.settings-key,.settings-subkey){margin:0;color:var(--ink);font-size:var(--settings-label-size);line-height:var(--settings-label-line-height)}
 #settings-dialog .settings-key{
   display:block;position:relative;min-inline-size:0;
@@ -1074,7 +1075,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .help{margin:10px 0 0;overflow-wrap:anywhere}
 #settings-dialog .help.error{color:var(--danger)}
 #settings-dialog .settings-row{
-  --settings-subrow-gap:8px;
   display:grid;grid-template-columns:minmax(0,1fr) fit-content(62%);
   align-items:center;gap:var(--settings-subrow-gap) 24px;min-inline-size:0
 }
@@ -1111,8 +1111,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#updates-settings,.proxy-inline-row) .settings-key{
   padding-block-start:calc((var(--settings-control-height) - var(--settings-label-line-height)) / 2)
 }
-#settings-dialog #request-protection-settings .settings-caption{row-gap:1px}
-#settings-dialog #request-protection-settings .settings-note{line-height:calc(16 / 12)}
 #settings-dialog .settings-note{display:block;margin:0;overflow-wrap:anywhere;text-align:start}
 #settings-dialog .settings-controls{
   display:flex;justify-content:flex-end;flex-wrap:wrap;align-items:center;
@@ -1336,7 +1334,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   border-radius:8px;background:var(--soft);outline:1px solid var(--line-control,#b9c9ed);outline-offset:-1px
 }
 #settings-dialog #context-defaults-open{
-  display:inline;min-block-size:24px;padding:0 2px;border:0;background:transparent;
+  /* Keep the extra hit area outside the text line. */
+  display:inline;min-block-size:0;padding:3px 2px;margin-block:-3px;border:0;background:transparent;
   color:var(--accent);font:inherit;font-weight:600
 }
 #settings-dialog #context-defaults-open:is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:3px}
@@ -1865,6 +1864,8 @@ button.restart-notice-badge{
     border:1px solid var(--settings-frame-color);border-radius:7px
   }
   &.settings-row::after{grid-area:1 / 1 / 2 / -1}
+  /* Leave 4px between adjoining status frames. */
+  &.settings-subrow::after{inset-block:calc((4px - var(--settings-subrow-gap)) / 2)}
 }
 .inline-feedback .notice{position:static;inset:auto;z-index:auto;display:flex;align-items:center;gap:8px;width:100%;max-width:none;min-width:0;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;color:inherit;font:inherit}
 .inline-feedback .notice>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
