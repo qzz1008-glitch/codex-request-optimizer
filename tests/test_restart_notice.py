@@ -210,8 +210,10 @@ class RestartNoticeApiTests(unittest.TestCase):
     def test_restart_between_toggles_starts_a_new_connection_baseline(self):
         self.establish_connection()
         self.server.set_connection(False)
-        started = time.time_ns()
-        with patch("packet_inspector.restart_notice.desktop_started_at_ns", return_value=started):
+        # The disconnect and the simulated restart can share a clock tick on Windows.
+        started = max(time.time_ns(), self.config.stat().st_mtime_ns) + 1_000_000_000
+        with patch("packet_inspector.restart_notice.desktop_started_at_ns", return_value=started), \
+             patch("packet_inspector.restart_notice.time.time_ns", return_value=started + 1):
             result = self.server.set_connection(True)
         self.assertEqual(self.keys(result), {"connection"})
         self.assertTrue(result["local_reload_required"])
