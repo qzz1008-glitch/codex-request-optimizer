@@ -970,6 +970,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --settings-divider:var(--line-subtle,#edf0f5);
   --settings-label-size:1rem;
   --settings-label-line-height:calc(20rem / 14);
+  --settings-note-line-height:calc(16rem / 14);
+  --settings-caption-gap:2px;
   --settings-value-size:calc(13rem / 14);
   --settings-detail-size:calc(12rem / 14);
   --settings-column-gap:12px;
@@ -1099,7 +1101,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   color:var(--muted);font-size:var(--settings-detail-size);line-height:1.5
 }
 #settings-dialog :is(.settings-note,.updates-status){
-  color:var(--muted);font-size:calc(11rem / 14);line-height:calc(16 / 11)
+  color:var(--muted);font-size:calc(11rem / 14);line-height:var(--settings-note-line-height)
 }
 #settings-dialog .help{margin:10px 0 0;overflow-wrap:anywhere}
 #settings-dialog .help.error{color:var(--danger)}
@@ -1143,14 +1145,9 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog .settings-wide-row{grid-template-columns:minmax(0,1fr) 62%}
 #settings-dialog .settings-caption{
-  position:relative;display:grid;grid-template-columns:minmax(0,1fr);row-gap:2px;min-inline-size:0
+  position:relative;display:grid;grid-template-columns:minmax(0,1fr);row-gap:var(--settings-caption-gap);min-inline-size:0
 }
 #settings-dialog .settings-caption>.settings-key{position:static}
-/* A transient update notice or proxy warning must not move the action being used. */
-#settings-dialog :is(#updates-settings,.proxy-inline-row){align-items:start}
-#settings-dialog :is(#updates-settings,.proxy-inline-row) .settings-key{
-  padding-block-start:var(--settings-label-offset)
-}
 #settings-dialog .settings-note{display:block;margin:0;overflow-wrap:anywhere;text-align:start}
 #settings-dialog .settings-controls{
   display:flex;justify-content:flex-end;flex-wrap:wrap;align-items:center;
@@ -1560,15 +1557,22 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   #settings-dialog>.dialog-heading{padding-inline:12px;gap:6px}
   #settings-dialog>.settings-nav{inline-size:44px;padding-inline:4px}
   #settings-dialog .settings-row{column-gap:12px}
+  #settings-dialog #updates-settings{--hint-lines:2}
   #settings-dialog>.settings-footer{padding-inline:12px;column-gap:8px}
 }
 @container settings-dialog (width > 390px){
-  /* Keep the version and actions on one row, even when release notes are available. */
-  #settings-dialog #updates-settings{grid-template-columns:minmax(0,1fr) fit-content(70%)}
+  /* Reserve room for the upgrade hint so the centered actions stay put during checks. */
+  #settings-dialog #updates-settings{
+    grid-template-columns:minmax(8rem,1fr) fit-content(70%);
+    min-block-size:calc(var(--settings-label-line-height) + var(--settings-caption-gap) + var(--hint-lines,1) * var(--settings-note-line-height))
+  }
   #settings-dialog #updates-message{flex-shrink:1}
   #settings-dialog .updates-status:has(~#updates-notes-open:not([hidden])),
   #settings-dialog #updates-notes-open:lang(en){white-space:normal;line-height:1.25}
   #settings-dialog #updates-notes-open:lang(en){inline-size:min-content;overflow-wrap:normal;word-break:normal}
+}
+@container settings-dialog (max-width:540px){
+  #settings-dialog #updates-settings:lang(zh){--hint-lines:2}
 }
 @container settings-dialog (max-width:390px){
   #settings-dialog :is(#settings-restore,#settings-save){inline-size:68px;padding-inline:2px}

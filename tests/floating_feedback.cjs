@@ -103,8 +103,20 @@ async function run(){
  const feedback=updates.locator('#updates-message'),controls=updates.locator('.updates-controls');
  const continuityHint=updates.locator('#updates-continuity-hint');
  const updateLayout=['updates-check','updates-repository','settings-dialog','settings-save','settings-restore'];
+ const checkUpdateAlignment=async()=>{
+  const offsets=await updates.evaluate(row=>{
+   const caption=row.querySelector('.settings-caption').getBoundingClientRect();
+   const controls=row.querySelector('.settings-controls').getBoundingClientRect();
+   if(controls.left<caption.right)return [];
+   return [...row.querySelectorAll('#updates-versions,#updates-message,button,a')].filter(el=>!el.hidden).map(el=>{
+    const rect=el.getBoundingClientRect();
+    return {id:el.id,offset:(rect.top+rect.bottom-caption.top-caption.bottom)/2};
+   });
+  });
+  for(const {id,offset} of offsets)assert(Math.abs(offset)<1,id+' centers on the full software version caption');
+ };
  assert.equal(await updates.locator('button').count(),3);
- for(const width of [320,500,1120,1600]){await page.setViewportSize({width,height:900});
+ for(const width of [320,480,500,740,1120,1600]){await page.setViewportSize({width,height:900});
  for(const language of ['zh','en']){
   await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});updateStatus={state:'idle',current_version:'1.0.0'};renderUpdates();},language);
   assert.equal(await updates.locator('.settings-key').textContent(),language==='zh'?'软件版本':'Software version');
@@ -129,10 +141,8 @@ async function run(){
   const [button,repository]=before;
   const [current]=await geometry(page,['updates-versions']);
   const [languageToggle]=await geometry(page,['language-toggle']);
-  const labelTop=await updates.locator('.settings-key').evaluate(node=>
-   node.getBoundingClientRect().top+parseFloat(getComputedStyle(node).paddingBlockStart));
   assert.equal(button[0]+button[2],languageToggle[0]+languageToggle[2],'Update actions align with the other controls on the right');
-  if(width>=1120)assert(Math.abs(current[1]-labelTop)<=1,'The version lines up with the first line of its label');
+  await checkUpdateAlignment();
   assert(Math.abs(repository[0]-current[0]-current[2]-6)<=1,'The GitHub link sits next to the version');
   assert(Math.abs(button[0]-repository[0]-repository[2]-6)<=1,'The check icon follows the GitHub link');
   assert.equal(repository[1],button[1],'Both icons share the same row');
@@ -154,6 +164,7 @@ async function run(){
    assert.equal(await installButton.isVisible(),hasInstall);
    assert.equal(await notesLink.isVisible(),status==='available');
    assert.equal(await continuityHint.isVisible(),status==='available');
+   await checkUpdateAlignment();
    assert.equal(await installButton.getAttribute('aria-busy'),String(installing));
    if(hasInstall)assert.equal(await installButton.isDisabled(),installing);
    assert.equal(await installButton.locator('.update-spinner').isVisible(),installing);

@@ -192,23 +192,21 @@ let browser,cases=0;
       const addressLabel=proxyRow.locator('#proxy-address-label');
       assert(await addressLabel.isVisible());
       assert.equal(await addressLabel.evaluate(label=>'#'+label.control.id),address);
-      const controls=await proxyRow.locator('#proxy-settings-label,#proxy-mode,'+address+',#proxy-test').evaluateAll(nodes=>nodes.map(node=>{
+      const controls=await proxyRow.locator('.settings-caption,#proxy-mode,'+address+',#proxy-test').evaluateAll(nodes=>nodes.map(node=>{
         const {x,y,width,height}=node.getBoundingClientRect();
-        if(node.id!=='proxy-settings-label')return {x,y,width,height};
-        // Compare the title line to the mode selector, independent of the warning.
-        const style=getComputedStyle(node);
-        return {x,y:y+parseFloat(style.paddingTop),width,height:parseFloat(style.lineHeight)};
+        return {x,y,width,height};
       }));
       assert(controls.slice(1).every(r=>r.width>=24&&r.height>=24),'Controls remain usable');
-      const [key,selector,addressBox,test]=controls;
+      const [caption,selector,addressBox,test]=controls;
       assert(Math.abs(selector.x+selector.width-test.x-test.width)<1,'Test and mode selector align on the right');
       assert(addressBox.y>=selector.y+selector.height,'The address follows the mode selector');
+      if(selector.x>=caption.x+caption.width)
+        assert(Math.abs(caption.y+caption.height/2-selector.y-selector.height/2)<1,'The proxy mode centers on the title and any warning');
       if(width>=600){
-        assert(selector.x>=key.x+key.width,'The mode selector stays to the right of its title');
+        assert(selector.x>=caption.x+caption.width,'The mode selector stays to the right of its title');
         const labelBox=await addressLabel.boundingBox();
         assert(addressBox.x>=labelBox.x+labelBox.width,'The address clears its own label');
-        assert(addressBox.x-key.x<=132,'Path fields use a compact label column');
-        assert(Math.abs(key.y+key.height/2-selector.y-selector.height/2)<1,'The proxy mode lines up with its title');
+        assert(addressBox.x-caption.x<=132,'Path fields use a compact label column');
       }
       if(width>=420){
         const inlineControls=controls.slice(2);
