@@ -457,7 +457,10 @@ async function checkServerSettings(context){
     assert(await page.getByRole('tabpanel',{name:'SSH 连接',exact:true}).isVisible());
     assert.equal(await page.locator('#server-targets,#server-detect-note,#server-detect-label').count(),0);
     assert.equal((await detect.textContent()).trim(),'');
-    assert(await page.locator('#linux-settings > #server-detect').isVisible());
+    const table=page.getByRole('table',{name:'SSH 连接',exact:true});
+    assert(await table.locator('thead #server-detect').isVisible());
+    assert.deepEqual((await table.getByRole('columnheader').allInnerTexts()).map(text=>text.trim()),['服务器','数据目录','操作']);
+    assert.equal(await detect.getAttribute('aria-controls'),'linux-storage-targets');
     assert.equal(await page.locator('#settings-dialog > .dialog-heading #server-detect').count(),0);
     assert.equal(await detect.getAttribute('type'),'button');
     assert.equal(await detect.getAttribute('aria-label'),'刷新 SSH 连接');
@@ -469,9 +472,9 @@ async function checkServerSettings(context){
     assert(await detect.isEnabled()&&await detect.locator('svg').isVisible());
     assert.equal(await rows.count(),1);
     const lab=rows.first();
-    assert.equal(await lab.locator('h4').textContent(),'lab');
+    assert(await lab.getByRole('rowheader').locator('.server-name').filter({hasText:'lab'}).isVisible());
     const serverToggle=lab.locator('.connection-device-actions');
-    assert.equal(await serverToggle.getAttribute('aria-labelledby'),await lab.locator('h4').getAttribute('id'));
+    assert.equal(await serverToggle.getAttribute('aria-labelledby'),await lab.locator('.server-name').getAttribute('id'));
     assert.deepEqual(await lab.locator('.server-actions button').evaluateAll(buttons=>buttons.map(b=>b.dataset.action)),
       ['restore','activate','reconnect']);
     assert.deepEqual(await serverToggle.locator('button').evaluateAll(buttons=>buttons.map((b,i)=>[
@@ -482,19 +485,15 @@ async function checkServerSettings(context){
     assert.equal(await lab.locator('[data-action=reconnect]').getAttribute('aria-label'),'重连 · lab');
     assert(await lab.locator('[data-action=reconnect] svg[aria-hidden=true]').isVisible());
     assert((await lab.locator('.server-actions button').allTextContents()).every(text=>!text.trim()));
-    assert(await lab.evaluate(card=>{
-      const rect=selector=>card.querySelector(selector).getBoundingClientRect();
-      const bounds=card.closest('ul').getBoundingClientRect();
-      const list=getComputedStyle(card.closest('ul'));
-      const detect=document.getElementById('server-detect').getBoundingClientRect();
-      const toggle=rect('.connection-device-actions'),reconnect=rect('[data-action=reconnect]');
-      return list.borderLeftWidth==='0px'&&list.borderRightWidth==='0px'&&getComputedStyle(card.parentElement,'::before').content==='none'
-        &&Math.abs(rect('h4').left-bounds.left)<1&&Math.abs(rect('label').left-bounds.left-18)<1
-        &&getComputedStyle(card.querySelector('.settings-subrow'),'::before').content==='none'
-        &&Math.abs(toggle.left-rect('input').left)<1&&toggle.right<reconnect.left&&reconnect.right<detect.left
-        &&Math.abs(toggle.top-reconnect.top)<1&&Math.abs(reconnect.top-detect.top)<1
-        &&Math.abs(rect('input').right-bounds.right)<1&&Math.abs(detect.right-bounds.right)<1;
-    }),'Device buttons align at the start of the field and refresh sits at the opposite edge');
+    assert(await lab.evaluate(row=>{
+      const table=row.closest('table'),headers=table.tHead.rows[0].cells;
+      const rect=selector=>row.querySelector(selector).getBoundingClientRect();
+      const refresh=table.querySelector('#server-detect').getBoundingClientRect();
+      return getComputedStyle(table).borderLeftWidth==='0px'&&getComputedStyle(table).borderRightWidth==='0px'
+        &&['.server-name','input','.connection-device-actions'].every((selector,i)=>
+          Math.abs(rect(selector).left-headers[i].getBoundingClientRect().left)<1)
+        &&Math.abs(rect('[data-action=reconnect]').right-refresh.right)<1&&refresh.bottom<=row.getBoundingClientRect().top;
+    }),'The SSH table aligns each field with its column heading and keeps refresh above the device actions');
     await lab.locator('input').fill('relative/path');
     await page.locator('.settings-nav [data-panel="general-settings"]').click();
     await page.locator('#settings-save').click();
@@ -507,16 +506,9 @@ async function checkServerSettings(context){
     await detect.click();
     await rows.nth(1).waitFor();
     assert.deepEqual(await serverToggle.boundingBox(),actionsBeforeDetection);
-    assert(await page.locator('#server-targets-message').evaluate(message=>{
-      const actions=document.querySelector('#linux-storage-targets [data-action=reconnect]').getBoundingClientRect();
-      const refresh=document.getElementById('server-detect').getBoundingClientRect();
-      const text=document.createRange();
-      text.selectNodeContents(message);
-      const bounds=text.getBoundingClientRect();
-      return bounds.left>actions.right&&bounds.right<refresh.left&&bounds.top>=refresh.top&&bounds.bottom<=refresh.bottom;
-    }),'Detection count fits between reconnect and refresh');
-    assert.equal(await rows.last().evaluate(card=>getComputedStyle(card.parentElement,'::before').height),'1px');
-    assert.equal(await rows.last().locator('h4').textContent(),'wsl-local');
+    assert.match(await page.locator('#server-targets-message').textContent(),/已检测到 2 台服务器/);
+    assert.equal(await rows.last().evaluate(row=>getComputedStyle(row.cells[0]).borderTopWidth),'1px');
+    assert.equal(await rows.last().locator('.server-name').textContent(),'wsl-local');
     assert.equal(await lab.locator('input').inputValue(),'/srv/lab');
     assert.deepEqual(await page.evaluate(()=>[detections,serverOps.length,serverWrites.length]),[1,0,0]);
     await page.locator('#settings-save').click();
@@ -569,30 +561,43 @@ async function checkServerSettings(context){
     assert.equal(await lab.locator('input').inputValue(),'/still-a-draft');
     await page.evaluate(async()=>{
       await setInterfaceLanguage('en',{persist:false});
-      document.querySelector('#linux-storage-targets li:first-child h4').textContent='Long-server-name-'.repeat(5);
+      document.querySelector('#linux-storage-targets .server-name').textContent='Long-server-name-'.repeat(5);
     });
     assert.equal(await reconnect.getAttribute('aria-label'),'Reconnect · wsl-local');
     assert.equal((await reconnect.textContent()).trim(),'');
     assert(await reconnect.locator('svg').isVisible());
+    const englishTable=page.getByRole('table',{name:'SSH connections',exact:true});
+    assert.deepEqual((await englishTable.getByRole('columnheader').allInnerTexts()).map(text=>text.trim()),['Server','Data folder','Actions']);
     assert.equal(await ssh.locator('label').textContent(),'Data folder');
     assert.equal(await detect.getAttribute('aria-label'),'Refresh SSH connections');
     for(const width of [320,375,470,600,768,1200]){
       await page.setViewportSize({width,height:800});
-      assert(await detect.evaluate(el=>{
-        const button=el.getBoundingClientRect(),panel=el.closest('section').getBoundingClientRect();
-        const content=el.closest('section').querySelectorAll('h4,.server-state,.connection-device-actions,[data-action=reconnect],input');
-        return button.width>0&&Math.abs(button.right-panel.right)<1&&button.top>=panel.top&&button.top-panel.top<30
-          &&Array.from(content,node=>node.getBoundingClientRect()).every(r=>r.right<=button.left||r.top>=button.bottom);
-      }),`Refresh button overlaps SSH content at ${width}px`);
-      assert(await rows.evaluateAll(cards=>cards.every(card=>{
-        const input=card.querySelector('input');
-        const controls=[...card.querySelectorAll('header,.connection-device-actions,[data-action=reconnect],input')]
+      assert(await englishTable.evaluate(table=>{
+        const header=table.tHead.getBoundingClientRect(),refresh=table.querySelector('#server-detect').getBoundingClientRect();
+        const bounds=table.getBoundingClientRect(),panel=table.closest('section');
+        return panel.scrollWidth<=panel.clientWidth+1&&Math.abs(refresh.right-bounds.right)<1
+          &&refresh.top>=header.top&&refresh.bottom<=header.bottom&&header.bottom<=table.tBodies[0].getBoundingClientRect().top+1;
+      }),"Refresh must stay within the table header at "+width+"px");
+      assert(await rows.evaluateAll(rows=>rows.every(row=>{
+        const controls=[...row.querySelectorAll('th,.connection-device-actions,[data-action=reconnect],input')]
           .map(node=>node.getBoundingClientRect());
-        return card.scrollWidth<=card.clientWidth+1&&input.clientWidth>100
-          &&Math.abs(controls[1].left-controls[3].left)<1&&controls[2].left-controls[1].right<=10&&controls.every((a,i)=>
-          controls.slice(i+1).every(b=>a.right<=b.left+1||a.bottom<=b.top+1));
-      })),`Device controls overlap at ${width}px`);
+        const [host,input,toggle,reconnect]=controls;
+        return row.scrollWidth<=row.clientWidth+1&&input.width>100&&host.width>0
+          &&reconnect.left-toggle.right<=10&&controls.every((a,i)=>controls.slice(i+1).every(b=>
+            a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1));
+      })),"Device controls must fit at "+width+"px");
     }
+    await page.evaluate(()=>{for(let i=0;i<15;i++)testDevices.push({id:'ssh-'+i,kind:'ssh',name:'build-'+i,state:'connected'});});
+    await detect.click();
+    await rows.nth(16).waitFor();
+    const scrolled=await englishTable.evaluate(table=>{
+      const panel=table.closest('.settings-content');
+      panel.scrollTop=panel.scrollHeight;
+      const button=table.querySelector('#server-detect'),box=button.getBoundingClientRect();
+      return panel.scrollTop>0&&box.top>=panel.getBoundingClientRect().top-1
+        &&button.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+    });
+    assert(scrolled,'Refresh remains usable with the last row in view');
     await page.evaluate(()=>testDevices.splice(1));
     await detect.click();
     await page.locator('#server-empty').waitFor();

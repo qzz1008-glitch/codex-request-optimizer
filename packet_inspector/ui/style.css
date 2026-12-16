@@ -1010,6 +1010,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog>.settings-content{
   grid-area:content;
   container:settings-dialog / inline-size;
+  --settings-path-label:8rem;
+  --settings-path-gap:12px;
   --settings-padding:26px;
   --settings-control-height:var(--settings-field-height);
   --settings-segment-height:calc(var(--settings-control-height) - 6px);
@@ -1070,8 +1072,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   align-items:center;gap:var(--settings-subrow-gap,8px) 24px;min-inline-size:0
 }
 /* Continue the same dividers across nested groups, skipping hidden feedback and fields. */
-#settings-dialog :is(.settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings),#linux-storage-targets>li+li){position:relative}
-#settings-dialog :is(.settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings),#linux-storage-targets>li+li)::before{
+#settings-dialog .settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings){position:relative}
+#settings-dialog .settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings)::before{
   content:"";position:absolute;inset-inline:0;inset-block-start:calc(var(--settings-row-gap) / -2);
   block-size:1px;background:var(--settings-divider);pointer-events:none
 }
@@ -1221,7 +1223,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .settings-value-unit input:disabled{background:transparent}
 #settings-dialog .settings-value-unit>span:last-child{flex:none;color:var(--muted);font-size:var(--settings-detail-size);white-space:nowrap}
 /* Keep proxy, local and SSH paths aligned independently of the ordinary control column. */
-#settings-dialog .settings-path-row{grid-template-columns:8rem minmax(0,1fr);column-gap:12px}
+#settings-dialog .settings-path-row{grid-template-columns:var(--settings-path-label) minmax(0,1fr);column-gap:var(--settings-path-gap)}
 #settings-dialog .settings-subrow.settings-path-row{row-gap:4px}
 #settings-dialog :is(.proxy-address-field,#storage-dir){flex:1;min-inline-size:0}
 #settings-dialog :is(#proxy-test,#storage-dir-open){flex:none;inline-size:72px;padding-inline:6px;white-space:nowrap}
@@ -1234,49 +1236,74 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .proxy-test-result.error{color:var(--danger)}
 #settings-dialog #proxy-test-elapsed{color:var(--muted);font-variant-numeric:tabular-nums}
 #settings-dialog .proxy-address-field input{inline-size:100%;min-inline-size:0}
-/* The refresh button belongs to the panel and stays in place when the list is rebuilt. */
-#settings-dialog #linux-settings{--server-action-space:calc(var(--settings-control-height) + 8px)}
-#settings-dialog #server-detect{
-  grid-area:1/1;place-self:start end;z-index:1;margin-block-start:3px
+/* SSH connections share a single header, including when the list is empty. */
+#settings-dialog #linux-settings{
+  --server-actions-width:calc(76px + 8px + var(--settings-control-height));
+  padding-block-start:8px;row-gap:10px
 }
+#settings-dialog .server-table{
+  table-layout:fixed;inline-size:100%;border-collapse:separate;border-spacing:0;
+  font-size:var(--settings-value-size)
+}
+#settings-dialog .server-table :is(th,td){
+  padding:10px 16px 10px 0;text-align:start;vertical-align:middle;border:0;color:inherit;font-weight:400
+}
+#settings-dialog .server-table :is(th,td):last-child{padding-inline-end:0}
+#settings-dialog .server-table thead{position:sticky;inset-block-start:0;z-index:1;background:var(--panel)}
+#settings-dialog .server-table thead th{
+  padding-block:4px;border-block-end:1px solid var(--line);color:var(--muted);
+  font-size:var(--settings-detail-size);font-weight:500
+}
+#settings-dialog .server-table thead th:first-child{inline-size:calc(var(--settings-path-label) + var(--settings-path-gap))}
+#settings-dialog .server-table th:first-child{padding-inline-end:var(--settings-path-gap)}
+#settings-dialog .server-table thead th:last-child{inline-size:var(--server-actions-width)}
+#settings-dialog .server-actions-heading{display:flex;align-items:center;justify-content:space-between}
+#settings-dialog #server-detect{border-color:transparent;background:transparent}
+#settings-dialog #server-detect:enabled:hover{background:var(--soft)}
 #settings-dialog #linux-settings .settings-icon-button{color:var(--muted)}
 #settings-dialog #linux-settings .settings-icon-button:enabled:hover{color:var(--accent)}
-#settings-dialog #server-targets-message{
-  grid-area:1/1;margin:0;padding-inline-end:var(--server-action-space);
-  min-block-size:var(--server-action-space);align-content:center;overflow-wrap:anywhere
-}
-#settings-dialog #server-targets-message[hidden]~:is(#linux-storage-targets,#server-empty){grid-area:1/1}
-@container settings-dialog (min-width:500px){
-  /* Keep the detection count next to refresh, without moving the server controls. */
-  #settings-dialog #server-targets-message:not(.error){place-self:start end}
-  #settings-dialog #server-targets-message:not(.error)~#linux-storage-targets{grid-area:1/1}
-}
-#settings-dialog #linux-settings:has(>#server-empty:not([hidden])){min-block-size:100%}
-#settings-dialog #server-empty{
-  display:grid;align-self:center;justify-items:center;gap:6px;padding-block:var(--server-action-space)
-}
+#settings-dialog #server-targets-message{margin:0}
+#settings-dialog #linux-settings:has(>#server-empty:not([hidden])){min-block-size:100%;grid-template-rows:auto 1fr}
+#settings-dialog #server-empty{display:grid;align-self:center;justify-items:center;gap:6px;padding-block:18px}
 #settings-dialog #server-empty svg{
   width:44px;height:44px;color:var(--ink-secondary,var(--muted));margin-block-end:6px;
   stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none
 }
 #settings-dialog #server-empty strong{font-weight:600}
 #settings-dialog #server-empty .settings-note{text-align:center}
-#settings-dialog #linux-storage-targets{
-  display:grid;gap:var(--settings-row-gap);list-style:none;margin:0;padding:0;min-inline-size:0;grid-template-columns:minmax(0,1fr)
-}
-#settings-dialog .server-device h4{margin:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-#settings-dialog .server-state{display:flex;align-items:center;gap:6px}
+#settings-dialog .server-table .server-device~.server-device>*{border-block-start:1px solid var(--settings-divider)}
+#settings-dialog .server-device :is(input,button){scroll-margin-block-start:calc(var(--settings-control-height) + 16px)}
+#settings-dialog .server-name{display:block;font-weight:600;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#settings-dialog .server-state{display:flex;align-items:center;gap:6px;margin-block-start:2px}
 #settings-dialog .server-state::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
 #settings-dialog .server-state[data-state=connected]{color:var(--green)}
 #settings-dialog .server-state[data-state=error]{color:var(--danger)}
 #settings-dialog .server-state[data-state=pending]{color:var(--warn)}
 #settings-dialog .server-state[data-state=busy]{color:var(--accent)}
-#settings-dialog .server-actions{justify-content:flex-start;flex-wrap:nowrap;gap:8px}
+#settings-dialog .server-actions{display:flex;align-items:center;gap:8px}
 #settings-dialog .server-actions .connection-device-actions button{
   padding:0;min-block-size:var(--settings-segment-height);border-radius:var(--settings-segment-radius)
 }
+#settings-dialog .storage-directory-row>label{display:none}
 #settings-dialog .storage-directory-row>input{inline-size:100%;min-inline-size:0}
-#settings-dialog .server-device .server-error{grid-column:1/-1;margin:0;overflow-wrap:anywhere}
+#settings-dialog .server-table .server-error td{padding-block-start:0;color:var(--danger);overflow-wrap:anywhere}
+@container settings-dialog (max-width:420px){
+  #settings-dialog .server-table,
+  #settings-dialog .server-table :is(thead,tbody,.server-error,.server-error td){display:block}
+  #settings-dialog .server-table :is(thead tr,.server-device){
+    display:grid;grid-template-columns:minmax(0,1fr) var(--server-actions-width);align-items:center
+  }
+  #settings-dialog .server-table thead tr{border-block-end:1px solid var(--line)}
+  #settings-dialog .server-table thead th{border:0}
+  #settings-dialog .server-table thead th:first-child{inline-size:auto}
+  #settings-dialog .server-table .server-folder-heading{display:none}
+  #settings-dialog .server-table .server-device~.server-device{border-block-start:1px solid var(--settings-divider)}
+  #settings-dialog .server-table .server-device~.server-device>*{border:0}
+  #settings-dialog .server-table .storage-directory-row{
+    grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:8px;padding:0 0 12px
+  }
+  #settings-dialog .storage-directory-row>label{display:block;flex:none;color:var(--muted);font-size:var(--settings-detail-size)}
+}
 #settings-dialog #storage-dir-message{margin:0}
 #settings-dialog #packet-size-protection-row{margin-inline-start:-8px;padding-inline-start:8px}
 #settings-dialog:has(#context-defaults-open:is(:hover,:focus-visible)) [data-panel="request-protection-settings"],
@@ -1492,7 +1519,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 @container settings-dialog (max-width:390px){
   #settings-dialog :is(.settings-wide-row,.settings-path-row,#updates-settings){grid-template-columns:minmax(0,1fr)}
-  #settings-dialog #linux-storage-targets>li:first-child .settings-caption{padding-inline-end:var(--server-action-space)}
   #settings-dialog .settings-subkey{margin-inline-start:12px}
   /* In stacked rows the update actions must stay put when a new version is found. */
   #settings-dialog #updates-continuity-hint[hidden]{display:block!important;visibility:hidden}

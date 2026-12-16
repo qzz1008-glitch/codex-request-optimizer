@@ -830,12 +830,26 @@
       </div>
     </section>
     <section id="linux-settings" role="tabpanel" aria-labelledby="linux-settings-tab" hidden>
-      <button id="server-detect" class="settings-icon-button" type="button" aria-label="刷新 SSH 连接" aria-controls="linux-storage-targets" aria-busy="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M3 11a9 9 0 0 1 15.5-5.2L21 8m0-5v5h-5M21 13a9 9 0 0 1-15.5 5.2L3 16m0 5v-5h5"/>
-        </svg>
-        <span class="update-spinner" aria-hidden="true"></span>
-      </button>
+      <table class="server-table" aria-labelledby="linux-settings-tab">
+        <thead>
+          <tr>
+            <th scope="col">服务器</th>
+            <th scope="col" class="server-folder-heading">数据目录</th>
+            <th scope="col" aria-labelledby="server-actions-title">
+              <div class="server-actions-heading">
+                <span id="server-actions-title">操作</span>
+                <button id="server-detect" class="settings-icon-button" type="button" aria-label="刷新 SSH 连接" aria-controls="linux-storage-targets" aria-busy="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M3 11a9 9 0 0 1 15.5-5.2L21 8m0-5v5h-5M21 13a9 9 0 0 1-15.5 5.2L3 16m0 5v-5h5"/>
+                  </svg>
+                  <span class="update-spinner" aria-hidden="true"></span>
+                </button>
+              </div>
+            </th>
+          </tr>
+        </thead>
+        <tbody id="linux-storage-targets" hidden></tbody>
+      </table>
       <p id="server-targets-message" data-feedback-inline class="help muted" role="status" hidden></p>
       <div id="server-empty" role="status" hidden>
         <svg viewBox="0 0 48 48" aria-hidden="true" focusable="false">
@@ -843,30 +857,31 @@
           <path d="m14 16 5 5-5 5m10 0h8M17 41h14"/>
         </svg>
         <strong>暂无 SSH 连接</strong>
-        <p class="settings-note">在 ChatGPT 中添加连接后，点击右上角的刷新图标</p>
+        <p class="settings-note">在 ChatGPT 中添加连接后，点击表头的刷新图标</p>
       </div>
-      <ul id="linux-storage-targets" aria-labelledby="linux-settings-tab" hidden></ul>
       <template id="server-item">
-        <li><article class="server-device settings-row settings-path-row">
-          <header class="settings-caption">
-            <h4 class="settings-key" data-hint-overflow></h4>
+        <tr class="server-device">
+          <th scope="row">
+            <span class="server-name" data-hint-overflow></span>
             <span class="server-state settings-note"></span>
-          </header>
-          <div class="settings-controls server-actions">
-            <div class="connection-device-actions" role="group">
-              <button type="button" data-action="restore"></button>
-              <button type="button" data-action="activate"></button>
-            </div>
-            <button type="button" class="settings-icon-button" data-action="reconnect">
-              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.5 13.5a4.5 4.5 0 0 0 6.36 0l3-3a4.5 4.5 0 1 0-6.36-6.36l-1.65 1.65m1.65 4.71a4.5 4.5 0 0 0-6.36 0l-3 3a4.5 4.5 0 1 0 6.36 6.36l1.65-1.65"/></svg>
-            </button>
-          </div>
-          <div class="settings-subrow storage-directory-row">
-            <label class="settings-subkey"></label>
+          </th>
+          <td class="storage-directory-row">
+            <label></label>
             <input type="text" data-settings-field="linux_data_directories" maxlength="1024" spellcheck="false" autocomplete="off" autocapitalize="none" autocorrect="off">
-          </div>
-          <p class="server-error help error" hidden></p>
-        </article></li>
+          </td>
+          <td>
+            <div class="server-actions">
+              <div class="connection-device-actions" role="group">
+                <button type="button" data-action="restore"></button>
+                <button type="button" data-action="activate"></button>
+              </div>
+              <button type="button" class="settings-icon-button" data-action="reconnect">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.5 13.5a4.5 4.5 0 0 0 6.36 0l3-3a4.5 4.5 0 1 0-6.36-6.36l-1.65 1.65m1.65 4.71a4.5 4.5 0 0 0-6.36 0l-3 3a4.5 4.5 0 1 0 6.36 6.36l1.65-1.65"/></svg>
+              </button>
+            </div>
+          </td>
+        </tr>
+        <tr class="server-error" hidden><td colspan="3" class="help error" role="status"></td></tr>
       </template>
     </section>
     </div>

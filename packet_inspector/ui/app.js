@@ -2533,9 +2533,10 @@ function serverItemState(card,device) {
     ["idle",state==="disconnected"?"已断开":"待检查"];
   status.dataset.state=color;
   setText(status,t(message));
-  const issue=card.querySelector(".server-error");
+  // Each device has a full-width feedback row immediately after its controls.
+  const issue=card.nextElementSibling;
   const detail=[device.image_storage?.error,!busy&&error].filter(Boolean);
-  setText(issue,[...new Set(detail)].map(t).join(" · "));
+  setText(issue.cells[0],[...new Set(detail)].map(t).join(" · "));
   issue.hidden=!issue.textContent;
   const field=card.querySelector("input");
   if(issue.hidden)field.removeAttribute("aria-describedby");
@@ -2590,11 +2591,10 @@ function renderLinuxStorageTargets(remote,values=state.status.linux_data_directo
   $("server-empty").hidden=targets.size>0||!!remote?.error;
   for(const [identity,device] of targets) {
     const {name,image_storage:storage}=device;
-    const row=$("server-item").content.firstElementChild.cloneNode(true);
-    const card=row.querySelector("article"),title=row.querySelector("h4");
+    const row=$("server-item").content.cloneNode(true);
+    const card=row.querySelector(".server-device"),title=row.querySelector(".server-name");
     card.dataset.deviceId=identity;
     title.id="server-name-"+rows.length;title.textContent=name;
-    card.setAttribute("aria-labelledby",title.id);
     const toggle=card.querySelector(".connection-device-actions");
     toggle.setAttribute("aria-labelledby",title.id);
     for(const button of toggle.children){

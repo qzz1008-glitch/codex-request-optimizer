@@ -121,19 +121,25 @@ let browser,cases=0;
   });
   await go('linux');
   const folderName={name:'Data folder',exact:true};
-  const directories=page.locator('#linux-settings').getByRole('list',{name:'SSH connections'});
+  const directories=page.locator('#linux-settings').getByRole('table',{name:'SSH connections'});
   const localFolder=page.locator('#record-storage-settings').getByRole('textbox',folderName);
   const sshFolder=directories.getByRole('textbox',{name:'192.0.2.10 Data folder',exact:true});
   const wslFolder=directories.getByRole('textbox',{name:'wsl-local Data folder',exact:true});
   assert.equal(await directories.getByRole('textbox').count(),2);
   const checkTargetRow=async folder=>{
-    const input=await folder.boundingBox();
-    const label=await folder.locator('xpath=../label').boundingBox();
-    assert(input.width>=24);
-    if(label.y+label.height<=input.y)assert.equal(label.x,input.x+12);
-    else{
-      assert(label.x+label.width<=input.x);
-      assert(Math.abs(label.y+label.height/2-input.y-input.height/2)<1);
+    const input=await folder.boundingBox(),row=folder.locator('xpath=../..');
+    const label=folder.locator('xpath=../label');
+    const host=await row.locator('.server-name').boundingBox();
+    const toggle=await row.locator('.connection-device-actions').boundingBox();
+    assert(input.width>=100);
+    if(await label.isVisible()){
+      const text=await label.boundingBox();
+      assert.equal(await directories.locator('.server-folder-heading').isVisible(),false);
+      assert(text.x+text.width<=input.x&&Math.abs(text.y+text.height/2-input.y-input.height/2)<1);
+      assert(input.y>=toggle.y+toggle.height);
+    }else{
+      const heading=await directories.getByRole('columnheader',{name:'Data folder'}).boundingBox();
+      assert(Math.abs(heading.x-input.x)<1&&host.x+host.width<=input.x&&input.x+input.width<=toggle.x);
     }
     return input;
   };
@@ -147,8 +153,9 @@ let browser,cases=0;
     const ssh=await checkTargetRow(sshFolder);
     const wsl=await checkTargetRow(wslFolder);
     assert(ssh.y<wsl.y);
-    assert(Math.abs(local.x-ssh.x)<1,'Local and SSH data folder fields start in the same column');
-    assert(Math.abs(open.x+open.width-ssh.x-ssh.width)<1,'Directory rows share a right edge');
+    if(await directories.locator('.server-folder-heading').isVisible())
+      assert(Math.abs(local.x-ssh.x)<1,'Local and SSH data folder fields start in the same column');
+    assert(Math.abs((await directories.boundingBox()).width-(await page.locator('#linux-settings').boundingBox()).width)<1);
     assert.equal(ssh.x,wsl.x);
     assert.equal(ssh.width,wsl.width);
   };
@@ -158,6 +165,10 @@ let browser,cases=0;
   assert.equal(await sshFolder.inputValue(),'~/saved');
   assert.equal(await sshFolder.getAttribute('placeholder'),'~/.cache/codex-request-optimizer');
   assert.equal(await sshFolder.getAttribute('aria-describedby'),'linux-data-dir-0-message');
+  const issue=directories.locator('#linux-data-dir-0-message');
+  assert(await issue.isVisible()&&await issue.textContent()==='Storage error');
+  assert.equal(await issue.locator('td').getAttribute('colspan'),'3');
+  assert(await directories.locator('#linux-data-dir-1-message').isHidden());
   assert.equal(await wslFolder.inputValue(),'');
   assert.equal(await wslFolder.getAttribute('placeholder'),'/home/test/.cache/codex-request-optimizer');
   for(const [field,prefix] of [[localFolder,'C:/'],[wslFolder,'/']]){
@@ -204,6 +215,7 @@ let browser,cases=0;
   await go('linux');
   await page.evaluate(()=>renderLinuxStorageTargets({targets:[],error:'unavailable'}));
   assert(await page.locator('#server-empty').isHidden(),'A failed detection must not be presented as an empty list');
+  assert(await directories.locator('thead #server-detect').isEnabled()&&await directories.isVisible());
   await page.evaluate(()=>renderLinuxStorageTargets(null));
   assert.equal(await page.locator('#linux-storage-targets').isVisible(),false);
   assert(await page.locator('#server-empty').isVisible()&&await page.locator('#server-detect').isVisible());
