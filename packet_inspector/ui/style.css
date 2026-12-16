@@ -594,7 +594,6 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .detail-content .fact-row>:last-child{min-width:0;text-align:end;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 #headers-content{
   --detail-subgroup-indent:12px;
-  --detail-subfield-gap:10px;
 }
 #headers-content>.detail-section+.detail-section{
   margin-block-start:9px;
@@ -603,8 +602,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .detail-content .detail-section>:is(h2,h3){margin:0 0 6px;font-size:13px;font-weight:600;letter-spacing:normal}
 .detail-content .detail-section>p{margin:0}
-.request-overview-facts{margin:0}
-.request-forwarding-facts{padding-inline-start:calc(var(--detail-subgroup-indent) + var(--detail-subfield-gap))}
+.request-overview-facts{margin:0;padding-inline-start:var(--detail-subgroup-indent)}
 .request-overview-facts dt{color:var(--muted);flex:none;white-space:nowrap}
 .request-overview-facts dd{margin:0}
 .detail-content .fact-row>.image-path-value{text-align:start}
@@ -1650,14 +1648,24 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 .protection-item+.protection-item{margin-block-start:3px}
 .protection-item.protection-inactive:not([data-triggered="true"]){--protection-color:var(--muted);cursor:help}
 .protection-item>.protection-heading>span:first-child{font-weight:500}
-.protection-heading>span:first-child::before{content:"";display:inline-block;width:5px;height:5px;margin-inline-end:7px;border-radius:50%;background:var(--protection-color);vertical-align:2px}
+.protection-heading>span:first-child::before{
+  --protection-marker-size:5px;
+  content:"";
+  display:inline-block;
+  inline-size:var(--protection-marker-size);
+  block-size:var(--protection-marker-size);
+  margin-inline-end:calc(var(--detail-subgroup-indent) - var(--protection-marker-size));
+  border-radius:50%;
+  background:var(--protection-color);
+  vertical-align:2px;
+}
 .protection-status{display:inline-flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;font-size:14px;font-weight:600;line-height:1;color:var(--muted);cursor:help}
 .protection-item[data-triggered="true"]>.protection-heading>.protection-status{color:var(--protection-color)}
 .protection-details{
   min-inline-size:0;
   margin-block-end:4px;
   margin-inline-start:var(--detail-subgroup-indent);
-  padding-inline-start:calc(var(--detail-subfield-gap) - 1px);
+  padding-inline-start:9px;
   border-inline-start:1px solid var(--detail-divider);
 }
 .detail-content .protection-details .fact-row{padding-block:2px;font-size:11px}
