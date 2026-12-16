@@ -969,6 +969,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog>.dialog-heading{
   grid-area:heading;
+  display:grid;
+  grid-template-columns:minmax(max-content,1fr) minmax(0,max-content) minmax(max-content,1fr);
   align-items:center;
   gap:8px;
   padding-block:12px;
@@ -977,7 +979,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   background:var(--panel);
 }
 #settings-dialog h2{
-  flex:none;
+  justify-self:start;
   margin:0;
   color:var(--ink-blue,#203b6c);
   font-size:calc(20rem / 14);
@@ -1378,7 +1380,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#settings-close,.settings-icon-button,.repository-link){
   flex:none;inline-size:var(--settings-control-height);block-size:var(--settings-control-height);padding:0
 }
-#settings-dialog #settings-close{color:var(--muted);font-size:18px;line-height:1}
+#settings-dialog #settings-close{grid-column:3;justify-self:end;color:var(--muted);font-size:18px;line-height:1}
 #settings-dialog #updates-install{color:var(--accent)}
 #settings-dialog .settings-icon-button svg{inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #settings-dialog .settings-icon-button[aria-busy=true] svg{display:none}
@@ -1769,7 +1771,7 @@ button.restart-notice-badge{
 .restart-notice-badge[data-state="error"]:hover{--restart-badge-fill:var(--surface-error-hover,#ffe4e4);--restart-badge-stroke:var(--line-error,#ce8989)}
 
 #settings-dialog .restart-notice{
-  display:flex;align-items:center;gap:6px;min-inline-size:0;margin-inline-start:auto;
+  grid-column:2;display:flex;align-items:center;gap:6px;min-inline-size:0;
   color:var(--theme-warn,#875309);font-size:var(--settings-detail-size);line-height:1.4
 }
 #settings-dialog .restart-notice.error{color:var(--danger)}

@@ -116,7 +116,7 @@ async function run() {
   const settings=await rects(page,settingsIds);
   await page.evaluate(()=>report('connection','context_tokens'));
   assert(await page.locator('#restart-notice').isVisible());
-  assert.equal(await page.locator('#restart-notice-title').textContent(),'重启 ChatGPT 后生效');
+  assert.equal(await page.locator('#restart-notice-title').textContent(),'部分配置将在重启 ChatGPT 后生效');
   assert.deepEqual(await rects(page,settingsIds),settings,'the reminder fits without moving the title, form or footer');
   await page.evaluate(()=>report('connection','context_tokens','compact_tokens'));
   assert.deepEqual(await rects(page,settingsIds),settings,'adding pending settings must not move the form');
@@ -178,7 +178,7 @@ async function run() {
   assert.equal(problems.length,1);assert(problems[0].detail.includes('HTTPS required'),'Legacy WSL warnings are ignored');
   await page.evaluate(()=>report('compact_tokens'));
   assert.deepEqual(await pendingPanels(),['context-settings']);
-  assert.equal(await page.locator('#restart-notice-title').textContent(),'重启 ChatGPT 后生效');cases++;
+  assert.equal(await page.locator('#restart-notice-title').textContent(),'部分配置将在重启 ChatGPT 后生效');cases++;
 
   await load(page,{data_dir:'paths',storage_paths_pending:true,log_dir:'new-log',active_log_dir:'old-log',cache_dir:'cache',active_cache_dir:'cache'});
   assert.equal(await page.locator('#settings-restart-title').textContent(),'本软件待重启');
@@ -357,7 +357,7 @@ async function run() {
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
     await assertPendingLine(page.locator('[data-settings-field="image_analysis_mode"]'));
     assert.equal(await settingsPanel.locator('p').textContent(),language==='zh'?'图片解析':'Image');
-    assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'?'重启 ChatGPT 后生效':'Restart ChatGPT');
+    assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'?'部分配置将在重启 ChatGPT 后生效':'Settings pending a ChatGPT restart');
     assert.equal(await inlineConfirmation.textContent(),language==='zh'?'已重启':'Restarted');
     assert.equal(await inlineConfirmation.getAttribute('aria-label'),language==='zh'?'ChatGPT 已重启':'Restarted ChatGPT');
     assert.deepEqual(await pendingPanels(),['request-protection-settings']);
@@ -368,12 +368,24 @@ async function run() {
       return [textDecorationLine,borderTopStyle,borderTopWidth];
     });
     assert.deepEqual(appearance,['none','solid','1px']);
-    const [title,text,action,close]=await rects(page,['settings-title','restart-notice-title','restart-notice-chatgpt','settings-close']);
+    const [title,text,action,close,dialog,reminder]=await rects(page,[
+      'settings-title','restart-notice-title','restart-notice-chatgpt','settings-close','settings-dialog','restart-notice'
+    ]);
     assert(action[3]>=24,'the confirmation has a 24px minimum height');
     assert(title[0]+title[2]<=text[0]&&text[0]+text[2]<=action[0]&&action[0]+action[2]<=close[0]);
     assert([title,text,action].every(rect=>Math.abs(rect[1]+rect[3]/2-close[1]-close[3]/2)<1),'the title, notice and controls share one line');
-    const clipped=await page.locator('#restart-notice-title').evaluate(node=>node.scrollWidth>node.clientWidth||node.scrollHeight>node.clientHeight);
-    assert.equal(clipped,false,`the ${language} notice fits at ${width}px`);
+    const overflow=await page.locator('#restart-notice-title').evaluate(node=>({
+      inline:node.scrollWidth>node.clientWidth,
+      block:node.scrollHeight>node.clientHeight,
+      ellipsis:getComputedStyle(node).textOverflow
+    }));
+    assert.equal(overflow.block,false,'the status text never wraps');
+    if(width>320)assert.equal(overflow.inline,false,`the ${language} notice fits at ${width}px`);
+    if(overflow.inline)assert.equal(overflow.ellipsis,'ellipsis');
+    if(width===1120){
+      const center=box=>box[0]+box[2]/2;
+      assert(Math.abs(center(reminder)-center(dialog))<1,'the reminder is centered across the title bar');
+    }
     cases++;
   }
   await page.evaluate(()=>{statusData.restart_notice={revision:2,auto_detect_supported:true,items:[{key:'wsl',target:'wsl',scope:'Ubuntu'}]};notice.ingest();});

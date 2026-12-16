@@ -159,7 +159,7 @@ const uiI18n = (() => {
     "清除接入提醒":"Dismiss connection reminder",
     "清除设置提醒":"Dismiss settings reminder",
     "本软件：{items}":"This app: {items}",
-    "重启 ChatGPT 后生效":"Restart ChatGPT",
+    "部分配置将在重启 ChatGPT 后生效":"Settings pending a ChatGPT restart",
     "已重启":"Restarted",
     "ChatGPT 已重启":"Restarted ChatGPT",
     "有待重启生效的设置":"Settings pending restart",

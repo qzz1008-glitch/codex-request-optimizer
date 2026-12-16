@@ -523,7 +523,7 @@ globalThis.InspectorRestartNotice = {
         portPending?"先重启本软件，再重启 ChatGPT":
         optimizer&&chatgpt?"重启本软件与 ChatGPT 后生效":
         optimizer?"重启本软件后生效":
-        chatgpt?"重启 ChatGPT 后生效":"");
+        chatgpt?"部分配置将在重启 ChatGPT 后生效":"");
       $("restart-notice-title").textContent=[requirement,t(failure)].filter(Boolean).join(" · ");
       const button=$("restart-notice-chatgpt");
       button.hidden=!chatgpt;button.disabled=working||busy()||portPending;
