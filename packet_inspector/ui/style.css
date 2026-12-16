@@ -942,14 +942,15 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --settings-label-line-height:calc(22 / 14);
   --settings-detail-size:calc(12rem / 14);
   --settings-column-gap:12px;
-  --settings-padding:28px;
+  --settings-padding:20px;
   --settings-row-gap:16px;
   --settings-field-height:30px;
   --settings-control-height:var(--settings-field-height);
   --settings-control-radius:8px;
   --settings-segment-height:calc(var(--settings-control-height) - 6px);
   --settings-segment-radius:6px;
-  width:min(900px,calc(100vw - 32px));
+  width:min(640px,calc(100vw - 12px));
+  max-width:none;
   height:496px;
   max-height:min(calc(var(--desktop-height) - 64px),calc(100dvh - 32px));
   padding:0;
@@ -983,13 +984,13 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   letter-spacing:.02em;
 }
 #settings-dialog>.settings-nav{
-  grid-area:nav;inline-size:216px;min-height:0;display:flex;flex-direction:column;gap:4px;
-  padding:16px 12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  grid-area:nav;min-inline-size:148px;max-inline-size:208px;min-height:0;display:flex;flex-direction:column;gap:4px;
+  padding:16px 8px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
   background:color-mix(in srgb,var(--bg) 60%,var(--panel));border-inline-end:1px solid var(--line)
 }
 #settings-dialog .settings-nav button{
-  position:relative;flex:none;justify-content:flex-start;gap:10px;min-block-size:40px;
-  padding:6px 12px;border:0;background:transparent;color:var(--muted);text-align:start;white-space:normal
+  position:relative;flex:none;justify-content:flex-start;gap:8px;min-block-size:40px;
+  padding:6px 10px;border:0;background:transparent;color:var(--muted);text-align:start;white-space:normal
 }
 #settings-dialog .settings-nav svg{
   flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round
@@ -1004,7 +1005,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   container:settings-dialog / inline-size;
   min-width:0;
   min-height:0;
-  padding:0 calc(var(--settings-padding) - 8px) 24px var(--settings-padding);
+  padding:0 calc(var(--settings-padding) - 8px) 16px var(--settings-padding);
   overflow-y:auto;
   overscroll-behavior:contain;
   scrollbar-gutter:stable;
@@ -1015,7 +1016,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(.settings-content>section,.context-grid,.record-limit-grid,#sharing-settings){
   display:grid;grid-template-columns:minmax(0,1fr);row-gap:var(--settings-row-gap)
 }
-#settings-dialog .settings-content>section{margin:0;padding:20px 0 0}
+#settings-dialog .settings-content>section{margin:0;padding:16px 0 0}
 #settings-dialog :is(label,.settings-key){margin:0;color:var(--ink);font-size:var(--settings-label-size);line-height:var(--settings-label-line-height)}
 #settings-dialog .settings-key{
   display:block;position:relative;min-inline-size:0;padding-block:calc((var(--settings-control-height) - 22px) / 2);
@@ -1444,27 +1445,33 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#settings-save,.updates-icon-button)[aria-busy=true]{cursor:wait;opacity:1}
 .settings-save-spinner,.update-spinner{display:none;flex:none;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%}
 #settings-save[aria-busy=true] .settings-save-spinner,.updates-icon-button[aria-busy=true] .update-spinner{display:block;animation:update-spin .8s linear infinite}
-@container settings-dialog (max-width:840px){
-  #settings-dialog>.settings-nav{inline-size:56px;padding-inline:7px}
+@container settings-dialog (max-width:590px){
+  #settings-dialog>.settings-nav{min-inline-size:0;inline-size:56px;padding-inline:7px}
   #settings-dialog .settings-nav button{justify-content:center;padding-inline:0}
   #settings-dialog .settings-nav span{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
 }
-@media (max-width:660px){
-  #settings-dialog{width:calc(100vw - 12px);max-width:none}
-}
 @container settings-dialog (max-width:620px){
-  #settings-dialog>.settings-nav{inline-size:44px;padding-inline:4px}
-  #settings-dialog>.dialog-heading,#settings-dialog>.settings-footer{--settings-padding:20px}
   #settings-dialog>.settings-content{--settings-padding:14px;--settings-column-gap:8px}
   #settings-dialog .proxy-test-actions{gap:6px}
 }
 @container settings-dialog (max-width:500px){
+  #settings-dialog>.settings-nav{inline-size:44px;padding-inline:4px}
   #settings-dialog .settings-row{column-gap:12px}
+  #settings-dialog .settings-feedback{grid-column:1/-1}
+  #settings-dialog #settings-restore{grid-column:2}
+}
+@container settings-dialog (width > 390px){
+  /* Keep the version and actions on one row, even when release notes are available. */
+  #settings-dialog #updates-settings{grid-template-columns:minmax(0,1fr) fit-content(70%)}
+  #settings-dialog #updates-message{flex-shrink:1}
+  #settings-dialog .updates-status:has(~#updates-notes-open:not([hidden])),
+  #settings-dialog #updates-notes-open:lang(en){white-space:normal;line-height:1.25}
+  #settings-dialog #updates-notes-open:lang(en){inline-size:min-content;overflow-wrap:normal;word-break:normal}
+}
+@container settings-dialog (max-width:390px){
   #settings-dialog :is(.settings-wide-row,#updates-settings){grid-template-columns:minmax(0,1fr)}
   /* In stacked rows the update actions must stay put when a new version is found. */
   #settings-dialog #updates-continuity-hint[hidden]{display:block!important;visibility:hidden}
-  #settings-dialog .settings-feedback{grid-column:1/-1}
-  #settings-dialog #settings-restore{grid-column:2}
 }
 @container settings-dialog (max-width:330px){
   #settings-dialog .settings-row:has(.record-limit-value,.language-toggle,#ui-theme){grid-template-columns:minmax(0,1fr)}
@@ -1772,7 +1779,6 @@ button.restart-notice-badge{
 .inline-feedback .notice{position:static;inset:auto;z-index:auto;display:flex;align-items:center;gap:8px;width:100%;max-width:none;min-width:0;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;color:inherit;font:inherit}
 .inline-feedback .notice>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .inline-feedback .notice>a{flex:none;color:var(--accent);font-size:inherit;white-space:nowrap}
-@container settings-dialog (max-width:650px){#settings-dialog>.restart-notice{margin-inline:20px}}
 .confirmation-feedback,.sharing-edit-message{height:34px;max-height:34px;margin:0;overflow:auto;line-height:17px}
 .confirmation-feedback[hidden],.sharing-edit-message[hidden]{display:block!important;visibility:hidden}
 [data-feedback-source]{display:none!important}

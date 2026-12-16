@@ -365,20 +365,27 @@ async function checkSettingsOpening(context){
     await page.setViewportSize({width:1200,height:720});
     const dialog=page.locator('#settings-dialog'),nav=dialog.getByRole('tablist');
     const tabs=nav.getByRole('tab'),panel=dialog.getByRole('tabpanel');
+    const checkLabels=async()=>assert(await tabs.evaluateAll(items=>items.every(tab=>{
+      const label=tab.querySelector('span');
+      return label.clientWidth>1&&label.scrollWidth<=label.clientWidth+1&&tab.offsetHeight===items[0].offsetHeight;
+    })),'All category names remain visible on one line');
+    const checkFit=async title=>assert(await dialog.locator('.settings-content').evaluate(el=>
+      el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1),
+      title+' fits the default dialog without scrolling');
     const titles=['通用设置','请求保护','传输压缩','上下文设置','网络连接','记录与存储','SSH 连接'];
     assert.deepEqual(await tabs.allInnerTexts(),titles);
     assert.equal(await dialog.locator('.settings-content h3').count(),0,'Only the navigation shows the category titles');
     const frame=await dialog.boundingBox(),footer=await dialog.locator('.settings-footer').boundingBox();
-    assert.deepEqual([frame.width,frame.height],[900,496]);
+    assert.deepEqual([frame.width,frame.height],[640,496]);
     const rail=await nav.boundingBox();
     assert(rail.height>rail.width&&frame.y>=0&&frame.y+frame.height<=720);
+    await checkLabels();
     await tabs.first().focus();
     for(const [i,title] of titles.entries()){
       if(i)await page.keyboard.press('ArrowDown');
       assert.equal(await panel.count(),1);
       assert.equal(await dialog.getByRole('tabpanel',{name:title,exact:true}).count(),1);
-      assert(await dialog.locator('.settings-content').evaluate(el=>el.scrollHeight<=el.clientHeight+1),
-        title+' fits the default dialog without scrolling');
+      await checkFit(title);
       assert.equal(await nav.locator('[aria-selected=true]:focus').innerText(),title);
       assert.equal(await nav.locator('button:not([tabindex="-1"])').count(),1);
       const body=await panel.boundingBox();
@@ -393,7 +400,11 @@ async function checkSettingsOpening(context){
     await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
     assert.equal(await dialog.getByRole('tabpanel',{name:'General settings',exact:true}).count(),1);
     assert(await tabs.evaluateAll(items=>items.every(tab=>document.getElementById(tab.dataset.panel).getAttribute('aria-labelledby')===tab.id)));
-    assert(await tabs.evaluateAll(items=>items.every(tab=>tab.scrollWidth<=tab.clientWidth&&tab.offsetHeight===items[0].offsetHeight)));
+    await checkLabels();
+    for(const tab of await tabs.all()){
+      await tab.click();
+      await checkFit(await tab.innerText());
+    }
   }finally{await page.close();}
 }
 
