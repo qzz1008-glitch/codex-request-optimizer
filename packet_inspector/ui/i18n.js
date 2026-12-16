@@ -782,7 +782,6 @@ const uiI18n = (() => {
     "已检测到 {count} 台服务器":"Servers detected: {count}",
     "暂无 SSH 连接":"No SSH connections",
     "在 ChatGPT 中添加连接后，点击表头的刷新图标":"Add a connection in ChatGPT, then select the refresh icon in the table header.",
-    "待重连":"Reconnect needed",
     "记录设置":"Record settings",
     "保存记录设置":"Save record settings",
     "字段构成":"Field breakdown",
@@ -1671,7 +1670,13 @@ const uiI18n = (() => {
       if(popup.hidden||!next)hide();
       else closeTimer=setTimeout(hide,150);
     });
-    document.addEventListener("keydown",event=>{if(anchor&&event.key==="Escape")hide();},true);
+    document.addEventListener("keydown",event=>{
+      if(!anchor||event.key!=="Escape")return;
+      if(!popup.hidden&&anchor.classList.contains("needs-reconnect")){
+        event.preventDefault();event.stopPropagation();
+      }
+      hide();
+    },true);
     document.addEventListener("pointerdown",event=>{if(anchor&&!popup.contains(event.target))hide();},true);
     document.addEventListener("scroll",event=>{if(anchor&&!popup.contains(event.target))hide();},true);
     window.addEventListener("resize",hide);window.addEventListener("blur",hide);

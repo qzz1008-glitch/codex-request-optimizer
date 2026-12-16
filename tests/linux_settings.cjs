@@ -13,6 +13,7 @@ let browser,cases=0;
   const page=await browser.newPage({viewport:{width:1120,height:900}});
   await page.setContent(html);await page.addStyleTag({content:read('style.css')});
   await page.addScriptTag({content:read('i18n.js')});
+  await page.addScriptTag({content:source.slice(0,source.indexOf('globalThis.InspectorConnections ='))});
   await page.evaluate(()=>{
     window.$=id=>document.getElementById(id);window.settingsSaving=false;window.settingsEditing=false;
     window.state={status:{image_analysis_mode:'native',image_isolation_supported:true,image_analysis_modes:['native','disabled']}};

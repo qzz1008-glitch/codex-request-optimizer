@@ -1281,6 +1281,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .server-name{display:block;font-weight:600;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 #settings-dialog .server-actions{display:flex;align-items:center;gap:8px}
 #settings-dialog .server-actions [data-action="reconnect"]{position:relative}
+#settings-dialog .connection-reconnect-hint{max-width:min(var(--pending-hint-width),100cqi)}
 #settings-dialog .server-actions .connection-device-actions button{
   padding:0;min-block-size:var(--settings-segment-height);border-radius:var(--settings-segment-radius)
 }
@@ -1651,7 +1652,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
   stroke-linejoin: round;
 }
 .connection-device-reconnect:hover{border-color:var(--theme-line,#b4c7ec);background:var(--soft);color:var(--accent)}
-.connection-device-reconnect.needs-reconnect{interest-delay-start:200ms;interest-delay-end:150ms}
+button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-end:150ms}
 .needs-reconnect::after,.restart-dot::after{
   content:"";position:absolute;top:1px;right:1px;width:7px;height:7px;border-radius:50%;
   background:#e49a25;pointer-events:none

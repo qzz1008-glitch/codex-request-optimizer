@@ -411,8 +411,9 @@ async function checkSettingsOpening(context){
   }finally{await page.close();}
 }
 
-async function checkServerSettings(context){
+async function checkServerSettings(context,{fallback=false}={}){
   const page=await context.newPage();
+  if(fallback)await page.addInitScript(()=>{delete HTMLButtonElement.prototype.interestForElement;});
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.setDefaultTimeout(5000);
@@ -440,6 +441,7 @@ async function checkServerSettings(context){
           }else{
             device.state=data.action==='activate'?'connected':'disconnected';
             device.reload_required=true;
+            device.pending_settings=data.action==='activate'?['capacity_retry','image_analysis_mode']:[];
           }
           return {accepted:{[device.id]:device.operation_id}};
         }
@@ -564,7 +566,12 @@ async function checkServerSettings(context){
     const restore=ssh.locator('[data-action=restore]'),reconnect=ssh.locator('[data-action=reconnect]');
     assert(await restore.isEnabled()&&await reconnect.isEnabled());
     assert.equal(await table.locator('.needs-reconnect').count(),1);
-    assert.equal(await reconnect.getAttribute('aria-description'),'待重连');
+    const readHint=button=>button.evaluate(el=>el.interestForElement?.textContent||el.dataset.hint);
+    const pendingHint='待重连生效设置：\n• 容量重试次数\n• 图片解析';
+    const homeReconnect=page.locator('.connection-device-reconnect.needs-reconnect');
+    assert.equal(await readHint(reconnect),pendingHint);
+    assert.equal(await readHint(homeReconnect),pendingHint);
+    assert.equal(await readHint(lab.locator('[data-action=reconnect]')),undefined);
     assert(await reconnect.evaluate(button=>{
       const dot=getComputedStyle(button,'::after');
       const homeDot=getComputedStyle(document.querySelector('.connection-device-reconnect.needs-reconnect'),'::after');
@@ -573,11 +580,40 @@ async function checkServerSettings(context){
         &&['width','height','top','right','backgroundColor'].every(key=>dot[key]===homeDot[key]);
     }),'Pending SSH reconnect uses the same yellow dot as the main view');
     const pendingBounds=await reconnect.boundingBox();
+    const nativeHint=await reconnect.getAttribute('interestfor');
+    if(fallback)assert.equal(nativeHint,null);
+    const hint=nativeHint?ssh.getByRole('tooltip'):page.locator('.hover-hint');
+    if(nativeHint){
+      assert.notEqual(nativeHint,await homeReconnect.getAttribute('interestfor'));
+      assert.equal(await reconnect.getAttribute('aria-describedby'),nativeHint);
+      assert.equal(await reconnect.getAttribute('data-hint'),null);
+    }else assert.equal(await reconnect.getAttribute('aria-description'),pendingHint);
+    await reconnect.hover({position:{x:pendingBounds.width-4,y:4}});
+    await hint.waitFor({state:'visible'});
+    assert.equal(await hint.textContent(),pendingHint);
+    assert.equal(await page.evaluate(()=>serverOps.length),1,'Hovering the yellow dot never starts a reconnect');
+    await page.evaluate(()=>refreshServerCards());
+    assert.equal(await table.locator('.connection-reconnect-hint').count(),nativeHint?1:0);
+    assert(await hint.isVisible(),'A status refresh must not close the tooltip');
+    await page.keyboard.press('Escape');
+    await hint.waitFor({state:'hidden'});
+    assert(await table.isVisible(),'Escape dismisses the tooltip without closing settings');
+    if(nativeHint){
+      await restore.focus();
+      await page.keyboard.press('Tab');
+      await hint.waitFor({state:'visible'});
+      assert(await reconnect.evaluate(button=>button===document.activeElement));
+      await page.keyboard.press('Escape');
+    }
     await reconnect.click();
     await page.locator('#devices-confirm-apply').click();
     await page.waitForFunction(()=>document.querySelector('#devices-confirm-apply').hidden);
     await page.locator('#devices-confirm-cancel').click();
     assert.equal(await table.locator('.needs-reconnect').count(),0);
+    assert.equal(await table.locator('.connection-reconnect-hint').count(),0);
+    assert.equal(await readHint(reconnect),undefined);
+    assert.equal(await reconnect.getAttribute('aria-describedby'),null);
+    assert.equal(await reconnect.getAttribute('interestfor'),null);
     assert.equal(await reconnect.getAttribute('aria-description'),null);
     assert.deepEqual(await reconnect.boundingBox(),pendingBounds);
     assert.equal((await ssh.getByRole('rowheader').innerText()).trim(),'wsl-local');
@@ -595,7 +631,7 @@ async function checkServerSettings(context){
       document.querySelector('#linux-storage-targets .server-name').textContent='Long-server-name-'.repeat(5);
     });
     assert.equal(await reconnect.getAttribute('aria-label'),'Reconnect · wsl-local');
-    assert.equal(await reconnect.getAttribute('aria-description'),'Reconnect needed');
+    assert.equal(await readHint(reconnect),'Settings requiring reconnection:\n• Settings not recorded');
     assert.equal((await reconnect.textContent()).trim(),'');
     assert(await reconnect.locator('svg').isVisible());
     const englishTable=page.getByRole('table',{name:'SSH connections',exact:true});
@@ -622,6 +658,20 @@ async function checkServerSettings(context){
             a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1));
       })),"Device controls must fit at "+width+"px");
     }
+    await page.setViewportSize({width:320,height:760});
+    await page.evaluate(()=>{
+      testDevices.at(-1).codex_reconnect={warning:'Restart not confirmed. Refresh and check the current connection.'};
+      syncServerStates(testDevices.filter(device=>device.kind==='ssh'));
+    });
+    await reconnect.hover();
+    await hint.waitFor({state:'visible'});
+    assert.match(await hint.textContent(),/Restart not confirmed/);
+    const popup=await hint.boundingBox(),button=await reconnect.boundingBox();
+    assert(popup.x>=0&&popup.x+popup.width<=320&&
+      (popup.x+popup.width<=button.x||popup.y+popup.height<=button.y||popup.y>=button.y+button.height),
+      'The pending hint stays on screen without covering its button');
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width:1200,height:800});
     await page.evaluate(()=>{for(let i=0;i<15;i++)testDevices.push({id:'ssh-'+i,kind:'ssh',name:'build-'+i,state:'connected'});});
     await detect.click();
     await rows.nth(16).waitFor();
@@ -684,6 +734,7 @@ async function run(){
 
     await checkSettingsOpening(context);
     await checkServerSettings(context);
+    await checkServerSettings(context,{fallback:true});
     status.profile.active=true;
     const page=await context.newPage(),tray=await context.newPage(),errors=[];
     for(const view of [page,tray])view.on('pageerror',error=>errors.push(error.message));

@@ -1,5 +1,56 @@
 "use strict";
 
+// The home menu and SSH settings have separate buttons for the same device.
+const reconnectHints=(()=>{
+  const native="popover" in HTMLElement.prototype&&"interestForElement" in HTMLButtonElement.prototype&&CSS.supports("position-area: right");
+  const labels={connection:"Codex 接入",capacity_retry:"容量重试次数",image_analysis_mode:"图片解析",unrecorded:"设置项未记录"};
+  const tr=value=>uiI18n.t(value);
+  let nextId=0;
+  function pendingTooltip(row) {
+    if(!row.reload_required)return "";
+    const pending=new Set(Array.isArray(row.pending_settings)?row.pending_settings:[]);
+    const names=Object.entries(labels).filter(([key])=>pending.has(key)).map(([,label])=>tr(label));
+    return [tr("待重连生效设置："),...(names.length?names:[tr("设置项未记录")]).map(name=>"• "+name)].join("\n");
+  }
+  function render(button,row,{showIdle=false}={}) {
+    const pending=pendingTooltip(row);
+    const detail=row.codex_reconnect?.error||row.codex_reconnect?.warning;
+    const description=[pending,tr(detail||"")].filter(Boolean).join("\n");
+    button.classList.toggle("needs-reconnect",!!pending);
+    let hint=button.interestForElement;
+    if(pending&&native){
+      if(!hint){
+        hint=document.createElement("div");
+        hint.className="connection-reconnect-hint pending-settings-hint";
+        hint.id="reconnect-hint-"+(++nextId);
+        hint.setAttribute("popover","hint");
+        hint.setAttribute("role","tooltip");
+        button.after(hint);
+        delete button.dataset.hint;
+        button.removeAttribute("aria-description");
+        button.setAttribute("aria-describedby",hint.id);
+        button.setAttribute("interestfor",hint.id);
+      }
+      if(hint.textContent!==description)hint.textContent=description;
+    }else{
+      if(hint){
+        button.removeAttribute("interestfor");
+        button.removeAttribute("aria-describedby");
+        hint.remove();
+      }
+      if(pending||showIdle){
+        button.dataset.hint=pending?description:[tr("重连")+" Codex",description].filter(Boolean).join("\n");
+        button.setAttribute("aria-description",description||tr("重载此服务器当前账号的 Codex 后台，使配置生效。"));
+      }else{
+        delete button.dataset.hint;
+        button.removeAttribute("aria-description");
+      }
+    }
+    return pending;
+  }
+  return {native,render};
+})();
+
 globalThis.InspectorConnections = {
   create({request,onDevicesChange}) {
     const get=id=>document.getElementById(id), tr=value=>uiI18n.t(value);
@@ -10,8 +61,6 @@ globalThis.InspectorConnections = {
     const applyButton=get("devices-confirm-apply"), cancelButton=get("devices-confirm-cancel");
     const nativePopover="popover" in HTMLElement.prototype;
     const nativeExit=nativePopover&&CSS.supports("overlay: auto")&&CSS.supports("transition-behavior: allow-discrete");
-    const nativeHints=nativePopover&&"interestForElement" in HTMLButtonElement.prototype&&CSS.supports("position-area: right");
-    let hintId=0;
     const nodes=new Map(), confirmNodes=new Map(), pending=new Map(), reconnectPrompts=new Map();
     let rows=[],hasServers=false,loading=false,pollAgain=false,submitting=false,catalogError="",revision="",timer=null;
     let mode=null,openTimer=null,closeTimer=null,focusOnOpen=false;
@@ -25,13 +74,6 @@ globalThis.InspectorConnections = {
     const operationError=(row,action)=>row.error||(action==="reconnect"?row.codex_reconnect?.error:"");
     const completed=(row,action)=>action==="reconnect"?row.codex_reconnect?.state==="reloaded":row.state===desired(action);
     const needsReconnect=row=>row.reload_required&&!row.error;
-    const pendingLabels={connection:"Codex 接入",capacity_retry:"容量重试次数",image_analysis_mode:"图片解析",unrecorded:"设置项未记录"};
-    function pendingTooltip(row) {
-      if(!row.reload_required)return "";
-      const pending=new Set(Array.isArray(row.pending_settings)?row.pending_settings:[]);
-      const names=Object.entries(pendingLabels).filter(([key])=>pending.has(key)).map(([,label])=>tr(label));
-      return [tr("待重连生效设置："),...(names.length?names:[tr("设置项未记录")]).map(name=>"• "+name)].join("\n");
-    }
     function stateText(row) {
       if(row.busy)return tr(row.action==="reconnect"?"正在重新连接…":row.action==="activate"?"正在接入…":row.action==="restore"?"正在断开…":"正在检查…");
       if(row.error||row.state==="error")return tr("接入异常");
@@ -70,33 +112,6 @@ globalThis.InspectorConnections = {
       info.append(label);root.append(buttons,info,reconnect);list.append(root);
       const value={root,label,buttons,actions,reconnect};nodes.set(row.id,value);return value;
     }
-    function reconnectHint(value,pending,description) {
-      const {reconnect,root}=value;
-      reconnect.classList.toggle("needs-reconnect",!!pending);
-      reconnect.setAttribute("aria-label",tr("重连")+" Codex · "+value.label.textContent);
-      if(pending&&nativeHints){
-        if(!value.hint){
-          const hint=element("div","connection-reconnect-hint pending-settings-hint");
-          hint.id="reconnect-hint-"+(++hintId);
-          hint.setAttribute("popover","hint");
-          hint.setAttribute("role","tooltip");
-          root.append(hint);value.hint=hint;
-          delete reconnect.dataset.hint;
-          reconnect.removeAttribute("aria-description");
-          reconnect.setAttribute("aria-describedby",hint.id);
-          reconnect.setAttribute("interestfor",hint.id);
-        }
-        text(value.hint,description);
-        return;
-      }
-      if(value.hint){
-        reconnect.removeAttribute("interestfor");
-        reconnect.removeAttribute("aria-describedby");
-        value.hint.remove();value.hint=null;
-      }
-      reconnect.dataset.hint=pending?description:[tr("重连")+" Codex",description].filter(Boolean).join("\n");
-      reconnect.setAttribute("aria-description",description||tr("重载此服务器当前账号的 Codex 后台，使配置生效。"));
-    }
     function render() {
       servers.hidden=!hasServers;
       const pendingRemote=rows.some(row=>row.reload_required);
@@ -106,7 +121,8 @@ globalThis.InspectorConnections = {
       for(const [id,value] of nodes)if(!rows.some(row=>row.id===id)){value.root.remove();nodes.delete(id);}
       for(const row of rows) {
         const value=rowNodes(row);text(value.label,row.name);
-        const pending=pendingTooltip(row),indicator=statusIndicator(row,pending);
+        value.reconnect.setAttribute("aria-label",tr("重连")+" Codex · "+row.name);
+        const pending=reconnectHints.render(value.reconnect,row,{showIdle:true}),indicator=statusIndicator(row,pending);
         const stateLabel=row.busy?stateText(row):indicator.message;
         value.label.dataset.status=indicator.kind;
         value.label.dataset.hint=row.busy||indicator.kind?stateLabel:"";
@@ -120,9 +136,6 @@ globalThis.InspectorConnections = {
           button.setAttribute("aria-pressed",String(row.state===desired(action)&&!row.error));
           button.disabled=busy(row)||submitting||(row.state===desired(action)&&!row.error);
         }
-        const nativeHint=row.codex_reconnect?.error||row.codex_reconnect?.warning;
-        const description=[pending,tr(nativeHint||"")].filter(Boolean).join("\n");
-        reconnectHint(value,pending,description);
       }
       const note=get("connection-devices-status");
       text(note,tr(catalogError));note.hidden=!catalogError;
@@ -338,11 +351,12 @@ globalThis.InspectorConnections = {
       if((mode||openTimer)&&!inDropdown(ev.target))hide();
     });
     document.addEventListener("keydown",event=>{
-      if(event.key!=="Escape"||(!mode&&!openTimer))return;
-      const hint=nativeHints&&panel.querySelector(".connection-reconnect-hint:popover-open");
+      if(event.key!=="Escape")return;
+      const hint=reconnectHints.native&&document.querySelector(".connection-reconnect-hint:popover-open");
       if(hint){
         event.preventDefault();event.stopPropagation();hint.hidePopover();return;
       }
+      if(!mode&&!openTimer)return;
       const returnFocus=panel.contains(document.activeElement);
       hide();
       if(returnFocus)servers.focus();
@@ -2557,9 +2571,7 @@ function serverItemState(card,device) {
   const reconnect=actions.querySelector('[data-action="reconnect"]');
   reconnect.disabled=blocked||!(connected||reload);
   reconnect.setAttribute("aria-label",t("重连")+" · "+name);
-  reconnect.classList.toggle("needs-reconnect",!!reload);
-  if(reload)reconnect.setAttribute("aria-description",t("待重连"));
-  else reconnect.removeAttribute("aria-description");
+  reconnectHints.render(reconnect,device);
 }
 function refreshServerCards() {
   for(const card of $("linux-storage-targets").querySelectorAll(".server-device")){
