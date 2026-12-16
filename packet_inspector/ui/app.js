@@ -4447,7 +4447,14 @@ $("ui-theme").addEventListener("click",({target})=>{
   uiAppearance.previewTheme(target.value===uiAppearance.theme?null:target.value);
   updateSettingsSaveState();
 });
-globalThis.addEventListener("inspector-appearance-change",renderThemeSelection);
+globalThis.addEventListener("inspector-appearance-change",()=>{
+  renderThemeSelection();
+  // The foreground and fill swap brightness across themes. Keep hover and slide motion independent.
+  for(const transition of document.getAnimations()){
+    if(transition.transitionProperty!=="color"&&transition.transitionProperty!=="background-color")continue;
+    if(transition.effect.target.closest("button.primary,.compression-toggle,.connection-device-actions,.sharing-switch"))transition.finish();
+  }
+});
 for(const id of ["capacity-retry-count","capacity-retry-delay"])$(id).addEventListener("input",event=>{
   if(event.target.valueAsNumber>99)event.target.value="99";
 });

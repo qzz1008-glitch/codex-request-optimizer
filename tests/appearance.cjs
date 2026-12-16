@@ -67,6 +67,15 @@ async function checkActionPalette(context){
     await page.locator('#compression-connect[aria-pressed=true]').waitFor();
     await page.locator('#view-sharing').click();
     await page.locator('#quota-generate').waitFor({state:'visible'});
+    const fadingOnThemeChange=await page.evaluate(()=>{
+      const controls=document.querySelectorAll('#quota-generate,#request-compression,.sharing-switch');
+      return ['dark','light'].some(theme=>{
+        uiAppearance.previewTheme(theme);
+        return [...controls].some(control=>control.getAnimations({subtree:true}).some(
+          effect=>effect.playState==='running'&&['color','background-color'].includes(effect.transitionProperty)));
+      });
+    });
+    assert.equal(fadingOnThemeChange,false,'Theme changes swap button text and fill without passing through low contrast');
     for(const theme of ['light','dark']){
       await page.evaluate(theme=>uiAppearance.previewTheme(theme),theme);
       for(const reduced of [false,true]){

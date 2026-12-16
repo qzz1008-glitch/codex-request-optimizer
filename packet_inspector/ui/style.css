@@ -1,10 +1,10 @@
 :root{color-scheme:light dark;--bg:#f5f6f8;--panel:#fff;--ink:#1e293b;--muted:#748093;--line:#e3e7ed;--accent:#315fd7;--soft:#edf2ff;--warn:#a26600;--danger:#bc3d37;--green:#247558;font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;font-size:14px}
 :root{
-  --ink-primary:#1b51a5;
-  --fill-primary:#cde3ff;
-  --fill-primary-hover:#bfdcff;
-  --fill-primary-pressed:#b3d3ff;
-  --line-primary:#a4c8f8;
+  --ink-primary:#12438d;
+  --fill-primary:#b3d3ff;
+  --fill-primary-hover:#a6cbff;
+  --fill-primary-pressed:#96c0fc;
+  --line-primary:#7eaef0;
   --switch-on:#4f86df;
   --shadow-primary:#285eab14
 }
@@ -37,11 +37,11 @@
   --ink-outside:#8c9bad;
   --ink-blue:#b4cbf6;
   --ink-on-fill:#12203a;
-  --ink-primary:#c4dfff;
-  --fill-primary:#254775;
-  --fill-primary-hover:#2b5281;
-  --fill-primary-pressed:#345d8f;
-  --line-primary:#4b73a7;
+  --ink-primary:#d9ebff;
+  --fill-primary:#20518e;
+  --fill-primary-hover:#295b99;
+  --fill-primary-pressed:#3265a5;
+  --line-primary:#568cd4;
   --switch-on:#70a7ef;
   --shadow-primary:#060d1a33;
   --fill-danger:#ffaaa5;
