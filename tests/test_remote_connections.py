@@ -128,12 +128,86 @@ class RemoteConnectionsTests(unittest.TestCase):
         self.settled()
         self.remote_calls.clear()
         self.catalog([])
-        self.manager.refresh_images()
+        self.manager.refresh_settings()
         for action in ("activate", "restore", "reconnect"):
             with self.assertRaisesRegex(ValueError, "设备列表已变化"):
                 self.manager.apply([key], action)
         self.assertEqual(list(self.settled()), ["local"])
         self.assertEqual(self.remote_calls, [])
+
+    def test_settings_saves_coalesce_while_an_ssh_write_is_running(self):
+        identity = self.rows[0]["hostId"]
+        self.remote_active[identity] = True
+        self.settled()
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        revisions = []
+        revision = 1
+
+        def transport(host, action, origin):
+            revisions.append((host.id, action, revision))
+            if len(revisions) == 1:
+                entered.set()
+                release.wait(2)
+            return self.transport(host, action, origin)
+
+        self.manager.transport = transport
+        self.manager.refresh_settings()
+        self.assertTrue(entered.wait(1))
+        for revision in (2, 3):
+            self.manager.refresh_settings()
+        busy = self.manager.snapshot()
+        self.assertTrue(busy["watch"])
+        self.assertNotIn("settings_queued", busy["targets"][1])
+        self.assertEqual(revisions, [(identity, "settings", 1)])
+        release.set()
+        self.settled()
+        self.assertEqual(revisions, [(identity, "settings", 1), (identity, "settings", 3)])
+        self.assertNotIn("watch", self.manager.snapshot())
+
+    def test_directory_changes_are_scoped_and_do_not_follow_a_disconnect(self):
+        for row in self.rows:
+            self.remote_active[row["hostId"]] = True
+        self.settled()
+        self.remote_calls.clear()
+        identity = self.rows[0]["hostId"]
+        self.manager.refresh_settings({identity})
+        self.settled()
+        self.assertEqual(self.remote_calls, [(identity, "settings")])
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def transport(*args):
+            entered.set()
+            release.wait(2)
+            return self.transport(*args)
+
+        self.manager.transport = transport
+        self.manager.apply([identity], "restore")
+        self.assertTrue(entered.wait(1))
+        self.manager.refresh_settings({identity})
+        release.set()
+        self.assertEqual(self.settled()[identity]["state"], "disconnected")
+        self.assertEqual(self.remote_calls, [(identity, "settings"), (identity, "restore")])
+
+    def test_failed_settings_write_preserves_the_last_confirmed_notice(self):
+        first, second = (row["hostId"] for row in self.rows)
+
+        def transport(host, action, origin):
+            if action == "settings" and host.id == first:
+                raise ValueError("SSH unavailable")
+            pending = (host.id == first) if action is None else True
+            return {"state": "connected", "reload_required": pending,
+                    "pending_settings": ["capacity_retry"] if pending else []}
+
+        self.manager.transport = transport
+        self.assertFalse(self.settled()[second]["reload_required"])
+        self.manager.refresh_settings()
+        result = self.settled()
+        self.assertEqual(result[first]["error"], "SSH unavailable")
+        self.assertEqual(result[first]["pending_settings"], ["capacity_retry"])
+        self.assertTrue(result[first]["reload_required"])
+        self.assertTrue(result[second]["reload_required"])
 
     def test_unreadable_catalog_blocks_old_routes_and_refresh_recovers(self):
         def transport(*args):
@@ -1037,10 +1111,15 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         self.assertIsNotNone(self.relays.find(token))
         self.assertEqual(self.relays.route(token, provider)[1], key)
         settings[0] = "optimized"
-        result = self.relays(self.host, "images")
+        self.relays.retry_limit = lambda: 25
+        result = self.relays(self.host, "settings")
         self.assertTrue(result["reload_required"])
+        self.assertNotIn("codex_restart", result)
+        self.assertIn("image_analysis_mode", result["pending_settings"])
+        self.assertIn("capacity_retry", result["pending_settings"])
         self.assertEqual(self.relays.image_target(key).directory, "/home/test/custom-data/images")
         current = tomllib.loads(self.config.read_text(encoding="utf8"))
+        self.assertEqual(current["model_providers"][PROVIDER]["stream_max_retries"], 25)
         self.assertFalse(current["features"]["view_image"])
         self.assertIn("isolated_vision", current["mcp_servers"])
         self.assertEqual(self.relays(self.host, "restore")["state"], "disconnected")
@@ -1088,7 +1167,7 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         self.assertNotIn("tunnel_write", self.calls)
         self.assertNotIn("tunnel_reconnect", self.calls)
         self.assertFalse(resumed(self.host, "reconnect")["reload_required"])
-        self.assertFalse(resumed(self.host, "images")["reload_required"])
+        self.assertFalse(resumed(self.host, "settings")["reload_required"])
 
     def test_migration_alone_never_requests_reconnect_even_after_upgrade(self):
         linked = self.relays(self.host, "activate")
@@ -1177,7 +1256,7 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         self.assertEqual(linked["pending_settings"], ["capacity_retry", "connection"])
         self.assertEqual(self.relays(self.host, "reconnect")["pending_settings"], [])
         for limit in (40, 45):
-            pending = self.relays(self.host, None)
+            pending = self.relays(self.host, "settings")
             self.assertTrue(pending["reload_required"])
             self.assertEqual(pending["pending_settings"], ["capacity_retry"])
             config = tomllib.loads(self.config.read_text(encoding="utf8"))
@@ -1188,7 +1267,7 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         resumed.retry_limit = lambda: limit
         self.assertEqual(resumed(self.host, None)["pending_settings"], ["capacity_retry"])
         limit = 30
-        reverted = resumed(self.host, None)
+        reverted = resumed(self.host, "settings")
         self.assertFalse(reverted["reload_required"])
         self.assertEqual(reverted["pending_settings"], [])
         config = tomllib.loads(self.config.read_text(encoding="utf8"))

@@ -195,7 +195,9 @@ class Connections:
         self.ssh_config = Path(ssh_config) if ssh_config else Path.home() / ".ssh" / "config"
         self.local_profile, self.local_apply = local_profile, local_apply
         self.transport = transport or SshControl()
-        self.guard = threading.RLock()
+        self.guard = threading.Condition()
+        # Operation completion is independent of the host catalog revision.
+        self.watch = secrets.token_hex(8)
         self.slots = threading.Semaphore(4)
         self.entries = {}
         self.closed = False
@@ -215,6 +217,7 @@ class Connections:
     def close(self):
         with self.guard:
             self.closed = True
+            self.guard.notify_all()
         close = getattr(self.transport, "close", None)
         if close:
             close()
@@ -239,17 +242,24 @@ class Connections:
                 if host and not entry.get("busy") and needs_resume(host):
                     self._launch(entry)
 
-    def refresh_images(self, target_ids=None):
+    def refresh_settings(self, target_ids=None):
+        """Apply committed changes now, independently of background probe cooldowns."""
         with self.guard:
-            # A directory change can follow removal of a host in ChatGPT.
+            if self.closed:
+                return
             try:
                 self._discover()
             except ValueError:
                 return
             for identity, entry in self.entries.items():
-                if (entry["host"] and entry.get("state") == "connected" and not entry.get("busy")
-                        and (target_ids is None or identity in target_ids) and not self.closed):
-                    self._launch(entry, "images")
+                if not entry["host"] or (target_ids is not None and identity not in target_ids):
+                    continue
+                if entry.get("busy"):
+                    # Never race a second SSH writer. Read the latest settings
+                    # once the current operation confirms the host is connected.
+                    entry["settings_queued"] = True
+                elif entry["state"] == "connected":
+                    self._launch(entry, "settings")
 
     def _local(self):
         try:
@@ -337,6 +347,8 @@ class Connections:
                         self._discover()
                     if self.closed or self.entries.get(identity) is not entry:
                         return
+                    if action in {None, "settings", "activate"}:
+                        entry.pop("settings_queued", None)
                 if host:
                     result = self.transport(host, action, origin)
                 else:
@@ -359,14 +371,22 @@ class Connections:
                         self._remember_origin(host, result)
                         if result.get("account_key") and result["account_key"] != entry.get("account_key"):
                             entry.pop("codex_reconnect", None)
+                            entry.pop("codex_restart", None)
                     entry.update(result, busy=False, checked=time.monotonic())
-                    if action:
+                    if action and action != "settings":
                         entry["completed_action"] = action
                         entry["action_error"] = result.get("error", "")
+                    if (entry.pop("settings_queued", False) and entry["state"] == "connected"
+                            and not self.closed and self.entries.get(identity) is entry):
+                        self._launch(entry, "settings")
+                    self.watch = secrets.token_hex(8)
+                    self.guard.notify_all()
         threading.Thread(target=run, name="connection-" + identity[:24], daemon=True).start()
 
-    def snapshot(self, *, refresh=False):
+    def snapshot(self, *, refresh=False, after=""):
         with self.guard:
+            if not refresh and after and any(row.get("busy") for row in self.entries.values()):
+                self.guard.wait_for(lambda: self.closed or after != self.watch, timeout=4)
             try:
                 self._discover()
                 catalog_error = ""
@@ -386,8 +406,12 @@ class Connections:
                 elif entry.get("host") and not entry.get("busy") and (refresh or time.monotonic() - entry.get("checked", 0) >= PROBE_TTL) and not self.closed:
                     self._launch(entry)
                 rows.append({key: value for key, value in entry.items() if key not in {
-                    "host", "origin", "checked", "local_result", "action_error", "ssh_revision", "account_key"}})
-            return {"targets": rows, "error": catalog_error, "revision": self.revision}
+                    "host", "origin", "checked", "local_result", "action_error", "ssh_revision", "account_key",
+                    "settings_queued"}})
+            result = {"targets": rows, "error": catalog_error, "revision": self.revision}
+            if any(row.get("busy") and row["kind"] == "ssh" for row in rows):
+                result["watch"] = self.watch
+            return result
 
     def apply(self, identities, action, *, revision=None):
         if action not in {"activate", "restore", "reconnect"} or not isinstance(identities, list) or not identities or len(identities) > MAX_TARGETS + 1:

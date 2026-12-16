@@ -47,7 +47,7 @@ const localControls=[
           {id:'remote-a',name:address,kind:'ssh',state:'disconnected',codex_restart:{supported:true}}],
           calls:[],reads:0,localCalls:[],local:{profile:{active:false,can_restore:false}},failRemote:false,reconnectError:'',
           needsReload:true,holdRemote:false,completeRemote:null};
-        window.api=async(path,data)=>{
+        window.api=async(path,data,signal)=>{
             if(path==='/api/status')return structuredClone(fixture.local);
             if(path==='/api/link') {
               fixture.localCalls.push(data.action);
@@ -56,12 +56,18 @@ const localControls=[
               fixture.rows[0].state=active?'connected':'disconnected';
               return {active,reload_required:true};
             }
+            if(path==='/api/connections?after=sync')return new Promise((resolve,reject)=>{
+              fixture.finishSync=()=>{fixture.finishSync=null;resolve(api('/api/connections'));};
+              signal.addEventListener('abort',()=>{
+                fixture.interrupted=true;fixture.finishSync=null;reject(signal.reason);
+              },{once:true});
+            });
             if(path!=='/api/connections')throw Error('Unexpected fixture path '+path);
             if(fixture.networkError)throw Object.assign(Error('forwarding_service_unavailable'),{status:502});
             if(!data){
               const trigger=document.getElementById('server-list-trigger');
               if(trigger.matches(':hover[aria-busy="true"]'))fixture.hoverCursor=getComputedStyle(trigger).cursor;
-              fixture.reads++;return {targets:structuredClone(fixture.rows),error:'',revision:'fixture-revision'};
+              fixture.reads++;return {targets:structuredClone(fixture.rows),error:'',revision:'fixture-revision',watch:fixture.watch};
             }
             fixture.calls.push(structuredClone(data));
             const accepted={};
@@ -96,6 +102,30 @@ const localControls=[
       const actions=panel.locator('.connection-device-actions'),reconnect=panel.locator('.connection-device-reconnect');
       assert.equal(await reconnect.getAttribute('data-hint'),'重连 Codex');
       assert.match(await reconnect.getAttribute('aria-description'),/重载此服务器/);
+      // A settings save starts a watch even with the server menu closed.
+      for(const enabled of [true,false]){
+        await page.evaluate(()=>{
+          Object.assign(fixture.rows[1],{busy:true,action:'settings',state:'connected'});
+          fixture.watch='sync';
+          return InspectorConnectionControls.poll();
+        });
+        await page.waitForFunction(()=>!!fixture.finishSync);
+        assert.equal(await trigger.evaluate(el=>el.classList.contains('needs-reconnect')),!enabled);
+        await page.evaluate(enabled=>{
+          fixture.watch=null;
+          Object.assign(fixture.rows[1],{busy:false,reload_required:enabled,pending_settings:enabled?['capacity_retry']:[]});
+          if(enabled)fixture.finishSync();
+          else return InspectorConnectionControls.poll(); // A new save supersedes the previous wait.
+        },enabled);
+        await page.waitForFunction(enabled=>['#server-list-trigger','.connection-device-reconnect']
+          .every(s=>document.querySelector(s).classList.contains('needs-reconnect')===enabled),enabled);
+      }
+      assert(await page.evaluate(()=>fixture.interrupted),'A new save cancels the outstanding status wait');
+      assert(await panel.isHidden(),'Badge updates must not open the server menu');
+      await page.evaluate(()=>{
+        Object.assign(fixture.rows[1],{state:'disconnected',action:null});
+        return InspectorConnectionControls.poll();
+      });
       const reopenPanel=async()=>{
         await page.mouse.move(0,page.viewportSize().height-1);
         await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});

@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 import tempfile
 import sqlite3
+import threading
 import time
 from unittest.mock import patch
 
@@ -54,6 +55,52 @@ class RuntimeSettingsTests(unittest.TestCase):
             self.assertEqual(self.api("/api/connections", {"action": "activate", "targets": [identity],
                                                             "revision": snapshot["revision"]})[0], 400)
             self.assertEqual(ssh.call_count, 1)
+
+    def test_saved_retry_changes_immediately_sync_ssh_and_wake_the_connections_view(self):
+        manager = self.server.connections
+        state = {"codex-managed-remote-connections": [{"hostId": "remote-ssh-codex-managed:lab", "hostname": "lab"}]}
+        started, release = threading.Event(), threading.Event()
+        writes = []
+
+        def transport(host, action, origin):
+            enabled = self.server.settings["capacity_retry_enabled"]
+            if action == "settings":
+                writes.append(enabled)
+                started.set()
+                release.wait(3)
+            return {"state": "connected", "reload_required": enabled,
+                    "pending_settings": ["capacity_retry"] if enabled else []}
+
+        def read(after=""):
+            status, body = self.api("/api/connections" + ("?after=" + after if after else ""))
+            self.assertEqual(status, 200)
+            return body
+
+        with patch("packet_inspector.remote_connections.read_global_state", return_value=state), \
+                patch.object(manager, "transport", transport):
+            snapshot = read()
+            if snapshot.get("watch"):
+                snapshot = read(snapshot["watch"])
+            self.assertFalse(snapshot["targets"][1]["reload_required"])
+            self.assertEqual(self.api("/api/settings", {"capacity_retry_max_retries": 5})[0], 200)
+            self.assertNotIn("watch", read())
+            for enabled in (True, False):
+                started.clear()
+                release.clear()
+                try:
+                    self.assertEqual(self.api("/api/settings", {"capacity_retry_enabled": enabled})[0], 200)
+                    self.assertTrue(started.wait(1))
+                    pending = read()
+                    self.assertEqual(pending["targets"][1]["reload_required"], not enabled)
+                    self.assertTrue(pending["targets"][1]["busy"])
+                finally:
+                    release.set()
+                # Completion can race the browser's follow-up GET.
+                result = read(pending["watch"])
+                self.assertNotIn("watch", result)
+                self.assertEqual(result["revision"], snapshot["revision"])
+                self.assertEqual(result["targets"][1]["reload_required"], enabled)
+            self.assertEqual(writes, [True, False])
 
     def test_linux_data_directory_updates_require_absolute_paths(self):
         previous = dict(self.server.settings)

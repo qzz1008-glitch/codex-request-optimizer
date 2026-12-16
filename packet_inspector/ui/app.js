@@ -63,7 +63,7 @@ globalThis.InspectorConnections = {
     const nativeExit=nativePopover&&CSS.supports("overlay: auto")&&CSS.supports("transition-behavior: allow-discrete");
     const nodes=new Map(), confirmNodes=new Map(), pending=new Map(), reconnectPrompts=new Map();
     let rows=[],hasServers=false,loading=false,pollAgain=false,submitting=false,catalogError="",revision="",timer=null;
-    let mode=null,openTimer=null,closeTimer=null,focusOnOpen=false;
+    let mode=null,openTimer=null,closeTimer=null,focusOnOpen=false,watchRequest=null;
     let plan=null,finished=false,disposed=false;
     const text=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
     const isOpen=()=>nativePopover?panel.matches(":popover-open"):!panel.hidden;
@@ -220,21 +220,29 @@ globalThis.InspectorConnections = {
       clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=closeTimer=null;
       if(mode==="hover")closeTimer=setTimeout(hide,200);
     }
-    function schedule() {
+    function schedule(watch) {
       clearTimeout(timer);
       if(disposed)return;
-      if(pending.size||rows.some(row=>row.busy))timer=setTimeout(poll,700);
+      if(watch&&rows.some(busy))timer=setTimeout(()=>poll(watch),0);
+      else if(pending.size||rows.some(busy))timer=setTimeout(poll,700);
       else if(isOpen()||dialog.open)timer=setTimeout(poll,15000);
     }
-    async function poll() {
+    async function poll(after) {
       if(disposed)return;
-      if(loading){pollAgain=true;return;}
+      // Never let a completion wait delay a user action or a new save.
+      if(loading){pollAgain=true;watchRequest?.abort();return;}
+      clearTimeout(timer);
       loading=true;
+      let watch;
       // A status request already in flight may predate a new operation.
       const observed=[...pending];
       try {
-        const value=await request("/api/connections");
+        if(after)watchRequest=new AbortController();
+        const path=after?"/api/connections?after="+encodeURIComponent(after):"/api/connections";
+        const value=await request(path,undefined,watchRequest?.signal);
+        if(disposed||watchRequest?.signal.aborted)return;
         if(!Array.isArray(value.targets))throw Error(tr("无法读取设备接入状态。"));
+        watch=value.watch;
         rows=value.targets.filter(row=>row.kind==="ssh");
         hasServers=rows.length>0;catalogError=value.error||"";revision=value.revision;
         if(!hasServers)hide();
@@ -249,12 +257,16 @@ globalThis.InspectorConnections = {
         }
         if(plan?.submitted&&!plan.targets.some(row=>pending.has(row.id)))finished=true;
       } catch(error) {
-        catalogError=error.message;
+        if(!watchRequest?.signal.aborted)catalogError=error.message;
       }
       finally {
-        loading=false;offerReconnect();render();openAfterPoll();
-        if(!catalogError)onDevicesChange?.(rows);
-        if(pollAgain){pollAgain=false;void poll();}else schedule();
+        const cancelled=watchRequest?.signal.aborted;
+        watchRequest=null;loading=false;
+        if(!disposed&&!cancelled){
+          offerReconnect();render();openAfterPoll();
+          if(!catalogError)onDevicesChange?.(rows);
+        }
+        if(pollAgain){pollAgain=false;void poll();}else schedule(watch);
       }
     }
     function offerReconnect() {
@@ -319,7 +331,10 @@ globalThis.InspectorConnections = {
           }
         }
       } catch(error) {current.error=error.message;}
-      finally {submitting=false;offerReconnect();render();schedule();onDevicesChange?.(rows);}
+      finally {
+        submitting=false;offerReconnect();render();onDevicesChange?.(rows);
+        if(pending.size)void poll();else schedule();
+      }
     }
     if(!nativePopover){panel.hidden=true;panel.classList.add("connection-panel-fallback");}
     else panel.addEventListener("toggle",()=>{if(!isOpen()&&servers.getAttribute("aria-expanded")==="true")hide();});
@@ -369,7 +384,7 @@ globalThis.InspectorConnections = {
       if(event.target instanceof HTMLDialogElement)offerReconnect();
       if(event.target===dialog)schedule();
     },true);
-    globalThis.addEventListener("pagehide",()=>{disposed=true;clearTimeout(timer);hide();});
+    globalThis.addEventListener("pagehide",()=>{disposed=true;clearTimeout(timer);watchRequest?.abort();hide();});
     render();poll();
     return {render,hide,poll,confirm};
   }

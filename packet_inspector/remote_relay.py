@@ -372,7 +372,7 @@ class RemoteRelays:
         desired = mode, data_dir
         with self.guard:
             cached = self.image_targets.get(key)
-        if active and action not in {"activate", "images"} and cached and cached[0] == desired:
+        if active and action != "activate" and cached and cached[0] == desired:
             return cached[1]
         if not active and action != "restore":
             return None
@@ -488,7 +488,9 @@ class RemoteRelays:
             if self.closed:
                 raise ValueError("本机中转正在退出。")
             self.retry_at[device] = time.monotonic() + RETRY_SECONDS
-        snapshot = self._call(host, "snapshot", native=action != "reconnect")
+        # A settings sync needs the current account and files, not a daemon
+        # capability probe. Reconnect verifies the live daemon itself.
+        snapshot = self._call(host, "snapshot", native=action not in {"reconnect", "settings"})
         account = {"home": snapshot["home"], "uid": snapshot["uid"]}
         account_hash = hashlib.sha256(json.dumps(account, sort_keys=True).encode()).hexdigest()[:24]
         account_key = f"{device}-{account_hash}"
@@ -516,7 +518,7 @@ class RemoteRelays:
             set_pending_settings(record, set(record["pending_settings"]) - {"connection"})
         warnings, migration = [], {}
         policy = self._provider_policy()
-        reconcile = (action is None and active and record.get("enabled")
+        reconcile = (action in {None, "settings"} and active and record.get("enabled")
                      and provider_policy_pending(record, policy))
         if reconcile:
             # Restore service for the old config even if it cannot be migrated.
@@ -613,6 +615,6 @@ class RemoteRelays:
                     with self.guard:
                         self._drop(key)
                     (self.directory / (key + ".json")).unlink(missing_ok=True)
-        else:
+        elif "codex_restart" in snapshot:
             result["codex_restart"] = snapshot["codex_restart"]
         return result

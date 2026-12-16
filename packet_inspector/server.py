@@ -161,6 +161,10 @@ def protection_settings(saved, *, default_enabled=False):
     return retention_settings(values)
 
 
+def capacity_retry_limit(settings):
+    return settings["capacity_retry_max_retries"] if settings["capacity_retry_enabled"] else None
+
+
 class InspectorServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -306,8 +310,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.remote_relays = (
             RemoteRelays(self.data_dir / "ssh-connections", lambda: self.endpoint,
                          image_settings=self.linux_image_settings,
-                         retry_limit=lambda: (self.settings["capacity_retry_max_retries"]
-                                              if self.settings["capacity_retry_enabled"] else None))
+                         retry_limit=lambda: capacity_retry_limit(self.settings))
             if os.name == "nt" else None
         )
         self.connections = Connections(self.link.config.parent, self.connection_profile, self.set_connection,
@@ -527,8 +530,7 @@ class InspectorServer(ThreadingHTTPServer):
     def sync_providers(self, *, notify_restart=True, plan=None):
         with self.provider_guard:
             if self.sharing.remote:
-                changed = self.sharing.provider.set_retry(self.settings["capacity_retry_max_retries"]
-                    if self.settings["capacity_retry_enabled"] else None)
+                changed = self.sharing.provider.set_retry(capacity_retry_limit(self.settings))
                 if changed and notify_restart:
                     self.restart_notices.mark("connection")
                 self.provider_fingerprint = self._provider_fingerprint()
@@ -545,8 +547,7 @@ class InspectorServer(ThreadingHTTPServer):
                     self.save_settings({**self.settings, "provider_routes": routes})
             try:
                 result = manager.sync(self.settings["provider_routes"], publish,
-                                      retry_limit=self.settings["capacity_retry_max_retries"]
-                                      if self.settings["capacity_retry_enabled"] else None, plan=plan)
+                                      retry_limit=capacity_retry_limit(self.settings), plan=plan)
             except Exception as exc:
                 self.provider_sync_error = type(exc).__name__
                 self.provider_fingerprint = self._provider_fingerprint()
@@ -588,8 +589,7 @@ class InspectorServer(ThreadingHTTPServer):
                     # sync checks the same snapshot again before any writes.
                     manager = ProviderManager(self.link, self.endpoint, self.settings["upstream"])
                     plan = manager.plan(self.settings["provider_routes"], switch_revision=switch_revision,
-                                        retry_limit=self.settings["capacity_retry_max_retries"]
-                                        if self.settings["capacity_retry_enabled"] else None)
+                                        retry_limit=capacity_retry_limit(self.settings))
                     proxy_repair = self.repair_local_loopback()
                     self.save_settings({**self.settings, "auto_detect_providers": True})
                     result = self.sync_providers(notify_restart=False, plan=plan)
@@ -713,12 +713,15 @@ class InspectorServer(ThreadingHTTPServer):
         settings = self.settings
         return settings["image_analysis_mode"], settings["linux_data_directories"].get(identity, "")
 
-    def refresh_linux_images(self, previous, candidate):
+    def refresh_remote_settings(self, previous, candidate):
+        if (previous["image_analysis_mode"] != candidate["image_analysis_mode"]
+                or capacity_retry_limit(previous) != capacity_retry_limit(candidate)):
+            self.connections.refresh_settings()
+            return
         before, after = (settings["linux_data_directories"] for settings in (previous, candidate))
-        targets = None if previous["image_analysis_mode"] != candidate["image_analysis_mode"] else {
-            key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
-        if targets is None or targets:
-            self.connections.refresh_images(targets)
+        targets = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
+        if targets:
+            self.connections.refresh_settings(targets)
 
     @property
     def ui_url(self):
@@ -1053,7 +1056,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/status" and self.command == "GET":
             self._json(200, self.server.status())
         elif path == "/api/connections" and self.command == "GET":
-            self._json(200, self.server.connections.snapshot(refresh=one("refresh") == "1"))
+            snapshot = self.server.connections.snapshot(refresh=one("refresh") == "1", after=one("after"))
+            # A fresh read can cancel the browser's previous completion wait.
+            with suppress(ConnectionError):
+                self._json(200, snapshot)
         elif path == "/api/connections" and self.command == "POST":
             data = json.loads(self._body(16384))
             if not isinstance(data, dict) or not isinstance(data.get("revision"), str):
@@ -1417,16 +1423,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.restart_notices.change("image_analysis_mode", previous["image_analysis_mode"],
                                                    candidate["image_analysis_mode"])
                 if retry_config_applied:
-                    self.server.restart_notices.change("capacity_retry",
-                        previous["capacity_retry_max_retries"] if previous["capacity_retry_enabled"] else None,
-                        candidate["capacity_retry_max_retries"] if candidate["capacity_retry_enabled"] else None)
+                    self.server.restart_notices.change("capacity_retry", capacity_retry_limit(previous),
+                                                       capacity_retry_limit(candidate))
                 if retry_changed and retry_config_applied:
                     self.server.connection_resume.schedule()
                 self.server.store.configure_limits(self.server.settings["max_storage_bytes"],
                                                    self.server.settings["max_packets"])
                 if candidate["auto_zstd_level_enabled"] != previous["auto_zstd_level_enabled"]:
                     self.server.compression_policy.clear()
-            self.server.refresh_linux_images(previous, candidate)
+            self.server.refresh_remote_settings(previous, candidate)
             self._json(200, self.server.status())
         elif path == "/api/link" and self.command == "POST":
             data = json.loads(self._body(8192))
