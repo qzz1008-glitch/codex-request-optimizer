@@ -238,7 +238,9 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 /* Match the request pane's title center and content start, including the search field and tabs. */
 .workspace .sidebar-title{flex:none;height:var(--records-heading-height);margin:0}
 .workspace .sidebar-title h1{line-height:22px}
-.sessions-sidebar .sessions-title{gap:12px;padding-left:3px;margin-right:calc(var(--session-edge-gap) - var(--view-inset) + 5px)}
+.sessions-sidebar .sessions-title,
+.sharing-section-header{padding-inline-start:3px}
+.sessions-sidebar .sessions-title{gap:12px;margin-right:calc(var(--session-edge-gap) - var(--view-inset) + 5px)}
 .sessions-title h1{flex-shrink:0}
 .session-search{flex:1;width:0;min-width:0;height:30px;padding:5px 8px;border:1px solid var(--line-control,var(--line));border-radius:6px;background:var(--surface-field,var(--panel));color:inherit;font-size:12px}
 .session-search:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px var(--focus-halo,#1d4ed81a)}
