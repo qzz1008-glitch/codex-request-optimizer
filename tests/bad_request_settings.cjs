@@ -396,7 +396,7 @@ async function run(){
     getComputedStyle(input).outlineStyle,
     getComputedStyle(input.closest('.settings-value-unit')).outlineStyle,
   ]);
-  assert.deepEqual(outlines,['none','solid'],'A focused unit field only highlights its outer frame');
+  assert.deepEqual(outlines,['none','none'],'Editing a number adds no focus frame around the input or its unit');
   await page.evaluate(()=>{
     renderRecordLimit($('storage-limit'));
     state.status.storage={count:10001,stored:1711120000};renderStorageInfo();
@@ -407,6 +407,13 @@ async function run(){
   assert.equal(await displayedLimit.textContent(),'1,200');
   assert.equal(await page.locator('#storage-limit-usage').textContent(),'1,711.12');
   assert.equal(await page.evaluate(()=>readSettingsDraft().max_storage_mb),'1200');cases++;
+  for(const [panel,id] of [['record-storage','storage-dir'],['connection','entry-port']]){
+    await go(panel);
+    const input=page.locator('#'+id);
+    await input.click();
+    assert(await input.evaluate(node=>document.activeElement===node&&getComputedStyle(node).outlineStyle==='none'),
+      'Focusing '+id+' adds no blue outline');
+  }
   await page.evaluate(()=>{settingsSaving=true;fillBadRequestRetry();});
   assert.equal(await enabled.isDisabled(),true);assert.equal(await count.isDisabled(),true);cases++;
   await page.evaluate(()=>{settingsSaving=false;settingsEditing=false;state.status={bad_request_retry_enabled:true,bad_request_retry_max_retries:7};fillBadRequestRetry();});
