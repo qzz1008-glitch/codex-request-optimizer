@@ -1247,6 +1247,7 @@ function bindSessionTitleTooltip(list,popup) {
   return hide;
 }
 const hideSessionTitleTooltip=bindSessionTitleTooltip($("session-list"),$("session-title-tooltip"));
+const listMoveTiming={duration:260,easing:"cubic-bezier(.22,.72,.26,1)"};
 function prepareSessionMotion(list,items,fragment) {
   const next=fragment.querySelectorAll(".session-row");
   // Metadata and selection refreshes must not restart an in-flight move.
@@ -1306,7 +1307,7 @@ function prepareSessionMotion(list,items,fragment) {
       } else if(Math.abs(delta)>=.5||old.opacity<1) {
         const zIndex=delta>0?1:0;
         row.animate([{transform:`translateY(${delta}px)`,opacity:old.opacity,zIndex},{transform:"none",opacity:1,zIndex}],
-          {id:"session-row",duration:260,delay:exits?65:0,fill:"backwards",easing:"cubic-bezier(.22,.72,.26,1)"});
+          {...listMoveTiming,id:"session-row",delay:exits?65:0,fill:"backwards"});
       }
     }
   };
@@ -1866,6 +1867,32 @@ function revealPacket(id) {
   list.scrollTop+=bounds.top-list.getBoundingClientRect().top-(list.clientHeight-bounds.height)/2;
   row.querySelector(".packet-open")?.focus({preventScroll:true});
 }
+function preparePacketScroll(list,packets,live) {
+  const body=$("packet-rows"),first=body.firstElementChild;
+  const active=body.getAnimations?.().find(animation=>animation.id==="packet-scroll");
+  if(!live||!packets.length||state.sort!=="created"||state.direction!=="desc") {
+    active?.cancel();
+    return;
+  }
+  if(first?.dataset.packetId===packets[0].id)return;
+  // Capture the running slide before cancelling it, so bursts continue from the visible position.
+  const reading=list.scrollTop>=1,top=first?.getBoundingClientRect().top;
+  active?.cancel();
+  if(!reading&&(document.hidden||!motionEnabled()||!body.animate))return;
+  return ()=>{
+    if(first&&first.parentElement!==body)return;
+    const shift=first?first.getBoundingClientRect().top-top:body.getBoundingClientRect().height;
+    if(reading) {
+      // The browser may already have anchored the scroller. Correct only the residual shift.
+      if(Math.abs(shift)>=.5)list.scrollTop+=shift;
+      return;
+    }
+    const distance=Math.min(shift,list.clientHeight);
+    if(distance<.5)return;
+    // Move the rows together under the sticky header, using the actual inserted height.
+    body.animate([{transform:`translateY(-${distance}px)`},{transform:"none"}],{...listMoveTiming,id:"packet-scroll"});
+  };
+}
 async function loadPackets({page="first",background=false,targetId=null}={}) {
   if(workspaceView!=="records")return;
   // The middle pane must always belong to a selected session, including at startup.
@@ -1907,6 +1934,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     const values=await read(q,previous);
     controller.signal.throwIfAborted();
     if(requestId!==state.listRequest)return;
+    const playScroll=preparePacketScroll(list,values,background&&!append&&!targetId);
     if(!append)state.listRevision=revision;
     const anchor=previous?$("packet-rows").firstElementChild:null;
     const anchorTop=anchor?.getBoundingClientRect().top;
@@ -1919,6 +1947,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
       else{state.packets=values;state.canLoadPrevious=q.has("after");state.older=state.canLoadPrevious;}
     }
     renderList();
+    playScroll?.();
     if(anchor) {
       const shift=$("packet-rows").children[values.length].getBoundingClientRect().top-anchorTop;
       list.scrollTop+=shift;

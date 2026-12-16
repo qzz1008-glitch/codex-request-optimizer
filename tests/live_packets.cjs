@@ -6,6 +6,52 @@ const edge=path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)',
 const executablePath=process.env.CRO_TEST_BROWSER||(fs.existsSync(edge)?edge:chromium.executablePath());
 if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser unavailable'}));process.exit(0);}
 const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',name),'utf8');
+async function checkPacketMotion(page) {
+  await page.waitForFunction(()=>!state.listController&&!state.polling&&data.wake);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.evaluate(async()=>{
+    stopPacketWatch();
+    const list=$('packet-list'),body=$('packet-rows'),header=list.querySelector('th');
+    const slide=()=>body.getAnimations().find(a=>a.id==='packet-scroll');
+    const top=row=>row.getBoundingClientRect().top;
+    const check=(condition,message)=>{if(!condition)throw Error(message);};
+    const live=()=>loadPackets({background:true});
+    for(let n=32;n<=68;n++)data.add(n,'s24');
+    await loadPackets();
+    check(!slide(),'Initial page loads must not slide');
+    const first=body.firstElementChild,origin=top(first),headerTop=top(header);
+    first.querySelector('button').focus({preventScroll:true});
+    data.add(69,'s24');data.add(70,'s24');await live();
+    const batch=slide();
+    check(batch&&body.children[2]===first&&Math.abs(top(first)-origin)<1,'A batch must start at the old visual position');
+    check(top(body.firstElementChild)<origin&&top(header)===headerTop,'New packets must enter under the fixed header');
+    batch.currentTime=batch.effect.getTiming().duration/3;
+    const midway=top(first);
+    check(midway>origin&&top(body.firstElementChild)<origin,'Existing rows must move down');
+    const rect=header.getBoundingClientRect();
+    check(header.contains(document.elementFromPoint(rect.left+rect.width/2,rect.bottom-4)),'Sliding rows must not cover header controls');
+    data.rows[0].status=429;await live();
+    check(slide()===batch,'A status-only update must not restart scrolling');
+    data.add(71,'s24');await live();
+    check(slide()!==batch&&Math.abs(top(first)-midway)<1,'A second arrival must continue from the current offset');
+    await slide().finished;
+    check(Math.abs(top(body.firstElementChild)-origin)<1&&list.scrollTop===0,'Newest packet must settle below the header');
+    check(document.activeElement===first.querySelector('button'),'Live arrivals must preserve focus');
+    list.scrollTop=240;
+    const anchor=body.children[10],position=top(anchor);
+    data.add(72,'s24');await live();await new Promise(requestAnimationFrame);
+    check(!slide()&&Math.abs(top(anchor)-position)<1,'Reading history must not scroll to the new packet');
+    list.scrollTop=0;
+    document.documentElement.dataset.clientAnimations='false';
+    data.add(73,'s24');await live();
+    check(!slide()&&body.firstElementChild.dataset.packetId===data.rows[0].id,'Disabled motion must update instantly');
+    delete document.documentElement.dataset.clientAnimations;
+    state.sort='decoded_bytes';
+    data.add(74,'s24');await live();
+    check(!slide(),'A size sort must not trigger a chronological slide');
+    state.sort='created';
+  });
+}
 async function checkSessionMotion(page) {
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.evaluate(async()=>{
@@ -176,6 +222,7 @@ async function run(browser){
   await page.evaluate(()=>data.add(31,'s24'));
   await page.waitForFunction(()=>state.packets[0]?.id===data.rows[0].id);
   assert.equal(await first.getAttribute('data-session'),'thread:s24');
+  await checkPacketMotion(page);
   await checkSessionMotion(page);
   assert.deepEqual(await page.evaluate(()=>data.errors),[]);
   assert.deepEqual(errors,[]);
