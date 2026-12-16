@@ -23,6 +23,43 @@ function contrastRatio(first,second){
   return (Math.max(...levels)+.05)/(Math.min(...levels)+.05);
 }
 
+async function checkActionFocus(page,tray){
+  const gear=page.locator('#settings-open'),close=page.locator('#settings-close');
+  const dialog=page.locator('#settings-dialog');
+  const checkFocus=async (button,keyboard=true)=>{
+    const actual=await button.evaluate(node=>{
+      const style=getComputedStyle(node);
+      return {focused:node===document.activeElement,outline:style.outlineStyle,
+        visible:node.matches(':focus-visible'),marker:style.boxShadow.includes('inset')};
+    });
+    assert.ok(actual.focused,button.toString());
+    assert.equal(actual.outline,'none',button.toString());
+    if(keyboard)assert.ok(actual.visible,button.toString());
+    assert.equal(actual.marker,actual.visible,button.toString());
+  };
+  await gear.click();
+  await dialog.waitFor({state:'visible'});
+  await checkFocus(close,false);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await checkFocus(gear);
+  await page.keyboard.press('Enter');
+  await dialog.waitFor({state:'visible'});
+  await checkFocus(close);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('#general-settings-tab:focus').evaluate(node=>getComputedStyle(node).outlineStyle),'solid');
+  await page.keyboard.press('Shift+Tab');
+  await checkFocus(close);
+  const update=page.locator('#updates-check');
+  await update.focus();
+  await checkFocus(update);
+  await close.click();
+  await dialog.waitFor({state:'hidden'});
+  await checkFocus(gear,false);
+  await tray.locator('#tray-open').press('ArrowDown');
+  await checkFocus(tray.locator('#tray-restart'));
+}
+
 async function checkActionPalette(context){
   const page=await context.newPage();
   try{
@@ -813,6 +850,7 @@ async function run(){
     await checkLogoMotion(page);
     await checkViewMotion(page);
     await checkSessionMotion(page);
+    await checkActionFocus(page,tray);
     const open=async()=>{
       await page.locator('#settings-open').click();
       await page.locator('#settings-dialog').waitFor({state:'visible'});
