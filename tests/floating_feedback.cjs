@@ -380,6 +380,17 @@ async function run(){
  await page.setViewportSize({width:1280,height:900});
  await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
  const settingsIds=['settings-dialog','settings-save','settings-restore','context-settings'],beforeSave=await geometry(page,settingsIds);
+ const checkFooterMessage=async(selector='.help')=>{
+  const aligned=await page.locator('#settings-inline-feedback '+selector).evaluate(node=>{
+   const range=document.createRange();range.selectNodeContents(node);
+   const text=range.getBoundingClientRect(),restore=document.getElementById('settings-restore').getBoundingClientRect();
+   const gap=parseFloat(getComputedStyle(node.closest('.settings-footer')).columnGap);
+   return text.width>0&&Math.abs(text.right+gap-restore.left)<1&&text.top>=restore.top-1&&text.bottom<=restore.bottom+1;
+  });
+  assert(aligned,'Settings feedback stays immediately to the left of Restore');
+ };
+ await page.evaluate(()=>setSettingsMessage('有未保存的修改'));await noPopup(page);
+ await checkFooterMessage();
  await page.evaluate(()=>{
   settingsSaving=true;
   settingsSaveProgress={total:6,steps:Array.from({length:6},(_,i)=>({label:'Saving section '+i,state:i===5?'error':i===4?'running':'done'}))};
@@ -387,6 +398,8 @@ async function run(){
  });
  await noPopup(page);assert.equal(await page.locator('#settings-inline-feedback').getAttribute('role'),'alert');
  assert.equal(await page.locator('#settings-inline-feedback .settings-save-log li').count(),6);
+ await checkFooterMessage();
+ await checkFooterMessage('.settings-save-log li:last-child .settings-step-label');
  assert.equal(/处理中|已保存|失败/.test(await page.locator('#settings-inline-feedback .settings-save-log').textContent()),false,'progress rows have no separate status text');
  assert.equal(await page.locator('.settings-step-state').count(),0);
  assert.equal(await page.locator('#settings-inline-feedback [id]').count(),0);
@@ -395,12 +408,14 @@ async function run(){
  await noPopup(page);assert(await page.locator('#settings-dialog').evaluate(node=>node.open));
  assert.equal((await page.locator('#settings-inline-feedback').textContent()).trim(),'设置已保存。');
  assert.equal(await page.locator('#settings-inline-feedback .settings-save-log').count(),0,'successful saves leave only the confirmation');
+ await checkFooterMessage();
  assert.equal(await page.locator('#settings-save-log li').count(),0);
  assert.equal(await page.locator('#settings-save-log').evaluate(node=>node.hidden),true);
  assert.deepEqual(await geometry(page,settingsIds),beforeSave);cases++;
  for(const id of ['entry-port-message','context-message','image-isolation-message','storage-dir-message']){
   await page.evaluate(id=>{setSettingsMessage('');feedbackText(id,'Synthetic field error: '+id,true);},id);await noPopup(page);
   assert((await page.locator('#settings-inline-feedback').textContent()).includes(id));
+  await checkFooterMessage();
   assert.deepEqual(await geometry(page,settingsIds),beforeSave);await page.evaluate(id=>feedbackText(id,''),id);cases++;
  }
  await page.evaluate(()=>{
@@ -410,6 +425,7 @@ async function run(){
  assert.equal(await page.locator('.settings-footer #restart-notice-title').textContent(),'部分配置将在重启 ChatGPT 后生效');
  assert.equal((await page.locator('#settings-inline-feedback').textContent()).trim(),'设置已保存。');
  const [restartBounds,feedbackBounds]=await geometry(page,['restart-notice','settings-inline-feedback']);
+ await checkFooterMessage();
  assert(restartBounds[0]+restartBounds[2]<=feedbackBounds[0],'the restart reminder leaves room for save feedback');
  assert.equal(await page.locator('#context-settings-tab[data-restart-pending]').count(),1);
  assert.equal(await page.locator('#settings-restart-dialog').count(),0);

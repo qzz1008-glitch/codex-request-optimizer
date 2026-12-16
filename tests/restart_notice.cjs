@@ -374,7 +374,7 @@ async function run() {
   await go('request-protection');
   const footer=page.locator('#settings-dialog > .settings-footer');
   const inlineConfirmation=footer.locator('#restart-notice-chatgpt');
-  for(const language of ['zh','en'])for(const width of [320,420,520,1120]) {
+  for(const language of ['zh','en'])for(const width of [320,420,520,640,1120]) {
     await page.setViewportSize({width,height:900});
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
     await assertMarkedLine(page.locator('[data-settings-field="image_analysis_mode"]'));
@@ -396,10 +396,11 @@ async function run() {
     const footerBox=await footer.boundingBox();
     const padding=await footer.evaluate(node=>parseFloat(getComputedStyle(node).paddingLeft));
     const centerY=box=>box[1]+box[3]/2;
+    assert.deepEqual(restore.slice(2),save.slice(2),'Restore and Save have equal dimensions');
     assert(action[3]>=24,'the confirmation has a 24px minimum height');
     assert(Math.abs(text[0]-footerBox.x-padding)<1,'the reminder starts at the left edge of the footer content');
     assert(text[0]+text[2]<=action[0]&&Math.abs(centerY(text)-centerY(action))<1,'the reminder and confirmation share one line');
-    if(width<=500){
+    if(width<=620){
       assert(reminder[1]+reminder[3]<=restore[1],'the narrow footer gives the reminder its own row');
     }else{
       assert(action[0]+action[2]<=restore[0]&&Math.abs(centerY(action)-centerY(save))<1,'the reminder aligns with the footer actions');

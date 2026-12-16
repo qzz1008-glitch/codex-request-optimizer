@@ -1479,16 +1479,17 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog .settings-footer .help{min-width:0;margin:0}
 #settings-dialog .settings-footer button{white-space:nowrap}
+#settings-dialog :is(#settings-restore,#settings-save){inline-size:84px;padding-inline:8px}
 #settings-dialog .settings-feedback{min-width:0}
 #settings-dialog .settings-feedback .help{max-height:60px;overflow-y:auto}
 #settings-dialog .settings-save-log{display:grid;gap:4px;max-height:84px;margin:6px 0 0;padding:0;overflow:auto;list-style:none}
-#settings-dialog .settings-save-log li{display:grid;grid-template-columns:12px minmax(0,1fr);align-items:baseline;gap:6px}
+#settings-dialog .settings-save-log li{display:grid;grid-template-columns:12px minmax(0,max-content);justify-content:end;align-items:baseline;gap:6px}
 #settings-dialog .settings-save-log .settings-step-label{min-width:0;overflow-wrap:anywhere}
 #settings-dialog .settings-save-log li[data-state=running]{color:var(--accent)}
 #settings-dialog .settings-save-log li[data-state=done] .settings-step-icon{color:var(--green)}
 #settings-dialog .settings-save-log li[data-state=error]{color:var(--danger)}
 #settings-dialog #settings-restore{grid-area:restore}
-#settings-dialog #settings-save{grid-area:save;gap:4px;min-inline-size:84px;padding-inline:8px}
+#settings-dialog #settings-save{grid-area:save;gap:4px}
 #settings-dialog :is(#settings-save,.settings-icon-button)[aria-busy=true]{cursor:wait;opacity:1}
 .settings-save-spinner,.update-spinner{display:none;flex:none;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%}
 #settings-save[aria-busy=true] .settings-save-spinner,.settings-icon-button[aria-busy=true] .update-spinner{display:block;animation:update-spin .8s linear infinite}
@@ -1500,17 +1501,17 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 @container settings-dialog (max-width:620px){
   #settings-dialog>.settings-content{--settings-padding:14px;--settings-column-gap:8px}
-}
-@container settings-dialog (max-width:500px){
-  #settings-dialog>.dialog-heading{padding-inline:12px;gap:6px}
-  #settings-dialog>.settings-nav{inline-size:44px;padding-inline:4px}
-  #settings-dialog .settings-row{column-gap:12px}
-  #settings-dialog>.settings-footer{padding-inline:12px}
   #settings-dialog>.settings-footer:has(>.restart-notice:not([hidden])){
     grid-template-columns:minmax(0,1fr) auto auto;
     grid-template-areas:"restart restart restart" "feedback restore save";
     row-gap:6px
   }
+}
+@container settings-dialog (max-width:500px){
+  #settings-dialog>.dialog-heading{padding-inline:12px;gap:6px}
+  #settings-dialog>.settings-nav{inline-size:44px;padding-inline:4px}
+  #settings-dialog .settings-row{column-gap:12px}
+  #settings-dialog>.settings-footer{padding-inline:12px;column-gap:8px}
 }
 @container settings-dialog (width > 390px){
   /* Keep the version and actions on one row, even when release notes are available. */
@@ -1527,6 +1528,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   #settings-dialog #updates-continuity-hint[hidden]{display:block!important;visibility:hidden}
 }
 @container settings-dialog (max-width:330px){
+  #settings-dialog>.settings-footer{padding-inline:8px;column-gap:6px}
   #settings-dialog .settings-row:has(.record-limit-value,.language-toggle,#ui-theme){grid-template-columns:minmax(0,1fr)}
   #settings-dialog .record-limit-prefix{flex-basis:7.5ch;gap:2px}
 }
@@ -1750,10 +1752,18 @@ body[data-desktop-startup] #record-count{visibility:hidden}
 /* Keep list feedback at the bottom without reserving an empty footer row. */
 .requests-inline-feedback{position:absolute;z-index:2;inset:auto calc(var(--view-inset) + 11px) calc(var(--view-inset) + 1px) calc(var(--view-inset) + 1px);height:22px;padding:2px 8px;background:var(--panel);border-radius:0 0 6px 6px;box-shadow:0 -1px var(--line);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none}
 .requests-inline-feedback .list-loading{margin:0;line-height:18px;text-align:left}
-#settings-dialog .settings-inline-feedback{grid-area:feedback;display:grid;align-items:center;height:var(--settings-control-height);overflow:auto;overscroll-behavior:contain;scrollbar-width:none}
+#settings-dialog .settings-inline-feedback{
+  grid-area:feedback;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;text-align:end;
+  height:var(--settings-control-height);overflow:auto;overscroll-behavior:contain;scrollbar-width:none
+}
 #settings-dialog .settings-inline-feedback .help{max-height:var(--settings-control-height);margin:0;overflow:auto}
-#settings-dialog .settings-inline-feedback .settings-feedback:has(.settings-save-log:not([hidden]))>.help{max-height:18px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#settings-dialog .settings-inline-feedback .settings-save-log{max-height:18px;margin:0;gap:0;scrollbar-width:none;overscroll-behavior:contain}
+#settings-dialog .settings-inline-feedback .settings-feedback:has(.settings-save-log:not([hidden]))>.help{
+  line-height:calc(var(--settings-control-height) / 2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis
+}
+#settings-dialog .settings-inline-feedback .settings-save-log{
+  line-height:calc(var(--settings-control-height) / 2);max-height:1lh;margin:0;gap:0;
+  scrollbar-width:none;overscroll-behavior:contain
+}
 #settings-dialog .settings-inline-feedback .settings-step-label{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .restart-anchor{position:relative;display:flex;flex:none}
 .restart-anchor .restart-dot{
