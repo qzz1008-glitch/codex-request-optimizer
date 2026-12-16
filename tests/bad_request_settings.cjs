@@ -268,8 +268,12 @@ async function run(){
         const subrows=[...row.querySelectorAll('.settings-subrow')].map(sub=>{
           const text=sub.querySelector('.settings-subkey').getBoundingClientRect();
           const field=sub.querySelector('.settings-value-unit,button').getBoundingClientRect();
+          const rule=getComputedStyle(sub,'::before'),box=sub.getBoundingClientRect();
           return {indent:text.left-label.left,right:field.right-values.right,centered:centered(text,field),
-            below:text.top>=Math.max(names.bottom,values.bottom),divider:hasDivider(sub)};
+            below:text.top>=Math.max(names.bottom,values.bottom),divider:rule.content!=='none',
+            insetDash:rule.borderBlockStartStyle==='dashed'&&rule.borderBlockStartWidth==='1px'&&
+              Math.abs(box.left+parseFloat(rule.left)-text.left)<1&&parseFloat(rule.right)===0&&
+              Math.abs(parseFloat(rule.top)+parseFloat(getComputedStyle(row).rowGap)/2)<1};
         });
         return {name:key.textContent,x:label.left,below:!hint||hint.top>=label.bottom&&hint.left===label.left,
           subrows,dividerCorrect:divider===(index>0),
@@ -284,8 +288,10 @@ async function run(){
         assert(below,name+' keeps its description beneath the title');
         assert(aligned&&separate,name+' keeps the controls on the right without overlapping the caption');
         assert(dividerCorrect,name+' has a separator only when another setting precedes it');
-        for(const sub of subrows){
-          assert(sub.below&&!sub.divider&&sub.indent===indent&&indent>0,name+' groups and indents secondary fields');
+        for(const [index,sub] of subrows.entries()){
+          assert(sub.below&&sub.indent===indent&&indent>0,name+' groups and indents secondary fields');
+          assert.equal(sub.divider,index===0,name+' separates the primary control from its dependent fields only once');
+          if(index===0)assert(sub.insetDash,name+' uses a dashed divider aligned to the secondary label inside the gap');
           assert(Math.abs(sub.right)<1,name+' aligns secondary controls with the primary control');
           if(width>=1120)assert(sub.centered,name+' centers secondary labels and controls');
         }

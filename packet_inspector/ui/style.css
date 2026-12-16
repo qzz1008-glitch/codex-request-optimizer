@@ -1065,8 +1065,9 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .help{margin:10px 0 0;overflow-wrap:anywhere}
 #settings-dialog .help.error{color:var(--danger)}
 #settings-dialog .settings-row{
+  --settings-subrow-gap:8px;
   display:grid;grid-template-columns:minmax(0,1fr) fit-content(62%);
-  align-items:center;gap:8px 24px;min-inline-size:0
+  align-items:center;gap:var(--settings-subrow-gap) 24px;min-inline-size:0
 }
 /* Continue the same dividers across nested groups, skipping hidden feedback and fields. */
 #settings-dialog .settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings){position:relative}
@@ -1075,10 +1076,17 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   block-size:1px;background:var(--settings-divider);pointer-events:none
 }
 #settings-dialog .settings-subrow{
-  grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;min-inline-size:0
+  --settings-subrow-indent:18px;
+  position:relative;grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;min-inline-size:0;
+  /* Separate the parent from its dependent fields, keeping siblings together. */
+  &:nth-child(1 of .settings-subrow:not([hidden]))::before{
+    content:"";position:absolute;inset-inline:var(--settings-subrow-indent) 0;
+    inset-block-start:calc(var(--settings-subrow-gap) / -2);
+    border-block-start:1px dashed var(--settings-divider);pointer-events:none
+  }
 }
 #settings-dialog .settings-subkey{
-  margin-inline-start:18px;min-inline-size:0;font-size:var(--settings-value-size);
+  margin-inline-start:var(--settings-subrow-indent);min-inline-size:0;font-size:var(--settings-value-size);
   color:color-mix(in srgb,var(--ink) 72%,var(--muted));overflow-wrap:anywhere
 }
 #settings-dialog .settings-wide-row{grid-template-columns:minmax(0,1fr) 62%}
@@ -1513,7 +1521,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 @container settings-dialog (max-width:390px){
   #settings-dialog :is(#settings-restore,#settings-save){inline-size:68px;padding-inline:2px}
   #settings-dialog :is(.settings-wide-row,.settings-path-row,#updates-settings){grid-template-columns:minmax(0,1fr)}
-  #settings-dialog .settings-subkey{margin-inline-start:12px}
+  #settings-dialog .settings-subrow{--settings-subrow-indent:12px}
   /* In stacked rows the update actions must stay put when a new version is found. */
   #settings-dialog #updates-continuity-hint[hidden]{display:block!important;visibility:hidden}
 }
