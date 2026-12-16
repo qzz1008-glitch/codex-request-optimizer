@@ -290,7 +290,7 @@ class RouterTests(unittest.TestCase):
             with patch.object(worker.updates, "start", return_value={"state": "checking"}) as start:
                 result = local_json(ui.port, "/api/updates", {"action": "check"})
                 self.assertEqual(result["state"], "checking")
-                start.assert_called_once_with("check")
+                start.assert_called_once_with("check", manual=True)
                 self.assertEqual(worker.updates.port, self.router.port)
 
     def test_cutover_preserves_stream_and_active_records_and_sends_new_requests_to_new_worker(self):

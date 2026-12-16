@@ -25,6 +25,8 @@ WM_NCHITTEST = 0x84
 WM_DPICHANGED = 0x02E0
 WM_WTSSESSION_CHANGE = 0x02B1
 WM_SETTINGCHANGE = 0x001A
+WM_DISPLAYCHANGE = 0x007E
+SPI_SETWORKAREA = 0x002F
 WTS_CONSOLE_CONNECT = 1
 WTS_REMOTE_CONNECT = 3
 WTS_SESSION_UNLOCK = 8
@@ -86,6 +88,8 @@ def _window_api():
     user.IsZoomed.restype = user.IsIconic.restype = wintypes.BOOL
     user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user.GetWindowRect.restype = wintypes.BOOL
+    user.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user.MonitorFromWindow.restype = wintypes.HANDLE
     user.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user.SendMessageW.restype = ctypes.c_ssize_t
     user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int,
@@ -128,11 +132,35 @@ class WindowChrome:
         common, callback_type = window_subclass_api()
         resize_top = caption_inset = 0
         restoring = None
+        normal_frame = None
         session = refresh = None
 
         @callback_type
         def window_proc(hwnd, message, wparam, lparam, subclass_id, _data):
-            nonlocal resize_top, caption_inset, restoring, refresh
+            nonlocal resize_top, caption_inset, restoring, refresh, normal_frame
+            if (message in (WM_DPICHANGED, WM_DISPLAYCHANGE)
+                    or (message == WM_SETTINGCHANGE and wparam == SPI_SETWORKAREA)):
+                normal_frame = None
+            if message == WM_SYSCOMMAND and not user.IsIconic(hwnd):
+                command = wparam & 0xFFF0
+                if command == SC_MAXIMIZE and not user.IsZoomed(hwnd):
+                    frame = wintypes.RECT()
+                    monitor = user.MonitorFromWindow(hwnd, 2)
+                    normal_frame = (monitor, frame) if monitor and user.GetWindowRect(hwnd, ctypes.byref(frame)) else None
+                elif command == SC_RESTORE and user.IsZoomed(hwnd) and normal_frame:
+                    # Windows can adjust the restore rectangle on small desktops.
+                    # Correct only an explicit restore on the same display.
+                    result = common.DefSubclassProc(hwnd, message, wparam, lparam)
+                    saved, normal_frame = normal_frame, None
+                    if (saved and not user.IsZoomed(hwnd) and not user.IsIconic(hwnd)
+                            and user.MonitorFromWindow(hwnd, 2) == saved[0]):
+                        original = saved[1]
+                        current = wintypes.RECT()
+                        if user.GetWindowRect(hwnd, ctypes.byref(current)) and bytes(current) != bytes(original):
+                            user.SetWindowPos(hwnd, None, original.left, original.top,
+                                              original.right - original.left, original.bottom - original.top,
+                                              0x04 | 0x10)  # NOZORDER | NOACTIVATE
+                    return result
             if message == WM_NCDESTROY:
                 if refresh:
                     refresh.cancel()

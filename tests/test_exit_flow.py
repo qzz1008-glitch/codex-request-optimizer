@@ -163,6 +163,26 @@ class ExitIntentTests(unittest.TestCase):
         self.assertEqual(record["request_id"], "19")
         self.assertEqual(len(record["error"]), 500)
 
+    def test_exit_result_survives_a_reader_during_window_close(self):
+        requests = ExitRequests(self.folder)
+        requests.record(state="stopped", stopped=True)
+        busy = PermissionError("snapshot in use")
+        busy.winerror = 32
+        original = Path.replace
+        attempts = []
+
+        def replace(source, target):
+            attempts.append(target)
+            if len(attempts) == 1:
+                raise busy
+            return original(source, target)
+
+        with patch("packet_inspector.managed_runtime.sys.platform", "win32"), patch.object(Path, "replace", replace):
+            requests.record(state="window_close_failed", error="RuntimeError")
+        self.assertEqual(attempts, [requests.result_path, requests.result_path])
+        self.assertEqual(requests.result_error, "")
+        self.assertEqual(json.loads(requests.result_path.read_text(encoding="utf8"))["state"], "window_close_failed")
+
     def test_stale_invalid_and_oversized_intents_are_discarded(self):
         path = self.folder / REQUEST_FILE
         for raw in ("not json", "x" * 2048, "[]", json.dumps({"id": "a" * 32, "created": time.time() - 301}),

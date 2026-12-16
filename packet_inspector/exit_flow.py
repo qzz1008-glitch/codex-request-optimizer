@@ -11,6 +11,7 @@ import time
 
 from . import VERSION
 from .build_info import build_info
+from .managed_runtime import retry_windows_replace
 
 
 REQUEST_FILE = "desktop-exit-request.json"
@@ -63,7 +64,7 @@ class ExitRequests:
             staging = self.result_path.with_suffix(".new")
             try:
                 staging.write_text(json.dumps(self.result, ensure_ascii=False), encoding="utf8")
-                staging.replace(self.result_path)
+                retry_windows_replace(staging.replace, self.result_path)
                 self.result_error = ""
             except OSError as exc:
                 self.result_error = type(exc).__name__

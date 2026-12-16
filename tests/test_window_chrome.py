@@ -78,6 +78,39 @@ class DisplayTests(unittest.TestCase):
             for command in (chrome.SC_MAXIMIZE, chrome.SC_RESTORE, chrome.SC_MINIMIZE)
         ])
 
+    def test_restore_preserves_bounds_only_on_the_original_display(self):
+        proc = self.install_frame()._position_callback
+        self.user.MonitorFromWindow.return_value = 3
+
+        def get_rect(hwnd, pointer):
+            rect = pointer._obj
+            rect.left, rect.top, rect.right, rect.bottom = bounds
+            return True
+
+        def apply_command(hwnd, message, command, lparam):
+            if message == chrome.WM_SYSCOMMAND:
+                self.user.IsZoomed.return_value = command == chrome.SC_MAXIMIZE
+            return 0
+
+        self.user.GetWindowRect.side_effect = get_rect
+        self.common.DefSubclassProc.side_effect = apply_command
+        for moved, display_changed in [(False, False), (True, False), (False, True)]:
+            with self.subTest(moved=moved, display_changed=display_changed):
+                self.user.SetWindowPos.reset_mock()
+                self.user.MonitorFromWindow.return_value = 3
+                bounds = (-1280, 20, 0, 780)
+                proc(9, chrome.WM_SYSCOMMAND, chrome.SC_MAXIMIZE, 0, 1, 0)
+                if moved:
+                    self.user.MonitorFromWindow.return_value = 4
+                if display_changed:
+                    proc(9, chrome.WM_DISPLAYCHANGE, 0, 0, 1, 0)
+                bounds = (-1280, 0, 0, 760)
+                proc(9, chrome.WM_SYSCOMMAND, chrome.SC_RESTORE, 0, 1, 0)
+                if moved or display_changed:
+                    self.user.SetWindowPos.assert_not_called()
+                else:
+                    self.user.SetWindowPos.assert_called_once_with(9, None, -1280, 20, 1280, 760, 0x14)
+
     def test_client_top_and_nested_restore_use_actual_frame_insets(self):
         proc = self.install_frame()._position_callback
         restored = chrome.WindowPos(cx=1280, cy=760, flags=chrome.SWP_FRAMECHANGED)
