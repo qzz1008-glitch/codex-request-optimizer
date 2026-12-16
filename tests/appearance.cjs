@@ -415,12 +415,19 @@ async function checkSettingsOpening(context){
       const label=tab.querySelector('span');
       return label.clientWidth>1&&label.scrollWidth<=label.clientWidth+1&&tab.offsetHeight===items[0].offsetHeight;
     })),'All category names remain visible on one line');
+    let firstItemPosition;
     const checkFit=async title=>{
       assert(await dialog.locator('.settings-content').evaluate(el=>
         el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1),
         title+' fits the default dialog without scrolling');
-      const first=await panel.locator('.settings-row,.server-heading').first().boundingBox();
-      assert.equal(first.y,(await tabs.first().boundingBox()).y,title+' starts level with the first navigation tab');
+      const first=await panel.locator('.settings-row,.server-heading').first().evaluate(row=>{
+        const key=row.querySelector('.settings-key,#server-column-title').getBoundingClientRect();
+        const control=row.querySelector('.settings-controls,#server-detect').getBoundingClientRect();
+        return {top:row.getBoundingClientRect().top,label:key.top,center:control.top+control.height/2};
+      });
+      assert.equal(first.top,(await tabs.first().boundingBox()).y,title+' starts level with the first navigation tab');
+      firstItemPosition??=first;
+      assert.deepEqual(first,firstItemPosition,title+' keeps the first title and control fixed regardless of description length');
     };
     const titles=['通用设置','请求保护','传输压缩','上下文设置','端口与代理','记录与存储','SSH 连接'];
     assert.deepEqual(await tabs.allInnerTexts(),titles);

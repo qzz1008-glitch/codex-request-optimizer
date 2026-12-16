@@ -229,6 +229,7 @@ async function run(){
         '#packet-size-protection-label','#packet-size-protection-hint','#budget-label','#budget','#budget-unit'].map(weight);
     });
     assert.deepEqual(typography,[600,600,600,400,400,400,400],'All navigation categories and primary labels are semibold');
+    assert.equal(await page.locator('#packet-size-protection-hint').evaluate(el=>getComputedStyle(el).fontSize),'11px');
     await enabled.check();assert.equal(await count.isDisabled(),false);
     const retryLayout=await layout();
     await page.locator('#bad-request-retry-count-unit').click();
@@ -290,14 +291,14 @@ async function run(){
         });
         return {name:key.textContent,x:label.left,below:!hint||hint.top>=label.bottom&&hint.left===label.left,
           subrows,dividerCorrect:divider===(index>0),
-          centered:!primary||row.matches('.proxy-inline-row')||centered(names,primary.getBoundingClientRect()),
+          centered:!primary||row.matches('.proxy-inline-row')||centered(index===0?label:names,primary.getBoundingClientRect()),
           aligned:Math.abs(values.right-row.getBoundingClientRect().right)<1,
           separate:names.right<values.left||names.bottom<values.top};
       }));
       const indent=rows.flatMap(row=>row.subrows)[0].indent;
       for(const {name,x,below,aligned,separate,subrows,dividerCorrect,centered} of rows){
         assert.equal(x,rows[0].x,name+' aligns with the left column');
-        if(width>=1120)assert(centered,name+' centers controls on the full title and description');
+        if(width>=1120)assert(centered,name+' centers controls on the first title or the full caption in later rows');
         assert(below,name+' keeps its description beneath the title');
         assert(aligned&&separate,name+' keeps the controls on the right without overlapping the caption');
         assert(dividerCorrect,name+' has a separator only when another setting precedes it');

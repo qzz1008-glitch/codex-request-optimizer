@@ -1094,14 +1094,24 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(input:not([switch]),select):disabled{background:var(--bg);opacity:.55;cursor:default}
 #settings-dialog :is(button,select,.repository-link):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #settings-dialog input:where([type=text],[type=number]):focus{outline:none}
-#settings-dialog :is(.help,.settings-note,.entry-port-status,.proxy-test-result,.settings-inline-feedback,.record-limit-value){
+#settings-dialog :is(.help,.entry-port-status,.proxy-test-result,.settings-inline-feedback,.record-limit-value){
   color:var(--muted);font-size:var(--settings-detail-size);line-height:1.5
+}
+#settings-dialog :is(.settings-note,.updates-status){
+  color:var(--muted);font-size:calc(11rem / 14);line-height:calc(16 / 11)
 }
 #settings-dialog .help{margin:10px 0 0;overflow-wrap:anywhere}
 #settings-dialog .help.error{color:var(--danger)}
 #settings-dialog .settings-row{
+  --settings-label-offset:calc((var(--settings-control-height) - var(--settings-label-line-height)) / 2);
   display:grid;grid-template-columns:minmax(0,1fr) fit-content(62%);
   align-items:center;gap:var(--settings-subrow-gap) 24px;min-inline-size:0
+}
+/* Anchor the first control to its title so descriptions only extend downwards. */
+#settings-dialog :is(.settings-content>section,.context-grid)>.settings-row:first-child{
+  align-items:start;
+  &>:is(.settings-key,.settings-caption){margin-block-start:var(--settings-label-offset)}
+  &>.settings-controls{min-block-size:var(--settings-control-height)}
 }
 /* Continue the same dividers across nested groups, skipping hidden feedback and fields. */
 #settings-dialog .settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings){position:relative}
@@ -1134,7 +1144,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 /* A transient update notice or proxy warning must not move the action being used. */
 #settings-dialog :is(#updates-settings,.proxy-inline-row){align-items:start}
 #settings-dialog :is(#updates-settings,.proxy-inline-row) .settings-key{
-  padding-block-start:calc((var(--settings-control-height) - var(--settings-label-line-height)) / 2)
+  padding-block-start:var(--settings-label-offset)
 }
 #settings-dialog .settings-note{display:block;margin:0;overflow-wrap:anywhere;text-align:start}
 #settings-dialog .settings-controls{
@@ -1294,7 +1304,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .server-table thead{position:sticky;inset-block-start:0;z-index:1;background:var(--panel)}
 #settings-dialog .server-table thead th{
   padding-block:var(--server-header-padding);border-block-end:1px solid var(--line);color:var(--muted);
-  font-size:var(--settings-detail-size);font-weight:500
+  font-size:var(--settings-detail-size);font-weight:500;line-height:var(--settings-label-line-height)
 }
 #settings-dialog .server-table thead th:first-child{inline-size:calc(var(--settings-path-label) + var(--settings-path-gap))}
 #settings-dialog .server-table th:first-child{padding-inline-end:var(--settings-path-gap)}
@@ -1360,7 +1370,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog #context-defaults-open{
   /* Keep the extra hit area outside the text line. */
-  display:inline;min-block-size:0;padding:3px 2px;margin-block:-3px;border:0;background:transparent;
+  display:inline;min-block-size:0;padding:4px 2px;margin-block:-4px;border:0;background:transparent;
   color:var(--accent);font:inherit;font-weight:600
 }
 #settings-dialog #context-defaults-open:is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:3px}
