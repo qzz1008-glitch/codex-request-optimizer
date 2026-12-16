@@ -302,7 +302,12 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .other-session-group .session-title{color:var(--ink-purple,#6c469b)}
 .other-session-group .session-title::before{content:"";display:inline-block;width:8px;height:8px;margin-right:9px;border:2px solid var(--accent-purple,#9877be);border-radius:3px;box-shadow:3px 3px 0 var(--line-purple,#e0d3ef)}
 .image-path-group{min-width:0}
-.image-path-group+.image-path-group{margin-block-start:8px;padding-block-start:8px;border-block-start:1px solid var(--line)}
+.image-path-group+.image-path-group,
+.image-path-item+.image-path-item{border-block-start:1px solid var(--line)}
+.image-path-group+.image-path-group:has(>.image-path-directory-row){
+  margin-block-start:8px;
+  padding-block-start:8px;
+}
 .image-path-directory-row{display:flex;align-items:flex-start;gap:6px;min-width:0;margin-bottom:4px}
 .image-path-directory{display:block;flex:1;min-width:0;color:var(--muted);font:11px/1.6 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .image-path-action{display:inline-flex;align-items:center;justify-content:center;flex:none;inline-size:24px;block-size:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);box-shadow:none;line-height:1}
@@ -460,7 +465,6 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .trend-tooltip strong{font-size:13px;font-weight:600;color:var(--ink)}
 .trend-time-tooltip{border-radius:7px;padding:3px 8px;font-size:11px;line-height:16px}
 .image-path-item{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:4px 0}
-.image-path-item+.image-path-item{border-block-start:1px solid var(--line)}
 .image-path-name{flex:1;min-width:0;color:var(--ink);font:12px/1.6 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .session-title,.session-meta>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .session-title{font-size:13px;font-weight:600;line-height:1.35}
