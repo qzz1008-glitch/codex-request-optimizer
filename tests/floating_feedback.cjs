@@ -430,12 +430,14 @@ async function run(){
  await page.evaluate(()=>message('Synthetic content failure',true));await noPopup(page);
  assert.equal(await page.locator('#app-inline-feedback').textContent(),'Synthetic content failure');
  assert.deepEqual(await geometry(page,['records-view','app-inline-feedback']),beforeFailure);cases++;
+ await require('./fixtures/settings_navigation.cjs')(page,app);
  await page.evaluate(()=>{
   document.getElementById('settings-dialog').showModal();document.getElementById('settings-message').textContent='';
   document.addEventListener('invalid',event=>{window.invalidPrevented=event.defaultPrevented;},true);
   const input=document.getElementById('entry-port');input.value='1';input.reportValidity();
  });
  await noPopup(page);assert(await page.evaluate(()=>window.invalidPrevented));
+ assert(await page.locator('#entry-port').evaluate(input=>document.activeElement===input));
  assert.equal(await page.locator('#entry-port').getAttribute('aria-invalid'),'true');
  assert((await page.locator('#settings-inline-feedback').textContent()).includes('1024'));
  await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));await settle(page);

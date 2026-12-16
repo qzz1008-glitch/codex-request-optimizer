@@ -51,12 +51,14 @@ async function run(){
     $('sharing-tab-setting').hidden=false;$('sharing-tab-enabled').disabled=false;
     $('settings-dialog').showModal();
   });
+  const go=await require('./fixtures/settings_navigation.cjs')(page,source);
   const enabled=page.locator('#bad-request-retry'),count=page.locator('#bad-request-retry-count');
   assert.equal(await enabled.isChecked(),false);assert.equal(await enabled.isDisabled(),false);
   assert.equal(await count.inputValue(),'3');assert.equal(await count.isDisabled(),true);cases++;
   const contextSwitch=page.locator('#context-custom'),context=page.locator('#context-tokens');
   const compactSwitch=page.locator('#compact-custom'),compact=page.locator('#compact-tokens');
   assert.equal(await contextSwitch.isChecked(),false);assert.equal(await context.isDisabled(),true);
+  await go('context');
   await page.locator('#context-unit').click({force:true});
   assert.equal(await contextSwitch.isChecked(),false,'A disabled input cannot enable the window override');
   await contextSwitch.press('Space');
@@ -73,6 +75,7 @@ async function run(){
   await compactSwitch.uncheck();assert.equal(await compact.isDisabled(),true);
   assert.equal(await page.evaluate(()=>readSettingsDraft().compact_tokens),null);
   await compactSwitch.check();assert.equal(await compact.inputValue(),'220');cases++;
+  await go('request-protection');
   for(const [toggleId,fieldIds] of [
     ['packet-size-protection',['budget']],
     ['capacity-retry',['capacity-retry-count','capacity-retry-delay']],
@@ -92,8 +95,9 @@ async function run(){
   }
   await page.evaluate(()=>{settingsEditing=false;fillPacketProtection();fillCapacityRetry();settingsEditing=true;});
   const settings=page.locator('#settings-dialog .settings-content');
-  assert.equal(await settings.getByRole('switch').count(),8);
-  assert.equal(await settings.getByRole('checkbox').count(),0);
+  assert.equal(await settings.getByRole('switch',{includeHidden:true}).count(),8);
+  assert.equal(await settings.getByRole('checkbox',{includeHidden:true}).count(),0);
+  await go('compression');
   const compressionMode=settings.getByRole('group',{name:'对话压缩'});
   const imageMode=settings.getByRole('group',{name:'图片压缩'});
   const manual=compressionMode.getByRole('radio',{name:'手动'});
@@ -101,7 +105,7 @@ async function run(){
   const imageManual=imageMode.getByRole('radio',{name:'手动'});
   const imageAutomatic=imageMode.getByRole('radio',{name:'自动'});
   const sizeProtection=settings.locator('#packet-size-protection');
-  const protectionRow=settings.locator('#packet-size-protection-row');
+  const protectionRow=page.locator('.settings-nav [data-panel="request-protection-settings"]');
   const protectionBackground=()=>protectionRow.evaluate(row=>getComputedStyle(row).backgroundColor);
   const sizeRowDimensions=()=>protectionRow.evaluate(row=>[row.offsetWidth,row.offsetHeight]);
   const dialogLevel=settings.locator('#zstd-level-open'),imageLevel=settings.locator('#image-zstd-level-open');
@@ -121,7 +125,9 @@ async function run(){
     await page.mouse.move(1,1);
     assert.equal(await protectionBackground(),normalBackground);
   }
+  await go('request-protection');
   await sizeProtection.check();
+  await go('compression');
   for(const id of ['auto-zstd-level','auto-image-zstd-level']){
     await settings.locator(`label[for="${id}"]`).hover();
     assert.equal(await protectionBackground(),normalBackground,'Enabled Auto does not highlight size protection');
@@ -149,7 +155,9 @@ async function run(){
   assert.equal(await page.evaluate(()=>readSettingsDraft().auto_image_zstd_level_enabled),true);
   await manual.press('ArrowLeft');
   assert.deepEqual(await compressionHints.allTextContents(),['按大小保护上限动态调整对话 zstd 压缩策略','按大小保护上限动态调整图片 zstd 压缩策略']);
+  await go('request-protection');
   await sizeProtection.uncheck();
+  await go('compression');
   assert.equal(await manual.isChecked(),true);
   assert.equal(await imageManual.isChecked(),true);
   assert.equal(await imageLevel.isDisabled(),false);
@@ -172,9 +180,24 @@ async function run(){
     for(const id of ['auto-zstd-level','zstd-level-open','image-zstd-level-open'])$(id).disabled=false;
   },interactive);
   await page.locator('#server-targets,#linux-storage-targets').evaluateAll(rows=>rows.forEach(row=>row.hidden=false));
-  for(const key of await settings.locator('.settings-key').all()){
-    assert.equal(await key.evaluate(node=>node.tagName),'SPAN');
-    await key.click();
+  const panels=await settings.locator(':scope > section').evaluateAll(nodes=>nodes.map(node=>node.id.replace(/-settings$/,'')));
+  for(const panel of panels){
+    await go(panel);
+    for(const key of await settings.locator('#'+panel+'-settings .settings-key').all()){
+      assert.equal(await key.evaluate(node=>node.tagName),'SPAN');
+      await key.click();
+    }
+  }
+  async function measureAcrossPanels(selector,measure){
+    const result=[];
+    for(const panel of panels){
+      const elements=settings.locator('#'+panel+'-settings').locator(selector);
+      if(!await elements.count())continue;
+      await go(panel);
+      result.push(...await elements.evaluateAll(measure));
+      assert.equal(await settings.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,panel+' fits the dialog');
+    }
+    return result;
   }
   assert.deepEqual(await page.evaluate(()=>settingInteractions),[],'Clicking a key never activates or focuses a setting');cases++;
   for(const language of ['zh','en']){
@@ -185,6 +208,7 @@ async function run(){
     }else{
       assert.deepEqual(names.filter(name=>/\p{Script=Han}/u.test(name)),[],'Setting names are translated');
     }
+    await go('request-protection');
     await enabled.check();assert.equal(await count.isDisabled(),false);
     await page.locator('#bad-request-retry-count-unit').click();
     assert.equal(await count.evaluate(input=>input===document.activeElement),true,'The unit focuses the number field');
@@ -197,7 +221,9 @@ async function run(){
     await count.fill('9');assert.equal(await count.evaluate(node=>node.checkValidity()),true);
     assert.equal(await page.getByRole('switch',{name:language==='zh'?'异常重试':'Retry request errors',exact:true}).getAttribute('id'),'bad-request-retry');
     assert.equal(await context.getAttribute('placeholder'),language==='zh'?'默认':'Default');
+    await go('connection');
     assert.equal(await page.getByRole('spinbutton',{name:language==='zh'?'中转入口':'Relay entry',exact:true}).getAttribute('id'),'entry-port');
+    await go('record-storage');
     assert.equal(await page.getByRole('spinbutton',{name:language==='zh'?'记录条数':'Request count',exact:true}).getAttribute('id'),'packet-limit');
     assert.equal(await page.getByRole('spinbutton',{name:language==='zh'?'存储容量':'Storage capacity',exact:true}).getAttribute('id'),'storage-limit');
     assert.equal(await page.locator('#budget-label').textContent(),language==='zh'?'大小上限':'Size limit');
@@ -205,11 +231,12 @@ async function run(){
     assert.equal(await page.locator('#packet-limit-unit').textContent(),language==='zh'?'条':'req.');
     for(const width of [320,540,600,1120]){
       await page.setViewportSize({width,height:900});
+      await go('compression');
       assert(await compressionHints.evaluateAll(hints=>hints.every(hint=>{
         const bounds=hint.getBoundingClientRect(),controls=hint.parentElement.getBoundingClientRect();
         return getComputedStyle(hint).textAlign==='end'&&Math.abs(bounds.right-controls.right)<1;
       })),`Both compression hints align to the right at ${width}px in ${language}`);
-      const rows=await settings.locator('.settings-row').evaluateAll(nodes=>nodes.map(row=>{
+      const rows=await measureAcrossPanels('.settings-row',nodes=>nodes.map(row=>{
         const [key,controls]=row.children;
         const names=key.getBoundingClientRect(),values=controls.getBoundingClientRect();
         return [key.textContent,names.x,names.right,values.x,values.right,row.getBoundingClientRect().right];
@@ -219,7 +246,7 @@ async function run(){
         assert.equal(controlsX,rows[0][3],name+' aligns with the right column');
         assert(keyRight<controlsX&&controlsRight<=rowRight+1,name+' keeps distinct columns');
       }
-      assert.equal(await settings.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,'Settings fit the dialog');
+      await go('request-protection');
       const columns=await page.evaluate(()=>[
         ['#packet-size-protection','#budget-label','#budget'],
         ['#capacity-retry','#capacity-retry-count-label','#capacity-retry-count'],
@@ -229,12 +256,13 @@ async function run(){
       ].map(element=>element.getBoundingClientRect().left)));
       const [sizeLimit,...retryLimits]=columns;
       for(const limit of retryLimits)assert.deepEqual(limit,sizeLimit,'The switches, number labels and fields share columns');
+      await go('context');
       const contextRows=await settings.locator('.context-value-controls').evaluateAll(rows=>rows.map(row=>{
         const [toggle,field]=Array.from(row.children,child=>child.getBoundingClientRect());
         return {fieldLeft:field.left,aligned:toggle.right<field.left&&Math.abs(toggle.top+toggle.height/2-field.top-field.height/2)<1};
       }));
       assert(contextRows.every(row=>row.aligned&&row.fieldLeft===contextRows[0].fieldLeft),'Context fields line up next to their switches');
-      const unitFields=await settings.locator('.settings-value-unit').evaluateAll(fields=>fields.map(field=>{
+      const unitFields=await measureAcrossPanels('.settings-value-unit',fields=>fields.map(field=>{
         const [input,unit]=field.children;
         const box=field.getBoundingClientRect(),number=input.getBoundingClientRect(),suffix=unit.getBoundingClientRect();
         const style=getComputedStyle(field),border=parseFloat(style.borderRightWidth);
@@ -246,6 +274,7 @@ async function run(){
       for(const {id,unitIsInside} of unitFields){
         assert(unitIsInside,id+' shows its unit on the right inside the field');
       }
+      await go('record-storage');
       const limits=await settings.locator('.record-limit-value').evaluateAll(fields=>fields.map(field=>{
         const [prefix,edit]=field.children;
         const formatted=edit.querySelector('.record-limit-formatted');
@@ -261,10 +290,12 @@ async function run(){
       cases++;
     }
     assert.equal(await enabled.getAttribute('data-settings-field'),null,'no native restart is needed');
+    await go('request-protection');
     await enabled.uncheck();await count.evaluate(node=>{node.value='';});
     assert.equal(await count.isDisabled(),true);
     assert.deepEqual(await page.evaluate(()=>changedSettings()),[],'an unchecked count does not leave a dirty draft');cases++;
   }
+  await go('context');
   const windowHelp=page.locator('#context-window-hint'),compactHelp=page.locator('#context-compact-hint');
   const defaultsTrigger=windowHelp.locator('#context-defaults-open'),defaultsDialog=page.locator('#context-defaults-dialog');
   for(const [language,width,windowText,compactText] of [
@@ -309,6 +340,7 @@ async function run(){
   assert.equal(await defaultsDialog.locator('#context-defaults-message').textContent(),'No model defaults could be read from the local catalog');
   assert.equal(await defaultsDialog.locator('table').isVisible(),false);
   await page.keyboard.press('Escape');cases++;
+  await go('record-storage');
   const storageLimit=page.locator('#storage-limit');
   const displayedLimit=storageLimit.locator('..').locator('.record-limit-formatted');
   assert.equal(await displayedLimit.isVisible(),true);

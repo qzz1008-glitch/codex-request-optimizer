@@ -54,12 +54,13 @@ async function load(page,initial={},fallback=false) {
   },initial);
   await page.addScriptTag({content:messageSource+'\n'+resumeSource+'\n'+openLogSource});
   await page.evaluate(()=>{window.feedback=uiI18n.floatingFeedback();renderConnectionResume();});
+  return require('./fixtures/settings_navigation.cjs')(page,app);
 }
 async function run() {
   browser=await chromium.launch({executablePath,headless:true});
   const context=await browser.newContext({viewport:{width:1120,height:900}}),page=await context.newPage();
   await page.route('http://restart.test/**',route=>route.fulfill({contentType:'text/html',body:html}));
-  await load(page);
+  const go=await load(page);
   const headerIds=['request-compression','settings-open'],header=await rects(page,headerIds);
   assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false');
   assert.equal(await page.locator('#connection-details').count(),0,'settings contain no connection details section');
@@ -82,6 +83,7 @@ async function run() {
   assert.equal(await page.locator('#settings-dialog').evaluate(node=>node.open),true);
   assert(await page.locator('#restart-notice').isHidden(),'local connection does not appear in settings');
   await page.evaluate(()=>report('connection','context_tokens'));
+  await go('context');
   assert(await page.locator('#restart-notice').isVisible());
   assert.equal(await page.locator('#restart-notice-title').textContent(),'待重启ChatGPT生效设置');
   const settingsIds=['settings-dialog','restart-notice','settings-save','settings-restore','context-settings'];
@@ -189,6 +191,7 @@ async function run() {
   await load(page,{data_dir:'backend',connection_reload_required:true,restart_notice:{revision:40,items:[{key:'entry_port',target:'chatgpt',group:'settings',scope:''},{key:'wsl',target:'wsl',scope:'Ubuntu'}]},
     entry_port:{pending:true,current_port:47844,configured_port:47848}});
   await page.evaluate(()=>document.getElementById('settings-dialog').showModal());
+  await go('connection');
   assert.equal(await page.locator('#settings-restart-title').textContent(),'先重启本软件，再重启 ChatGPT App');
   assert((await page.locator('#restart-notice-title').textContent()).includes('先重启本软件'));
   await assertPendingOutline(page.locator('[data-settings-field="entry_port"]'));
@@ -377,6 +380,7 @@ async function run() {
 
   await load(page,{data_dir:'retry-fields',capacity_retry_max_retries:15,restart_notice:{revision:1,items:[]}});
   await page.evaluate(()=>document.getElementById('settings-dialog').showModal());
+  await go('request-protection');
   const capacityKey=page.locator('#capacity-retry-label');
   const markerColor=()=>capacityKey.evaluate(node=>getComputedStyle(node,'::before').borderTopColor);
   const retryOutlines=page.locator('[data-settings-field^="capacity_retry_"].restart-pending-field');

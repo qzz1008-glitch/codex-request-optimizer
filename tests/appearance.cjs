@@ -362,6 +362,34 @@ async function checkSettingsOpening(context){
       return {immediate,cancelled,readyToSave,independent,initialized,preserved,waiting,refreshed};
     });
     for(const [name,passed] of Object.entries(checks))assert.ok(passed,'Settings open: '+name);
+    await page.setViewportSize({width:1200,height:720});
+    const dialog=page.locator('#settings-dialog'),nav=dialog.getByRole('tablist');
+    const tabs=nav.getByRole('tab'),panel=dialog.getByRole('tabpanel');
+    const titles=await dialog.locator('.settings-content>section h3').allTextContents();
+    assert.equal(titles.length,7);
+    assert.deepEqual(await tabs.allInnerTexts(),titles);
+    const frame=await dialog.boundingBox(),footer=await dialog.locator('.settings-footer').boundingBox();
+    const rail=await nav.boundingBox();
+    assert(rail.height>rail.width&&frame.y>=0&&frame.y+frame.height<=720);
+    await tabs.first().focus();
+    for(const [i,title] of titles.entries()){
+      if(i)await page.keyboard.press('ArrowDown');
+      assert.equal(await panel.count(),1);
+      assert.equal(await panel.locator('h3').textContent(),title);
+      assert.equal(await nav.locator('[aria-selected=true]:focus').innerText(),title);
+      assert.equal(await nav.locator('button:not([tabindex="-1"])').count(),1);
+      const body=await panel.boundingBox();
+      assert(body.x>=rail.x+rail.width&&body.x+body.width<=frame.x+frame.width);
+      assert.deepEqual(await dialog.boundingBox(),frame);
+      assert.deepEqual(await dialog.locator('.settings-footer').boundingBox(),footer);
+    }
+    for(const [key,position] of [['Home',0],['End',6],['ArrowUp',5],['ArrowDown',6],['ArrowDown',0]]){
+      await page.keyboard.press(key);
+      assert.equal(await panel.locator('h3').textContent(),titles[position],key);
+    }
+    await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
+    assert.deepEqual(await tabs.allInnerTexts(),await dialog.locator('.settings-content>section h3').allTextContents());
+    assert(await tabs.evaluateAll(items=>items.every(tab=>tab.scrollWidth<=tab.clientWidth&&tab.offsetHeight===items[0].offsetHeight)));
   }finally{await page.close();}
 }
 
@@ -402,6 +430,8 @@ async function checkServerSettings(context){
       };
       await openSettings();
     });
+    const sshTab=page.locator('.settings-nav [data-panel="linux-settings"]');
+    await sshTab.click();
     const detect=page.locator('#server-detect');
     const rows=page.locator('#linux-storage-targets .server-device');
     const localPath=page.locator('#record-storage-settings #storage-dir');
@@ -412,6 +442,12 @@ async function checkServerSettings(context){
     assert.equal(await rows.count(),1);
     const lab=rows.first();
     assert.equal(await lab.locator('h4').textContent(),'lab');
+    await lab.locator('input').fill('relative/path');
+    await page.locator('.settings-nav [data-panel="general-settings"]').click();
+    await page.locator('#settings-save').click();
+    assert.equal(await sshTab.getAttribute('aria-selected'),'true');
+    assert(await lab.locator('input').evaluate(input=>input===document.activeElement&&input.value==='relative/path'));
+    assert.equal(await page.evaluate(()=>serverWrites.length),0);
     await lab.locator('input').fill('/srv/lab');
     await page.evaluate(()=>testDevices.push({id:'remote-ssh-discovered:wsl-local',name:'wsl-local',kind:'ssh',state:'disconnected'}));
     await detect.click();
@@ -424,11 +460,13 @@ async function checkServerSettings(context){
     assert.deepEqual(await page.evaluate(()=>serverWrites),[{linux_data_directories:{
       offline:'/saved','remote-ssh-codex-managed:lab':'/srv/lab'}}]);
     assert.equal(await localPath.inputValue(),'C:/local');
+    await page.locator('.settings-nav [data-panel="record-storage-settings"]').click();
     await localPath.fill('D:/local');
     await page.locator('#settings-save').click();
     await page.waitForFunction(()=>!settingsSaving&&serverWrites.length===2);
     assert.deepEqual(await page.evaluate(()=>serverWrites[1]),{storage_dir:'D:/local'});
     await localPath.fill('E:/unsaved');
+    await sshTab.click();
     await lab.locator('input').fill('/unsaved');
     await page.locator('#settings-restore').click();
     assert.equal(await localPath.inputValue(),'D:/local');

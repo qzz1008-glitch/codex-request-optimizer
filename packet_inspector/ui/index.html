@@ -456,8 +456,38 @@
       <ul id="restart-notice-items" class="restart-notice-items" aria-label="待生效项目"></ul>
       <p id="restart-notice-message" class="restart-notice-message"><span id="restart-notice-message-start"></span><button id="restart-notice-chatgpt" type="button" hidden>ChatGPT 已重启</button><span id="restart-notice-message-end"></span></p>
     </section>
+    <div class="settings-nav" role="tablist" aria-orientation="vertical" aria-labelledby="settings-title" focusgroup="tablist block wrap nomemory">
+      <button type="button" role="tab" data-panel="general-settings" aria-selected="true" focusgroupstart>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h8m4 0h4M4 12h3m4 0h9M4 18h10m4 0h2"/><circle cx="14" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg>
+        <span>通用设置</span>
+      </button>
+      <button type="button" role="tab" data-panel="request-protection-settings" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5c0 5 3.5 8.3 7.5 10 4-1.7 7.5-5 7.5-10V6zM9 12l2 2 4-4"/></svg>
+        <span>请求保护</span>
+      </button>
+      <button type="button" role="tab" data-panel="compression-settings" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 2v7m-3-3 3 3 3-3m-3 16v-7m-3 3 3-3 3 3"/></svg>
+        <span>传输压缩</span>
+      </button>
+      <button type="button" role="tab" data-panel="context-settings" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>
+        <span>上下文设置</span>
+      </button>
+      <button type="button" role="tab" data-panel="connection-settings" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z"/></svg>
+        <span>网络连接</span>
+      </button>
+      <button type="button" role="tab" data-panel="record-storage-settings" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0"/></svg>
+        <span>记录与存储</span>
+      </button>
+      <button type="button" role="tab" data-panel="linux-settings" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
+        <span>SSH 连接</span>
+      </button>
+    </div>
     <div class="settings-content">
-    <section id="general-settings" aria-labelledby="general-settings-title">
+    <section id="general-settings" role="tabpanel" aria-labelledby="general-settings-title">
       <h3 id="general-settings-title">通用设置</h3>
       <div class="settings-row" data-settings-field="language">
         <span id="settings-language-label" class="settings-key">界面语言</span>
@@ -518,7 +548,7 @@
         </div>
       </div>
     </section>
-    <section id="request-protection-settings"><h3>请求保护</h3>
+    <section id="request-protection-settings" role="tabpanel" aria-labelledby="request-protection-title" hidden><h3 id="request-protection-title">请求保护</h3>
       <div id="packet-size-protection-row" class="settings-row">
         <span id="packet-size-protection-label" class="settings-key">大小保护</span>
         <div class="settings-controls settings-compound-controls">
@@ -585,7 +615,7 @@
         </div>
       </div>
     </section>
-    <section id="compression-settings" aria-labelledby="compression-settings-title">
+    <section id="compression-settings" role="tabpanel" aria-labelledby="compression-settings-title" hidden>
       <h3 id="compression-settings-title">传输压缩</h3>
       <div class="settings-row">
         <span id="zstd-level-label" class="settings-key">对话压缩</span>
@@ -614,7 +644,7 @@
         </div>
       </div>
     </section>
-    <section id="context-settings" aria-labelledby="context-settings-title">
+    <section id="context-settings" role="tabpanel" aria-labelledby="context-settings-title" hidden>
       <h3 id="context-settings-title">上下文设置</h3>
       <div class="context-grid">
         <div class="settings-row" role="group" aria-labelledby="context-label" data-settings-field="context_tokens">
@@ -646,7 +676,7 @@
       </div>
       <p id="context-message" data-feedback-source data-feedback-target="settings-inline-feedback" class="help" role="status" hidden></p>
     </section>
-    <section id="connection-settings" aria-labelledby="connection-settings-title">
+    <section id="connection-settings" role="tabpanel" aria-labelledby="connection-settings-title" hidden>
       <h3 id="connection-settings-title">网络连接</h3>
       <div class="settings-row entry-port-row" data-settings-field="entry_port">
         <span id="entry-port-label" class="settings-key">中转入口</span>
@@ -702,7 +732,7 @@
         </div>
       </fieldset>
     </section>
-    <section id="record-storage-settings" aria-labelledby="record-storage-title">
+    <section id="record-storage-settings" role="tabpanel" aria-labelledby="record-storage-title" hidden>
       <h3 id="record-storage-title">记录与存储</h3>
       <div class="settings-row">
         <span id="storage-dir-label" class="settings-key">数据目录</span>
@@ -748,7 +778,7 @@
         </div>
       </div>
     </section>
-    <section id="linux-settings" aria-labelledby="linux-settings-title">
+    <section id="linux-settings" role="tabpanel" aria-labelledby="linux-settings-title" hidden>
       <div class="server-heading">
         <h3 id="linux-settings-title">SSH 连接</h3>
         <div id="server-targets">

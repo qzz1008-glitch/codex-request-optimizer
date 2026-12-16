@@ -61,6 +61,8 @@ let browser,cases=0;
   ].join('\n')});
   await page.evaluate(()=>{fillProxySettings();settingsBaseline=readSettingsDraft();settingsEditing=true;$('settings-dialog').showModal();});
   const sections=await page.locator('.settings-content>section').evaluateAll(nodes=>nodes.map(node=>node.id));
+  const go=await require('./fixtures/settings_navigation.cjs')(page,source);
+  await go('connection');
   assert.deepEqual(sections.slice(-3),['connection-settings','record-storage-settings','linux-settings']);
   assert.equal(await page.locator('#connection-settings > fieldset#proxy-settings').count(),1);
   assert.deepEqual(await page.locator('#connection-settings .entry-port-row input').evaluateAll(nodes=>nodes.map(node=>node.id)),
@@ -203,18 +205,20 @@ let browser,cases=0;
           assert(inlineControls[i].x>=inlineControls[i-1].x+inlineControls[i-1].width,'Controls do not overlap');
         }
       }
+      await go('record-storage');
+      const openDirectory=await page.locator('#storage-dir-open').boundingBox();
+      const localFolder=await page.locator('#storage-dir').boundingBox();
+      const directories=await page.locator('[data-settings-field="storage_dir"]').boundingBox();
+      await go('connection');
       if(width>=600){
         const portLabel=await page.locator('#entry-port-label').boundingBox();
         const port=await page.locator('#entry-port').boundingBox();
-        const localFolder=await page.locator('#storage-dir').boundingBox();
         assert.equal(controls[0].x,portLabel.x,'The proxy label aligns with settings labels');
         assert.equal(controls[1].x,port.x,'The proxy controls start in the same column as the port input');
         assert.equal(controls[1].x,localFolder.x,'The proxy and directory controls start in the same column');
       }
-      const openDirectory=await page.locator('#storage-dir-open').boundingBox();
       assert.equal(controls[3].width,openDirectory.width,'The test and open buttons share a width');
       if(width>=1120){
-        const directories=await page.locator('[data-settings-field="storage_dir"]').boundingBox();
         assert.equal(openDirectory.x+openDirectory.width,directories.x+directories.width,'The open button only reserves its own width');
       }
       const rowBox=await proxyRow.boundingBox();

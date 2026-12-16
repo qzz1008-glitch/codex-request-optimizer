@@ -940,6 +940,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --settings-inline-label-width:76px;
   --settings-column-gap:12px;
   --settings-path-actions-width:190px;
+  --settings-nav-width:216px;
   --settings-padding:28px;
   --settings-section-indent:16px;
   --settings-row-gap:10px;
@@ -948,7 +949,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --settings-control-radius:8px;
   --settings-segment-height:calc(var(--settings-control-height) - 6px);
   --settings-segment-radius:6px;
-  width:min(760px,calc(100vw - 32px));
+  width:min(calc(760px + var(--settings-nav-width)),calc(100vw - 32px));
+  height:544px;
   max-height:min(calc(var(--desktop-height) - 64px),calc(100dvh - 32px));
   padding:0;
   overflow:hidden;
@@ -959,9 +961,14 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   background:var(--panel);
 }
 #settings-dialog:lang(zh){--settings-label-width:88px;--settings-inline-label-width:64px}
-#settings-dialog[open]{display:flex;flex-direction:column}
+#settings-dialog[open]{
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  grid-template-rows:auto auto minmax(0,1fr) auto;
+  grid-template-areas:"heading heading" "notice notice" "nav content" "footer footer"
+}
 #settings-dialog>.dialog-heading{
-  flex:none;
+  grid-area:heading;
   align-items:center;
   padding-block:12px;
   padding-inline:var(--settings-padding);
@@ -984,8 +991,27 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   line-height:1.5;
   letter-spacing:.02em;
 }
+#settings-dialog>.settings-nav{
+  grid-area:nav;inline-size:var(--settings-nav-width);min-height:0;display:flex;flex-direction:column;gap:4px;
+  padding:16px 12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  background:color-mix(in srgb,var(--bg) 60%,var(--panel));border-inline-end:1px solid var(--line)
+}
+#settings-dialog .settings-nav button{
+  position:relative;flex:none;justify-content:flex-start;gap:10px;min-block-size:40px;
+  padding:6px 12px;border:0;background:transparent;color:var(--muted);text-align:start;white-space:normal
+}
+#settings-dialog .settings-nav svg{
+  flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round
+}
+#settings-dialog .settings-nav button:hover{color:var(--ink);background:var(--panel)}
+#settings-dialog .settings-nav button[aria-selected=true]{color:var(--accent);background:var(--soft)}
+#settings-dialog .settings-nav button[aria-selected=true]::before{
+  content:"";position:absolute;inset-inline-start:0;block-size:18px;border-inline-start:3px solid currentColor;border-radius:3px
+}
 #settings-dialog>.settings-content{
-  flex:1;
+  grid-area:content;
+  container:settings-dialog / inline-size;
+  min-width:0;
   min-height:0;
   padding:0 calc(var(--settings-padding) - 8px) 24px var(--settings-padding);
   overflow-y:auto;
@@ -998,10 +1024,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(.settings-content>section,.context-grid,.record-limit-grid,#sharing-settings){
   display:grid;grid-template-columns:minmax(0,1fr);row-gap:var(--settings-row-gap)
 }
-#settings-dialog .settings-content>section{margin:0;padding:20px 0;padding-inline-start:var(--settings-section-indent);border-top:1px solid var(--line)}
+#settings-dialog .settings-content>section{margin:0;padding:20px 0 0;padding-inline-start:var(--settings-section-indent)}
 #settings-dialog .settings-content>section>h3{margin-block-end:6px;margin-inline-start:calc(-1 * var(--settings-section-indent))}
-#settings-dialog .settings-content>section:first-child{border-top:0}
-#settings-dialog .settings-content>section:last-child{padding-bottom:0}
 #settings-dialog :is(label,.settings-key){margin:0;color:var(--ink);font-size:var(--settings-label-size);line-height:var(--settings-label-line-height)}
 #settings-dialog .settings-key{
   position:relative;align-self:stretch;min-inline-size:0;padding-block-start:calc((var(--settings-control-height) - 22px) / 2);
@@ -1252,8 +1276,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog #storage-dir{flex:1;min-inline-size:0}
 #settings-dialog :is(#storage-dir-message,#storage-paths-hint){flex-basis:100%;margin:0}
 #settings-dialog #packet-size-protection-row{margin-inline-start:-8px;padding-inline-start:8px}
-#settings-dialog:has(#context-defaults-open:is(:hover,:focus-visible)) #packet-size-protection-row,
-#settings-dialog:has(#packet-size-protection:not(:checked)):has(#compression-settings label:hover > input[value=auto]:disabled) #packet-size-protection-row{
+#settings-dialog:has(#context-defaults-open:is(:hover,:focus-visible)) [data-panel="request-protection-settings"],
+#settings-dialog:has(#packet-size-protection:not(:checked)):has(#compression-settings label:hover > input[value=auto]:disabled) [data-panel="request-protection-settings"]{
   border-radius:8px;background:var(--soft);outline:1px solid var(--line-control,#b9c9ed);outline-offset:-1px
 }
 #settings-dialog .context-value-controls{
@@ -1413,7 +1437,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 @media(pointer:coarse){#updates-notes-navigation a{min-block-size:44px}}
 @media(pointer:coarse){#settings-dialog #updates-settings{--settings-control-height:44px}}
 #settings-dialog>.settings-footer{
-  flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;
+  grid-area:footer;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;
   padding-block:12px;
   padding-inline:var(--settings-padding);
   border-top:1px solid var(--line);
@@ -1433,24 +1457,32 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#settings-save,.updates-icon-button)[aria-busy=true]{cursor:wait;opacity:1}
 .settings-save-spinner,.update-spinner{display:none;flex:none;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%}
 #settings-save[aria-busy=true] .settings-save-spinner,.updates-icon-button[aria-busy=true] .update-spinner{display:block;animation:update-spin .8s linear infinite}
+@container settings-dialog (max-width:840px){
+  #settings-dialog>.settings-nav{inline-size:56px;padding-inline:7px}
+  #settings-dialog .settings-nav button{justify-content:center;padding-inline:0}
+  #settings-dialog .settings-nav span{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+}
+@media (max-width:660px){
+  #settings-dialog{width:calc(100vw - 12px);max-width:none}
+}
 @container settings-dialog (max-width:620px){
-  #settings-dialog>.dialog-heading,#settings-dialog>.settings-footer,#settings-dialog>.settings-content{--settings-padding:20px}
-  #settings-dialog>.settings-content{--settings-path-actions-width:142px}
+  #settings-dialog>.settings-nav{inline-size:44px;padding-inline:4px}
+  #settings-dialog>.dialog-heading,#settings-dialog>.settings-footer{--settings-padding:20px}
+  #settings-dialog>.settings-content{--settings-padding:10px;--settings-path-actions-width:142px;--settings-column-gap:8px}
   #settings-dialog:lang(en)>.settings-content{--settings-label-width:160px}
   #settings-dialog .proxy-test-actions{gap:6px}
 }
-@container settings-dialog (max-width:560px){
+@container settings-dialog (max-width:500px){
   #settings-dialog .proxy-controls{grid-template-columns:minmax(0,1fr) var(--settings-path-actions-width);column-gap:8px}
   #settings-dialog #proxy-mode{grid-column:1/-1}
-}
-@container settings-dialog (max-width:500px){
   #settings-dialog>.settings-content{--settings-section-indent:12px}
   #settings-dialog .settings-compound-controls{grid-template-columns:minmax(0,1fr);row-gap:0}
   #settings-dialog .settings-inline-field{inline-size:min(180px,100%);grid-template-columns:min(var(--settings-inline-label-width),40%) minmax(0,1fr)}
   #settings-dialog .settings-feedback{grid-column:1/-1}
   #settings-dialog #settings-restore{grid-column:2}
 }
-@container settings-dialog (max-width:380px){
+@container settings-dialog (max-width:330px){
+  #settings-dialog>.settings-content{--settings-section-indent:8px}
   #settings-dialog .proxy-controls{grid-template-columns:minmax(0,1fr)}
   #settings-dialog #proxy-test-state{white-space:normal;overflow-wrap:anywhere}
   #settings-dialog .record-limit-prefix{flex-basis:7.5ch;gap:2px}
@@ -1716,10 +1748,9 @@ button.restart-notice-badge{
 .restart-notice-badge[data-state="error"]:hover{--restart-badge-fill:var(--surface-error-hover,#ffe4e4);--restart-badge-stroke:var(--line-error,#ce8989)}
 
 #settings-dialog>.restart-notice{
-  flex:none;display:grid;gap:3px;margin:8px var(--settings-padding) 4px;padding:8px 14px;
+  grid-area:notice;display:grid;gap:3px;margin:8px var(--settings-padding) 4px;padding:8px 14px;
   border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--muted)
 }
-#settings-dialog>.restart-notice:not([hidden])+.settings-content>section:first-child{padding-block-start:12px}
 #settings-dialog>.restart-notice[data-state="pending"]{background:var(--surface-warning,#fff8eb);border-color:var(--line-warning,#eac883);color:var(--theme-warn,#875309)}
 .restart-notice-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;min-width:0}
 .restart-notice-heading strong{min-width:0;font-size:var(--settings-label-size);font-weight:600}

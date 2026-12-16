@@ -1423,6 +1423,8 @@ const uiI18n = (() => {
       if(!node.isConnected)return null;
       let priority=0;
       for(let owner=node;owner;owner=owner.parentElement) {
+        // All settings pages report to one footer, including background reads on inactive tabs.
+        if(owner.hidden&&node.dataset.feedbackTarget==="settings-inline-feedback"&&owner.getAttribute("role")==="tabpanel")continue;
         if(owner.hidden||(owner.tagName==="DIALOG"&&!owner.open))return null;
         if(owner.tagName==="DIALOG")priority+=20;
         if(owner.id==="sharing-inline-editor")priority+=10;

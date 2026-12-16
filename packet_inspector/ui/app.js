@@ -3034,6 +3034,41 @@ async function loadSettingsTargets(signal,refresh=false) {
   if(refresh||[...list.rows.values()].some(row=>row.busy))globalThis.InspectorConnectionControls?.poll();
   updateSettingsSaveState(false);
 }
+function bindSettingsNavigation(dialog) {
+  const nav=dialog.querySelector(".settings-nav"),content=dialog.querySelector(".settings-content");
+  const tabs=Array.from(nav.querySelectorAll('[role="tab"]'));
+  function select(tab) {
+    if(tab.getAttribute("aria-selected")==="true")return;
+    for(const item of tabs) {
+      const active=item===tab;
+      item.setAttribute("aria-selected",String(active));
+      item.toggleAttribute("focusgroupstart",active);
+      item.tabIndex=active?0:-1;
+      document.getElementById(item.dataset.panel).hidden=!active;
+    }
+    content.scrollTop=0;
+    tab.scrollIntoView({block:"nearest"});
+  }
+  for(const tab of tabs) {
+    tab.addEventListener("focus",()=>select(tab));
+    tab.addEventListener("click",()=>select(tab));
+  }
+  if(!Object.hasOwn(HTMLElement.prototype,"focusGroup"))nav.addEventListener("keydown",event=>{
+    const i=tabs.indexOf(event.target),last=tabs.length-1;
+    const next={ArrowUp:i?i-1:last,ArrowDown:i===last?0:i+1,Home:0,End:last}[event.key];
+    if(i<0||next===undefined)return;
+    event.preventDefault();
+    tabs[next].focus();
+  });
+  // Saving validates all categories, including fields that cannot receive focus while hidden.
+  content.addEventListener("invalid",event=>{
+    const panel=event.target.closest('[role="tabpanel"]');
+    if(!panel?.hidden)return;
+    select(tabs.find(tab=>tab.dataset.panel===panel.id));
+    event.target.focus();
+  },true);
+  dialog.addEventListener("close",()=>select(tabs[0]));
+}
 function cancelSettingsLoad() {
   if(!settingsOpening)return;
   settingsOpening.abort();settingsOpening=null;
@@ -4292,6 +4327,7 @@ function closeSettings() {
   $("settings-dialog").close();return discardSettingsDraft();
 }
 const openImagePreview=bindImagePreview($("image-preview-dialog"));
+bindSettingsNavigation($("settings-dialog"));
 action("settings-close",closeSettings);action("settings-restore",restoreSettings);
 action("proxy-test",testProxySettings);
 $("sharing-tab-enabled").addEventListener("change",renderSharingTabHint);
