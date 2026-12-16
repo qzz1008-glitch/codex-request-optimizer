@@ -24,7 +24,7 @@ function fixture(connected) {
     exitSaving:false,connectSaving:false,connectChecking:false,linkSaving:'',compressionTarget:null,
     compressionRevision:0,connectSource:'header',connectionResumeSeen:'',
     firstRunWindow:null,firstRunChecking:false,
-    restartNotices:{connection:(which,result)=>calls.push(['result',which,result]),render(){}},
+    restartNotices:{connection:result=>calls.push(['result',result]),render(){}},
     $:element,t:value=>value,setText:(el,value)=>{el.textContent=value;},
     uiI18n:{text:(node,value)=>{node.textContent=typeof value==='function'?value():value;}},
     el:(tag,cls,text)=>({tag,text}),
@@ -106,7 +106,7 @@ function fixture(connected) {
   assert.deepEqual(calls,[['connect-prompt','header']]);
   await context.confirmConnection();
   assert.equal(context.state.status.profile.active,true);
-  assert.equal(calls.find(call=>call[0]==='result')[1],'activate');
+  assert.deepEqual(calls.filter(call=>call[0]==='link'),[['link','activate']]);
 
   ({context,element,calls}=fixture(false));
   context.linkAction=async()=>{
@@ -114,7 +114,7 @@ function fixture(connected) {
     return {reload_required:true,loopback_proxy:{state:'repaired',changed:true}};
   };
   await context.confirmConnection();
-  assert.equal(calls.find(call=>call[0]==='result')[2].loopback_proxy.changed,true);
+  assert.equal(calls.find(call=>call[0]==='result')[1].loopback_proxy.changed,true);
 
   ({context,element,calls}=fixture(false));
   context.linkAction=async()=>{
@@ -122,7 +122,7 @@ function fixture(connected) {
     return {reload_required:true,warnings:[{file:'config.toml',provider:'optional',reason:'unsupported_upstream',detail:'非本机的上游必须使用 HTTPS'}]};
   };
   await context.confirmConnection();
-  assert.equal(calls.find(call=>call[0]==='result')[2].warnings[0].provider,'optional');
+  assert.equal(calls.find(call=>call[0]==='result')[1].warnings[0].provider,'optional');
   assert.equal(element('connect-confirm-message').hidden,true);
 
   ({context,element,calls}=fixture(false));
@@ -132,7 +132,7 @@ function fixture(connected) {
     return {reload_required:false};
   };
   await context.confirmConnection();
-  assert.equal(calls.find(call=>call[0]==='result')[2].reload_required,false,'An unchanged connection must not require another restart');
+  assert.equal(calls.find(call=>call[0]==='result')[1].reload_required,false,'An unchanged connection must not require another restart');
   assert.equal(calls.some(call=>call[0]==='message'),false,'Success belongs in the inline result');
 
   ({context,element,calls}=fixture(false));
@@ -166,16 +166,9 @@ function fixture(connected) {
   assert.deepEqual(calls.filter(call=>call[0]==='link'),[['link','restore']]);
   assert.equal(context.state.status.profile.active,false);
   assert.equal(element('compression-confirm-dialog').open,false);
-  assert.equal(calls.find(call=>call[0]==='result')[1],'restore');
+  assert.equal(calls.find(call=>call[0]==='result')[1].reload_required,true);
   assert.equal(context.compressionSaving,false);
   assert.equal(calls.some(call=>call[0]==='message'),false,'Disconnect must not create a banner');
-
-  ({context,element,buttons,calls}=fixture(true));
-  context.showConnectionFeedback('activate',{reload_required:true,wsl:{targets:[{distribution:'Ubuntu',active:true,changed:true}],
-    warnings:[{distribution:'HCE',reason:'relay_unreachable',detail:'bash: connection refused'}]}});
-  const result=calls.find(call=>call[0]==='result')[2];
-  assert.equal(result.wsl.targets[0].distribution,'Ubuntu');
-  assert.equal(result.wsl.warnings[0].detail,'bash: connection refused','WSL diagnostics stay structured');
 
   ({context,buttons}=fixture(true));
   context.state.status.provider_sync_error='OSError';
@@ -188,6 +181,7 @@ function fixture(connected) {
   context.state.status.connection_resume={id:'upgrade-1',state:'complete',result:{reload_required:true,changed:true}};
   context.renderConnectionResume();
   assert.equal(calls.filter(call=>call[0]==='result').length,1);
+  assert.equal(calls.find(call=>call[0]==='result')[1],context.state.status.connection_resume.result);
   assert.equal(calls.some(call=>call[0]==='message'),false,'Successful automatic synchronization stays quiet');
   for(const id of ['connection-resume-dialog','connection-resume-status','connection-resume-retry','connection-details'])
     assert(!html.includes(`id="${id}"`),'Removed manual synchronization controls must not return');
@@ -196,11 +190,12 @@ function fixture(connected) {
   context.state.status.connection_resume={id:'upgrade-2',state:'complete',result:{reload_required:true,changed:false}};
   context.renderConnectionResume();
   assert.equal(calls.filter(call=>call[0]==='result').length,1,'Sticky legacy flags must not create new notices');
-  context.state.status.connection_resume={id:'upgrade-3',state:'attention',result:{wsl:{warnings:[{distribution:'HCE',reason:'relay_unreachable',detail:'connection refused'}]}}};
+  context.state.status.connection_resume={id:'upgrade-3',state:'attention',result:{
+    warnings:[{provider:'optional',reason:'session_provider_migration_failed',detail:'invalid config'}]}};
   context.state.status.connection_diagnostics_supported=true;
   context.state.status.log_dir='C:/fixture/logs';
   context.renderConnectionResume();
-  assert(calls.filter(call=>call[0]==='result')[1][2].wsl.warnings[0].detail.includes('connection refused'));
+  assert.equal(calls.filter(call=>call[0]==='result')[1][1].warnings[0].detail,'invalid config');
   assert.equal(calls.some(call=>call[0]==='message'),false,'Connection failures are presented by the header badge');
   assert(!html.includes('id="notice-diagnostics"'),'Diagnostic downloads have no UI entry');
   context.renderConnectionResume();

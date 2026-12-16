@@ -116,7 +116,7 @@ async function run() {
   assert.deepEqual(await page.evaluate(()=>calls.map(call=>call[1].target)),['settings','connection']);
   await load(page,{restart_notice:await page.evaluate(()=>statusData.restart_notice)});
   assert(await connection.isHidden(),'Acknowledgements persist after loading the relay snapshot');cases++;
-  await page.evaluate(()=>notice.connection('activate',{restart_notice:{revision:7,items:[
+  await page.evaluate(()=>notice.connection({restart_notice:{revision:7,items:[
     {key:'connection',target:'chatgpt',group:'connection'},{key:'wsl',target:'wsl',scope:'Ubuntu'}
   ]}}));
   assert(await connection.isVisible());assert(await settingsDot.isHidden());
@@ -124,7 +124,7 @@ async function run() {
   assert(await connection.isHidden());assert(await settingsDot.isHidden(),'WSL does not create local dots');cases++;
 
   await load(page,{data_dir:'wsl-index'});
-  await page.evaluate(()=>notice.connection('activate',{restart_notice:{revision:1,items:[]},
+  await page.evaluate(()=>notice.connection({restart_notice:{revision:1,items:[]},
     wsl:{targets:[{distribution:'Ubuntu',changed:true,reload_required:false,migrated_sessions:1}]}}));
   assert.equal(await page.locator('#restart-notice-open').getAttribute('data-visible'),'false','WSL metadata alone needs no reload');cases++;
 
@@ -132,7 +132,7 @@ async function run() {
   await page.evaluate(()=>{
     const result={reload_required:true,local_reload_required:false,wsl:{targets:[{distribution:'Ubuntu',active:true,changed:true}],
       warnings:[{distribution:'HCE',reason:'relay_unreachable',detail:'bash: connection refused'}]},warnings:[{provider:'<img onerror=alert(1)>',file:'custom/config.toml',reason:'unsupported_upstream',detail:'HTTPS required'}]};
-    statusData.wsl_connection=result.wsl;statusData.provider_warnings=result.warnings;notice.connection('activate',result);renderConnectionResume();
+    statusData.wsl_connection=result.wsl;statusData.provider_warnings=result.warnings;notice.connection(result);renderConnectionResume();
   });
   assert(await settingsDot.isHidden()&&await connection.isHidden(),'WSL alone does not require a local restart');
   assert.equal(await page.locator('#restart-notice-chatgpt').evaluate(node=>node.hidden),true);

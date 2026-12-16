@@ -33,9 +33,6 @@ class Host:
     identity: str | None = None
     address: str | None = field(default=None, compare=False)
 
-    def row(self):
-        return {"id": self.id, "kind": "ssh", "name": self.name}
-
 
 def _destination(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[\w.@:[\]-]{1,255}", value)) and not value.startswith("-")
@@ -95,8 +92,7 @@ def saved_hosts(codex_home, ssh_config, *, config_hash=None):
         alias = row.get("alias")
         alias = alias.strip() if isinstance(alias, str) else ""
         destination = alias or row.get("hostname")
-        if (not isinstance(identity, str) or not identity.startswith("remote-ssh-")
-                or identity.startswith("remote-ssh-manual:") or not _destination(destination)):
+        if not isinstance(identity, str) or not identity.startswith("remote-ssh-") or not _destination(destination):
             continue
         # Match Codex's SSH argv: an alias owns its OpenSSH options; only
         # destinations without an alias receive explicit -i / -p options.
@@ -265,15 +261,12 @@ class Connections:
         except Exception as exc:
             return {"state": "error", "error": type(exc).__name__, "can_connect": False, "can_disconnect": False}
 
-    def hosts(self, *, config_hash=None):
-        return saved_hosts(self.codex_home, self.ssh_config, config_hash=config_hash)
-
     def _discover(self):
         config_hash = hashlib.sha256()
         # A cached tunnel or image target does not grant access after removal.
         set_hosts = getattr(self.transport, "set_hosts", None)
         try:
-            hosts = self.hosts(config_hash=config_hash)
+            hosts = saved_hosts(self.codex_home, self.ssh_config, config_hash=config_hash)
         except ValueError:
             if set_hosts:
                 set_hosts(())
@@ -296,7 +289,8 @@ class Connections:
             hint = self.origins.get(identity, {})
             if host and isinstance(hint, dict) and hint.get("destination") == host.destination and hint.get("port") == host.port:
                 entry.setdefault("origin", hint.get("origin", ""))
-            entry.update(host=host, ssh_revision=ssh_revision, **(host.row() if host else {"name": "本机", "kind": "local"}))
+            entry.update(host=host, ssh_revision=ssh_revision, name=host.name if host else "本机",
+                         kind="ssh" if host else "local")
 
     def _remember_origin(self, host, result):
         origin = result.get("origin")

@@ -378,10 +378,9 @@ async function checkServerSettings(context){
       state.status={...state.status,storage_dir_supported:true,
         storage_dir:'C:/local',linux_data_directories:{'offline':'/saved'}};
       state.statusUpdatedAt=Date.now();
-      const wsl={kind:'wsl',distribution:'Ubuntu',name:'WSL · Ubuntu',id:'wsl:test',state:'disconnected'};
-      const ssh={kind:'ssh',name:'tester@lab:2202',id:'remote-ssh-manual:lab',manual:true,state:'disconnected'};
       window.serverWrites=[];window.serverOps=[];window.detections=0;
-      window.testDevices=[wsl,ssh,{kind:'ssh',id:'remote-ssh-codex-managed:lab',name:'lab',state:'disconnected'}];
+      window.testDevices=[{kind:'local',id:'local',name:'本机',state:'disconnected'},
+        {kind:'ssh',id:'remote-ssh-codex-managed:lab',name:'lab',state:'disconnected'}];
       const previous=api;
       api=async(path,data,signal)=>{
         if(path.startsWith('/api/connections')){
@@ -409,7 +408,7 @@ async function checkServerSettings(context){
     assert.equal(await page.locator('#linux-settings-title').textContent(),'SSH 连接');
     assert.equal(await page.locator('#server-detect-note').textContent(),'检测 ChatGPT 中配置的 SSH 服务器');
     assert.equal(await detect.getAttribute('type'),'button');
-    assert.equal(await page.locator('#server-add,#server-address,#server-editor,.server-remove').count(),0);
+    assert.equal(await page.locator('#server-targets button').count(),1);
     assert.equal(await rows.count(),1);
     const lab=rows.first();
     assert.equal(await lab.locator('h4').textContent(),'lab');
@@ -465,7 +464,7 @@ async function checkServerSettings(context){
           controls.slice(i+1).every(b=>a.right<=b.left+1||a.bottom<=b.top+1));
       })),`Device controls overlap at ${width}px`);
     }
-    await page.evaluate(()=>testDevices.splice(2));
+    await page.evaluate(()=>testDevices.splice(1));
     await detect.click();
     await page.locator('#server-empty').waitFor();
     assert.equal(await rows.count(),0);

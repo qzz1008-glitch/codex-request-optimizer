@@ -787,7 +787,6 @@ const uiI18n = (() => {
     "检测中…":"Detecting…",
     "已检测到 {count} 台服务器":"Servers detected: {count}",
     "暂无 SSH 连接":"No SSH connections",
-    "请在 ChatGPT 中管理 SSH 连接。":"Manage SSH connections in ChatGPT.",
     "待重连":"Reconnect needed",
     "记录设置":"Record settings",
     "保存记录设置":"Save record settings",

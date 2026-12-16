@@ -1,10 +1,5 @@
 "use strict";
 
-// Older workers can still report manual hosts and directly managed distributions.
-function chatGptSshTarget(row) {
-  return row.kind==="ssh"&&typeof row.id==="string"&&!row.manual&&!row.id.startsWith("remote-ssh-manual:");
-}
-
 globalThis.InspectorConnections = {
   create({request,onDevicesChange}) {
     const get=id=>document.getElementById(id), tr=value=>uiI18n.t(value);
@@ -18,7 +13,7 @@ globalThis.InspectorConnections = {
     const nativeHints=nativePopover&&"interestForElement" in HTMLButtonElement.prototype&&CSS.supports("position-area: right");
     let hintId=0;
     const nodes=new Map(), confirmNodes=new Map(), pending=new Map(), reconnectPrompts=new Map();
-    let rows=[],hasServers=false,discovering=false,loading=false,pollAgain=false,submitting=false,catalogError="",revision="",timer=null;
+    let rows=[],hasServers=false,loading=false,pollAgain=false,submitting=false,catalogError="",revision="",timer=null;
     let mode=null,openTimer=null,closeTimer=null,focusOnOpen=false;
     let plan=null,finished=false,disposed=false;
     const text=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
@@ -29,11 +24,10 @@ globalThis.InspectorConnections = {
     const desired=action=>action==="activate"?"connected":"disconnected";
     const operationError=(row,action)=>row.error||(action==="reconnect"?row.codex_reconnect?.error:"");
     const completed=(row,action)=>action==="reconnect"?row.codex_reconnect?.state==="reloaded":row.state===desired(action);
-    const unavailable=row=>row.state==="offline"||row.unavailable;
-    const needsReconnect=row=>row.reload_required&&!row.error&&!unavailable(row);
+    const needsReconnect=row=>row.reload_required&&!row.error;
     const pendingLabels={connection:"Codex 接入",capacity_retry:"容量重试次数",image_analysis_mode:"图片解析",unrecorded:"设置项未记录"};
     function pendingTooltip(row) {
-      if(!row.reload_required||row.id==="local"||unavailable(row))return "";
+      if(!row.reload_required)return "";
       const pending=new Set(Array.isArray(row.pending_settings)?row.pending_settings:[]);
       const names=Object.entries(pendingLabels).filter(([key])=>pending.has(key)).map(([,label])=>tr(label));
       return [tr("待重连生效设置："),...(names.length?names:[tr("设置项未记录")]).map(name=>"• "+name)].join("\n");
@@ -46,7 +40,6 @@ globalThis.InspectorConnections = {
       return value+(row.warning_count?" · "+tr("部分配置未完成，请检查此设备的接入详情。"):"");
     }
     function statusIndicator(row,reload) {
-      if(row.state==="offline")return {kind:"offline",message:stateText(row)};
       const error=row.error||row.codex_reconnect?.error;
       if(error||row.state==="error")return {kind:"error",message:[
         tr(row.error||row.state==="error"?"接入异常":"重连结果未确认"),error?tr(error):"",reload].filter(Boolean).join("\n")};
@@ -113,7 +106,7 @@ globalThis.InspectorConnections = {
     }
     function render() {
       servers.hidden=!hasServers;
-      const pendingRemote=rows.some(row=>row.reload_required&&!unavailable(row));
+      const pendingRemote=rows.some(row=>row.reload_required);
       servers.classList.toggle("needs-reconnect",pendingRemote);
       if(pendingRemote)servers.setAttribute("aria-description",tr("有设备需要重新连接 Codex"));
       else servers.removeAttribute("aria-description");
@@ -124,7 +117,6 @@ globalThis.InspectorConnections = {
         const stateLabel=row.busy?stateText(row):indicator.message;
         value.label.dataset.status=indicator.kind;
         value.label.dataset.hint=row.busy||indicator.kind?stateLabel:"";
-        value.root.dataset.state=row.error?"error":row.state;
         value.root.setAttribute("aria-busy",String(!!row.busy));
         value.buttons.setAttribute("aria-label",row.name);
         value.buttons.setAttribute("aria-description",stateLabel);
@@ -133,11 +125,10 @@ globalThis.InspectorConnections = {
           button.setAttribute("aria-label",tr(label));
           button.dataset.hint=uiI18n.language==="en"?(action==="activate"?"Connect":"Disconnect"):label;
           button.setAttribute("aria-pressed",String(row.state===desired(action)&&!row.error));
-          button.disabled=!!unavailable(row)||busy(row)||submitting||(row.state===desired(action)&&!row.error);
+          button.disabled=busy(row)||submitting||(row.state===desired(action)&&!row.error);
         }
-        value.reconnect.disabled=!!unavailable(row);
         const nativeHint=row.codex_reconnect?.error||row.codex_reconnect?.warning;
-        const description=unavailable(row)?stateLabel:[pending,tr(nativeHint||"")].filter(Boolean).join("\n");
+        const description=[pending,tr(nativeHint||"")].filter(Boolean).join("\n");
         reconnectHint(value,pending,description);
       }
       const note=get("connection-devices-status");
@@ -161,7 +152,7 @@ globalThis.InspectorConnections = {
       const failed=finished&&selected.some(row=>operationError(row,plan.action)||!completed(row,plan.action));
       const followup=plan.followup&&!plan.submitted;
       applyButton.hidden=finished&&!failed;
-      applyButton.disabled=submitting||running||selected.some(busy)||selected.some(unavailable)||!!catalogError;
+      applyButton.disabled=submitting||running||selected.some(busy)||!!catalogError;
       text(applyButton,tr(submitting||running?"正在执行…":failed?"重试":followup?"立即重连":
         plan.action==="reconnect"?"确认重新连接":plan.action==="activate"?"确认接入":"确认断开"));
       text(cancelButton,tr(finished?"完成":running?"关闭":followup?"稍后重连":"取消"));
@@ -226,7 +217,7 @@ globalThis.InspectorConnections = {
     function schedule() {
       clearTimeout(timer);
       if(disposed)return;
-      if(discovering||pending.size||rows.some(row=>row.busy))timer=setTimeout(poll,700);
+      if(pending.size||rows.some(row=>row.busy))timer=setTimeout(poll,700);
       else if(isOpen()||dialog.open)timer=setTimeout(poll,15000);
     }
     async function poll() {
@@ -238,8 +229,7 @@ globalThis.InspectorConnections = {
       try {
         const value=await request("/api/connections");
         if(!Array.isArray(value.targets))throw Error(tr("无法读取设备接入状态。"));
-        discovering=!!value.discovering;
-        rows=value.targets.filter(chatGptSshTarget);
+        rows=value.targets.filter(row=>row.kind==="ssh");
         hasServers=rows.length>0;catalogError=value.error||"";revision=value.revision;
         if(!hasServers)hide();
         for(const [id,{operationId,action}] of observed) {
@@ -253,7 +243,6 @@ globalThis.InspectorConnections = {
         }
         if(plan?.submitted&&!plan.targets.some(row=>pending.has(row.id)))finished=true;
       } catch(error) {
-        discovering=false;
         catalogError=error.message;
       }
       finally {
@@ -283,7 +272,7 @@ globalThis.InspectorConnections = {
       if(fromSettings){
         if(!get("settings-dialog").open)return;
         if(catalogError)throw Error(catalogError);
-        if(!target||unavailable(target)||action!=="reconnect"&&completed(target,action)&&!target.error)
+        if(!target||action!=="reconnect"&&completed(target,action)&&!target.error)
           throw Error(tr("设备状态已变化，请刷新后检查操作结果。"));
       }
       if(!target||(catalogError&&action!=="reconnect")){show();return;}
@@ -485,7 +474,7 @@ globalThis.InspectorRestartNotice = {
       }
       adopt(s.restart_notice);
     }
-    function connection(which,result={}) {
+    function connection(result) {
       error="";
       details={warnings:result.warnings};
       adopt(result.restart_notice);
@@ -2153,9 +2142,6 @@ function renderCompressionMode() {
   setText($("compression-confirm-apply"),t(compressionTarget==="disconnected"?(compressionSaving?"正在取消接入…":"确认断开"):(compressionSaving?"正在切换…":"确认断开")));
   if(!connected&&!compressionSaving&&$("compression-confirm-dialog").open)cancelCompressionChange();
 }
-function showConnectionFeedback(which,result={}) {
-  restartNotices.connection(which,result);
-}
 function requestCompressionChange(mode) {
   if(mode==="connected")return requestConnection("header");
   const s=state.status,dialog=$("compression-confirm-dialog");
@@ -2185,7 +2171,7 @@ async function confirmCompressionChange() {
   try {
     const result=await applyLinkAction("restore");
     $("compression-confirm-dialog").close();compressionTarget=null;
-    showConnectionFeedback("restore",result);
+    restartNotices.connection(result);
     renderStatus();
   } catch(error) {
     uiI18n.text($("compression-confirm-message"),error.message);
@@ -2209,9 +2195,7 @@ function renderConnectionResume() {
   if(event.id===connectionResumeSeen)return;
   const result=event.result||{};
   if(result.changed||event.state==="attention"||result.restart_notice?.items?.length) {
-    const wslChanged=result.wsl?.targets?.some(row=>row.changed);
-    restartNotices.connection("activate",{...result,
-      local_reload_required:result.local_reload_required??(!!result.changed&&!wslChanged)});
+    restartNotices.connection(result);
   }
   rememberConnectionResume();
 }
@@ -2284,7 +2268,7 @@ async function confirmConnection() {
     const result=await linkAction("activate");
     if(!state.status.profile.active)throw Error("接入未完成，请检查 Codex 配置后重试。");
     $("connect-confirm-dialog").close();connectSource=null;
-    showConnectionFeedback("activate",result);
+    restartNotices.connection(result);
   } catch(error) {
     uiI18n.text($("connect-confirm-message"),error.message);$("connect-confirm-message").hidden=false;
   } finally {connectSaving=false;renderConnectionActions();renderConnectPrompt();}
@@ -2445,13 +2429,13 @@ async function detectServers() {
   }
 }
 function serverItemState(card,device) {
-  const {name,state,busy,unavailable,reload_required:reload,action}=device;
+  const {name,state,busy,reload_required:reload,action}=device;
   const connected=state==="connected";
   const error=device.error||device.codex_reconnect?.error;
   const status=card.querySelector(".server-state");
   const progress={activate:"正在接入…",restore:"正在断开…",reconnect:"正在重新连接…"};
   const [color,message]=busy?["busy",progress[action]||"正在检查…"]:
-    device.error||state==="error"||unavailable?["error","接入异常"]:
+    device.error||state==="error"?["error","接入异常"]:
     error?["error","重连结果未确认"]:
     reload?["pending","待重连"]:connected?["connected","已接入"]:
     ["idle",state==="disconnected"?"已断开":"待检查"];
@@ -2464,13 +2448,8 @@ function serverItemState(card,device) {
   const field=card.querySelector("input");
   if(issue.hidden)field.removeAttribute("aria-describedby");
   else field.setAttribute("aria-describedby",issue.id);
-  const canManage=!unavailable;
   const actions=card.querySelector(".server-actions");
-  const visible={
-    activate:canManage&&!connected,
-    reconnect:canManage&&(connected||reload),
-    restore:canManage&&(connected||state==="error")
-  };
+  const visible={activate:!connected,reconnect:connected||reload,restore:connected||state==="error"};
   const labels=uiI18n.language==="en"
     ?{activate:"Connect",reconnect:"Reconnect",restore:"Disconnect"}
     :{activate:"接入",reconnect:"重连",restore:"断开"};
@@ -2481,7 +2460,6 @@ function serverItemState(card,device) {
     setText(button,labels[key]);
     button.setAttribute("aria-label",labels[key]+" · "+name);
   }
-  actions.hidden=!Object.values(visible).some(Boolean);
 }
 function refreshServerCards() {
   for(const card of $("linux-storage-targets").querySelectorAll(".server-device")){
@@ -2490,10 +2468,9 @@ function refreshServerCards() {
     if(device)serverItemState(card,device);
   }
 }
-function syncServerStates(devices) {
+function syncServerStates(current) {
   const list=serverList;
   if(!settingsEditing||!list?.ready||list.request)return;
-  const current=devices.filter(chatGptSshTarget);
   if(current.length!==list.rows.size||current.some(row=>list.rows.get(row.id)?.name!==row.name)){
     renderLinuxStorageTargets({targets:current},JSON.parse(linuxStorageDraft()));
     updateSettingsSaveState(false);
@@ -2511,7 +2488,7 @@ async function serverAction(id,action) {
   catch(error){if(serverList===list)serverFeedback(t(error.message),true);}
 }
 function renderLinuxStorageTargets(remote,values=state.status.linux_data_directories) {
-  const targets=new Map((remote?.targets||[]).filter(chatGptSshTarget).map(row=>[row.id,row]));
+  const targets=new Map((remote?.targets||[]).filter(row=>row.kind==="ssh").map(row=>[row.id,row]));
   if(serverList)serverList.rows=targets;
   const list=$("linux-storage-targets"),rows=[];
   list.hidden=!targets.size;

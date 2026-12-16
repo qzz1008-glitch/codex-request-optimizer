@@ -53,19 +53,18 @@ class ConnectionResumeTests(unittest.TestCase):
         self.server.sync_providers()
         self.acknowledge_local()
 
-    def test_upgrade_ignores_legacy_targets_and_preserves_saved_data_directories(self):
-        directories = {"wsl:ubuntu": "/srv/old", "remote-ssh-manual:lab": "/srv/lab"}
-        legacy = {**self.server.settings, "server_targets": {"wsl": ["Ubuntu"], "ssh": ["lab"]},
-                  "linux_data_directories": directories}
-        self.server.settings_path.write_text(json.dumps(legacy), encoding="utf8")
+    def test_upgrade_preserves_096_data_directories_without_connecting_to_them(self):
+        directories = {"wsl:" + "a" * 24: "/srv/old", "remote-ssh-codex-managed:lab": "/srv/lab"}
+        settings = {**self.server.settings, "linux_data_directories": directories}
+        self.server.settings_path.write_text(json.dumps(settings), encoding="utf8")
         upgraded = self.make_server()
-        self.assertNotIn("server_targets", upgraded.settings)
         self.assertEqual(upgraded.settings["linux_data_directories"], directories)
         with patch.object(upgraded.connections, "transport") as transport:
             transport.needs_resume.return_value = True
             upgraded.connections.resume()
             rows = upgraded.connections.snapshot(refresh=True)["targets"]
             self.assertEqual([row["id"] for row in rows], ["local"])
+            transport.set_hosts.assert_called_with([])
             transport.assert_not_called()
 
     def test_connected_startup_retains_settings_without_external_probes(self):

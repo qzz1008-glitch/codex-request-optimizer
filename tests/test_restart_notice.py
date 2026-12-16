@@ -236,13 +236,12 @@ class RestartNoticeApiTests(unittest.TestCase):
         notices.mark("wsl", target="wsl", scope="Ubuntu")
         current = notices.mark("wsl", target="wsl", scope="Debian")
         path = "/api/restart-notice"
-        for body in [{"target": "wsl-device"}, {"target": "wsl-device", "scope": ""},
-                     {"target": "settings", "scope": "Ubuntu"}, {"target": "unknown"}]:
+        for body in [{"target": "settings", "scope": "Ubuntu"}, {"target": "unknown"}]:
             self.assertEqual(self.api(path, {**body, "revision": current["revision"]}, port=self.ui.port)[0], 400)
         for body, expected in [
             ({"target": "settings"}, ["Debian", "Ubuntu", "connection"]),
-            ({"target": "wsl-device", "scope": "Ubuntu"}, ["Debian", "connection"]),
-            ({"target": "connection"}, ["Debian"]),
+            ({"target": "connection"}, ["Debian", "Ubuntu"]),
+            ({"target": "wsl"}, []),
         ]:
             code, current = self.api(path, {**body, "revision": current["revision"]}, port=self.ui.port)
             self.assertEqual(code, 200)

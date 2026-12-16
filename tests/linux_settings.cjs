@@ -34,8 +34,7 @@ let browser,cases=0;
     $('storage-limit').value=500;$('packet-limit').value=10000;
     $('settings-dialog').showModal();
   });
-  await page.addScriptTag({content:source.slice(source.indexOf('function chatGptSshTarget('),source.indexOf('globalThis.InspectorConnections ='))+
-    source.slice(source.indexOf('function renderSettingsIndicator('),source.indexOf('const $ = (id)'))+
+  await page.addScriptTag({content:source.slice(source.indexOf('function renderSettingsIndicator('),source.indexOf('const $ = (id)'))+
     '\n'+source.slice(source.indexOf('function setText('),source.indexOf('function renderNodeKey('))+
     '\n'+source.slice(source.indexOf('function imageAnalysisMode('),source.indexOf('function fillZstdLevel('))+
     '\n'+source.slice(source.indexOf('function storageDirectoryBytes('),source.indexOf('function fillDirectoryOpenButtons('))+
@@ -109,7 +108,7 @@ let browser,cases=0;
     settingsEditing=false;settingsBaseline=null;
     renderLinuxStorageTargets({targets:[{kind:'ssh',id:'ssh-build',name:'192.0.2.10',
       image_storage:{data_dir:'~/saved',directory:'/home/test/saved/images',error:'Storage error'}},
-      {kind:'wsl',id:'wsl:ubuntu',name:'Ubuntu'},
+      {kind:'local',id:'local',name:'local'},
       {kind:'ssh',id:'remote-ssh-discovered:wsl-local',name:'wsl-local',
        image_storage:{data_dir:'',directory:'/home/test/.cache/codex-request-optimizer/images'}}]});
     fillImageAnalysisMode();settingsBaseline=readSettingsDraft();settingsEditing=true;updateSettingsSaveState();

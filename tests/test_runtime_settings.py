@@ -45,9 +45,9 @@ class RuntimeSettingsTests(unittest.TestCase):
             while not ssh.called and time.monotonic() < deadline:
                 time.sleep(.01)
             self.assertEqual(ssh.call_args.args[0].id, identity)
-            self.assertEqual(self.api("/api/connections", {"action": "detect", "kind": "ssh", "name": "other"})[0], 400)
-            self.assertEqual(self.api("/api/settings", {"server_targets": {"ssh": ["other"]}})[0], 400)
-            self.assertNotIn("server_targets", self.server.settings)
+            self.assertEqual(self.api("/api/connections", {
+                "action": "activate", "targets": ["remote-ssh-discovered:other"], "revision": snapshot["revision"]
+            })[0], 400)
             state.clear()
             _, refreshed = self.api("/api/connections?refresh=1")
             self.assertEqual([row["id"] for row in refreshed["targets"]], ["local"])

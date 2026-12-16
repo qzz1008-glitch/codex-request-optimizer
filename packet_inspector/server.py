@@ -137,7 +137,6 @@ def retention_settings(saved):
 
 def protection_settings(saved, *, default_enabled=False):
     values = dict(saved)
-    values.pop("server_targets", None)  # Remote inventory belongs to ChatGPT.
     values.pop("request_compression", None)  # Legacy analysis/optimization modes.
     values.pop("image_upload_optimization_enabled", None)
     if "packet_size_protection_enabled" not in values:
@@ -315,7 +314,7 @@ class InspectorServer(ThreadingHTTPServer):
                                        transport=self.remote_relays,
                                        cache_path=self.cache_dir / "remote-connections.json")
         ssh_labels = (SshSessionLabels(self.remote_relays, self.connections.codex_home, self.connections.ssh_config,
-                                       updates=self.session_label_updates, host_source=self.connections.hosts)
+                                       updates=self.session_label_updates)
                       if self.remote_relays is not None else None)
         self.session_summaries = SessionSummaries(self.token_windows, ssh_labels=ssh_labels,
                                                   ssh_origins=ssh_labels.route_origins if ssh_labels else None)
@@ -1065,14 +1064,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self.server.restart_notices.snapshot(port_pending=bool(entry_port["pending"] or entry_port.get("error"))))
         elif path == "/api/restart-notice" and self.command == "POST":
             data = json.loads(self._body(8192))
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) or data.keys() - {"target", "revision"}:
                 raise ValueError("invalid restart notice acknowledgement")
-            target = data.get("target")
-            if target == "wsl-device" and not data.get("scope"):
-                raise ValueError("invalid restart notice scope")
             with self.server.provider_guard, self.server.guard:
                 result = self.server.restart_notices.acknowledge(
-                    "wsl" if target == "wsl-device" else target, data.get("revision"), scope=data.get("scope"),
+                    data.get("target"), data.get("revision"),
                     port_pending=port_status(self.server.data_dir, self.server.public_port)["pending"])
             self._json(200, result)
         elif path == "/api/sharing" and self.command == "GET":
@@ -1309,8 +1305,6 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 candidate = dict(self.server.settings)
                 candidate.update(checked_paths)
-                if "server_targets" in data:
-                    raise ValueError("请在 ChatGPT 中管理 SSH 连接。")
                 if "linux_data_directories" in data:
                     candidate["linux_data_directories"] = linux_data_directories(
                         data["linux_data_directories"], previous=self.server.settings["linux_data_directories"]

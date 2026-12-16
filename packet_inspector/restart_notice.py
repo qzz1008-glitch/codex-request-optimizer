@@ -194,18 +194,15 @@ class RestartNotices:
                 self.error = True
             return self.snapshot()
 
-    def acknowledge(self, target, revision, *, port_pending=False, scope=None):
+    def acknowledge(self, target, revision, *, port_pending=False):
         # A detected app restart covers both local groups. Use distinct targets
         # for manual dismissal so older servers cannot silently clear both.
         if target not in ("chatgpt", "connection", "settings", "wsl") or type(revision) is not int:
             raise ValueError("invalid restart notice acknowledgement")
-        if scope is not None and (target != "wsl" or not isinstance(scope, str) or not 0 < len(scope) <= 160):
-            raise ValueError("invalid restart notice scope")
-
         def matches(row):
             if target == "chatgpt":
                 return row["target"] == "chatgpt"
-            return self._group(row) == target and (scope is None or row["scope"] == scope)
+            return self._group(row) == target
 
         with self.guard:
             if self.pending:

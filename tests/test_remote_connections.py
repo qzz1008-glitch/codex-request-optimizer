@@ -91,7 +91,7 @@ class RemoteConnectionsTests(unittest.TestCase):
     def test_only_referenced_aliases_count_towards_the_limit(self):
         self.ssh.write_text("".join(f"Host unrelated-{i}\n" for i in range(80)) + "Host wsl-local\n", encoding="utf8")
         self.catalog([])
-        self.assertEqual(self.manager.hosts(), [])
+        self.assertEqual(saved_hosts(self.home, self.ssh), [])
         identity = "remote-ssh-discovered:wsl-local"
         self.catalog([], **{"remote-projects": [{"hostId": identity}]})
         self.remote_active[identity] = False
@@ -122,17 +122,16 @@ class RemoteConnectionsTests(unittest.TestCase):
                       {"hostId": "remote-ssh-codex-managed:z", "hostname": "valid", "sshPort": True}])
         self.assertEqual(len(saved_hosts(self.home, self.ssh)), 2)
 
-    def test_removed_and_manual_entries_cannot_be_used_for_any_action(self):
+    def test_removed_hosts_cannot_be_used_for_any_action(self):
         key = self.rows[0]["hostId"]
         self.remote_active[key] = True
         self.settled()
         self.remote_calls.clear()
-        self.catalog([{"hostId": "remote-ssh-manual:old", "hostname": "old"}])
+        self.catalog([])
         self.manager.refresh_images()
-        for identity in (key, "remote-ssh-manual:old", "wsl:ubuntu"):
-            for action in ("activate", "restore", "reconnect"):
-                with self.assertRaisesRegex(ValueError, "设备列表已变化"):
-                    self.manager.apply([identity], action)
+        for action in ("activate", "restore", "reconnect"):
+            with self.assertRaisesRegex(ValueError, "设备列表已变化"):
+                self.manager.apply([key], action)
         self.assertEqual(list(self.settled()), ["local"])
         self.assertEqual(self.remote_calls, [])
 
