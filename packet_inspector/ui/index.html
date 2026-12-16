@@ -837,9 +837,12 @@
       </div>
     </section>
     <section id="linux-settings" role="tabpanel" aria-labelledby="linux-settings-tab" hidden>
-      <div class="server-heading">
-        <span id="server-detect-note" class="settings-note">检测 ChatGPT 中配置的 SSH 服务器</span>
-        <div id="server-targets">
+      <div class="settings-row">
+        <div class="settings-caption">
+          <span class="settings-key">远程主机</span>
+          <span id="server-detect-note" class="settings-note">检测 ChatGPT 中配置的 SSH 服务器</span>
+        </div>
+        <div class="settings-controls" id="server-targets">
           <button id="server-detect" type="button" aria-describedby="server-detect-note">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M3 12h18"/></svg>
             <span id="server-detect-label">检测</span>
@@ -847,27 +850,30 @@
         </div>
       </div>
       <p id="server-targets-message" data-feedback-inline class="help muted" role="status" hidden></p>
-      <p id="server-empty" hidden>暂无 SSH 连接</p>
+      <div id="server-empty" role="status" hidden>
+        <svg viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+          <rect x="5" y="7" width="38" height="29" rx="5"/>
+          <path d="m14 16 5 5-5 5m10 0h8M17 41h14"/>
+        </svg>
+        <strong>暂无 SSH 连接</strong>
+        <p class="settings-note">在 ChatGPT 中添加 SSH 连接后，点击“检测”</p>
+      </div>
       <ul id="linux-storage-targets" aria-labelledby="linux-settings-tab" hidden></ul>
       <template id="server-item">
-        <li><article class="server-device">
-          <header>
-            <span class="server-kind">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path class="server-ssh-icon" d="M5 3h14q2 0 2 2v4q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Zm0 10h14q2 0 2 2v4q0 2-2 2H5q-2 0-2-2v-4q0-2 2-2ZM7 7h1m-1 10h1"/>
-              </svg>
-              <span>SSH</span>
-            </span>
-            <h4 data-hint-overflow></h4>
-            <span class="server-state"></span>
-            <div class="server-actions">
-              <button type="button" data-action="activate"></button>
-              <button type="button" data-action="reconnect"></button>
-              <button type="button" data-action="restore"></button>
-            </div>
+        <li><article class="server-device settings-row settings-wide-row">
+          <header class="settings-caption">
+            <h4 class="settings-key" data-hint-overflow></h4>
+            <span class="server-state settings-note"></span>
           </header>
-          <div class="storage-directory-row">
-            <label></label>
+          <div class="settings-controls server-actions">
+            <div class="connection-device-actions" role="group">
+              <button type="button" data-action="restore"></button>
+              <button type="button" data-action="activate"></button>
+            </div>
+            <button type="button" data-action="reconnect"></button>
+          </div>
+          <div class="settings-subrow storage-directory-row">
+            <label class="settings-subkey"></label>
             <input type="text" data-settings-field="linux_data_directories" maxlength="1024" spellcheck="false" autocomplete="off" autocapitalize="none" autocorrect="off">
           </div>
           <p class="server-error help error" hidden></p>

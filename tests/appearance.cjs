@@ -457,6 +457,25 @@ async function checkServerSettings(context){
     assert.equal(await rows.count(),1);
     const lab=rows.first();
     assert.equal(await lab.locator('h4').textContent(),'lab');
+    const serverToggle=lab.locator('.connection-device-actions');
+    assert.equal(await serverToggle.getAttribute('aria-labelledby'),await lab.locator('h4').getAttribute('id'));
+    assert.deepEqual(await lab.locator('.server-actions button').evaluateAll(buttons=>buttons.map(b=>b.dataset.action)),
+      ['restore','activate','reconnect']);
+    assert.deepEqual(await serverToggle.locator('button').evaluateAll(buttons=>buttons.map((b,i)=>[
+      b.querySelector('svg').isEqualNode(document.querySelector(i?'#compression-connect svg':'#compression-disconnect svg')),
+      b.getAttribute('aria-pressed'),b.disabled,b.getAttribute('aria-label')
+    ])),[[true,'true',true,'断开 · lab'],[true,'false',false,'接入 · lab']]);
+    assert(await lab.locator('[data-action=reconnect]').isDisabled());
+    assert(await lab.evaluate(card=>{
+      const rect=selector=>card.querySelector(selector).getBoundingClientRect();
+      const heading=document.querySelector('#linux-settings .settings-key').getBoundingClientRect();
+      const detect=document.querySelector('#server-detect').getBoundingClientRect();
+      const list=getComputedStyle(card.closest('ul'));
+      return list.borderLeftWidth==='0px'&&list.borderRightWidth==='0px'&&getComputedStyle(card,'::before').height==='1px'
+        &&Math.abs(rect('h4').left-heading.left)<1&&Math.abs(rect('label').left-heading.left-18)<1
+        &&getComputedStyle(card.querySelector('.settings-subrow'),'::before').content==='none'
+        &&[rect('input'),rect('[data-action=reconnect]')].every(item=>Math.abs(item.right-detect.right)<1);
+    }),'SSH rows share the normal settings edges and have only a divider');
     await lab.locator('input').fill('relative/path');
     await page.locator('.settings-nav [data-panel="general-settings"]').click();
     await page.locator('#settings-save').click();
@@ -501,6 +520,22 @@ async function checkServerSettings(context){
       [['activate','remote-ssh-discovered:wsl-local']]);
     await page.locator('#devices-confirm-cancel').click();
     assert.equal(await ssh.locator('.server-state').textContent(),'待重连');
+    assert.equal(await activate.getAttribute('aria-pressed'),'true');
+    assert(await activate.isDisabled());
+    const restore=ssh.locator('[data-action=restore]'),reconnect=ssh.locator('[data-action=reconnect]');
+    assert(await restore.isEnabled()&&await reconnect.isEnabled());
+    await reconnect.click();
+    await page.locator('#devices-confirm-apply').click();
+    await page.waitForFunction(()=>document.querySelector('#devices-confirm-apply').hidden);
+    await page.locator('#devices-confirm-cancel').click();
+    assert.equal(await ssh.locator('.server-state').textContent(),'已接入');
+    await restore.click();
+    await page.locator('#devices-confirm-apply').click();
+    await page.locator('#devices-confirm-title').filter({hasText:'现在重新连接 Codex？'}).waitFor();
+    await page.locator('#devices-confirm-cancel').click();
+    assert.equal(await restore.getAttribute('aria-pressed'),'true');
+    assert(await restore.isDisabled()&&await activate.isEnabled()&&await reconnect.isEnabled());
+    assert.deepEqual(await page.evaluate(()=>serverOps.map(op=>op.action)),['activate','reconnect','restore']);
     assert.equal(await lab.locator('input').inputValue(),'/still-a-draft');
     await page.evaluate(async()=>{
       await setInterfaceLanguage('en',{persist:false});
@@ -511,8 +546,9 @@ async function checkServerSettings(context){
     for(const width of [320,470,600,1200]){
       await page.setViewportSize({width,height:800});
       assert(await rows.evaluateAll(cards=>cards.every(card=>{
-        const header=card.querySelector('header'),input=card.querySelector('input');
-        const controls=[...header.children].filter(node=>!node.hidden).map(node=>node.getBoundingClientRect());
+        const input=card.querySelector('input');
+        const controls=[...card.querySelectorAll('header,.connection-device-actions,[data-action=reconnect],input')]
+          .map(node=>node.getBoundingClientRect());
         return card.scrollWidth<=card.clientWidth+1&&input.clientWidth>100&&controls.every((a,i)=>
           controls.slice(i+1).every(b=>a.right<=b.left+1||a.bottom<=b.top+1));
       })),`Device controls overlap at ${width}px`);
@@ -521,7 +557,9 @@ async function checkServerSettings(context){
     await detect.click();
     await page.locator('#server-empty').waitFor();
     assert.equal(await rows.count(),0);
-    assert.equal(await page.evaluate(()=>serverOps.length),1);
+    assert.equal(await page.evaluate(()=>serverOps.length),3);
+    assert.equal(await page.locator('#server-empty strong').textContent(),'No SSH connections');
+    assert.match(await page.locator('#server-empty .settings-note').textContent(),/ChatGPT.*Detect/);
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }

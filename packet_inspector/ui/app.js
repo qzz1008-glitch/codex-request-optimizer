@@ -2519,6 +2519,7 @@ function serverBusy(busy) {
   $("server-detect").disabled=busy;
   $("server-detect").setAttribute("aria-busy",String(busy));
   uiI18n.text($("server-detect-label"),busy?"检测中…":"检测");
+  if(serverList.rows.size)refreshServerCards();
 }
 async function detectServers() {
   const list=serverList;
@@ -2554,17 +2555,21 @@ function serverItemState(card,device) {
   if(issue.hidden)field.removeAttribute("aria-describedby");
   else field.setAttribute("aria-describedby",issue.id);
   const actions=card.querySelector(".server-actions");
-  const visible={activate:!connected,reconnect:connected||reload,restore:connected||state==="error"};
+  const blocked=!!busy||settingsSaving||!!serverList?.request;
   const labels=uiI18n.language==="en"
-    ?{activate:"Connect",reconnect:"Reconnect",restore:"Disconnect"}
-    :{activate:"接入",reconnect:"重连",restore:"断开"};
-  for(const button of actions.children){
+    ?{activate:"Connect",restore:"Disconnect"}
+    :{activate:"接入",restore:"断开"};
+  for(const button of actions.querySelectorAll(".connection-device-actions button")){
     const key=button.dataset.action;
-    button.hidden=!visible[key];
-    button.disabled=!!busy||settingsSaving;
-    setText(button,labels[key]);
+    const selected=!device.error&&state===(key==="activate"?"connected":"disconnected");
+    button.setAttribute("aria-pressed",String(selected));
     button.setAttribute("aria-label",labels[key]+" · "+name);
+    button.disabled=blocked||selected;
   }
+  const reconnect=actions.querySelector('[data-action="reconnect"]');
+  reconnect.disabled=blocked||!(connected||reload);
+  setText(reconnect,t("重连"));
+  reconnect.setAttribute("aria-label",t("重连")+" · "+name);
 }
 function refreshServerCards() {
   for(const card of $("linux-storage-targets").querySelectorAll(".server-device")){
@@ -2605,6 +2610,12 @@ function renderLinuxStorageTargets(remote,values=state.status.linux_data_directo
     card.dataset.deviceId=identity;
     title.id="server-name-"+rows.length;title.textContent=name;
     card.setAttribute("aria-labelledby",title.id);
+    const toggle=card.querySelector(".connection-device-actions");
+    toggle.setAttribute("aria-labelledby",title.id);
+    for(const button of toggle.children){
+      const local=$(button.dataset.action==="activate"?"compression-connect":"compression-disconnect");
+      button.append(local.querySelector("svg").cloneNode(true));
+    }
     const input=row.querySelector("input"),label=row.querySelector("label");
     input.id="linux-data-dir-"+rows.length;input.name=input.id;label.htmlFor=input.id;
     label.id=input.id+"-label";label.textContent=t("数据目录");
