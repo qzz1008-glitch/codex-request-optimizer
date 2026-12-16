@@ -228,7 +228,7 @@ async function run(){
       return ['.settings-nav [aria-selected=true]','.settings-nav [aria-selected=false]',
         '#packet-size-protection-label','#packet-size-protection-hint','#budget-label','#budget','#budget-unit'].map(weight);
     });
-    assert.deepEqual(typography,[600,400,600,400,400,400,400],'Only the selected category and primary labels are semibold');
+    assert.deepEqual(typography,[600,600,600,400,400,400,400],'All navigation categories and primary labels are semibold');
     await enabled.check();assert.equal(await count.isDisabled(),false);
     const retryLayout=await layout();
     await page.locator('#bad-request-retry-count-unit').click();

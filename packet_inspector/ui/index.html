@@ -763,38 +763,36 @@
               <label><input type="radio" name="proxy-mode" value="manual"><span>手动</span></label>
             </fieldset>
           </div>
-          <div class="settings-subrow">
+          <div class="settings-subrow settings-path-row">
             <label class="settings-subkey" id="proxy-address-label" for="proxy-detected-address">代理地址</label>
-            <div class="settings-controls proxy-controls">
+            <div class="settings-controls">
               <div id="proxy-detected" class="proxy-address-field">
                 <input id="proxy-detected-address" type="text" aria-describedby="proxy-detection-warning" placeholder="直接连接" disabled>
               </div>
               <div id="proxy-manual" class="proxy-address-field" hidden>
                 <input id="proxy-address" name="proxy-address" type="text" inputmode="url" maxlength="2048" placeholder="http://proxy:8080" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" required disabled>
               </div>
-              <div class="proxy-test-actions">
-                <output id="proxy-test-result" class="proxy-test-result" role="status" aria-live="polite" aria-atomic="true">
-                  <span id="proxy-test-state"></span>
-                  <span id="proxy-test-elapsed" hidden></span>
-                </output>
-                <button id="proxy-test" type="button" data-hint="测试当前配置，不保存；不发送对话或 Codex 登录凭据">测试</button>
-              </div>
+              <button id="proxy-test" type="button" aria-describedby="proxy-test-result" data-hint="测试当前配置，不保存；不发送对话或 Codex 登录凭据">测试</button>
             </div>
+            <output id="proxy-test-result" class="proxy-test-result" role="status" aria-live="polite" aria-atomic="true">
+              <span id="proxy-test-state"></span>
+              <span id="proxy-test-elapsed" hidden></span>
+            </output>
           </div>
         </div>
       </fieldset>
     </section>
     <section id="record-storage-settings" role="tabpanel" aria-labelledby="record-storage-settings-tab" hidden>
-      <div class="settings-row settings-wide-row">
+      <div class="settings-row settings-path-row">
         <div class="settings-caption">
           <span id="storage-dir-label" class="settings-key">数据目录</span>
-          <p id="storage-paths-hint" class="settings-note" hidden></p>
         </div>
         <div class="settings-controls" data-settings-field="storage_dir">
           <input id="storage-dir" type="text" aria-labelledby="storage-dir-label" aria-describedby="storage-paths-hint" spellcheck="false" autocomplete="off">
           <button id="storage-dir-open" type="button" aria-label="打开数据目录" disabled>打开</button>
           <p id="storage-dir-message" data-feedback-source data-feedback-target="settings-inline-feedback" class="help" role="status" hidden></p>
         </div>
+        <p id="storage-paths-hint" class="settings-note" hidden></p>
       </div>
       <div class="record-limit-grid">
         <div class="settings-row" data-settings-field="max_packets">
@@ -853,7 +851,7 @@
       </div>
       <ul id="linux-storage-targets" aria-labelledby="linux-settings-tab" hidden></ul>
       <template id="server-item">
-        <li><article class="server-device settings-row settings-wide-row">
+        <li><article class="server-device settings-row settings-path-row">
           <header class="settings-caption">
             <h4 class="settings-key" data-hint-overflow></h4>
             <span class="server-state settings-note"></span>

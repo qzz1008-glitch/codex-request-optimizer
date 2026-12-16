@@ -142,7 +142,7 @@ let browser,cases=0;
   assert.equal(await testStatus.getAttribute('role'),'status');
   assert.equal(await testStatus.getAttribute('aria-live'),'polite');
   assert.equal(await testStatus.getAttribute('aria-atomic'),'true');
-  assert.equal(await testStatus.evaluate(node=>node.nextElementSibling?.id),'proxy-test');
+  assert.equal(await page.locator('#proxy-test').getAttribute('aria-describedby'),'proxy-test-result');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
   assert.equal(await testStateText.textContent(),'Reachable');
   assert.equal(await testElapsed.textContent(),'32 ms');
@@ -203,7 +203,10 @@ let browser,cases=0;
       assert(Math.abs(selector.x+selector.width-test.x-test.width)<1,'Test and mode selector align on the right');
       assert(addressBox.y>=selector.y+selector.height,'The address follows the mode selector');
       if(width>=600){
-        assert(controls.slice(1).every(r=>r.x>=key.x+key.width),'Proxy actions stay to the right of the key');
+        assert(selector.x>=key.x+key.width,'The mode selector stays to the right of its title');
+        const labelBox=await addressLabel.boundingBox();
+        assert(addressBox.x>=labelBox.x+labelBox.width,'The address clears its own label');
+        assert(addressBox.x-key.x<=132,'Path fields use a compact label column');
         assert(Math.abs(key.y+key.height/2-selector.y-selector.height/2)<1,'The proxy mode lines up with its title');
       }
       if(width>=420){
@@ -224,32 +227,37 @@ let browser,cases=0;
         const port=await page.locator('#entry-port').boundingBox();
         assert.equal(controls[0].x,portLabel.x,'The proxy label aligns with settings labels');
         assert.equal(selector.x+selector.width,port.x+port.width,'The proxy mode and port input share a right edge');
-        assert.equal(addressBox.x,localFolder.x,'Proxy and directory addresses start in the same column');
       }
+      assert.equal(addressBox.x,localFolder.x,'Proxy and directory addresses start in the same column');
+      assert.equal(addressBox.width,localFolder.width,'Both paths get the full space up to their action button');
+      assert.equal(test.x,openDirectory.x,'Test and Open share the same position');
       assert.equal(controls[3].width,openDirectory.width,'The test and open buttons share a width');
       if(width>=1120){
         assert.equal(openDirectory.x+openDirectory.width,directories.x+directories.width,'The open button only reserves its own width');
       }
       const rowBox=await proxyRow.boundingBox();
-      const actionsBox=await proxyRow.locator('.proxy-test-actions').boundingBox();
-      assert(Math.abs(actionsBox.x+actionsBox.width-rowBox.x-rowBox.width)<1,'Test actions sit at the right edge of the row');
-      const beforeTest=await page.locator('#proxy-test').boundingBox();
+      assert(Math.abs(test.x+test.width-rowBox.x-rowBox.width)<1,'Test sits at the right edge of the row');
+      const measure=()=>proxyRow.evaluate((row,address)=>[row,row.querySelector(address),row.querySelector('#proxy-test'),
+        row.querySelector('#proxy-test-result')].map(node=>node.getBoundingClientRect().toJSON()),address);
+      const beforeTest=await measure();
       await page.evaluate(()=>{$('proxy-test').setAttribute('aria-busy','true');fillProxySettings();});
-      assert.deepEqual(await page.locator('#proxy-test').boundingBox(),beforeTest,'Testing state does not shift the button');
+      assert.deepEqual(await measure(),beforeTest,'Testing keeps the address and button in place');
       await page.evaluate(()=>{
         $('proxy-test').setAttribute('aria-busy','false');fillProxySettings();
         setProxyTestStatus('ok',453);
       });
       assert.equal(await testStateText.textContent(),language==='zh'?'已连通':'Reachable');
       assert.equal(await testElapsed.textContent(),'453 ms');
-      assert.deepEqual(await page.locator('#proxy-test').boundingBox(),beforeTest,'The result does not shift the button');
-      const statusBox=await testStatus.boundingBox();
-      assert(statusBox.x+statusBox.width<=beforeTest.x,'The result stays beside the fixed action');
-      assert(Math.abs(statusBox.y+statusBox.height/2-(beforeTest.y+beforeTest.height/2))<1,'The result is centered beside the button');
+      assert.deepEqual(await measure(),beforeTest,'A successful result uses the reserved space');
+      const [,,buttonBox,statusBox]=beforeTest;
+      assert(statusBox.top>=buttonBox.bottom,'Feedback sits below the input and button');
       const stateBox=await testStateText.boundingBox();
       const elapsedBox=await testElapsed.boundingBox();
       assert(elapsedBox,'The duration is visible');
-      if(width>=1120)assert(elapsedBox.x>=stateBox.x+stateBox.width,'The duration fits beside the status label');
+      assert(elapsedBox.x>=stateBox.x+stateBox.width,'The duration fits beside the status label');
+      assert(Math.abs(elapsedBox.x+elapsedBox.width-buttonBox.right)<1,'Feedback aligns with the Test button');
+      await page.evaluate(()=>setProxyTestStatus('failed'));
+      assert.deepEqual(await measure(),beforeTest,'A failed test also leaves the layout unchanged');
       const overflow=await page.locator('#proxy-settings').evaluate(node=>node.scrollWidth>node.clientWidth+1);
       assert.equal(overflow,false,'Proxy settings fit the dialog');cases++;
       await page.evaluate(()=>setProxyTestStatus());

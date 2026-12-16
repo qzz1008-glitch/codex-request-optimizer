@@ -1223,16 +1223,15 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog .settings-value-unit input:disabled{background:transparent}
 #settings-dialog .settings-value-unit>span:last-child{flex:none;color:var(--muted);font-size:var(--settings-detail-size);white-space:nowrap}
-#settings-dialog .proxy-controls{
-  display:grid;grid-template-columns:minmax(0,1fr) auto
-}
-#settings-dialog .proxy-address-field{min-width:0}
-#settings-dialog .proxy-test-actions{display:flex;align-items:center;gap:8px}
+/* Keep proxy, local and SSH paths aligned independently of the ordinary control column. */
+#settings-dialog .settings-path-row{grid-template-columns:8rem minmax(0,1fr);column-gap:12px}
+#settings-dialog .settings-subrow.settings-path-row{row-gap:4px}
+#settings-dialog :is(.proxy-address-field,#storage-dir){flex:1;min-inline-size:0}
 #settings-dialog :is(#proxy-test,#storage-dir-open){flex:none;inline-size:72px;padding-inline:6px;white-space:nowrap}
-#settings-dialog .proxy-test-result:has(#proxy-test-state:empty){display:none}
+#settings-dialog :is(.proxy-test-result,#storage-paths-hint){grid-column:1/-1}
 #settings-dialog .proxy-test-result{
-  display:flex;flex-wrap:wrap;align-items:baseline;min-inline-size:0;gap:0 6px;
-  line-height:1.25;white-space:nowrap
+  display:flex;justify-content:flex-end;align-items:baseline;gap:6px;
+  font-size:var(--settings-value-size);line-height:1.4;min-block-size:1lh
 }
 #settings-dialog .proxy-test-result.success{color:var(--green)}
 #settings-dialog .proxy-test-result.error{color:var(--danger)}
@@ -1281,7 +1280,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog .storage-directory-row>input{inline-size:100%;min-inline-size:0}
 #settings-dialog .server-device .server-error{grid-column:1/-1;margin:0;overflow-wrap:anywhere}
-#settings-dialog #storage-dir{flex:1;min-inline-size:0}
 #settings-dialog #storage-dir-message{margin:0}
 #settings-dialog #packet-size-protection-row{margin-inline-start:-8px;padding-inline-start:8px}
 #settings-dialog:has(#context-defaults-open:is(:hover,:focus-visible)) [data-panel="request-protection-settings"],
@@ -1469,7 +1467,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 @container settings-dialog (max-width:620px){
   #settings-dialog>.settings-content{--settings-padding:14px;--settings-column-gap:8px}
-  #settings-dialog .proxy-test-actions{gap:6px}
 }
 @container settings-dialog (max-width:500px){
   #settings-dialog>.dialog-heading{padding-inline:12px;gap:6px}
@@ -1487,7 +1484,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   #settings-dialog #updates-notes-open:lang(en){inline-size:min-content;overflow-wrap:normal;word-break:normal}
 }
 @container settings-dialog (max-width:390px){
-  #settings-dialog :is(.settings-wide-row,#updates-settings){grid-template-columns:minmax(0,1fr)}
+  #settings-dialog :is(.settings-wide-row,.settings-path-row,#updates-settings){grid-template-columns:minmax(0,1fr)}
   #settings-dialog #linux-storage-targets>li:first-child .settings-caption{padding-inline-end:var(--server-action-space)}
   #settings-dialog .settings-subkey{margin-inline-start:12px}
   /* In stacked rows the update actions must stay put when a new version is found. */
@@ -1495,9 +1492,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 @container settings-dialog (max-width:330px){
   #settings-dialog .settings-row:has(.record-limit-value,.language-toggle,#ui-theme){grid-template-columns:minmax(0,1fr)}
-  #settings-dialog .proxy-controls{grid-template-columns:minmax(0,1fr)}
-  #settings-dialog .proxy-test-actions{justify-self:end}
-  #settings-dialog #proxy-test-state{white-space:normal;overflow-wrap:anywhere}
   #settings-dialog .record-limit-prefix{flex-basis:7.5ch;gap:2px}
 }
 .empty-state{margin:12cqh auto}
