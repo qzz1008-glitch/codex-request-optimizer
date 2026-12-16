@@ -969,8 +969,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog>.dialog-heading{
   grid-area:heading;
-  display:grid;
-  grid-template-columns:minmax(max-content,1fr) minmax(0,max-content) minmax(max-content,1fr);
   align-items:center;
   gap:8px;
   padding-block:12px;
@@ -979,7 +977,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   background:var(--panel);
 }
 #settings-dialog h2{
-  justify-self:start;
   margin:0;
   color:var(--ink-blue,#203b6c);
   font-size:calc(20rem / 14);
@@ -1378,7 +1375,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#settings-close,.settings-icon-button,.repository-link){
   flex:none;inline-size:var(--settings-control-height);block-size:var(--settings-control-height);padding:0
 }
-#settings-dialog #settings-close{grid-column:3;justify-self:end;color:var(--muted);font-size:18px;line-height:1}
+#settings-dialog #settings-close{color:var(--muted);font-size:18px;line-height:1}
 #settings-dialog #updates-install{color:var(--accent)}
 #settings-dialog .settings-icon-button svg{inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #settings-dialog .settings-icon-button[aria-busy=true] svg{display:none}
@@ -1440,10 +1437,15 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 @media(pointer:coarse){#settings-dialog #updates-settings{--settings-control-height:44px}}
 #settings-dialog>.settings-footer{
   grid-area:footer;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;
+  grid-template-areas:"feedback restore save";
   padding-block:12px;
   padding-inline:var(--settings-padding);
   border-top:1px solid var(--line);
   background:var(--panel)
+}
+#settings-dialog>.settings-footer:has(>.restart-notice:not([hidden])){
+  grid-template-columns:fit-content(55%) minmax(0,1fr) auto auto;
+  grid-template-areas:"restart feedback restore save"
 }
 #settings-dialog .settings-footer .help{min-width:0;margin:0}
 #settings-dialog .settings-footer button{white-space:nowrap}
@@ -1455,7 +1457,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .settings-save-log li[data-state=running]{color:var(--accent)}
 #settings-dialog .settings-save-log li[data-state=done] .settings-step-icon{color:var(--green)}
 #settings-dialog .settings-save-log li[data-state=error]{color:var(--danger)}
-#settings-dialog #settings-save{gap:4px;min-inline-size:84px;padding-inline:8px}
+#settings-dialog #settings-restore{grid-area:restore}
+#settings-dialog #settings-save{grid-area:save;gap:4px;min-inline-size:84px;padding-inline:8px}
 #settings-dialog :is(#settings-save,.settings-icon-button)[aria-busy=true]{cursor:wait;opacity:1}
 .settings-save-spinner,.update-spinner{display:none;flex:none;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%}
 #settings-save[aria-busy=true] .settings-save-spinner,.settings-icon-button[aria-busy=true] .update-spinner{display:block;animation:update-spin .8s linear infinite}
@@ -1472,8 +1475,12 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   #settings-dialog>.dialog-heading{padding-inline:12px;gap:6px}
   #settings-dialog>.settings-nav{inline-size:44px;padding-inline:4px}
   #settings-dialog .settings-row{column-gap:12px}
-  #settings-dialog .settings-feedback{grid-column:1/-1}
-  #settings-dialog #settings-restore{grid-column:2}
+  #settings-dialog>.settings-footer{padding-inline:12px}
+  #settings-dialog>.settings-footer:has(>.restart-notice:not([hidden])){
+    grid-template-columns:minmax(0,1fr) auto auto;
+    grid-template-areas:"restart restart restart" "feedback restore save";
+    row-gap:6px
+  }
 }
 @container settings-dialog (width > 390px){
   /* Keep the version and actions on one row, even when release notes are available. */
@@ -1714,7 +1721,7 @@ body[data-desktop-startup] #record-count{visibility:hidden}
 /* Keep list feedback at the bottom without reserving an empty footer row. */
 .requests-inline-feedback{position:absolute;z-index:2;inset:auto calc(var(--view-inset) + 11px) calc(var(--view-inset) + 1px) calc(var(--view-inset) + 1px);height:22px;padding:2px 8px;background:var(--panel);border-radius:0 0 6px 6px;box-shadow:0 -1px var(--line);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none}
 .requests-inline-feedback .list-loading{margin:0;line-height:18px;text-align:left}
-#settings-dialog .settings-inline-feedback{display:grid;align-items:center;height:var(--settings-control-height);overflow:auto;overscroll-behavior:contain;scrollbar-width:none}
+#settings-dialog .settings-inline-feedback{grid-area:feedback;display:grid;align-items:center;height:var(--settings-control-height);overflow:auto;overscroll-behavior:contain;scrollbar-width:none}
 #settings-dialog .settings-inline-feedback .help{max-height:var(--settings-control-height);margin:0;overflow:auto}
 #settings-dialog .settings-inline-feedback .settings-feedback:has(.settings-save-log:not([hidden]))>.help{max-height:18px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #settings-dialog .settings-inline-feedback .settings-save-log{max-height:18px;margin:0;gap:0;scrollbar-width:none;overscroll-behavior:contain}
@@ -1771,7 +1778,7 @@ button.restart-notice-badge{
 .restart-notice-badge[data-state="error"]:hover{--restart-badge-fill:var(--surface-error-hover,#ffe4e4);--restart-badge-stroke:var(--line-error,#ce8989)}
 
 #settings-dialog .restart-notice{
-  grid-column:2;display:flex;align-items:center;gap:6px;min-inline-size:0;
+  grid-area:restart;display:flex;align-items:center;gap:6px;min-inline-size:0;
   color:var(--theme-warn,#875309);font-size:var(--settings-detail-size);line-height:1.4
 }
 #settings-dialog .restart-notice.error{color:var(--danger)}
@@ -1814,8 +1821,6 @@ button.restart-notice-badge{
 .floating-feedback-content{flex:1;min-width:0;overflow-wrap:anywhere}
 .floating-feedback .floating-feedback-content>*{margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;color:inherit;font:inherit}
 .floating-feedback .help{margin:0;color:inherit;white-space:normal}
-#settings-dialog #settings-restore{grid-column:2}
-#settings-dialog #settings-save{grid-column:3}
 
 #service-restart-dialog{width:min(460px,calc(100vw - 48px))}
 #service-restart-dialog h2{font-size:20px}

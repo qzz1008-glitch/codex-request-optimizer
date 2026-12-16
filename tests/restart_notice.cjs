@@ -371,8 +371,9 @@ async function run() {
     items:[{key:'image_analysis_mode',target:'chatgpt',group:'settings',scope:''},{key:'wsl',target:'wsl',scope:'Ubuntu'}]}});
   await page.locator('#settings-open').click();
   await go('request-protection');
-  const inlineConfirmation=page.locator('#settings-dialog > .dialog-heading #restart-notice-chatgpt');
-  for(const language of ['zh','en'])for(const width of [320,420,1120]) {
+  const footer=page.locator('#settings-dialog > .settings-footer');
+  const inlineConfirmation=footer.locator('#restart-notice-chatgpt');
+  for(const language of ['zh','en'])for(const width of [320,420,520,1120]) {
     await page.setViewportSize({width,height:900});
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});notice.render();},language);
     await assertPendingLine(page.locator('[data-settings-field="image_analysis_mode"]'));
@@ -388,12 +389,20 @@ async function run() {
       return [textDecorationLine,borderTopStyle,borderTopWidth];
     });
     assert.deepEqual(appearance,['none','solid','1px']);
-    const [title,text,action,close,dialog,reminder]=await rects(page,[
-      'settings-title','restart-notice-title','restart-notice-chatgpt','settings-close','settings-dialog','restart-notice'
+    const [text,action,restore,save,reminder]=await rects(page,[
+      'restart-notice-title','restart-notice-chatgpt','settings-restore','settings-save','restart-notice'
     ]);
+    const footerBox=await footer.boundingBox();
+    const padding=await footer.evaluate(node=>parseFloat(getComputedStyle(node).paddingLeft));
+    const centerY=box=>box[1]+box[3]/2;
     assert(action[3]>=24,'the confirmation has a 24px minimum height');
-    assert(title[0]+title[2]<=text[0]&&text[0]+text[2]<=action[0]&&action[0]+action[2]<=close[0]);
-    assert([title,text,action].every(rect=>Math.abs(rect[1]+rect[3]/2-close[1]-close[3]/2)<1),'the title, notice and controls share one line');
+    assert(Math.abs(text[0]-footerBox.x-padding)<1,'the reminder starts at the left edge of the footer content');
+    assert(text[0]+text[2]<=action[0]&&Math.abs(centerY(text)-centerY(action))<1,'the reminder and confirmation share one line');
+    if(width<=500){
+      assert(reminder[1]+reminder[3]<=restore[1],'the narrow footer gives the reminder its own row');
+    }else{
+      assert(action[0]+action[2]<=restore[0]&&Math.abs(centerY(action)-centerY(save))<1,'the reminder aligns with the footer actions');
+    }
     const overflow=await page.locator('#restart-notice-title').evaluate(node=>({
       inline:node.scrollWidth>node.clientWidth,
       block:node.scrollHeight>node.clientHeight,
@@ -402,10 +411,6 @@ async function run() {
     assert.equal(overflow.block,false,'the status text never wraps');
     if(width>320)assert.equal(overflow.inline,false,`the ${language} notice fits at ${width}px`);
     if(overflow.inline)assert.equal(overflow.ellipsis,'ellipsis');
-    if(width===1120){
-      const center=box=>box[0]+box[2]/2;
-      assert(Math.abs(center(reminder)-center(dialog))<1,'the reminder is centered across the title bar');
-    }
     cases++;
   }
   await page.evaluate(()=>{statusData.restart_notice={revision:2,auto_detect_supported:true,items:[{key:'wsl',target:'wsl',scope:'Ubuntu'}]};notice.ingest();});

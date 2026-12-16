@@ -451,10 +451,6 @@
   <dialog id="settings-dialog" data-validation-feedback="settings-message" aria-labelledby="settings-title">
     <div class="dialog-heading">
       <h2 id="settings-title">设置</h2>
-      <div id="restart-notice" class="restart-notice" data-feedback-inline hidden>
-        <span id="restart-notice-title" role="status" data-hint-overflow></span>
-        <button id="restart-notice-chatgpt" type="button" aria-label="ChatGPT 已重启" hidden>已重启</button>
-      </div>
       <button id="settings-close" type="button" aria-label="关闭设置">✕</button>
     </div>
     <div class="settings-nav" role="tablist" aria-orientation="vertical" aria-labelledby="settings-title" focusgroup="tablist block wrap nomemory">
@@ -875,6 +871,10 @@
     </section>
     </div>
     <div class="settings-footer">
+      <div id="restart-notice" class="restart-notice" data-feedback-inline hidden>
+        <span id="restart-notice-title" role="status" data-hint-overflow></span>
+        <button id="restart-notice-chatgpt" type="button" aria-label="ChatGPT 已重启" hidden>已重启</button>
+      </div>
       <div class="settings-feedback" data-feedback-source data-feedback-target="settings-inline-feedback"><p id="settings-message" class="help muted" role="status" aria-live="polite"></p><ol id="settings-save-log" class="settings-save-log" aria-label="保存进度" hidden></ol></div>
       <div id="settings-inline-feedback" class="inline-feedback settings-inline-feedback" data-feedback-inline role="status" aria-live="polite"></div>
       <button id="settings-restore" type="button" disabled>恢复</button>

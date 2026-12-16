@@ -403,8 +403,14 @@ async function run(){
   assert((await page.locator('#settings-inline-feedback').textContent()).includes(id));
   assert.deepEqual(await geometry(page,settingsIds),beforeSave);await page.evaluate(id=>feedbackText(id,''),id);cases++;
  }
- await page.evaluate(()=>restartNotices.adopt({revision:1,items:[{key:'compact_tokens',target:'chatgpt',group:'settings'}]}));await noPopup(page);
- assert.equal(await page.locator('.dialog-heading #restart-notice-title').textContent(),'部分配置将在重启 ChatGPT 后生效');
+ await page.evaluate(()=>{
+  restartNotices.adopt({revision:1,items:[{key:'compact_tokens',target:'chatgpt',group:'settings'}]});
+  finishSettingsSave();
+ });await noPopup(page);
+ assert.equal(await page.locator('.settings-footer #restart-notice-title').textContent(),'部分配置将在重启 ChatGPT 后生效');
+ assert.equal((await page.locator('#settings-inline-feedback').textContent()).trim(),'设置已保存。');
+ const [restartBounds,feedbackBounds]=await geometry(page,['restart-notice','settings-inline-feedback']);
+ assert(restartBounds[0]+restartBounds[2]<=feedbackBounds[0],'the restart reminder leaves room for save feedback');
  assert.equal(await page.locator('#context-settings-tab[data-restart-pending]').count(),1);
  assert.equal(await page.locator('#settings-restart-dialog').count(),0);
  assert(await page.locator('#restart-notice').isVisible());
