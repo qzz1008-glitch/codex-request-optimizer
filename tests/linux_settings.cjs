@@ -208,6 +208,7 @@ let browser,cases=0;
   assert.equal(await page.locator('#linux-storage-targets').isVisible(),false);
   assert(await page.locator('#server-empty').isVisible()&&await page.locator('#server-detect').isVisible());
   await go('record-storage');
+  assert(await page.locator('#server-detect').isHidden());
   assert(await localFolder.isVisible());
   await page.evaluate(()=>{settingsSaving=true;fillImageAnalysisMode();renderUpdates();});
   assert.equal(await toggle.isDisabled(),true);cases++;

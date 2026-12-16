@@ -978,7 +978,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog h2{
   flex:none;
-  margin:0;
+  margin:0;margin-inline-end:auto;
   color:var(--ink-blue,#203b6c);
   font-size:calc(20rem / 14);
   font-weight:650;
@@ -1077,8 +1077,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   align-items:center;gap:var(--settings-subrow-gap,8px) 24px;min-inline-size:0
 }
 /* Continue the same dividers across nested groups, skipping hidden feedback and fields. */
-#settings-dialog :is(.settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings),.server-device,#server-empty){position:relative}
-#settings-dialog :is(.settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings),.server-device,#server-empty)::before{
+#settings-dialog :is(.settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings),#linux-storage-targets>li+li){position:relative}
+#settings-dialog :is(.settings-row~:is(.settings-row,.record-limit-grid,#sharing-settings,#proxy-settings),#linux-storage-targets>li+li)::before{
   content:"";position:absolute;inset-inline:0;inset-block-start:calc(var(--settings-row-gap) / -2);
   block-size:1px;background:var(--settings-divider);pointer-events:none
 }
@@ -1242,15 +1242,16 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .proxy-test-result.error{color:var(--danger)}
 #settings-dialog #proxy-test-elapsed{color:var(--muted);font-variant-numeric:tabular-nums}
 #settings-dialog .proxy-address-field input{inline-size:100%;min-inline-size:0}
-#settings-dialog #server-detect{gap:6px}
-#settings-dialog :is(#server-detect,#server-empty) svg{
-  width:16px;height:16px;flex:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none
-}
+#settings-dialog:has(#linux-settings[hidden]) #server-detect{display:none}
+#settings-dialog #server-detect{color:var(--muted)}
+#settings-dialog #server-detect:enabled:hover{color:var(--accent)}
 #settings-dialog #server-targets-message{margin:0}
-#settings-dialog #server-empty{
-  display:grid;justify-items:center;gap:6px;padding:56px 0 16px
+#settings-dialog #linux-settings:has(>#server-empty:not([hidden])){min-block-size:100%;align-content:center}
+#settings-dialog #server-empty{display:grid;justify-items:center;gap:6px}
+#settings-dialog #server-empty svg{
+  width:44px;height:44px;color:var(--ink-secondary,var(--muted));margin-block-end:6px;
+  stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none
 }
-#settings-dialog #server-empty svg{width:44px;height:44px;color:var(--ink-secondary,var(--muted));margin-block-end:6px}
 #settings-dialog #server-empty strong{font-weight:600}
 #settings-dialog #server-empty .settings-note{text-align:center}
 #settings-dialog #linux-storage-targets{
@@ -1365,14 +1366,14 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .updates-status{max-inline-size:clamp(9.75em,100% - 8.5em,28em)}
 #settings-dialog .repository-link{display:inline-grid;place-items:center;border-radius:6px;color:var(--muted)}
 #settings-dialog .repository-link:hover{color:var(--ink);background:var(--bg)}
-#settings-dialog :is(#settings-close,.updates-icon-button,.repository-link){
+#settings-dialog :is(#settings-close,.settings-icon-button,.repository-link){
   flex:none;inline-size:var(--settings-control-height);block-size:var(--settings-control-height);padding:0
 }
 #settings-dialog #settings-close{color:var(--muted);font-size:18px;line-height:1}
 #settings-dialog #updates-install{color:var(--accent)}
-#settings-dialog .updates-icon-button svg{inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#settings-dialog .updates-icon-button[aria-busy=true] svg{display:none}
-#settings-dialog :is(.updates-icon-button,.repository-link):focus-visible{outline-offset:-3px}
+#settings-dialog .settings-icon-button svg{inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#settings-dialog .settings-icon-button[aria-busy=true] svg{display:none}
+#settings-dialog :is(.settings-icon-button,.repository-link):focus-visible{outline-offset:-3px}
 #settings-dialog #updates-notes-open{
   flex:none;padding:0 3px;border:0;background:transparent;white-space:nowrap;
   font-size:var(--settings-detail-size);font-weight:550
@@ -1446,9 +1447,9 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .settings-save-log li[data-state=done] .settings-step-icon{color:var(--green)}
 #settings-dialog .settings-save-log li[data-state=error]{color:var(--danger)}
 #settings-dialog #settings-save{gap:4px;min-inline-size:84px;padding-inline:8px}
-#settings-dialog :is(#settings-save,.updates-icon-button)[aria-busy=true]{cursor:wait;opacity:1}
+#settings-dialog :is(#settings-save,.settings-icon-button)[aria-busy=true]{cursor:wait;opacity:1}
 .settings-save-spinner,.update-spinner{display:none;flex:none;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%}
-#settings-save[aria-busy=true] .settings-save-spinner,.updates-icon-button[aria-busy=true] .update-spinner{display:block;animation:update-spin .8s linear infinite}
+#settings-save[aria-busy=true] .settings-save-spinner,.settings-icon-button[aria-busy=true] .update-spinner{display:block;animation:update-spin .8s linear infinite}
 @container settings-dialog (max-width:590px){
   #settings-dialog>.settings-nav{inline-size:56px;padding-inline:7px}
   #settings-dialog .settings-nav button{justify-content:center;padding-inline:0}
@@ -1637,7 +1638,7 @@ dialog{width:min(760px,calc(var(--desktop-width) - 80px));max-height:calc(var(--
 #exit-confirm-dialog{width:min(540px,calc(100vw - 48px))}#exit-confirm-dialog h2{font-size:20px}#exit-confirm-dialog .button-row{justify-content:flex-end;flex-wrap:wrap}#exit-confirm-message{color:var(--danger)}
 #connect-confirm-dialog{width:min(460px,calc(100vw - 48px))}#connect-confirm-dialog h2{font-size:20px}#connect-confirm-dialog .button-row{justify-content:flex-end}#connect-confirm-message{color:var(--danger)}
 @keyframes update-spin{to{transform:rotate(360deg)}}
-@container style(--ui-motion:reduce){.session-spinner,.updates-icon-button[aria-busy=true] .update-spinner,#settings-save[aria-busy=true] .settings-save-spinner{animation:none}}
+@container style(--ui-motion:reduce){.session-spinner,.settings-icon-button[aria-busy=true] .update-spinner,#settings-save[aria-busy=true] .settings-save-spinner{animation:none}}
 
 
 .protection-item+.protection-item{margin-block-start:3px}

@@ -2518,7 +2518,6 @@ function serverFeedback(message,error=false) {
 function serverBusy(busy) {
   $("server-detect").disabled=busy;
   $("server-detect").setAttribute("aria-busy",String(busy));
-  uiI18n.text($("server-detect-label"),busy?"检测中…":"检测");
   if(serverList.rows.size)refreshServerCards();
 }
 async function detectServers() {

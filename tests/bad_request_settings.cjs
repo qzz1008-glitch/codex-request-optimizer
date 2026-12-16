@@ -191,7 +191,6 @@ async function run(){
     }
     for(const id of ['auto-zstd-level','zstd-level-open','image-zstd-level-open'])$(id).disabled=false;
   },interactive);
-  await page.locator('#server-targets,#linux-storage-targets').evaluateAll(rows=>rows.forEach(row=>row.hidden=false));
   const panels=await settings.locator(':scope > section').evaluateAll(nodes=>nodes.map(node=>node.id.replace(/-settings$/,'')));
   for(const panel of panels){
     await go(panel);

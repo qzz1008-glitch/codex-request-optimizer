@@ -16,7 +16,7 @@ A local request analysis and optimization tool for Codex on Windows x64 (64-bit)
 - **🔁 Request error retries**: the relay can retry a generic 400 containing only `Bad Request`. Set the limit from one to nine additional attempts, with a default of three on new installations. Field and parameter errors pass through unchanged.
 - **🔎 Analysis and trends** Inspect request sizes, token usage, and errors by session. Read conversations, expand tool calls, preview images, browse redacted JSON, and see trends and protection events.
 - **🤝 LAN sharing**: lend or borrow Codex quota and network exits independently. Manage credentials, expiry, reference spending limits, and weekly resets.
-- **🖥️ SSH connections** Select **Detect** under **Settings → SSH connections** to refresh the SSH servers configured in ChatGPT. Connect, disconnect, reconnect, or set the data folder for each server independently. To use WSL, configure it as an SSH connection in ChatGPT.
+- **🖥️ SSH connections** In **Settings → SSH connections**, select the refresh icon at the top right to check the SSH servers configured in ChatGPT. Connect, disconnect, reconnect, or set the data folder for each server independently. To use WSL, configure it as an SSH connection in ChatGPT.
 
 Capacity retries handle: `Selected model is at capacity. Please try a different model.`
 

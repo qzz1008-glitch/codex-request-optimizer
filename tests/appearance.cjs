@@ -446,14 +446,23 @@ async function checkServerSettings(context){
       await openSettings();
     });
     const sshTab=page.locator('.settings-nav [data-panel="linux-settings"]');
+    assert(await page.locator('#server-detect').isHidden());
     await sshTab.click();
     const detect=page.locator('#server-detect');
     const rows=page.locator('#linux-storage-targets .server-device');
     const localPath=page.locator('#record-storage-settings #storage-dir');
     assert(await page.getByRole('tabpanel',{name:'SSH 连接',exact:true}).isVisible());
-    assert.equal(await page.locator('#server-detect-note').textContent(),'检测 ChatGPT 中配置的 SSH 服务器');
+    assert.equal(await page.locator('#server-targets,#server-detect-note,#server-detect-label').count(),0);
+    assert.equal((await detect.textContent()).trim(),'');
+    assert(await page.locator('#settings-dialog > .dialog-heading #server-detect + #settings-close').isVisible());
     assert.equal(await detect.getAttribute('type'),'button');
-    assert.equal(await page.locator('#server-targets button').count(),1);
+    assert.equal(await detect.getAttribute('aria-label'),'刷新 SSH 连接');
+    assert(await detect.locator('svg[aria-hidden=true]').isVisible());
+    await page.evaluate(()=>serverBusy(true));
+    assert(await detect.isDisabled()&&await detect.locator('.update-spinner').isVisible());
+    assert(await detect.locator('svg').isHidden());
+    await page.evaluate(()=>serverBusy(false));
+    assert(await detect.isEnabled()&&await detect.locator('svg').isVisible());
     assert.equal(await rows.count(),1);
     const lab=rows.first();
     assert.equal(await lab.locator('h4').textContent(),'lab');
@@ -468,14 +477,13 @@ async function checkServerSettings(context){
     assert(await lab.locator('[data-action=reconnect]').isDisabled());
     assert(await lab.evaluate(card=>{
       const rect=selector=>card.querySelector(selector).getBoundingClientRect();
-      const heading=document.querySelector('#linux-settings .settings-key').getBoundingClientRect();
-      const detect=document.querySelector('#server-detect').getBoundingClientRect();
+      const bounds=card.closest('ul').getBoundingClientRect();
       const list=getComputedStyle(card.closest('ul'));
-      return list.borderLeftWidth==='0px'&&list.borderRightWidth==='0px'&&getComputedStyle(card,'::before').height==='1px'
-        &&Math.abs(rect('h4').left-heading.left)<1&&Math.abs(rect('label').left-heading.left-18)<1
+      return list.borderLeftWidth==='0px'&&list.borderRightWidth==='0px'&&getComputedStyle(card.parentElement,'::before').content==='none'
+        &&Math.abs(rect('h4').left-bounds.left)<1&&Math.abs(rect('label').left-bounds.left-18)<1
         &&getComputedStyle(card.querySelector('.settings-subrow'),'::before').content==='none'
-        &&[rect('input'),rect('[data-action=reconnect]')].every(item=>Math.abs(item.right-detect.right)<1);
-    }),'SSH rows share the normal settings edges and have only a divider');
+        &&[rect('input'),rect('[data-action=reconnect]')].every(item=>Math.abs(item.right-bounds.right)<1);
+    }),'SSH rows use the full panel width without an extra leading divider');
     await lab.locator('input').fill('relative/path');
     await page.locator('.settings-nav [data-panel="general-settings"]').click();
     await page.locator('#settings-save').click();
@@ -486,6 +494,7 @@ async function checkServerSettings(context){
     await page.evaluate(()=>testDevices.push({id:'remote-ssh-discovered:wsl-local',name:'wsl-local',kind:'ssh',state:'disconnected'}));
     await detect.click();
     await rows.nth(1).waitFor();
+    assert.equal(await rows.last().evaluate(card=>getComputedStyle(card.parentElement,'::before').height),'1px');
     assert.equal(await rows.last().locator('h4').textContent(),'wsl-local');
     assert.equal(await lab.locator('input').inputValue(),'/srv/lab');
     assert.deepEqual(await page.evaluate(()=>[detections,serverOps.length,serverWrites.length]),[1,0,0]);
@@ -543,8 +552,13 @@ async function checkServerSettings(context){
     });
     assert.equal(await ssh.locator('[data-action=reconnect]').textContent(),'Reconnect');
     assert.equal(await ssh.locator('label').textContent(),'Data folder');
+    assert.equal(await detect.getAttribute('aria-label'),'Refresh SSH connections');
     for(const width of [320,470,600,1200]){
       await page.setViewportSize({width,height:800});
+      assert(await detect.evaluate(el=>{
+        const button=el.getBoundingClientRect(),close=el.nextElementSibling.getBoundingClientRect();
+        return button.width>0&&button.right<=close.left&&Math.abs(button.top-close.top)<1&&close.right<=innerWidth;
+      }),`Refresh button overlaps the close button at ${width}px`);
       assert(await rows.evaluateAll(cards=>cards.every(card=>{
         const input=card.querySelector('input');
         const controls=[...card.querySelectorAll('header,.connection-device-actions,[data-action=reconnect],input')]
@@ -559,7 +573,7 @@ async function checkServerSettings(context){
     assert.equal(await rows.count(),0);
     assert.equal(await page.evaluate(()=>serverOps.length),3);
     assert.equal(await page.locator('#server-empty strong').textContent(),'No SSH connections');
-    assert.match(await page.locator('#server-empty .settings-note').textContent(),/ChatGPT.*Detect/);
+    assert.match(await page.locator('#server-empty .settings-note').textContent(),/ChatGPT.*refresh/);
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }
