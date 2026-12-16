@@ -62,17 +62,17 @@ async function run(){
    await page.waitForFunction(()=>workspaceView==='trends'&&$('token-trend-view').getBoundingClientRect().right<=innerWidth+1);
    const layout=await page.evaluate(()=>{
      const rect=selector=>document.querySelector(selector).getBoundingClientRect();
-     const sidebar=rect('.sessions-sidebar'),charts=rect('#trend-charts'),axis=rect('#trend-time-axis');
+     const sidebar=rect('.sessions-sidebar'),charts=rect('#trend-charts');
      const legend=rect('.trend-event-legend'),slider=rect('#trend-range-slider'),bar=rect('.trend-toolbar');
      const plot=getComputedStyle($('trend-charts')),row=getComputedStyle($('session-list').querySelector('.session-item'));
      return {
        flat: [plot,row].every(style=>style.borderRadius==='0px'&&style.boxShadow==='none'),
        fullWidth: Math.abs(charts.left-sidebar.right)<=1&&Math.abs(charts.right-innerWidth)<=1,
-       belowAxis: axis.bottom<=bar.top&&bar.bottom===sidebar.bottom&&legend.top>=bar.top&&slider.top>=bar.top,
+       aboveCharts: bar.top===sidebar.top&&bar.bottom<=charts.top&&legend.bottom<=bar.bottom&&slider.bottom<=bar.bottom,
        sameLine: legend.right<=slider.left&&legend.bottom>slider.top&&slider.bottom>legend.top&&slider.right<=bar.right
      };
    });
-   assert.deepEqual(layout,{flat:true,fullWidth:true,belowAxis:true,sameLine:true});
+   assert.deepEqual(layout,{flat:true,fullWidth:true,aboveCharts:true,sameLine:true});
  }
  async function clickPoint(key,n){
    await page.click('#view-trends');

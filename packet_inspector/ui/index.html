@@ -326,6 +326,10 @@
       </div>
     </section>
     <section id="token-trend-view" class="trend-main" aria-label="会话请求趋势" inert>
+      <div class="trend-toolbar">
+        <div class="trend-event-legend" aria-label="机制标记"><button id="trend-event-predictive" type="button" class="trend-predictive"><svg class="trend-legend-marker" data-trend-marker="predictive" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>大小预测</span></button><button id="trend-event-overflow" type="button" class="trend-overflow"><svg class="trend-legend-marker" data-trend-marker="overflow" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>超限压缩</span></button><button id="trend-event-retry" type="button" class="trend-retry"><svg class="trend-legend-marker" data-trend-marker="retry" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>容量重试</span></button><button id="trend-event-compact" type="button" class="trend-compact"><svg class="trend-legend-marker" data-trend-marker="compact" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>上下文压缩</span></button></div>
+        <div id="trend-range" class="trend-range-control"><input id="trend-range-slider" type="range" min="0" max="1" step="any" value="1" disabled aria-label="时间位置" data-hint="滚轮平移，Ctrl + 滚轮缩放"></div>
+      </div>
       <div id="trend-charts" class="trend-charts">
         <div id="trend-size-plot" class="trend-plot"><svg id="trend-size-chart" preserveAspectRatio="none" role="img" focusable="false" aria-label="转发请求大小随时间变化；悬停查看请求"></svg><div id="trend-size-empty" class="trend-empty" hidden></div></div>
         <div id="trend-plot" class="trend-plot"><svg id="trend-chart" preserveAspectRatio="none" role="img" focusable="false" aria-label="输入 Token 随时间变化；悬停查看请求"></svg><div id="trend-empty" class="trend-empty" hidden></div></div>
@@ -334,10 +338,6 @@
         <div id="trend-time-tooltip" class="trend-time-tooltip" role="tooltip" hidden></div>
         <div id="trend-size-tooltip" class="trend-tooltip" role="tooltip" hidden></div>
         <div id="trend-tooltip" class="trend-tooltip" role="tooltip" hidden></div>
-      </div>
-      <div class="trend-toolbar">
-        <div class="trend-event-legend" aria-label="机制标记"><button id="trend-event-predictive" type="button" class="trend-predictive"><svg class="trend-legend-marker" data-trend-marker="predictive" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>大小预测</span></button><button id="trend-event-overflow" type="button" class="trend-overflow"><svg class="trend-legend-marker" data-trend-marker="overflow" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>超限压缩</span></button><button id="trend-event-retry" type="button" class="trend-retry"><svg class="trend-legend-marker" data-trend-marker="retry" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>容量重试</span></button><button id="trend-event-compact" type="button" class="trend-compact"><svg class="trend-legend-marker" data-trend-marker="compact" viewBox="-10 -10 20 20" aria-hidden="true"></svg><span>上下文压缩</span></button></div>
-        <div id="trend-range" class="trend-range-control"><input id="trend-range-slider" type="range" min="0" max="1" step="any" value="1" disabled aria-label="时间位置" data-hint="滚轮平移，Ctrl + 滚轮缩放"></div>
       </div>
     </section>
   </div>
