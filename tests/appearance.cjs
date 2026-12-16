@@ -369,9 +369,13 @@ async function checkSettingsOpening(context){
       const label=tab.querySelector('span');
       return label.clientWidth>1&&label.scrollWidth<=label.clientWidth+1&&tab.offsetHeight===items[0].offsetHeight;
     })),'All category names remain visible on one line');
-    const checkFit=async title=>assert(await dialog.locator('.settings-content').evaluate(el=>
-      el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1),
-      title+' fits the default dialog without scrolling');
+    const checkFit=async title=>{
+      assert(await dialog.locator('.settings-content').evaluate(el=>
+        el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1),
+        title+' fits the default dialog without scrolling');
+      const first=await panel.locator('.settings-row,.server-heading').first().boundingBox();
+      assert.equal(first.y,(await tabs.first().boundingBox()).y,title+' starts level with the first navigation tab');
+    };
     const titles=['通用设置','请求保护','传输压缩','上下文设置','端口与代理','记录与存储','SSH 连接'];
     assert.deepEqual(await tabs.allInnerTexts(),titles);
     assert.equal(await dialog.locator('.settings-content h3').count(),0,'Only the navigation shows the category titles');

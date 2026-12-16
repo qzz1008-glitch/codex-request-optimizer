@@ -948,6 +948,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   --settings-detail-size:calc(12rem / 14);
   --settings-column-gap:12px;
   --settings-padding:20px;
+  --settings-top-space:16px;
   --settings-row-gap:28px;
   --settings-field-height:30px;
   --settings-number-width:96px;
@@ -994,7 +995,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog:lang(en){--settings-nav-width:204px}
 #settings-dialog>.settings-nav{
   grid-area:nav;inline-size:var(--settings-nav-width,148px);min-height:0;display:flex;flex-direction:column;gap:4px;
-  padding:16px 8px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  padding:var(--settings-top-space) 8px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
   background:color-mix(in srgb,var(--bg) 60%,var(--panel));border-inline-end:1px solid var(--line)
 }
 #settings-dialog .settings-nav button{
@@ -1035,7 +1036,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(.settings-content>section,.context-grid,.record-limit-grid,#sharing-settings){
   display:grid;grid-template-columns:minmax(0,1fr);row-gap:var(--settings-row-gap)
 }
-#settings-dialog .settings-content>section{margin:0;padding-block:18px}
+/* The dialog heading already draws the divider above both columns. */
+#settings-dialog .settings-content>section{margin:0;border-block-start:0;padding-block:var(--settings-top-space) 18px}
 #settings-dialog .settings-content>section:has(.settings-subrow){
   --settings-detail-space:10px;
   padding-block-end:var(--settings-detail-space)
@@ -1043,7 +1045,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#compression-settings,#context-settings,#request-protection-settings){
   --settings-row-gap:calc(2 * var(--settings-detail-space))
 }
-#settings-dialog #request-protection-settings{--settings-detail-space:7px;padding-block-start:8px}
+#settings-dialog #request-protection-settings{--settings-detail-space:7px}
 #settings-dialog :is(label,.settings-key,.settings-subkey){margin:0;color:var(--ink);font-size:var(--settings-label-size);line-height:var(--settings-label-line-height)}
 #settings-dialog .settings-key{
   display:block;position:relative;min-inline-size:0;
@@ -1109,6 +1111,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#updates-settings,.proxy-inline-row) .settings-key{
   padding-block-start:calc((var(--settings-control-height) - var(--settings-label-line-height)) / 2)
 }
+#settings-dialog #request-protection-settings .settings-caption{row-gap:1px}
 #settings-dialog #request-protection-settings .settings-note{line-height:calc(16 / 12)}
 #settings-dialog .settings-note{display:block;margin:0;overflow-wrap:anywhere;text-align:start}
 #settings-dialog .settings-controls{
@@ -1254,7 +1257,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 /* SSH connections share a single header, including when the list is empty. */
 #settings-dialog #linux-settings{
   --server-actions-width:calc(76px + 8px + var(--settings-control-height));
-  padding-block-start:8px;row-gap:10px
+  --server-header-padding:4px;
+  padding-block-start:calc(var(--settings-top-space) - var(--server-header-padding));row-gap:10px
 }
 #settings-dialog .server-table{
   table-layout:fixed;inline-size:100%;border-collapse:separate;border-spacing:0;
@@ -1266,7 +1270,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .server-table :is(th,td):last-child{padding-inline-end:0}
 #settings-dialog .server-table thead{position:sticky;inset-block-start:0;z-index:1;background:var(--panel)}
 #settings-dialog .server-table thead th{
-  padding-block:4px;border-block-end:1px solid var(--line);color:var(--muted);
+  padding-block:var(--server-header-padding);border-block-end:1px solid var(--line);color:var(--muted);
   font-size:var(--settings-detail-size);font-weight:500
 }
 #settings-dialog .server-table thead th:first-child{inline-size:calc(var(--settings-path-label) + var(--settings-path-gap))}
