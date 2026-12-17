@@ -2047,7 +2047,8 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.retry_journal._error(exc)
                 observe_usage = self.command == "POST" and urlsplit(suffix).path.rstrip("/").endswith("/responses")
                 if packet_id:
-                    response_summary = ResponseSummary(response, keep_detail=bool(packet_id and self.server.store.max_detail_count))
+                    # None follows the packet retention limit. Only zero disables details.
+                    response_summary = ResponseSummary(response, keep_detail=self.server.store.max_detail_count != 0)
                 usage_stream = NativeRetryStream(response, update, rewrite_usage=trigger_size is not None,
                                                 policy=native_policy, on_event=diagnostic.record if diagnostic else None) if observe_usage else None
                 rewrite_response = bool(getattr(response, "changed", False) or (
