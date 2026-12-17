@@ -36,8 +36,19 @@ async function checkPacketProgress(page) {
   assert.equal(await rounds.count(),1);
   const icon=rounds.first().locator('.overflow-round-after .overflow-round-spinner');
   const times=rounds.locator('.overflow-round-time');
+  const checkSpinnerCenter=async()=>{
+    const offset=await overflow.locator('.overflow-round-spinner').evaluate(spinner=>{
+      const result=spinner.parentElement,arrow=document.createRange();
+      arrow.selectNodeContents(result.firstChild);
+      const row=spinner.closest('.fact-row').getBoundingClientRect(),ring=spinner.getBoundingClientRect();
+      return [(ring.left+ring.right-arrow.getBoundingClientRect().right-result.getBoundingClientRect().right)/2,
+        (ring.top+ring.bottom-row.top-row.bottom)/2];
+    });
+    assert.ok(offset.every(n=>Math.abs(n)<0.5),'Spinner offset from the result column and row centers: '+offset);
+  };
   assert.equal(await icon.evaluate(n=>getComputedStyle(n).animationName),'update-spin');
   assert.equal(await icon.getAttribute('aria-label'),'压缩中');
+  await checkSpinnerCenter();
   const firstTick=await times.first().textContent();
   assert.match(firstTick,/^\d+ 秒$/);
   await page.waitForFunction(previous=>$('overflow-round-clock').textContent!==previous,firstTick);
@@ -99,6 +110,7 @@ async function checkPacketProgress(page) {
     overflow_round_sizes:[1053650,953650,738453,601523,542150,416701,323000,270000,180000,152000,112358,null]});
   assert.equal(await rounds.count(),11);
   assert.equal(await rounds.last().locator(':scope > span:first-child').textContent(),'第11轮');
+  await checkSpinnerCenter();
   const positions=await sizePositions();
   assert.equal(positions[0][0],first[0],'Reaching double digits must not shift the size column');
   assert.equal(positions[0][1],14,'Sizes start next to the round number');

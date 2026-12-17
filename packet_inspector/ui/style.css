@@ -1798,10 +1798,11 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   display:grid;grid-column:2/-1;grid-template-columns:subgrid;text-align:start;
 }
 .overflow-round-after{white-space:pre;min-inline-size:5.15em}
+.overflow-round-after[data-state="working"]{display:grid;grid-template-columns:max-content 1fr}
 .overflow-round-after[data-state="failed"]{color:var(--danger)}
 .overflow-round-time{margin-inline-start:14px;inline-size:4.25em;text-align:end;color:var(--muted);white-space:nowrap}
 .overflow-round-spinner{
-  display:inline-block;vertical-align:middle;inline-size:12px;block-size:12px;
+  place-self:center;inline-size:12px;block-size:12px;
   border-radius:50%;color:light-dark(#7051c8,#c1adff);
   background:conic-gradient(from 15deg,transparent,currentColor 94%);
   mask-image:radial-gradient(farthest-side,transparent calc(100% - 2px),black calc(100% - 1.5px));
