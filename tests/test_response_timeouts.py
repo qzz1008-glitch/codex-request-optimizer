@@ -20,11 +20,13 @@ DELTA = b'data: {"type":"response.output_text.delta","delta":"x"}\n\n'
 DONE = b'data: ' + json.dumps({"type": "response.completed", "response": {
     "status": "completed", "output": [{"type": "message", "role": "assistant",
     "content": [{"type": "output_text", "text": "summary"}]}]}}).encode() + b'\n\n'
+COMPACT_DONE = b'data: ' + json.dumps({"type": "response.completed", "response": {
+    "status": "completed", "output": [{"type": "compaction", "encrypted_content": "opaque"}]}}).encode() + b'\n\n'
 
 
 class ResponseTimeoutTests(unittest.TestCase):
     @contextmanager
-    def relay(self, *, silent=False):
+    def relay(self, *, silent=False, completion=DONE):
         stop = threading.Event()
 
         class Upstream(BaseHTTPRequestHandler):
@@ -48,7 +50,7 @@ class ResponseTimeoutTests(unittest.TestCase):
                             return
                         self.wfile.write(DELTA)
                         self.wfile.flush()
-                    self.wfile.write(DONE)
+                    self.wfile.write(completion)
                     self.wfile.flush()
                 except OSError:
                     pass  # An idle timeout or test cleanup can close the client.
@@ -105,12 +107,12 @@ class ResponseTimeoutTests(unittest.TestCase):
             self.assertLess(time.monotonic() - first_received[0], 2)
 
     def test_overflow_summary_uses_the_same_idle_interval(self):
-        with self.relay() as server:
+        with self.relay(completion=COMPACT_DONE) as server:
             handler = Handler.__new__(Handler)
             handler.server = server
             self.assertEqual(handler._checkpoint(server.settings["upstream"], "/responses",
                                                {"Content-Type": "application/json"}, b"{}", "identity"),
-                             "summary")
+                             {"type": "compaction", "encrypted_content": "opaque"})
 
     def test_silent_overflow_summary_times_out(self):
         with self.relay(silent=True) as server:

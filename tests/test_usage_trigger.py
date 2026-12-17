@@ -223,9 +223,12 @@ class Upstream(BaseHTTPRequestHandler):
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
-        self.server.requests.append((decode_body(raw, self.headers.get("Content-Encoding", "identity")),
-                                     self.headers.get("Accept-Encoding")))
-        output = DELTA + sse(completed())
+        body = decode_body(raw, self.headers.get("Content-Encoding", "identity"))
+        self.server.requests.append((body, self.headers.get("Accept-Encoding")))
+        response = completed()
+        if b'"compaction_trigger"' in body:
+            response["response"]["output"] = [{"type": "compaction", "encrypted_content": "opaque"}]
+        output = DELTA + sse(response)
         self.send_response(200)
         if self.headers.get("X-Test-Missing-Type") != "1":
             self.send_header("Content-Type", "text/event-stream")

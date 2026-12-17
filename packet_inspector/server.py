@@ -1572,8 +1572,8 @@ class Handler(BaseHTTPRequestHandler):
                 round_progress["summary_http_status"] = trace.record["status"]
 
     def _checkpoint_request(self, upstream, suffix, compact_headers, body, network_trace, *, opener, deadline):
-        # This is a separate, tool-free summary call. The original turn has not
-        # been uploaded. Never follow redirects or retry either request.
+        # This separate V2 request carries the native tool definitions but never
+        # executes calls. Never follow redirects or retry either request.
         def read_timeout():
             if deadline is None:
                 return UPSTREAM_READ_TIMEOUT_SECONDS

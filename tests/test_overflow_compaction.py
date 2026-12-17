@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".local" / "buildde
 
 from packet_inspector.analyzer import JsonBytes, decode_body, encode
 from packet_inspector.overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress,
-                                       CHECKPOINT_PREFIX, CHECKPOINT_PROMPT, COMPACTION_TIMEOUT_SECONDS,
+                                       COMPACTION_TIMEOUT_SECONDS,
                                        MAX_DIAGNOSTIC_ROUNDS, MAX_HISTORY_CHECKPOINTS, REPLACEMENT_FORMAT, digest,
                                        encode_changed, rebuild_prefix, safe_cuts, truncate_user_parts)
 from packet_inspector.server import InspectorServer
@@ -53,14 +53,28 @@ def make_body(items, **extra):
 
 
 def native_body(items, **extra):
-    prompt = {"role": "user", "content": [{"type": "input_text", "text": CHECKPOINT_PROMPT}]}
+    prompt = {"type": "compaction_trigger"}
     return make_body([*items, prompt], client_metadata={"x-codex-turn-metadata": json.dumps({
         "request_kind": "compaction", "compaction": {"trigger": "auto"}})}, **extra)
 
 
-def checkpoint_text(items):
-    return next(part["text"] for item in items for part in item.get("content", [])
-                if isinstance(part, dict) and part.get("text", "").startswith(CHECKPOINT_PREFIX + "\n"))
+def checkpoint_item(ciphertext="opaque-checkpoint", **extra):
+    return {"type": "compaction", "encrypted_content": ciphertext, **extra}
+
+
+def ciphertext(items):
+    (item,) = [item for item in items if item.get("type") == "compaction"]
+    return item["encrypted_content"]
+
+
+def event_bytes(event):
+    return b"data: " + encode(event) + b"\n\n"
+
+
+def compact_complete(item=None):
+    item = checkpoint_item() if item is None else item
+    return event_bytes({"type": "response.output_item.done", "item": item}) + event_bytes({
+        "type": "response.completed", "response": {"status": "completed", "output": [item]}})
 
 
 def complete(summary="Checkpoint: preserve reference 7319."):
@@ -82,11 +96,12 @@ class OverflowTests(unittest.TestCase):
     def compact(self, body, encoding):
         self.assertLessEqual(len(body), self.budget)
         value = json.loads(decode_body(body, encoding))
-        self.assertNotIn("tools", value)
+        self.assertEqual(value["input"][-1], {"type": "compaction_trigger"})
+        self.assertEqual(sum(i.get("type") == "compaction_trigger" for i in value["input"]), 1)
         self.assertFalse(value["store"])
-        self.assertFalse(any(i.get("type") == "additional_tools" for i in value["input"]))
         self.calls.append(value)
-        return "Checkpoint #" + str(len(self.calls)) + ": preserve reference 7319."
+        return checkpoint_item(f"opaque-{len(self.calls)}")
+
 
     def run_prepare(self, body=None, headers=None, budget=4000, mode="off", compactor=None, compact=None,
                     upstream="https://example.invalid/v1", progress=None):
@@ -195,28 +210,25 @@ class OverflowTests(unittest.TestCase):
         self.assertEqual(meta["overflow_compaction_calls"], 0)
         self.assertFalse(self.compactor.path.exists())
 
-    def test_native_chunks_are_independent_and_keep_protected_context(self):
+    def test_native_chunks_consume_prior_checkpoint_and_keep_protected_context(self):
         instruction = message("protected", 80, "developer")
         history = [instruction, *self.items]
         wire, encoding, meta = self.run_prepare(native_body(history))
         self.assertGreater(meta["overflow_compaction_calls"], 1)
         self.assertLessEqual(len(wire), self.budget)
         seen = []
-        for request in self.calls:
+        for index, request in enumerate(self.calls):
             self.assertIn(instruction, request["input"])
-            text = json.dumps(request["input"], ensure_ascii=False)
-            self.assertNotIn(CHECKPOINT_PREFIX, text)
+            if index:
+                self.assertEqual(ciphertext(request["input"]), f"opaque-{index}")
             originals = [item for item in request["input"] if item in self.items]
             seen.extend(json.dumps(item, sort_keys=True) for item in originals)
         self.assertEqual(len(seen), len(set(seen)))
         final = json.loads(decode_body(wire, encoding))["input"]
-        summary = checkpoint_text(final)
-        for number in range(1, len(self.calls) + 1):
-            self.assertIn("Checkpoint #" + str(number) + ":", summary)
-        self.assertEqual(summary.count(CHECKPOINT_PREFIX), 1)
-        self.assertEqual(final[-1], json.loads(native_body(history))["input"][-1])
+        self.assertEqual(ciphertext(final), f"opaque-{len(self.calls)}")
+        self.assertEqual(final[-1], {"type": "compaction_trigger"})
 
-    def test_native_unexpected_large_summary_is_measured_and_never_resummarized(self):
+    def test_native_unexpected_large_item_is_measured_and_replaced_in_next_round(self):
         history = [message(i, 700) for i in range(140)]
         raw = native_body(history)
         budget = len(raw) * 99 // 100
@@ -227,17 +239,14 @@ class OverflowTests(unittest.TestCase):
             self.compact(body, encoding)
             summary = large if not responses else "Additional original fragment."
             responses.append(summary)
-            return summary
+            return checkpoint_item(summary)
 
         wire, encoding, meta = self.run_prepare(raw, budget=budget, compact=compact)
         self.assertEqual(meta["overflow_compaction_calls"], 2)
         self.assertLessEqual(len(wire), budget)
         self.assertGreater(meta["overflow_summary_estimate_bytes"], budget // 4)
-        self.assertNotIn(large, json.dumps(self.calls[1]))
-        self.assertNotIn(CHECKPOINT_PREFIX, json.dumps(self.calls[1]))
-        final = checkpoint_text(json.loads(decode_body(wire, encoding))["input"])
-        self.assertTrue(large in final, "The first independent fragment was lost")
-        self.assertIn(responses[1], final)
+        self.assertEqual(ciphertext(self.calls[1]["input"]), large)
+        self.assertEqual(ciphertext(json.loads(decode_body(wire, encoding))["input"]), responses[1])
 
     def test_native_fitting_result_does_not_repeat_only_to_meet_soft_margin(self):
         history = [message(i, 700) for i in range(140)]
@@ -251,9 +260,9 @@ class OverflowTests(unittest.TestCase):
             self.compact(body, encoding)
             cut = len(self.calls[-1]["input"]) - 1
             items = json.loads(raw)["input"]
-            candidate = rebuild_prefix(items[:cut], "") + items[cut:]
+            candidate = items[cut:]
             empty = raw[:span[0]] + encode(candidate) + raw[span[1]:]
-            return "s" * (wanted - len(empty))
+            return checkpoint_item("s" * (wanted - len(empty) - len(encode(checkpoint_item(""))) - 1))
 
         wire, _, meta = self.run_prepare(raw, budget=budget, compact=compact)
         self.assertEqual(len(wire), wanted)
@@ -261,20 +270,20 @@ class OverflowTests(unittest.TestCase):
         self.assertLess(len(wire), budget)
         self.assertEqual(len(self.calls), 1)
 
-    def test_native_cache_growth_only_summarizes_new_original_chunks(self):
+    def test_native_cache_growth_chains_checkpoint_with_only_new_original_chunks(self):
         history = [message(i, 700) for i in range(140)]
         raw = native_body(history)
         budget = len(raw) * 99 // 100
         self.run_prepare(raw, budget=budget)
-        previous_summary = "Checkpoint #1: preserve reference 7319."
-        self.calls.clear()
+        previous_summary = "opaque-1"
+        covered = self.checkpoints()[-1][0]
         larger = native_body([*history, message("growth", 12_000)])
         wire, encoding, meta = self.run_prepare(larger, budget=budget)
         self.assertTrue(meta["overflow_cache_hit"])
-        self.assertEqual(len(self.calls), 1)
-        self.assertNotIn(CHECKPOINT_PREFIX, json.dumps(self.calls[0]))
-        final = checkpoint_text(json.loads(decode_body(wire, encoding))["input"])
-        self.assertTrue(previous_summary in final, "The cached summary was lost")
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(ciphertext(self.calls[1]["input"]), previous_summary)
+        self.assertEqual(self.calls[1]["input"][1], history[covered])
+        self.assertEqual(ciphertext(json.loads(decode_body(wire, encoding))["input"]), "opaque-2")
         self.assertLessEqual(len(wire), budget)
         self.calls.clear()
         _, _, reused = self.run_prepare(larger, budget=budget, compactor=OverflowCompactor(self.root))
@@ -294,7 +303,7 @@ class OverflowTests(unittest.TestCase):
         self.assertIn(output, self.calls[0]["input"])
         self.assertLessEqual(len(wire), self.budget)
 
-    def test_native_resumes_independent_fragments_without_repeating_covered_history(self):
+    def test_native_resumes_last_checkpoint_without_repeating_covered_history(self):
         history = [message(i) for i in range(32)]
         raw = native_body(history)
         diagnostic = self.stop_at_deadline(raw, rounds=2)
@@ -302,16 +311,16 @@ class OverflowTests(unittest.TestCase):
         first, second = diagnostic["rounds"]
         self.assertGreater(second["covered_before"], 0)
         self.assertEqual(second["covered_before"], first["planned_covered_items"])
-        self.assertFalse(second["includes_prior_summary"])
+        self.assertTrue(second["includes_prior_summary"])
         self.assertEqual(self.rows(), [])
         covered, saved = self.checkpoints()[-1]
-        summary = checkpoint_text(json.loads(saved))
+        summary = ciphertext(json.loads(saved))
         self.calls.clear()
         wire, _, meta = self.run_prepare(raw, compactor=OverflowCompactor(self.root))
         self.assertTrue(meta["overflow_cache_hit"])
-        self.assertEqual(self.calls[0]["input"][0], history[covered])
-        self.assertNotIn(CHECKPOINT_PREFIX, json.dumps(self.calls[0]))
-        self.assertIn(summary, checkpoint_text(json.loads(wire)["input"]))
+        self.assertEqual(ciphertext(self.calls[0]["input"]), summary)
+        self.assertEqual(self.calls[0]["input"][1], history[covered])
+        self.assertEqual(ciphertext(json.loads(wire)["input"]), f"opaque-{len(self.calls)}")
         self.assertLessEqual(len(wire), self.budget)
 
     def test_native_size_experience_is_small_bounded_and_does_not_reserve_15_percent(self):
@@ -345,7 +354,7 @@ class OverflowTests(unittest.TestCase):
                         "request_kind": "turn", "future_turn": {"enabled": True},
                         "compaction": {"future_compaction": "native"}})}}
         before = deepcopy(original)
-        value = self.compactor._checkpoint_request(original, original["input"], "test-key")
+        value = self.compactor._checkpoint_request(original, original["input"])
         for name in ("reasoning", "include", "future_protocol", "service_tier"):
             self.assertEqual(value[name], original[name])
         self.assertEqual(value["text"], {"verbosity": "low"})
@@ -354,12 +363,50 @@ class OverflowTests(unittest.TestCase):
         self.assertFalse(value["background"])
         self.assertEqual(value["client_metadata"]["future_client"], "native")
         turn = json.loads(value["client_metadata"]["x-codex-turn-metadata"])
+        self.assertEqual(value["input"], original["input"] + [{"type": "compaction_trigger"}])
         self.assertEqual(turn["request_kind"], "compaction")
+        self.assertEqual(turn["compaction"]["implementation"], "responses_compaction_v2")
+        self.assertEqual(turn["compaction"]["strategy"], "memento")
         self.assertEqual(turn["future_turn"], {"enabled": True})
         self.assertEqual(turn["compaction"]["future_compaction"], "native")
         value["reasoning"]["future_option"]["enabled"] = False
         value["input"][0]["content"][0]["text"] = "changed only in checkpoint"
         self.assertEqual(original, before)
+
+    def test_v2_lite_request_retains_catalog_and_header_metadata(self):
+        catalog = {"type": "additional_tools", "role": "developer", "tools": [{"name": "example"}]}
+        value = {"model": "test", "input": [catalog, message(1)], "parallel_tool_calls": False,
+                 "prompt_cache_key": "session-1", "include": ["output.encrypted_content"]}
+        header = json.dumps({"request_kind": "turn", "thread_id": "thread-1"})
+        compact = self.compactor._checkpoint_request(value, value["input"], header)
+        turn = json.loads(compact["client_metadata"]["x-codex-turn-metadata"])
+        self.assertEqual(turn["thread_id"], "thread-1")
+        self.assertEqual(turn["request_kind"], "compaction")
+        self.assertEqual(compact["input"], [*value["input"], {"type": "compaction_trigger"}])
+        self.assertNotIn("tools", compact)
+        for field in ("parallel_tool_calls", "prompt_cache_key", "include"):
+            self.assertEqual(compact[field], value[field])
+
+    def test_existing_native_item_is_consumed_once_and_cached_result_preserves_id_and_metadata(self):
+        old = checkpoint_item("old", id="cp_old")
+        fresh = checkpoint_item("fresh", id="cp_new", metadata={"future": "x"},
+                                internal_chat_message_metadata_passthrough={"turn_id": "new"})
+        raw = make_body([message("first", 120, "user"), old, *self.items])
+
+        def compact(body, encoding):
+            self.compact(body, encoding)
+            return fresh
+
+        wire, _, _ = self.run_prepare(raw, compact=compact)
+        self.assertEqual(ciphertext(self.calls[0]["input"]), "old")
+        self.assertTrue(all(ciphertext(call["input"]) == "fresh" for call in self.calls[1:]))
+        final = json.loads(wire)["input"]
+        self.assertEqual([i for i in final if i.get("type") == "compaction"], [fresh])
+        self.assertFalse(any(i.get("type") == "compaction_trigger" for i in final))
+        again, _, meta = self.run_prepare(raw, compactor=OverflowCompactor(self.root))
+        self.assertEqual(again, wire)
+        self.assertTrue(meta["overflow_cache_hit"])
+        self.assertEqual(meta["overflow_compaction_calls"], 0)
 
     def test_first_overflow_fits_each_request_and_preserves_non_input_bytes(self):
         raw = make_body(self.items, tools=[{"type": "function", "name": "business_tool", "parameters": {"type": "object"}}],
@@ -367,6 +414,7 @@ class OverflowTests(unittest.TestCase):
         wire, encoding, meta = self.run_prepare(raw)
         self.assertLessEqual(len(wire), 4000)
         self.assertGreater(meta["overflow_compaction_calls"], 0)
+        self.assertTrue(all(call["tools"] == json.loads(raw)["tools"] for call in self.calls))
         before, after = JsonBytes(raw).spans["/input"], JsonBytes(wire).spans["/input"]
         self.assertEqual(raw[:before[0]], wire[:after[0]])
         self.assertEqual(raw[before[1]:], wire[after[1]:])
@@ -386,6 +434,24 @@ class OverflowTests(unittest.TestCase):
         self.assertFalse(self.calls)
         self.assertEqual(json.loads(wire)["input"][-1], added)
         self.assertEqual(len(self.rows()), 1)
+
+    def test_client_compaction_reuses_generation_checkpoint_and_keeps_the_uncovered_turn(self):
+        prefix = [message(letter, 450) for letter in "ABCDEF"]
+        question, answer = message("G", 1200, "user"), message("H", 220)
+        wire, _, first = self.run_prepare(make_body([*prefix, question]))
+        self.assertEqual(first["overflow_covered_items"], len(prefix))
+        self.assertEqual(first["overflow_compaction_calls"], 1)
+        item = checkpoint_item("opaque-1")
+        self.assertEqual(json.loads(wire)["input"], [item, question])
+
+        self.calls.clear()
+        original = native_body([*prefix, question, answer])
+        wire, _, meta = self.run_prepare(original, compactor=OverflowCompactor(self.root))
+        self.assertTrue(meta["overflow_cache_hit"])
+        self.assertEqual(meta["overflow_compaction_calls"], 0)
+        self.assertFalse(self.calls)
+        self.assertEqual(json.loads(wire)["input"], [item, question, answer, {"type": "compaction_trigger"}])
+        self.assertEqual(json.loads(wire)["client_metadata"], json.loads(original)["client_metadata"])
 
     def test_regrowth_updates_mapping_and_restart_reuses_it(self):
         self.run_prepare()
@@ -433,7 +499,7 @@ class OverflowTests(unittest.TestCase):
         self.calls.clear()
         wire, _, meta = self.run_prepare(raw, compactor=OverflowCompactor(self.root))
         self.assertTrue(meta["overflow_cache_hit"])
-        self.assertEqual(checkpoint_text(self.calls[0]["input"]), checkpoint_text(json.loads(saved)))
+        self.assertEqual(ciphertext(self.calls[0]["input"]), ciphertext(json.loads(saved)))
         self.assertEqual(self.calls[0]["input"][1], history[covered])
         self.assertGreater(meta["overflow_covered_items"], covered)
         self.assertEqual(json.loads(wire)["input"][-1], history[-1])
@@ -447,7 +513,7 @@ class OverflowTests(unittest.TestCase):
         checkpoints = self.checkpoints()
         self.assertGreaterEqual(len(checkpoints), 3)
         covered, saved = checkpoints[-2]
-        original_summary = checkpoint_text(json.loads(checkpoints[-1][1]))
+        original_summary = ciphertext(json.loads(checkpoints[-1][1]))
         edited = {**history[covered], "encrypted_content": "revised-" + history[covered]["encrypted_content"]}
         history[covered] = edited
         self.calls.clear()
@@ -463,8 +529,8 @@ class OverflowTests(unittest.TestCase):
             [(checkpoints[-1][0], "prefix_mismatch"), (covered, "matched")])
         self.assertEqual(diagnostic["rounds"][0]["covered_before"], covered)
         first = self.calls[0]["input"]
-        self.assertEqual(checkpoint_text(first), checkpoint_text(json.loads(saved)))
-        self.assertNotEqual(checkpoint_text(first), original_summary)
+        self.assertEqual(ciphertext(first), ciphertext(json.loads(saved)))
+        self.assertNotEqual(ciphertext(first), original_summary)
         self.assertIn(edited, first)
         self.assertLessEqual(len(wire), self.budget)
 
@@ -482,7 +548,7 @@ class OverflowTests(unittest.TestCase):
         self.calls.clear()
         _, _, meta = self.run_prepare(make_body(history))
         self.assertTrue(meta["overflow_cache_hit"])
-        self.assertEqual(checkpoint_text(self.calls[0]["input"]), checkpoint_text(json.loads(rows[0][1])))
+        self.assertEqual(ciphertext(self.calls[0]["input"]), ciphertext(json.loads(rows[0][1])))
 
     def test_existing_fitting_mapping_survives_schema_upgrade(self):
         key = digest(["https://example.invalid/v1", "/responses", "chat-one",
@@ -490,7 +556,7 @@ class OverflowTests(unittest.TestCase):
         scope = digest({"model": "test", "instructions": None, "tools": None,
                         "replacement_format": REPLACEMENT_FORMAT})
         covered = len(self.items) - 1
-        replacement = rebuild_prefix(self.items[:covered], "Prior release summary.")
+        replacement = rebuild_prefix(self.items[:covered], checkpoint_item("opaque-prior"))
         with closing(sqlite3.connect(self.compactor.path)) as db, db:
             db.execute("CREATE TABLE mappings (key TEXT PRIMARY KEY, scope TEXT NOT NULL, "
                        "covered INTEGER NOT NULL, fingerprint TEXT NOT NULL, output BLOB NOT NULL, updated REAL NOT NULL)")
@@ -539,6 +605,7 @@ class OverflowTests(unittest.TestCase):
                   {"role": "developer", "content": "Preserve every byte of this instruction."}]
         wire, _, _ = self.run_prepare(make_body(pinned + self.items))
         self.assertEqual(json.loads(wire)["input"][:2], pinned)
+        self.assertTrue(all(request["input"][:2] == pinned for request in self.calls))
 
     def test_parallel_tool_pairs_are_never_split(self):
         pairs = [message(1), {"type": "function_call", "call_id": "a", "name": "one", "arguments": "{}"},
@@ -710,7 +777,7 @@ class OverflowTests(unittest.TestCase):
     def test_no_progress_preserves_the_previous_round_without_caching_the_expansion(self):
         def compact(body, encoding):
             summary = self.compact(body, encoding)
-            return summary if len(self.calls) == 1 else "Too large " * 10000
+            return summary if len(self.calls) == 1 else checkpoint_item("Too large " * 10000)
 
         raw = make_body([message(i) for i in range(35)])
         progress = OverflowProgress(len(raw), "identity", 4000)
@@ -731,7 +798,7 @@ class OverflowTests(unittest.TestCase):
         self.calls.clear()
         _, _, meta = self.run_prepare(raw)
         self.assertTrue(meta["overflow_cache_hit"])
-        self.assertIn("Checkpoint #1:", checkpoint_text(self.calls[0]["input"]))
+        self.assertEqual(ciphertext(self.calls[0]["input"]), "opaque-1")
 
     def test_global_cache_limits_and_expiry_include_history(self):
         self.compactor = OverflowCompactor(self.root, max_entries=3, max_cache_bytes=1050)
@@ -786,8 +853,8 @@ class OverflowTests(unittest.TestCase):
         current = json.loads(wire)["input"]
         self.assertIn(user, current)
         self.assertEqual(current[0], user)
-        self.assertTrue(any(i.get("role") == "user" and i["content"][0].get("text", "").startswith(CHECKPOINT_PREFIX)
-                            for i in current))
+        self.assertEqual(ciphertext(current), f"opaque-{len(self.calls)}")
+        self.assertEqual([item for item in current if item.get("role") == "user"], [user])
         self.assertGreater(meta["overflow_compaction_calls"], 0)
         added = {"role": "user", "content": "Only inspect, do not execute."}
         reused, _, meta = self.run_prepare(make_body(items + [added]))
@@ -806,6 +873,19 @@ class OverflowTests(unittest.TestCase):
         self.assertTrue(meta["overflow_cache_reset"])
         self.assertGreater(meta["overflow_compaction_calls"], 0)
 
+    def test_legacy_text_checkpoint_is_never_replayed_even_if_scope_matches(self):
+        self.run_prepare()
+        legacy = encode([message("legacy", 80, "user")])
+        with self.compactor._connect() as db:
+            for table in ("mappings", "checkpoint_history"):
+                db.execute(f"UPDATE {table} SET output=?", (legacy,))
+        self.calls.clear()
+        wire, _, meta = self.run_prepare()
+        self.assertFalse(meta["overflow_cache_hit"])
+        self.assertTrue(meta["overflow_cache_reset"])
+        self.assertEqual(self.calls[0]["input"][0], self.items[0])
+        self.assertEqual(ciphertext(json.loads(wire)["input"]), f"opaque-{len(self.calls)}")
+
     def test_preserving_user_text_can_safely_prevent_fitting_a_small_budget(self):
         raw = encode(json.loads(make_body([message(i, role="user") for i in range(14)])))
         with self.assertRaises(OverflowFailure) as failure:
@@ -820,94 +900,105 @@ class NativeReassemblyTests(unittest.TestCase):
         return {"type": "message", "role": "user", "content": [
             {"type": "input_text", "text": text}], **extra}
 
-    def test_prompt_and_prefix_match_upstream_template_hashes(self):
-        # Golden hashes of OpenAI Codex e18a20d6 templates, normalized to LF.
-        self.assertEqual(hashlib.sha256(CHECKPOINT_PROMPT.encode()).hexdigest(),
-                         "ab0c334d4faca17e3afbb9b16967c1b2fdcc7242a9a0880af57949fa236d6d07")
-        self.assertEqual(hashlib.sha256(CHECKPOINT_PREFIX.encode()).hexdigest(),
-                         "e9b088e794a6bb9082ac053fcc760bd818d7e720ee4bcdc72c6e480de7b7cb0e")
-
-    def test_summary_is_native_user_input_text_with_exact_prefix_separator(self):
-        self.assertEqual(rebuild_prefix([], "Keep reference 7319."), [
-            self.user(CHECKPOINT_PREFIX + "\nKeep reference 7319.")])
-
-    def test_recent_plain_user_messages_and_context_keep_original_order(self):
-        dev = {"role": "developer", "content": "Permission constraints remain authoritative."}
+    def test_compacted_history_retains_instructions_and_user_messages_in_original_order(self):
+        dev = {"type": "message", "role": "developer", "content": "Session constraints remain authoritative."}
         first, recent = self.user("First requirement."), self.user("Most recent correction.")
         agents = self.user("# AGENTS.md instructions\n<INSTRUCTIONS>Preserve exact ids.</INSTRUCTIONS>")
         items = [dev, first, message("discarded assistant"), agents, recent]
-        result = rebuild_prefix(items, "Summary")
-        self.assertEqual(result[:-1], [dev, first, agents, recent])
+        opaque = checkpoint_item(id="cp_1", extra_metadata={"preserve": True})
+        result = rebuild_prefix(items, opaque)
+        self.assertEqual(result, [dev, first, agents, recent, opaque])
         self.assertIs(result[1], first)
-        self.assertIs(result[-2], recent)
+        self.assertIs(result[-1], opaque)
 
     def test_native_budget_keeps_recent_users_and_head_tail_of_boundary_user(self):
         old, boundary, recent = self.user("discard oldest"), self.user("ABCDEFGHIJKL"), self.user("new!")
-        result = rebuild_prefix([old, boundary, recent], "Summary", max_user_tokens=3)
+        result = rebuild_prefix([old, boundary, recent], checkpoint_item(), max_user_tokens=3)
         self.assertEqual(result[:-1], [
-            {**boundary, "content": [{"type": "input_text", "text": "ABCD"},
-                {"type": "input_text", "text": "…1 tokens truncated…"},
-                {"type": "input_text", "text": "IJKL"}]}, recent])
+            {**boundary, "content": [{"type": "input_text", "text": "ABCD…1 tokens truncated…IJKL"}]}, recent])
 
-    def test_utf8_and_multiple_text_parts_follow_native_byte_boundaries(self):
+    def test_utf8_and_multiple_text_parts_spend_budget_in_content_order(self):
         parts = [{"type": "input_text", "text": "中文abc"}, {"type": "input_text", "text": "def汉字"}]
         self.assertEqual(truncate_user_parts(parts, 2), [
-            {"type": "input_text", "text": "中"},
-            {"type": "input_text", "text": "…3 tokens truncated…"},
-            {"type": "input_text", "text": "字"}])
+            {"type": "input_text", "text": "中…1 tokens truncated…abc"}])
 
-    def test_native_default_retains_twenty_thousand_approximate_tokens(self):
-        boundary, recent = self.user("a" * 100_000), self.user("b" * 20_000)
-        result = rebuild_prefix([boundary, recent], "Summary")
-        self.assertEqual(result[0]["content"][0]["text"], "a" * 30_000)
-        self.assertEqual(result[0]["content"][-1]["text"], "a" * 30_000)
+    def test_v2_default_retains_sixty_four_thousand_approximate_tokens(self):
+        boundary, recent = self.user("a" * 300_000), self.user("b" * 20_000)
+        result = rebuild_prefix([boundary, recent], checkpoint_item())
+        expected = "a" * 118_000
+        self.assertEqual(result[0]["content"][0]["text"], expected + "…16000 tokens truncated…" + expected)
         self.assertEqual(result[1], recent)
 
-    def test_repeated_compaction_replaces_old_summary_without_duplicating_it(self):
+    def test_annotated_user_text_preserves_matching_metadata_at_budget_boundary(self):
+        annotated = self.user("abcdefghijkl", internal_chat_message_metadata_passthrough={
+            "content_item_kinds": ["user.text", "user.text"], "content_item_metadata": [{"n": 1}, {"n": 2}]})
+        annotated["content"].append({"type": "input_text", "text": "next"})
+        before = deepcopy(annotated)
+        user, _ = rebuild_prefix([annotated], checkpoint_item(), max_user_tokens=2)
+        self.assertEqual(user["content"], [{"type": "input_text", "text": "abcd…1 tokens truncated…ijkl"}])
+        self.assertEqual(user["internal_chat_message_metadata_passthrough"],
+                         {"content_item_kinds": ["user.text"], "content_item_metadata": [{"n": 1}]})
+        self.assertEqual(annotated, before)
+
+    def test_repeated_compaction_replaces_old_item_without_duplicating_it(self):
         user = self.user("Original user request.")
-        first = rebuild_prefix([user, message(1)], "Old summary")
-        second = rebuild_prefix(first + [message(2)], "New summary")
-        self.assertEqual(second, [user, self.user(CHECKPOINT_PREFIX + "\nNew summary")])
+        first = rebuild_prefix([user, message(1)], checkpoint_item("old"))
+        second = rebuild_prefix(first + [message(2)], checkpoint_item("new"))
+        self.assertEqual(second, [user, checkpoint_item("new")])
+
+    def test_v2_agent_retention_skips_descendant_progress_completion_and_oversized_messages(self):
+        def agent(author, text):
+            return {"type": "agent_message", "author": author, "recipient": "/root",
+                    "content": [{"type": "input_text", "text": text}]}
+        direct = agent("/other", "Message Type: MESSAGE\nRetain")
+        history = [direct, agent("/root/child", "Message Type: CHANNEL_POST\nProgress"),
+                   agent("/root/child", "Message Type: MESSAGE\nProgress"),
+                   agent("/peer", "Message Type: FINAL_ANSWER\nDone"), agent("/peer", "x" * 41_000)]
+        self.assertEqual(rebuild_prefix(history, checkpoint_item()), [direct, checkpoint_item()])
 
     def test_rich_annotated_and_environment_user_context_is_kept_verbatim(self):
         media = {"role": "user", "content": [{"type": "input_image", "image_url": "https://example.invalid/attachment"}]}
         annotated = self.user("Annotated authorization", internal_chat_message_metadata_passthrough={
-            "content_item_kinds": ["user.text"]})
+            "content_item_kinds": ["future.native.context"]})
         environment = self.user("<environment_context>Current workspace</environment_context>")
-        opaque = {"type": "compaction", "encrypted_content": "opaque-state-do-not-prune"}
-        items = [media, annotated, environment, opaque]
-        self.assertEqual(rebuild_prefix(items, "Summary", max_user_tokens=0)[:-1], items)
+        items = [media, annotated, environment]
+        self.assertEqual(rebuild_prefix(items, checkpoint_item(), max_user_tokens=0)[:-1], items)
 
 
 class CheckpointTests(unittest.TestCase):
     def test_chunk_boundaries_and_crlf(self):
         parser = CheckpointStream()
-        for byte in complete().replace(b"\n", b"\r\n"):
+        item = checkpoint_item(id="cp_1", future_metadata={"id": 2})
+        for byte in compact_complete(item).replace(b"\n", b"\r\n"):
             parser.feed(bytes([byte]))
-        self.assertIn("7319", parser.finish())
+        self.assertEqual(parser.finish(), item)
 
-    def test_incomplete_error_empty_and_tool_output_are_rejected(self):
-        samples = [b"data: {\"type\":\"response.created\"}\n\n", b"response protection is unavailable",
-                   b"data: {\"type\":\"response.failed\"}\n\n", complete(""),
-                   b"data: " + encode({"type": "response.completed", "response": {"status": "completed", "output": [
-                       {"type": "function_call", "call_id": "never-execute", "name": "business"}]}}) + b"\n\n"]
+    def test_done_and_completed_representations(self):
+        item = checkpoint_item("opaque", id="cp_1")
+        done = event_bytes({"type": "response.output_item.done", "item": item})
+        for initial, response in [(done, {}), (done, {"output": []}), (b"", {"output": [item]}),
+                                  (done, {"output": [{"type": "reasoning"}, item]})]:
+            parser = CheckpointStream()
+            parser.feed(initial + event_bytes({"type": "response.completed", "response": {
+                "status": "completed", **response}}))
+            self.assertEqual(parser.finish(), item)
+
+    def test_missing_invalid_conflicting_or_unfinished_compactions_are_rejected(self):
+        item = checkpoint_item()
+        done = event_bytes({"type": "response.output_item.done", "item": item})
+        samples = [done, b"response protection is unavailable", complete(),
+                   event_bytes({"type": "response.failed"}), compact_complete(checkpoint_item(" ")),
+                   compact_complete({"type": "compaction"}), done + compact_complete(),
+                   done + event_bytes({"type": "response.completed", "response": {
+                       "status": "completed", "output": [checkpoint_item("different")]}})]
+        for output in ([], [item, item], [item, {"type": "function_call", "call_id": "never-execute"}]):
+            samples.append(event_bytes({"type": "response.completed", "response": {
+                "status": "completed", "output": output}}))
         for raw in samples:
             with self.subTest(raw=raw[:40]), self.assertRaises(OverflowFailure):
                 parser = CheckpointStream()
                 parser.feed(raw)
                 parser.finish()
-
-    def test_only_last_assistant_message_is_used_without_rewriting_its_text(self):
-        parser = CheckpointStream()
-        parser.feed(b"data: " + encode({"type": "response.completed", "response": {
-            "status": "completed", "output": [
-                {"type": "message", "role": "assistant", "content": "Earlier commentary"},
-                {"type": "reasoning", "summary": []},
-                {"type": "message", "role": "assistant", "content": [
-                    {"type": "output_text", "text": "  Final summary "},
-                    {"type": "output_text", "text": "7319.\n"}]},
-                {"type": "message", "role": "assistant", "content": []}]}}) + b"\n\n")
-        self.assertEqual(parser.finish(), "  Final summary 7319.\n")
 
 
 class FakeModel(BaseHTTPRequestHandler):
@@ -942,7 +1033,7 @@ class FakeModel(BaseHTTPRequestHandler):
             return
         fail_after = getattr(self.server, "fail_after", None)
         fail = compact and (self.server.fail or (fail_after is not None and len(self.server.requests) > fail_after))
-        body = b"data: {\"type\":\"response.created\"}\n\n" if fail else complete()
+        body = b"data: {\"type\":\"response.created\"}\n\n" if fail else (compact_complete() if compact else complete())
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", str(len(body)))
@@ -1114,11 +1205,13 @@ class OverflowRelayTests(unittest.TestCase):
         budget = len(original) * 99 // 100
         self.server.settings.update(budget_bytes=budget, auto_detect_providers=True)
         status, body = self.post(value["input"], client_metadata=value["client_metadata"])
-        self.assertEqual((status, body), (200, complete()))
+        self.assertEqual((status, body), (200, compact_complete()))
         self.assertEqual(len(self.up.requests), 2)
         self.assertTrue(all(size <= budget for size, _, _ in self.up.requests))
         summary_request, native_request = [request[2] for request in self.up.requests]
         self.assertLess(len(summary_request["input"]), len(history) // 4)
+        self.assertEqual(summary_request["input"][-1], {"type": "compaction_trigger"})
+        self.assertEqual(ciphertext(native_request["input"]), "opaque-checkpoint")
         self.assertEqual(native_request["client_metadata"], value["client_metadata"])
         self.assertEqual(native_request["input"][-1], value["input"][-1])
         self.assertGreater(len(native_request["input"]), len(history) * 3 // 4)
@@ -1179,6 +1272,15 @@ class OverflowRelayTests(unittest.TestCase):
         self.assertEqual(json.loads(body)["error"]["code"], "overflow_compaction_incomplete")
         self.assertTrue(self.up.requests)
         self.assertTrue(all(compact for _, compact, _ in self.up.requests))
+
+    def test_http_plain_text_instead_of_v2_does_not_reach_client_or_send_generation(self):
+        with patch(__name__ + ".compact_complete", return_value=complete("private text handoff")):
+            status, body = self.post([message(i) for i in range(14)])
+        self.assertEqual(status, 502)
+        self.assertEqual(json.loads(body)["error"]["code"], "overflow_compaction_missing_item")
+        self.assertNotIn(b"private text handoff", body)
+        self.assertEqual([compact for _, compact, _ in self.up.requests], [True])
+        self.assertEqual(self.server.overflow.cache_status()["entries"], 0)
 
     def test_http_resumes_a_large_chat_with_a_100_kb_upload_limit(self):
         budget = 100_000
@@ -1267,7 +1369,7 @@ class OverflowRelayTests(unittest.TestCase):
         self.assertEqual(len(recovered["overflow_round_durations_ms"]), len(summaries))
         self.assertGreater(len(summaries), 8)
         self.assertEqual(summaries[0][2]["input"], first_attempt[-1][2]["input"])
-        self.assertIn(CHECKPOINT_PREFIX, checkpoint_text(summaries[0][2]["input"]))
+        self.assertEqual(ciphertext(summaries[0][2]["input"]), "opaque-checkpoint")
         self.assertTrue(all(size <= budget for size, _, _ in first_attempt + self.up.requests))
         self.assertTrue(all(compact for _, compact, _ in summaries))
         self.assertFalse(final[1])

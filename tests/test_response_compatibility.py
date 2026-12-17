@@ -26,7 +26,8 @@ def named(kind, payload, *, newline=b"\n", multiline=False):
 
 class ResponseCompatibilityTests(unittest.TestCase):
     def test_named_multiline_completion_is_observed_without_changing_bytes(self):
-        value = {"response": {"status": "completed", "output": OUTPUT, "usage": USAGE,
+        item = {"type": "compaction", "encrypted_content": "opaque"}
+        value = {"response": {"status": "completed", "output": [*OUTPUT, item], "usage": USAGE,
                               "future_response": {"preserve": True}}, "future_event": [1, 2]}
         for newline in (b"\n", b"\r\n"):
             body = b"\xef\xbb\xbf" + named("response.completed", value, newline=newline, multiline=True)
@@ -43,7 +44,7 @@ class ResponseCompatibilityTests(unittest.TestCase):
                     self.assertEqual(records, [{"upstream_usage": USAGE}])
                     self.assertEqual(observer.finish("complete")["text"], "handoff")
                     checkpoint.feed(b"data:   [DONE]  \r\n\r\n")
-                    self.assertEqual(checkpoint.finish(), "handoff")
+                    self.assertEqual(checkpoint.finish(), item)
 
     def test_named_completion_rewrites_only_usage_and_keeps_extensions(self):
         value = {"response": {"status": "completed", "output": OUTPUT, "usage": deepcopy(USAGE),
@@ -113,7 +114,7 @@ class ResponseCompatibilityTests(unittest.TestCase):
             self.assertNotIn("observation_stopped", [event for event, _ in events])
         self.assertEqual(stream_event_class({"type": "response.cancelled"}), "terminal")
 
-    def test_checkpoint_does_not_accept_failed_unknown_or_nontext_output(self):
+    def test_checkpoint_does_not_accept_failed_unknown_or_missing_compaction(self):
         cases = [("response.failed", {"response": {"error": {"code": "invalid_prompt"}}}),
                  ("response.cancelled", {"response": {"status": "cancelled"}}),
                  ("response.future", {"response": {"status": "completed", "output": OUTPUT}}),
