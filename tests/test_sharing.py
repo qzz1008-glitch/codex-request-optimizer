@@ -5,6 +5,7 @@ import io
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import random
 import secrets
 import socket
 import sqlite3
@@ -1319,8 +1320,12 @@ class LANSharingTests(unittest.TestCase):
     def test_host_usage_is_true_upstream_usage_before_guest_predictive_rewrite(self):
         self.completion = self.completion.replace(b'"status":"completed"', b'"status":"completed","model":"gpt-6.1-sol"')
         self.guest.sharing.connect(self.start())
-        self.guest.settings.update(packet_size_protection_enabled=True, budget_bytes=50001)
-        client, response, _ = self.request_guest()
+        self.guest.settings.update(packet_size_protection_enabled=True, budget_bytes=50001,
+                                   auto_zstd_level_enabled=False, zstd_level=3)
+        # Keep the actual zstd upload above the 40,001-byte prediction threshold
+        # and below the 50,001-byte limit, without triggering overflow compression.
+        content = base64.b64encode(random.Random(42).randbytes(44000)).decode("ascii")
+        client, response, _ = self.request_guest(content=content)
         try:
             result = response.read()
             self.assertIn(str(REPORTED_INPUT_TOKENS).encode(), result)
@@ -1332,7 +1337,10 @@ class LANSharingTests(unittest.TestCase):
         self.assertEqual(usage['output_tokens'], 2)
         self.assertEqual(usage['total_tokens'], 39)
         self.assertEqual(usage['responses'], 1)
-        self.assertEqual(self.guest.store.list()[0]['reported_usage']['input_tokens'], REPORTED_INPUT_TOKENS)
+        packet = self.guest.store.list()[0]
+        self.assertGreaterEqual(packet['usage_override_request_bytes'], 40001)
+        self.assertLess(packet['usage_override_request_bytes'], 50001)
+        self.assertEqual(packet['reported_usage']['input_tokens'], REPORTED_INPUT_TOKENS)
         credential = next(row for row in self.owner.sharing.status()['credentials'] if row['direction'] == 'out')
         self.assertEqual(credential['totals']['cost_nanos'], 94_000)
 

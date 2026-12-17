@@ -1227,10 +1227,13 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(status["packet_updates_supported"])
         after = status["storage"]["revision"]
-        self.server.store.add({"method": "POST", "thread_id": "live"})
-        code, result = self.api(f"/api/packets/wait?after={after}")
-        self.assertEqual(code, 200)
-        self.assertEqual(result, {"revision": self.server.store.stats()["revision"]})
+        # Background classification can commit another revision between the two reads.
+        with self.server.maintenance_guard:
+            self.server.store.add({"method": "POST", "thread_id": "live"})
+            code, result = self.api(f"/api/packets/wait?after={after}")
+            self.assertEqual(code, 200)
+            self.assertEqual(result, {"revision": self.server.store.stats()["revision"]})
+            self.assertGreater(result["revision"], after)
         for after in ("", "-1", "1.2", "1"*17):
             self.assertEqual(self.api(f"/api/packets/wait?after={after}")[0], 400)
 
