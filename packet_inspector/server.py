@@ -38,6 +38,7 @@ from .background_session_labels import SessionLabelUpdates
 from .ssh_session_labels import SshSessionLabels
 from .storage import DEFAULT_STORAGE_BYTES, Store
 from .storage_paths import resolve_directory, path_settings, grouped_paths
+from .storage_migration import migrate_legacy_storage
 from .transport import (AUTO_IMAGE_ZSTD_LEVEL, AUTO_ZSTD_HIGH_LEVEL, DEFAULT_IMAGE_ZSTD_LEVEL, DEFAULT_ZSTD_LEVEL,
                         MIN_ZSTD_LEVEL, prepare_request_info, validate_zstd_level)
 from .request_types import is_json_image_request
@@ -181,6 +182,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.restart_notices = RestartNotices(self.data_dir, config_path)
         self.guard = threading.RLock()
         self.image_preview_slots = threading.BoundedSemaphore(2)
+        migrate_legacy_storage(self.data_dir, worker_id, startup=startup)
         settings_exist = self.settings_path.exists()
         saved = json.loads(self.settings_path.read_text(encoding="utf8")) if settings_exist else {}
         self.settings = {"relay_token": secrets.token_urlsafe(32),

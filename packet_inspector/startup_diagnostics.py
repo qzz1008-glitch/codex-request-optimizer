@@ -78,7 +78,7 @@ def log_directory(data_dir):
             if isinstance(value, str) and value.strip():
                 path = Path(value).expanduser()
                 return path if path.is_absolute() else root / path
-            return root  # Existing installations keep their diagnostic history in place.
+            return root  # Legacy paths remain active until the migration commits.
     except (OSError, ValueError, AttributeError):
         pass
     return root / "logs"
@@ -86,6 +86,7 @@ def log_directory(data_dir):
 
 class StartupTrace:
     def __init__(self, data_dir, role, *, worker_id="", wait_seconds=None):
+        self.data_dir = Path(data_dir)
         self.directory = log_directory(data_dir) / "startup"
         self.path = self.directory / (str(os.getpid()) + "-" + uuid.uuid4().hex[:12] + ".json")
         self.start = self.phase_start = time.monotonic()
@@ -141,6 +142,10 @@ class StartupTrace:
         self._save()
 
     def _save(self):
+        # Entry and worker traces can start before the cold storage migration.
+        if self.directory == self.data_dir / "startup":
+            self.directory = log_directory(self.data_dir) / "startup"
+            self.path = self.directory / self.path.name
         temporary = self.path.with_suffix(".tmp")
         try:
             now = time.monotonic()

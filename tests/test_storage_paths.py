@@ -1,4 +1,4 @@
-"""Storage grouping must not silently relocate a live or historical database."""
+"""Storage grouping must preserve history and never relocate a live database."""
 import json
 from contextlib import closing
 import os
@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from packet_inspector.image_names import MAX_IMAGE_PATH_BYTES, MAX_STORAGE_DIRECTORY_BYTES
 from packet_inspector.server import InspectorServer
-from packet_inspector.startup_diagnostics import log_directory
+from packet_inspector.startup_diagnostics import StartupTrace, log_directory
+from packet_inspector.storage import Store
 from packet_inspector.storage_paths import grouped_paths, path_settings
 
 
@@ -81,7 +82,47 @@ class StoragePathTests(unittest.TestCase):
             self.assertEqual(server.image_isolation.directory, target / "images")
             self.assertFalse(server.status()["storage_paths_pending"])
 
-    def test_upgrade_reuses_legacy_database_and_image_directory(self):
+    def test_cold_worker_preserves_requests_and_diagnostics_across_upgrade(self):
+        identity = "b" * 32
+        settings = self.data / "settings.json"
+        settings.write_text(json.dumps({"log_dir": "", "cache_dir": "", "image_save_dir": "",
+                                        "max_packets": 7890}), encoding="utf8")
+        router = self.data / "router-state.json"
+        router.write_text(json.dumps({"active": identity, "draining": []}), encoding="utf8")
+        store = Store(self.data)
+        packet = store.add({"thread_id": "previous"}, {"body": {"value": "history"}})
+        original = store.path.stat().st_ino
+        diagnostics = {"retry-diagnostics.sqlite": "logs", "network-diagnostics.sqlite": "logs",
+                       "overflow-context.sqlite": "cache"}
+        for name in diagnostics:
+            with closing(sqlite3.connect(self.data / name)) as db, db:
+                db.execute("CREATE TABLE history AS SELECT 123 AS value")
+        (self.data / "remote-connections.json").write_text("[]", encoding="utf8")
+        trace = StartupTrace(self.data, "worker", worker_id=identity)
+        config = self.root / "config.toml"
+        config.write_text('model="test-only"\n', encoding="utf8")
+        with InspectorServer(("127.0.0.1", 0), self.data, config, worker_id=identity, startup=trace) as server:
+            self.assertEqual(server.status()["storage_layout"], "grouped")
+            self.assertEqual(server.store.path, self.data / "cache" / "packets.sqlite")
+            self.assertEqual(server.store.path.stat().st_ino, original)
+            self.assertFalse(store.path.exists())
+            self.assertEqual(server.store.get(packet, content=True)[1]["body"]["value"], "history")
+            self.assertFalse(server.status()["storage_paths_pending"])
+            self.assertEqual(server.image_isolation.directory, self.data / "images")
+            self.assertEqual(server.settings["max_packets"], 7890)
+            self.assertEqual(server.log_dir, self.data / "logs")
+        trace.ready()
+        self.assertEqual(trace.path.parent, self.data / "logs" / "startup")
+        self.assertTrue(trace.path.exists())
+        self.assertFalse((self.data / "startup").exists())
+        self.assertTrue((self.data / "cache" / "remote-connections.json").exists())
+        for name, folder in diagnostics.items():
+            self.assertFalse((self.data / name).exists())
+            with closing(sqlite3.connect(self.data / folder / name)) as db:
+                self.assertEqual(db.execute("SELECT value FROM history").fetchone(), (123,))
+        self.assertEqual(json.loads(settings.read_text(encoding="utf8"))["storage_dir"], "")
+
+    def test_upgrade_moves_default_stores_but_preserves_custom_image_directory(self):
         images = self.root / "old images"
         images.mkdir()
         marker = images / "retained.txt"
@@ -90,20 +131,21 @@ class StoragePathTests(unittest.TestCase):
         config = self.root / "config.toml"
         config.write_text('model_provider="test"\n[model_providers.test]\nname="Test"\n'
                           'wire_api="responses"\nbase_url="http://127.0.0.1:1"\n', encoding="utf8")
-        with InspectorServer(("127.0.0.1", 0), self.data, config, "http://127.0.0.1:1") as old:
+        with InspectorServer(("127.0.0.1", 0), self.data, config, "http://127.0.0.1:1", worker_id="a" * 32) as old:
+            self.assertEqual(old.store.path.parent, self.data)
             with closing(sqlite3.connect(old.store.path)) as db, db:
                 db.execute("CREATE TABLE legacy_marker (value TEXT)")
                 db.execute("INSERT INTO legacy_marker VALUES ('retained')")
         with InspectorServer(("127.0.0.1", 0), self.data, config, "http://127.0.0.1:1") as upgraded:
-            self.assertEqual(upgraded.store.path.parent, self.data)
-            self.assertEqual(upgraded.log_dir, self.data)
+            self.assertEqual(upgraded.store.path.parent, self.data / "cache")
+            self.assertEqual(upgraded.log_dir, self.data / "logs")
             self.assertEqual(upgraded.image_isolation.directory, images)
             self.assertEqual(upgraded.status()["storage_layout"], "legacy")
             self.assertFalse(upgraded.status()["storage_paths_pending"])
             with closing(sqlite3.connect(upgraded.store.path)) as db:
                 self.assertEqual(db.execute("SELECT value FROM legacy_marker").fetchone()[0], "retained")
         self.assertTrue(marker.is_file())
-        self.assertFalse((self.data / "cache" / "packets.sqlite").exists())
+        self.assertFalse((self.data / "packets.sqlite").exists())
 
     def test_fresh_standby_upgrade_prepares_without_writing_settings(self):
         config = self.root / "config.toml"
