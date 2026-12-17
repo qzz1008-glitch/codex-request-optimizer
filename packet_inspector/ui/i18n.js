@@ -829,6 +829,8 @@ const uiI18n = (() => {
     "第{round}轮":"Round {round}",
     "共 {count} 轮":"{count} rounds total",
     "压缩中":"Compacting",
+    "本轮耗时":"Round duration",
+    "超时":"Timeout",
     "压缩超时":"Compaction timed out",
     "当前大小":"Current size",
     "已保存进度":"Saved progress",

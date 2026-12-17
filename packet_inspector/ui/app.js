@@ -1576,6 +1576,7 @@ function showTab(tab) {
     $("tab-"+key).hidden=!active;
   }
   if(tab==="tree")scrollRequestTextOnFirstShow();
+  refreshOverflowClock();
   if(tab==="overview"&&state.detail)loadBreakdownComparison(state.detail).catch(fail);
   if(refocus)$("request-tab-headers").focus();
 }
@@ -3291,7 +3292,8 @@ async function openSettings() {
   }
 }
 function packetDetailVersion(p) {
-  return JSON.stringify([p.state,p.status,p.relay_error,transferVersion(p),p.overflow_round_sizes,p.duration_ms,p.outbound_wire_bytes,p.outbound_content_encoding,
+  return JSON.stringify([p.state,p.status,p.relay_error,transferVersion(p),p.overflow_round_sizes,p.overflow_round_durations_ms,
+    p.overflow_round_started_ms,p.duration_ms,p.outbound_wire_bytes,p.outbound_content_encoding,
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
     p.transport_input_bytes,p.transport_wire_bytes,p.inline_image_bytes,p.image_isolation_decoded_before,p.image_isolation_decoded_after,
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
@@ -3459,27 +3461,52 @@ function renderRetryTime(details,m) {
 function overflowRoundLabel(number) {
   return t("第{round}轮").replace("{round}",number);
 }
+let overflowClockTimer=null;
+function refreshOverflowClock() {
+  if(overflowClockTimer!==null)clearTimeout(overflowClockTimer);
+  overflowClockTimer=null;
+  const clock=$("overflow-round-clock");
+  if(!clock||document.hidden||$("packet-detail").hidden||$("tab-headers").hidden)return;
+  const elapsed=Math.max(0,Date.now()-Number(clock.dataset.startedMs));
+  setText(clock,Math.floor(elapsed/1000)+" "+t("秒"));
+  overflowClockTimer=setTimeout(refreshOverflowClock,1000-elapsed%1000);
+}
 function renderOverflowRounds(details,m) {
   details.classList.add("overflow-rounds");
   const valid=n=>Number.isSafeInteger(n)&&n>=0;
   const active=m.state==="captured"&&m.request_stage==="compacting";
-  const add=(label,before,after)=>{
+  const add=(label,before,after,index)=>{
     const done=valid(after);
-    const row=fact(details,label,compact(before));
-    row.lastChild.append(el("span","overflow-round-after"," → "+(done?compact(after):"—")));
-    row.lastChild.dataset.hint=bytes(before)+" → "+(done?bytes(after):"—");
-    const icon=el("span","overflow-round-icon",done?"✓":active?"":"×");
-    icon.dataset.state=done?"complete":active?"working":"failed";
-    icon.dataset.hint=done?t("完成"):active?t("压缩中"):m.relay_error==="overflow_compaction_limit"?t("压缩超时"):t("未完成");
-    icon.setAttribute("role","img");
-    icon.setAttribute("aria-label",icon.dataset.hint);
-    row.children[0].append(icon);
+    const value=fact(details,label,compact(before)).lastChild;
+    const failure=m.relay_error==="overflow_compaction_limit"?t("超时"):t("未完成");
+    const result=el("span","overflow-round-after"," → "+(done?compact(after):active?"":failure));
+    result.dataset.state=done?"complete":active?"working":"failed";
+    if(!done&&active) {
+      const spinner=el("span","overflow-round-spinner");
+      spinner.setAttribute("role","img");
+      spinner.setAttribute("aria-label",t("压缩中"));
+      result.append(spinner);
+    }
+    value.append(result);
+    value.dataset.hint=bytes(before)+" → "+(done?bytes(after):active?t("压缩中"):failure);
+    if(index===undefined)return;
+    const ms=m.overflow_round_durations_ms?.[index],started=m.overflow_round_started_ms;
+    const duration=el("span","overflow-round-time");
+    duration.dataset.hint=t("本轮耗时");
+    if(!done&&active&&valid(started)&&started>0&&index===m.overflow_round_sizes.length-2) {
+      duration.id="overflow-round-clock";
+      duration.dataset.startedMs=String(started);
+    } else if(Number.isFinite(ms)&&ms>=0) {
+      duration.textContent=ms<1000?Math.round(ms)+" ms":(ms/1000).toFixed(1)+" "+t("秒");
+      duration.dataset.hint+=" · "+nf.format(ms)+" ms";
+    } else return;
+    value.append(duration);
   };
   // A result becomes the input to the next round. The initial value already
   // reflects any reused summary and is not the size of the summary request.
   const sizes=m.overflow_round_sizes;
   if(Array.isArray(sizes)&&sizes.length>1) {
-    for(let i=1;i<sizes.length;i++)if(valid(sizes[i-1]))add(overflowRoundLabel(i),sizes[i-1],sizes[i]);
+    for(let i=1;i<sizes.length;i++)if(valid(sizes[i-1]))add(overflowRoundLabel(i),sizes[i-1],sizes[i],i-1);
     return;
   }
   // Earlier relays retained only the aggregate. Never interpolate missing rounds.
@@ -4520,6 +4547,7 @@ function renderHeaders(m) {
   const root=document.createDocumentFragment();
   root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
   reconcileContent($("headers-content"),root);renderProtectionPanelState();
+  refreshOverflowClock();
 }
 async function setInterfaceLanguage(language,{persist=true}={}) {
   const changed=language!==uiI18n.language;
@@ -5831,6 +5859,7 @@ async function poll(urgent=false) {
 const pollTimer=setInterval(poll,statusPollInterval);
 globalThis.addEventListener("inspector-appearance-change",()=>tokenTrendView.render());
 document.addEventListener("visibilitychange",()=>{
+  refreshOverflowClock();
   if(document.hidden){stopPacketWatch();tokenTrendView.cancelPending();return;}
   void poll(true);
   if(workspaceView==="records")loadMorePackets();

@@ -57,7 +57,7 @@ class OverflowFailure(Exception):
 
 
 class OverflowProgress:
-    """Request size history and a bounded, metadata-only failure diagnostic."""
+    """Round measurements and a bounded, metadata-only failure diagnostic."""
 
     def __init__(self, wire_bytes, encoding, budget):
         self.started = time.monotonic()
@@ -71,6 +71,23 @@ class OverflowProgress:
         # One initial size after cache reuse, then one size per summary.
         # None means that the current round has no accepted result yet.
         self.round_sizes: list[int | None] = []
+        self.round_durations_ms: list[float] = []
+        self.round_started_ms: int | None = None
+
+    @contextmanager
+    def measure_round(self, before):
+        if not self.round_sizes:
+            self.round_sizes.append(before)
+        self.round_sizes.append(None)
+        # Only the live display needs a wall clock. Final timings include
+        # reassembly and are independent of clock adjustments and UI refreshes.
+        self.round_started_ms = round(time.time() * 1000)
+        started = time.monotonic()
+        try:
+            yield started
+        finally:
+            self.round_durations_ms.append(round((time.monotonic() - started) * 1000, 1))
+            self.round_started_ms = None
 
     def snapshot(self):
         total_rounds = self.rounds[-1]["round"] if self.rounds else 0
@@ -86,6 +103,8 @@ class OverflowProgress:
                 "overflow_original_wire_bytes": fields["initial_wire_bytes"],
                 "overflow_round": max(0, len(sizes) - 1),
                 "overflow_round_sizes": sizes.copy(),
+                "overflow_round_durations_ms": self.round_durations_ms.copy(),
+                "overflow_round_started_ms": self.round_started_ms,
                 "overflow_input_items": fields.get("input_items"),
                 "overflow_covered_items": fields["resumable_covered_items"],
                 "overflow_current_wire_bytes": current_size}
@@ -700,41 +719,38 @@ class OverflowCompactor:
                 detail["stage"] = "time_budget"
                 attempt["remaining_ms_before_summary"] = round(remaining_compaction_time(deadline) * 1000, 1)
                 detail["stage"] = "request_summary"
-                if not progress.round_sizes:
-                    progress.round_sizes.append(len(result))
-                progress.round_sizes.append(None)
-                summary_started = time.monotonic()
-                try:
-                    summary = compact(request_wire, request_encoding, deadline)
-                finally:
-                    attempt["summary_wait_ms"] = round((time.monotonic() - summary_started) * 1000, 1)
-                if not isinstance(summary, str) or not summary.strip():
-                    raise OverflowFailure("overflow_compaction_empty", "上游压缩摘要为空；原请求未发送。", 502)
-                detail["stage"] = "reassemble"
-                if native:
-                    summaries.append(summary)
-                    next_replacement = rebuild_prefix(items[:next_covered], "\n\n".join(summaries))
-                    candidate = next_replacement + items[next_covered:]
-                else:
-                    next_replacement = rebuild_prefix(current[:cut], summary)
-                    candidate = next_replacement + current[cut:]
-                candidate_wire, candidate_encoding = wire(candidate)
-                attempt.update(wire_bytes_after=len(candidate_wire), rebuilt_input_items=len(candidate), saved_as=None)
-                if native:
-                    self._remember_native_size(plan_scope, len(candidate_wire) - plan[3])
-                elif len(candidate_wire) >= len(result):
-                    raise OverflowFailure("overflow_compaction_no_progress", "压缩未缩小上传包；原请求未发送。")
-                covered = next_covered
-                replacement = next_replacement
-                current, result, encoding = candidate, candidate_wire, candidate_encoding
-                if len(result) < smallest_wire_bytes:
-                    detail["stage"] = "save_checkpoint"
-                    fits = len(result) <= budget
-                    self._save(key, scope, covered, items, replacement, fits=fits)
-                    attempt["saved_as"] = "fitting" if fits else "progress"
-                    detail["resumable_covered_items"] = covered
-                    smallest_wire_bytes = len(result)
-                progress.round_sizes[-1] = len(result)
+                with progress.measure_round(len(result)) as summary_started:
+                    try:
+                        summary = compact(request_wire, request_encoding, deadline)
+                    finally:
+                        attempt["summary_wait_ms"] = round((time.monotonic() - summary_started) * 1000, 1)
+                    if not isinstance(summary, str) or not summary.strip():
+                        raise OverflowFailure("overflow_compaction_empty", "上游压缩摘要为空；原请求未发送。", 502)
+                    detail["stage"] = "reassemble"
+                    if native:
+                        summaries.append(summary)
+                        next_replacement = rebuild_prefix(items[:next_covered], "\n\n".join(summaries))
+                        candidate = next_replacement + items[next_covered:]
+                    else:
+                        next_replacement = rebuild_prefix(current[:cut], summary)
+                        candidate = next_replacement + current[cut:]
+                    candidate_wire, candidate_encoding = wire(candidate)
+                    attempt.update(wire_bytes_after=len(candidate_wire), rebuilt_input_items=len(candidate), saved_as=None)
+                    if native:
+                        self._remember_native_size(plan_scope, len(candidate_wire) - plan[3])
+                    elif len(candidate_wire) >= len(result):
+                        raise OverflowFailure("overflow_compaction_no_progress", "压缩未缩小上传包；原请求未发送。")
+                    covered = next_covered
+                    replacement = next_replacement
+                    current, result, encoding = candidate, candidate_wire, candidate_encoding
+                    if len(result) < smallest_wire_bytes:
+                        detail["stage"] = "save_checkpoint"
+                        fits = len(result) <= budget
+                        self._save(key, scope, covered, items, replacement, fits=fits)
+                        attempt["saved_as"] = "fitting" if fits else "progress"
+                        detail["resumable_covered_items"] = covered
+                        smallest_wire_bytes = len(result)
+                    progress.round_sizes[-1] = len(result)
                 calls += 1
                 metrics["overflow_compaction_calls"] = calls
                 metrics["overflow_compaction_max_wire_bytes"] = max(metrics.get("overflow_compaction_max_wire_bytes", 0), len(request_wire))

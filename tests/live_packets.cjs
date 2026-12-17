@@ -28,39 +28,49 @@ async function checkPacketProgress(page) {
   const purple=await color();
   await refresh(Object.assign(p,{request_stage:'compacting',overflow_original_wire_bytes:953650,overflow_budget_bytes:100000,
     overflow_round:1,overflow_input_items:381,overflow_covered_items:0,overflow_current_wire_bytes:953650,
-    overflow_round_sizes:[953650,null]}));
+    overflow_round_sizes:[953650,null],overflow_round_started_ms:Date.now()-5100,overflow_round_durations_ms:[]}));
   assert.match(await row.getAttribute('class'),/request-compressing/);
   assert.equal(await color(),purple);
   assert.match(await details.textContent(),/未发送 · 压缩中/);
   assert.equal(await overflow.locator('.protection-status').textContent(),'✓');
   assert.equal(await rounds.count(),1);
-  const icon=rounds.first().locator('.overflow-round-icon');
+  const icon=rounds.first().locator('.overflow-round-after .overflow-round-spinner');
+  const times=rounds.locator('.overflow-round-time');
   assert.equal(await icon.evaluate(n=>getComputedStyle(n).animationName),'update-spin');
   assert.equal(await icon.getAttribute('aria-label'),'压缩中');
+  const firstTick=await times.first().textContent();
+  assert.match(firstTick,/^\d+ 秒$/);
+  await page.waitForFunction(previous=>$('overflow-round-clock').textContent!==previous,firstTick);
+  assert.ok(parseInt(await times.first().textContent(),10)>parseInt(firstTick,10));
   await refresh(Object.assign(p,{overflow_round:2,overflow_current_wire_bytes:738453,overflow_covered_items:114,
-    overflow_round_sizes:[953650,738453,null]}));
-  assert.equal(await icon.evaluate(n=>getComputedStyle(n).animationName),'none');
-  assert.deepEqual(await rounds.locator(':scope > span:first-child').allTextContents(),['第1轮✓','第2轮']);
-  assert.deepEqual(await rounds.locator(':scope > span:last-child').allTextContents(),['953.6 KB → 738.5 KB','738.5 KB → —']);
+    overflow_round_sizes:[953650,738453,null],overflow_round_started_ms:Date.now()-2100,overflow_round_durations_ms:[6750]}));
+  assert.equal(await icon.count(),0);
+  assert.deepEqual(await rounds.locator(':scope > span:first-child').allTextContents(),['第1轮','第2轮']);
+  assert.deepEqual(await rounds.locator('.overflow-round-after').allTextContents(),[' → 738.5 KB',' → ']);
+  assert.equal(await times.first().textContent(),'6.8 秒');
+  assert.equal(await rounds.last().locator('#overflow-round-clock').count(),1);
   assert.doesNotMatch(await overflow.textContent(),/已保存进度|原请求|大小上限|当前大小|处理前大小/);
   const hint=await row.locator('.packet-compressed').getAttribute('data-hint');
   assert.match(hint,/114 \/ 381 条/);
   assert.match(hint,/100,000 B/);
   assert.equal(await height(),baseline);
-  await refresh({...p,state:'relay_error',status:413,relay_error:'overflow_compaction_limit'});
+  await refresh({...p,state:'relay_error',status:413,relay_error:'overflow_compaction_limit',
+    overflow_round_durations_ms:[6750,228200],overflow_round_started_ms:null});
   assert.match(await details.textContent(),/未发送 · 压缩超时/);
   assert.equal(await overflow.locator('.protection-status').textContent(),'✓');
-  assert.deepEqual(await rounds.locator('.overflow-round-icon').allTextContents(),['✓','×']);
-  assert.equal(await rounds.last().locator('.overflow-round-icon').getAttribute('aria-label'),'压缩超时');
+  assert.deepEqual(await rounds.locator('.overflow-round-after').allTextContents(),[' → 738.5 KB',' → 超时']);
+  assert.deepEqual(await times.allTextContents(),['6.8 秒','228.2 秒']);
+  assert.equal(await page.evaluate(()=>overflowClockTimer),null);
   await refresh(Object.assign(p,{request_stage:'sending',overflow_compaction_calls:2,relay_wire_bytes:90000,outbound_wire_bytes:90000,
-    overflow_round_sizes:[953650,738453,90000]}));
+    overflow_round_sizes:[953650,738453,90000],overflow_round_durations_ms:[6750,875],overflow_round_started_ms:null}));
   assert.match(await details.textContent(),/发送中/);
   assert.doesNotMatch(await details.textContent(),/已发送/);
   const preparing=await color();
   await refresh(Object.assign(p,{request_stage:'sent'}));
   assert.match(await row.getAttribute('class'),/request-waiting/);
   assert.match(await details.textContent(),/已发送 · 等待响应/);
-  assert.deepEqual(await rounds.locator('.overflow-round-icon').allTextContents(),['✓','✓']);
+  assert.doesNotMatch((await rounds.allTextContents()).join(''),/✓/);
+  assert.deepEqual(await times.allTextContents(),['6.8 秒','875 ms']);
   assert.match(await rounds.last().textContent(),/738.5 KB → 90.0 KB/);
   assert.doesNotMatch(await details.textContent(),/未发送/);
   assert.equal(new Set([purple,preparing,await color()]).size,3);
@@ -79,20 +89,22 @@ async function checkPacketProgress(page) {
     const range=document.createRange();
     range.selectNodeContents(value.firstChild);
     const start=range.getBoundingClientRect().left;
-    // The spinner's transformed bounding box changes as it rotates. Measure its fixed column.
     return [start-origin,start-key.getBoundingClientRect().right,
-      value.lastElementChild.getBoundingClientRect().left-origin,r.getBoundingClientRect().height];
+      value.querySelector('.overflow-round-after').getBoundingClientRect().left-origin,
+      value.querySelector('.overflow-round-time').getBoundingClientRect().left-origin,r.getBoundingClientRect().height];
   }));
   const [first]=await sizePositions();
   await refresh({...p,request_stage:'compacting',overflow_round:11,overflow_original_wire_bytes:1053650,
+    overflow_round_started_ms:Date.now()-4200,overflow_round_durations_ms:[6750,800,3210,7506,3814,5500,1000,3200,6040,10002],
     overflow_round_sizes:[1053650,953650,738453,601523,542150,416701,323000,270000,180000,152000,112358,null]});
   assert.equal(await rounds.count(),11);
   assert.equal(await rounds.last().locator(':scope > span:first-child').textContent(),'第11轮');
   const positions=await sizePositions();
   assert.equal(positions[0][0],first[0],'Reaching double digits must not shift the size column');
-  assert.equal(positions[0][1],14,'Sizes start next to the round status');
+  assert.equal(positions[0][1],14,'Sizes start next to the round number');
   assert.ok(positions.every(pos=>pos.every((n,i)=>n===positions[0][i])),JSON.stringify(positions));
   await refresh(original);
+  assert.equal(await page.evaluate(()=>overflowClockTimer),null);
 }
 async function checkPacketMotion(page) {
   await page.waitForFunction(()=>!state.listController&&!state.polling&&data.wake);

@@ -89,6 +89,7 @@ const waitingPacket={id:'pending',state:'captured',status:null};
 for(const fields of [{image_isolation_applied:true},{image_paths:['C:\\image.png']},
   {upstream_usage:{input_tokens:123},reported_usage:{input_tokens:500000}},
   {configured_retry_delay_ms:30000},{upstream_retry_delay_ms:355000},{overflow_round_sizes:[300000,200000,null]},
+  {overflow_round_durations_ms:[2300]},{overflow_round_started_ms:1700000000000},
   {inline_image_bytes:123},{transport_input_bytes:1000},{transport_wire_bytes:500},
   {overflow_cache_hit:true,relay_wire_bytes:1000},{image_upload_before_bytes:1200000},{image_upload_images:[{width:1600,height:900}]}])
   assert.notEqual(context.packetDetailVersion({...waitingPacket,...fields}),context.packetDetailVersion(waitingPacket),
@@ -108,8 +109,10 @@ function headings(){return rows().map(row=>{
 function details(key){return rows().find(row=>row.dataset.renderKey==='protection:'+key)?.children[1];}
 function roundFacts(){return details('overflow').children.map(row=>{
   const [name,value]=row.children;
-  return [name.text,name.lastChild.dataset.state,value.text+value.lastChild.text];
+  const result=value.children[0];
+  return [name.text,result.dataset.state,value.text+result.text];
 });}
+function roundTimes(){return details('overflow').children.map(row=>row.lastChild.children[1]?.textContent);}
 function fields(root){return Object.fromEntries(descendants(root).filter(child=>child.className==='fact-row').map(row=>[row.children[0].text,row.children[1].text]));}
 function overviewTitles(){return rendered.children.map(section=>{
   assert.equal(section.children[0].tag,'h2');
@@ -215,6 +218,7 @@ assert.equal(basicFacts()['上游实际输入 Token'],undefined);
 assert.equal(protectionFacts()['大小预测'],'✓');
 assert.deepEqual(fields(details('predictive')),{'上下文占用':'19,643 Token'});
 assert.deepEqual(roundFacts(),[['第1轮','complete','1.00 MB → 95.0 KB']]);
+assert.deepEqual(roundTimes(),[undefined],'No synthetic timing for old packets');
 assert.equal(details('overflow').children[0].lastChild.dataset.hint,'1004951 → 95000');
 context.renderHeaders({...interrupted,overflow_compaction_calls:4,overflow_final_wire_bytes:95000});
 assert.deepEqual(roundFacts(),[['共 4 轮','complete','1.00 MB → 95.0 KB']],'Do not invent individual rounds for historical totals');
@@ -275,15 +279,17 @@ assert.equal(protectionFacts()['超限压缩'],'✓');
 assert.deepEqual(roundFacts(),[]);
 context.renderHeaders(resizedAndCompacted);
 assert.deepEqual(roundFacts(),[['复用摘要','complete','600.0 KB → 100.0 KB']]);
+assert.deepEqual(roundTimes(),[undefined]);
 context.renderHeaders({source:'live',state:'relay_error',status:413,relay_error:'overflow_compaction_limit',
   request_stage:'compacting',overflow_original_wire_bytes:952705,overflow_budget_bytes:100000,
   overflow_covered_items:281,overflow_input_items:372,overflow_current_wire_bytes:302323,overflow_round:3,
-  overflow_round_sizes:[952705,738192,302323,null]});
+  overflow_round_sizes:[952705,738192,302323,null],overflow_round_durations_ms:[6530,315.2,16000]});
 assert.equal(basicFacts()['结果'],'未发送 · 压缩超时');
 assert.equal(basicFacts()['错误原因'],undefined);
 assert.equal(protectionFacts()['超限压缩'],'✓');
-assert.deepEqual(roundFacts(),[['第1轮','complete','952.7 KB → 738.2 KB'],['第2轮','complete','738.2 KB → 302.3 KB'],['第3轮','failed','302.3 KB → —']]);
-assert.equal(details('overflow').children[2].children[0].lastChild.attributes['aria-label'],'压缩超时');
+assert.deepEqual(roundFacts(),[['第1轮','complete','952.7 KB → 738.2 KB'],['第2轮','complete','738.2 KB → 302.3 KB'],['第3轮','failed','302.3 KB → 超时']]);
+assert.deepEqual(roundTimes(),['6.5 秒','315 ms','16.0 秒']);
+assert.equal(details('overflow').children[0].lastChild.lastChild.dataset.hint,'本轮耗时 · 6,530 ms');
 assert.deepEqual([1,10,11,20,32].map(context.overflowRoundLabel),['第1轮','第10轮','第11轮','第20轮','第32轮']);
 context.renderHeaders({state:'complete',overflow_cache_hit:true,overflow_compaction_calls:1,overflow_original_wire_bytes:952705,
   overflow_round_sizes:[302323,96248]});
@@ -321,7 +327,11 @@ context.state.status.image_preview_supported=true;
 english=true;
 context.renderHeaders({source:'live',state:'captured',request_stage:'compacting',overflow_round_sizes:[302323,null]});
 assert.equal(basicFacts().Result,'Not sent · Compacting');
-assert.deepEqual(roundFacts(),[['Round 1','working','302.3 KB → —']]);
+assert.deepEqual(roundFacts(),[['Round 1','working','302.3 KB → ']]);
+context.renderHeaders({state:'relay_error',relay_error:'overflow_compaction_incomplete',overflow_round_sizes:[302323,null],
+  overflow_round_durations_ms:[3280]});
+assert.deepEqual(roundFacts(),[['Round 1','failed','302.3 KB → Incomplete']]);
+assert.deepEqual(roundTimes(),['3.3 s']);
 context.renderHeaders({id:previewPacketId,source:'live',request_kind:'image_analysis',ssh_connection_key:'server',image_paths:[remoteImage]});
 const remoteField=imagePathField('Image paths');
 assert.deepEqual(descendants(remoteField).filter(child=>child.tag==='code').map(child=>child.text),[remoteImage]);
