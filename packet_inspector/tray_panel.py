@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import threading
 
-from .tray_popup import PopupPolicy, popup_interaction_at, show_panel_window
+from .tray_popup import PopupPolicy, popup_interaction_at, prepare_panel_window, show_panel_window
 
 
 def popup_position(anchor, monitor_bounds, size, policy=None):
@@ -91,7 +91,6 @@ def configure_panel(window, deactivate):
     from System import Action
     form = window.native
     def configure():
-        form.ShowInTaskbar = False
         form.Deactivate += deactivate
         try:
             dwm = ctypes.WinDLL("dwmapi")
@@ -189,6 +188,7 @@ class TrayPanel:
                 window = self.create_window("Codex 请求优化器", self.ui_url + "tray.html", width=self._size[0],
                     height=self._size[1], min_size=(self.MIN_WIDTH, 120), resizable=False, frameless=True, easy_drag=False,
                     hidden=True, on_top=True, shadow=True, text_select=False, background_color="#ffffff", js_api=self._api)
+                window.events.before_show += prepare_panel_window
                 window.events.before_load += self._on_loading
                 window.events.loaded += self._on_loaded
                 window.events.closing += self._on_closing

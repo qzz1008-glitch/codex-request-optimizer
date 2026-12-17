@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from packet_inspector.tray import NativeTray, NATIVE_MENU_MESSAGE
 from packet_inspector.tray_panel import PanelAPI, TrayPanel, popup_position, resize_panel_window
-from packet_inspector.tray_popup import PopupPolicy, show_panel_window
+from packet_inspector.tray_popup import PopupInteraction, PopupPolicy, prepare_panel_window, show_panel_window
 from tests.test_window_lifecycle import Callbacks
 
 
@@ -39,11 +39,34 @@ class NativePanelResizeTests(unittest.TestCase):
                 patch("packet_inspector.tray_popup.ctypes.WinDLL", return_value=user), \
                 patch.dict(sys.modules, {"System": SimpleNamespace(Action=lambda callback: callback)}):
             show_panel_window(window, inactive=True)
-        user.SetWindowLongPtrW.assert_called_once_with(123, -20, 0x08000000)
+        user.SetWindowLongPtrW.assert_called_once_with(123, -20, 0x08000080)
         window.native.Show.assert_called_once()
         window.native.Activate.assert_not_called()
         self.assertTrue(window.native.TopMost)
         user.SetWindowPos.assert_called_once_with(123, -1, 0, 0, 0, 0, 0x01 | 0x02 | 0x10 | 0x40 | 0x0200)
+
+    def test_warmup_and_active_menu_are_both_tool_windows(self):
+        user, window = Mock(), Mock()
+        form = window.native
+        form.Load, form.Shown = Callbacks(), Callbacks()
+        form.ShowInTaskbar = True
+        form.InvokeRequired = False
+        form.Handle.ToInt64.return_value = 123
+        user.GetWindowLongPtrW.side_effect = [0x000D0108, 0x00050108, 0x08010188]
+        with patch("packet_inspector.tray_popup.os.name", "nt"), \
+                patch("packet_inspector.tray_popup.ctypes.WinDLL", return_value=user), \
+                patch.dict(sys.modules, {"System": SimpleNamespace(Action=lambda callback: callback)}):
+            prepare_panel_window(window)
+            self.assertTrue(form.ShowInTaskbar, "changing the managed flag recreates the WebView2 handle")
+            form.Load[0](form, None)
+            user.SetWindowLongPtrW.assert_called_once_with(123, -20, 0x08090188)
+            form.Shown[0](form, None)
+            user.SetWindowLongPtrW.assert_called_with(123, -20, 0x08010188)
+            form.Show.assert_not_called()
+            show_panel_window(window)
+            user.SetWindowLongPtrW.assert_called_with(123, -20, 0x00010188)
+        form.Show.assert_called_once()
+        form.Activate.assert_called_once()
 
 
 class TrayPanelTests(unittest.TestCase):
@@ -52,7 +75,8 @@ class TrayPanelTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.window = Mock()
-        self.window.events = SimpleNamespace(before_load=Callbacks(), loaded=Callbacks(), closing=Callbacks(), closed=Callbacks())
+        self.window.events = SimpleNamespace(before_show=Callbacks(), before_load=Callbacks(), loaded=Callbacks(),
+                                             closing=Callbacks(), closed=Callbacks())
         self.factory, self.open_main = Mock(return_value=self.window), Mock()
         self.readiness = Mock()
         self.panel = TrayPanel(self.factory, "http://127.0.0.1:12345/", self.root, self.open_main,
@@ -86,6 +110,7 @@ class TrayPanelTests(unittest.TestCase):
 
     def test_preload_stays_hidden_and_is_reused_on_first_click(self):
         self.panel.prepare()
+        self.assertEqual(self.window.events.before_show, [prepare_panel_window])
         self.window.events.loaded[0]()
         self.panel.panel_ready()
         self.assertFalse(self.panel.panel_state()["visible"])
@@ -198,6 +223,32 @@ class TrayPanelTests(unittest.TestCase):
         self.assertTrue(hidden.wait(2))
         self.panel.destroy()
         self.assertTrue(self.window.events.closing[0]())
+
+    def test_outside_click_and_alt_tab_dismiss_the_reusable_popup(self):
+        user, pressed, hidden = Mock(), set(), threading.Event()
+        user.GetAsyncKeyState.side_effect = lambda key: 0x8000 if key in pressed else 0
+        def bounds(_hwnd, pointer):
+            rect = pointer._obj
+            rect.left, rect.top, rect.right, rect.bottom = 10, 20, 250, 300
+            return True
+        user.GetWindowRect.side_effect = bounds
+        user.GetCursorPos.return_value = True  # (0, 0) is outside the menu.
+        self.window.native.Handle.ToInt64.return_value = 123
+        self.window.hide.side_effect = hidden.set
+        self.popup_interaction_at.side_effect = lambda _: PopupInteraction(user, preserve_shell_focus=True)
+        self.load()
+        self.show_panel_window.assert_called_with(self.window, inactive=True, topmost=True)
+        pressed.add(0x01)
+        self.assertTrue(hidden.wait(2))
+        self.assertFalse(self.panel.visible)
+        pressed.clear()
+        hidden.clear()
+        self.panel.show()
+        pressed.update((0x12, 0x09))
+        self.assertTrue(hidden.wait(2))
+        self.assertFalse(self.panel.visible)
+        self.assertEqual(self.factory.call_count, 1)
+        self.window.destroy.assert_not_called()
 
     def test_open_and_exit_use_existing_main_window_and_confirmation_flow(self):
         self.load()

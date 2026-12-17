@@ -18,6 +18,7 @@ from packet_inspector.desktop_ui import DesktopUI, UI_DIR, ui_build_id
 from packet_inspector.exit_flow import REQUEST_FILE
 from packet_inspector.frontend_dev import RESOURCES
 from packet_inspector.tray_panel import TrayPanel
+from packet_inspector.tray_popup import show_panel_window
 
 
 class StatusHandler(BaseHTTPRequestHandler):
@@ -56,6 +57,37 @@ def is_visible(window):
     return bool(user.IsWindowVisible(int(window.native.Handle.ToInt64())))
 
 
+def shell_style(form):
+    user = ctypes.WinDLL("user32")
+    user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    style = user.GetWindowLongW(int(form.Handle.ToInt64()), -20)
+    return bool(style & 0x40000), bool(style & 0x80)
+
+
+def check_popup_cycles(window):
+    """Exercise real WinForms visibility off screen without activating the menu."""
+    from System import Action
+    from System.Drawing import Point
+    form = window.native
+    observed = []
+
+    def cycle():
+        original = form.Location
+        try:
+            form.Location = Point(-30000, -30000)
+            for topmost in (False, True, True):
+                show_panel_window(window, inactive=True, topmost=topmost)
+                observed.append((is_visible(window), shell_style(form)))
+                form.Hide()
+        finally:
+            form.Hide()
+            form.Location = original
+
+    form.Invoke(Action(cycle))
+    assert observed == [(True, (False, True))] * 3, observed
+    assert not is_visible(window)
+
+
 def sized_for_content(panel):
     # WebView defers its viewport layout while hidden; check the measured page
     # and native client area without showing it or stealing the user's focus.
@@ -87,20 +119,28 @@ def run():
                             "recorded_sessions": 12, "first_recorded_at": time.time()-3600, "last_recorded_at": time.time(),
                             "average_compact_input_tokens": 254080.5, "compaction_samples": 31}
         threading.Thread(target=backend.serve_forever, kwargs={"poll_interval": .05}, daemon=True).start()
-        ui = DesktopUI(backend.server_port, ui_dir=root, live_reload=True).start()
+        ui = DesktopUI(backend.server_port, ui_dir=root, live_reload=True, exit_data_dir=root).start()
         master = webview.create_window("Isolated tray check", "about:blank", hidden=True)
         actions, result = [], {}
-        def create_hidden(*args, **kwargs):
-            panel.visible = False  # Keep the runtime-created test window hidden even if its page loads immediately.
-            return webview.create_window(*args, **kwargs)
-        panel = TrayPanel(create_hidden, ui.ui_url, root, lambda: actions.append("main"))
+        panel = TrayPanel(webview.create_window, ui.ui_url, root, lambda: actions.append("main"))
         expected_width = 240
         master.events.closed += panel.destroy
+        panel.prepare()
+        first_shows = []
+        def observe_visibility(form, _event):
+            if form.Visible:
+                first_shows.append(shell_style(form))
+        def observe_startup(window):
+            window.native.VisibleChanged += observe_visibility
+        panel.window.events.before_show += observe_startup
 
         def check():
             try:
-                panel.prepare()
                 assert panel._loaded.wait(25), "panel did not load"
+                assert first_shows and all(style == (False, True) for style in first_shows), first_shows
+                assert shell_style(panel.window.native) == (False, True), shell_style(panel.window.native)
+                assert shell_style(master.native) == (True, False), shell_style(master.native)
+                check_popup_cycles(panel.window)
                 evaluate = panel.window.evaluate_js
                 wait_until(lambda: evaluate("!!window.trayPanel && !!window.pywebview?.api?.panel_ready"))
                 result["stage"] = "initial sizing"
@@ -190,7 +230,7 @@ def run():
                 evaluate("document.getElementById('tray-exit').click();true")
                 wait_until(lambda: len(actions) == 2 and (root / REQUEST_FILE).is_file())
                 assert set(backend.requests)=={"/api/tray-status"}, "tray queried unrelated endpoints"
-                result.update(passed=True, checks=["hidden startup warmup", f"{expected_width}px layout", "content sizing", "Chinese/English", "responsive before statistics", "record scope",
+                result.update(passed=True, checks=["tool window at first show", "hidden startup warmup", f"{expected_width}px layout", "content sizing", "Chinese/English", "responsive before statistics", "record scope",
                                                   "updated record scope", "empty store resets scope",
                                                   "visible polling", "hidden idle", "independent hot reload", "failed restart feedback",
                                                   "restart desktop confirmation handoff", "Alt+F4 dismissal", "Open/Exit bridge"])

@@ -316,6 +316,11 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
 
         from .tray_panel import TrayPanel
         startup_error = None
+        # A window created after webview.start() can already have been shown
+        # and hidden by WinForms by the time create_window() returns.
+        panel = TrayPanel(webview.create_window, ui.ui_url, options.data_dir, show, ready_changed=instance.set_panel_ready)
+        window.events.closed += panel.destroy
+        panel.prepare()
 
         def workers():
             nonlocal status, startup_error
@@ -333,13 +338,9 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
                     startup_error = exc
                     lifecycle.exit()
                     return
-            panel = TrayPanel(webview.create_window, ui.ui_url, options.data_dir, show, ready_changed=instance.set_panel_ready)
-            window.events.closed += panel.destroy
             threading.Thread(target=instance.watch, args=(show, lifecycle.exit, panel.show), daemon=True).start()
             if options.tray_panel:
                 panel.show()
-            else:
-                panel.prepare()
             if not lifecycle.wait_loaded(window.events.loaded):
                 if options.desktop_check and not lifecycle.exiting.is_set() and not lifecycle.closed.is_set():
                     options.desktop_check.write_text(json.dumps({"passed": False, "error": "page_load_timeout"}), encoding="utf-8")

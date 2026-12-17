@@ -8,6 +8,9 @@ import os
 
 
 OVERFLOW_CLASSES = {"NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland"}
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000
+WS_EX_NOACTIVATE = 0x08000000
 
 
 @dataclass(frozen=True)
@@ -105,14 +108,38 @@ def popup_interaction_at(anchor):
     return PopupInteraction(user)
 
 
+def _set_popup_style(user, handle, inactive):
+    user.GetWindowLongPtrW.argtypes, user.GetWindowLongPtrW.restype = [wintypes.HWND, ctypes.c_int], ctypes.c_ssize_t
+    user.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    user.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+    style = user.GetWindowLongPtrW(handle, -20)
+    desired = (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
+    desired = desired | WS_EX_NOACTIVATE if inactive else desired & ~WS_EX_NOACTIVATE
+    if desired != style:
+        ctypes.set_last_error(0)
+        if not user.SetWindowLongPtrW(handle, -20, desired) and ctypes.get_last_error():
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+def prepare_panel_window(window):
+    """Subscribe on the WinForms thread before pywebview warms up its hidden window."""
+    if os.name != "nt":
+        return
+    # Setting ShowInTaskbar here recreates the HWND and aborts WebView2 startup.
+    # Opacity changes reset native styles. Load runs after opacity drops to 0
+    # but before the first display, Shown runs after the hidden form is restored.
+    def warmup(form, _event):
+        _set_popup_style(ctypes.WinDLL("user32", use_last_error=True), int(form.Handle.ToInt64()), True)
+
+    window.native.Load += warmup
+    window.native.Shown += warmup
+
+
 def show_panel_window(window, inactive=False, *, topmost=True):
     if os.name != "nt":
         window.show()
         return
     user = ctypes.WinDLL("user32", use_last_error=True)
-    user.GetWindowLongPtrW.argtypes, user.GetWindowLongPtrW.restype = [wintypes.HWND, ctypes.c_int], ctypes.c_ssize_t
-    user.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
-    user.SetWindowLongPtrW.restype = ctypes.c_ssize_t
     user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                   ctypes.c_int, ctypes.c_int, wintypes.UINT]
     user.SetWindowPos.restype = wintypes.BOOL
@@ -120,15 +147,9 @@ def show_panel_window(window, inactive=False, *, topmost=True):
     form = window.native
 
     def show():
-        handle = int(form.Handle.ToInt64())
-        style = user.GetWindowLongPtrW(handle, -20)
-        # Only our own popup changes style. Explorer's windows are read-only.
-        desired = style | 0x08000000 if inactive else style & ~0x08000000  # WS_EX_NOACTIVATE
-        if desired != style:
-            ctypes.set_last_error(0)
-            if not user.SetWindowLongPtrW(handle, -20, desired) and ctypes.get_last_error():
-                raise ctypes.WinError(ctypes.get_last_error())
         form.TopMost = topmost
+        handle = int(form.Handle.ToInt64())
+        _set_popup_style(user, handle, inactive)
         # Win32 SHOWWINDOW alone leaves WinForms' Visible state false. Its
         # WebView2 child then stays effectively hidden and cannot paint.
         # WS_EX_NOACTIVATE above preserves Explorer's focus during managed Show.
