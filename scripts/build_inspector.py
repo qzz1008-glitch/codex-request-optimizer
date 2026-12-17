@@ -126,7 +126,7 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
         (package / "ui", "packet_inspector/ui"), (profile, "packet_inspector"),
         (manifest, "packet_inspector"), (icon, "packet_inspector/assets"), (licenses, "THIRD_PARTY_LICENSES"),
         *((package / file, "packet_inspector") for file in (
-            "update_channel.json", "compress_image.ps1", "isolated_image_tool.ps1", "isolated_image_tool.py",
+            "update_channel.json",
             "image_names.py", "linux_image_control.py", "windows_install.ps1", "provider_migration_worker.py",
         )),
     )]

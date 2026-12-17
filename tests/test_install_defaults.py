@@ -38,7 +38,8 @@ class InstallationSettingsTests(unittest.TestCase):
         self.assertEqual(status["storage"]["max_bytes"], 500_000_000)
         self.assertEqual(status["retention_policy"], "records_first")
         self.assertIsNone(server.store.max_detail_count)
-        for key in ("packet_size_protection_enabled", "image_isolation_enabled",
+        self.assertNotIn("image_isolation_enabled", status)
+        for key in ("packet_size_protection_enabled",
                     "capacity_retry_enabled", "start_on_login"):
             self.assertIs(status[key], False, key)
         self.assertIs(server.updates.settings()["automatic"], False)
@@ -64,7 +65,7 @@ class InstallationSettingsTests(unittest.TestCase):
                 self.data = self.root / str(enabled)
                 self.data.mkdir()
                 values = {"relay_token": "test-preserved-token", "request_compression": "off" if enabled else "zstd",
-                          "packet_size_protection_enabled": enabled, "image_isolation_enabled": enabled,
+                          "packet_size_protection_enabled": enabled, "image_direct_limit_bytes": 50000 if enabled else 20000,
                           "capacity_retry_enabled": enabled, "capacity_retry_max_retries": 7,
                           "start_on_login": enabled, "auto_detect_providers": False,
                           "budget_bytes": 777000, "max_storage_bytes": 102_000_000, "max_packets": 1234, "max_detail_packets": 321,
@@ -175,7 +176,7 @@ class InstallationSettingsTests(unittest.TestCase):
         active = self.server()
         active.sync_providers()
         choices = {"request_compression": "off", "packet_size_protection_enabled": True,
-                   "image_isolation_enabled": True, "capacity_retry_enabled": True,
+                   "image_direct_limit_bytes": 300000, "capacity_retry_enabled": True,
                    "start_on_login": True, "budget_bytes": 822000, "ui_language": "en"}
         active.save_settings({**active.settings, **choices})
         active.sync_providers()  # Apply native retry configuration before capturing an active installation.

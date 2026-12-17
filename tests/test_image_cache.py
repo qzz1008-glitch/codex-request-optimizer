@@ -1,7 +1,5 @@
 """Image cache retention uses only synthetic files and no model calls."""
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-import base64
 import hashlib
 import json
 import os
@@ -14,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from packet_inspector.analyzer import encode
-from packet_inspector.image_isolation import ATTACHMENT_TTL, CLEANUP_INTERVAL, ImageIsolation, ImageIsolationFailure
+from packet_inspector.image_isolation import ATTACHMENT_TTL, CLEANUP_INTERVAL, ImageIsolation
 from packet_inspector.image_names import IMAGE_NAME_ALPHABET, IMAGE_NAME_SLOTS, image_cache_name
 from packet_inspector.locking import file_lock
 
@@ -130,20 +128,20 @@ class ImageCacheTests(unittest.TestCase):
         first_slot, collision_slot = (int(hashlib.sha256(payload).hexdigest()[:8], 16) % IMAGE_NAME_SLOTS
                                       for payload in (first_payload, collision_payload))
         self.assertEqual(first_slot, collision_slot)
-        first = self.cache._store_payload(first_payload, ".png", set())
+        first = self.legacy_file(first_payload)
         self.age(first)
         self.cache.maintenance(self.busy)
         self.assertFalse(first.exists())
 
         reopened = ImageIsolation(self.root / "data")
-        second = reopened._store_payload(collision_payload, ".png", set())
+        second = self.legacy_file(collision_payload, reopened)
         self.assertNotEqual(first, second)
         self.assertFalse(first.exists())
-        self.assertEqual(reopened._store_payload(first_payload, ".png", set()), first)
+        self.assertEqual(self.legacy_file(first_payload, reopened), first)
 
     def test_prefixed_registration_keeps_its_path_and_expiry(self):
         payload = b"synthetic legacy registration"
-        path = self.cache._store_payload(payload, ".png", set())
+        path = self.legacy_file(payload)
         legacy = path.with_name("i-abc.png")
         path.rename(legacy)
         with closing(sqlite3.connect(path.parent / ".image-names.sqlite")) as db, db:
@@ -152,7 +150,7 @@ class ImageCacheTests(unittest.TestCase):
         self.age(legacy)
         self.cache.maintenance(self.busy, force=True)
         self.assertFalse(legacy.exists())
-        self.assertEqual(self.cache._store_payload(payload, ".png", set()), legacy)
+        self.assertEqual(self.legacy_file(payload), legacy)
 
     def test_short_name_allocator_skips_windows_device_names(self):
         for device in ("com1", "lpt1"):
@@ -164,7 +162,9 @@ class ImageCacheTests(unittest.TestCase):
         source = self.root / "codex-clipboard-00000000-0000-0000-0000-000000000001.png"
         source.write_bytes(b"synthetic original")
         self.cache.clipboard.root = self.root
-        target = Path(self.cache.clipboard.prepare([str(source)])[str(source)])
+        target = self.owned()
+        self.cache.clipboard.aliases_path.write_text(json.dumps({str(source): {
+            "used": time.time(), "path": str(target), "name": target.name}}),encoding="utf8")
         source.unlink()
         self.age(target)
         self.cache.maintenance(self.busy)
@@ -175,7 +175,9 @@ class ImageCacheTests(unittest.TestCase):
         source = self.root / "codex-clipboard-00000000-0000-0000-0000-000000000001.png"
         source.write_bytes(b"synthetic original")
         self.cache.clipboard.root = self.root
-        target = Path(self.cache.clipboard.prepare([str(source)])[str(source)])
+        target = self.owned()
+        self.cache.clipboard.aliases_path.write_text(json.dumps({str(source): {
+            "used": time.time(), "path": str(target), "name": target.name}}),encoding="utf8")
         aliases = json.loads(self.cache.clipboard.aliases_path.read_text(encoding="utf8"))
         for record in aliases.values():
             record["used"] = time.time() - ATTACHMENT_TTL - 1
@@ -184,17 +186,12 @@ class ImageCacheTests(unittest.TestCase):
         self.assertTrue(target.exists())
         self.assertEqual(json.loads(self.cache.clipboard.aliases_path.read_text(encoding="utf8")), {})
 
-    def test_shared_budget_never_evicts_recent_files_to_make_room(self):
-        old = self.owned(old=True, payload=b"a" * 20)
-        with patch("packet_inspector.image_isolation.MAX_ATTACHMENTS_BYTES", 30):
-            with self.assertRaises(ImageIsolationFailure) as caught:
-                self.cache._store_payload(b"b" * 20, ".png", set())
-            self.assertEqual(caught.exception.code, "image_attachment_storage_full")
-            self.assertTrue(old.exists())
-            self.age(old)
-            saved = self.cache._store_payload(b"b" * 20, ".png", set())
-        self.assertFalse(old.exists())
-        self.assertTrue(saved.exists())
+    def legacy_file(self, payload, cache=None):
+        directory = (cache or self.cache).directory
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / image_cache_name(directory, hashlib.sha256(payload).hexdigest(), ".png", reserve=True)
+        path.write_bytes(payload)
+        return path
 
     def test_image_analysis_refreshes_only_managed_sources(self):
         for path in (self.owned(1), self.owned(2, old=True), self.root / "user-photo.png"):
@@ -212,47 +209,24 @@ class ImageCacheTests(unittest.TestCase):
         self.cache.maintenance(self.busy)
         self.assertEqual(self.cache.last_cleanup["expired"], 0)
 
-    def test_parallel_preparation_protects_other_requests_and_releases_after_completion(self):
-        path = self.owned(old=True)
-        entered, release = threading.Event(), threading.Event()
-        payload = b"\x89PNG\r\n\x1a\nsynthetic first"
-        first = self.request(payload)
-        first["input"].insert(0, {"role": "user", "content": str(path)})
-        original = self.cache._store_payload
-        def store(data, extension, protected):
-            if data == payload:
-                self.age(path)
-                entered.set()
-                if not release.wait(4):
-                    raise RuntimeError("parallel preparation did not finish")
-            return original(data, extension, protected)
-        with patch.object(self.cache, "_store_payload", store), ThreadPoolExecutor(max_workers=1) as pool:
-            pending = pool.submit(self.cache.prepare, encode(first), {}, "/responses", "off")
-            try:
-                self.assertTrue(entered.wait(3))
-                second = self.request(b"\x89PNG\r\n\x1a\nsynthetic second")
-                self.cache.prepare(encode(second), {}, "/responses", "off")
-                self.assertTrue(path.exists())
-                self.cache.maintenance(self.busy, force=True)
-                self.assertTrue(path.exists())
-            finally:
-                release.set()
-            pending.result(timeout=3)
-        self.assertEqual(self.cache.active_references, {})
-        self.age(path)
-        self.cache.maintenance(self.busy, force=True)
-        self.assertFalse(path.exists())
-
-    def test_preparation_failure_does_not_leak_reference_protection(self):
-        with self.assertRaises(ImageIsolationFailure):
-            self.cache.prepare(b"invalid", {}, "/responses", "off")
-        self.assertEqual(self.cache.active_references, {})
+    def test_referenced_history_survives_then_expires_after_seven_days(self):
+        from packet_inspector.image_routing import DirectImages
+        for old in [False,True]:
+            path = self.owned(3,old=old)
+            self.age(path)
+            raw=encode({"input":[{"role":"user","content":'<image path="'+str(path)+'">existing</image>'}]})
+            self.assertIsNone(DirectImages().rewrite(raw,{},100_000,history=self.cache))
+            self.cache.maintenance(self.busy,force=True)
+            self.assertTrue(path.exists())
+            self.age(path)
+            self.cache.maintenance(self.busy,force=True)
+            self.assertFalse(path.exists())
 
     def test_invalid_observation_cannot_fail_a_relay_request(self):
         self.cache.observe_request(b"invalid zstd stream", {"Content-Encoding": "zstd"})
         self.assertFalse((self.root / "data").exists())
 
-    def test_unlink_failure_is_reported_without_blocking_new_images(self):
+    def test_unlink_failure_is_reported_without_removing_files(self):
         path = self.owned(old=True)
         self.age(path)
         unlink = Path.unlink
@@ -262,10 +236,8 @@ class ImageCacheTests(unittest.TestCase):
             return unlink(target, *args, **kwargs)
         with patch.object(Path, "unlink", remove):
             result = self.cache.maintenance(self.busy)
-            saved = self.cache._store_payload(b"synthetic new image", ".png", set())
         self.assertEqual(result["errors"], 1)
         self.assertTrue(path.exists())
-        self.assertTrue(saved.exists())
 
 
 if __name__ == "__main__":

@@ -53,7 +53,7 @@ let browser,cases=0;
     for(const input of $('settings-dialog').querySelectorAll('input'))input.disabled=true;
   });
   await page.addScriptTag({content:[
-    extract('function selectedProxyMode()','function fillImageAnalysisMode('),
+    extract('function selectedProxyMode()','function fillImageTarget('),
     extract('function readSettingsDraft()','function setSettingsMessage('),
     extract('function finishSettingsSave()','function renderUpdates('),
     extract('function discardSettingsDraft()','function closeSettings()'),

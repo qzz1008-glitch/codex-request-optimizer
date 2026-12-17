@@ -28,10 +28,7 @@ class SharedProvider:
             provider.update(stream_max_retries=retry_limit, request_max_retries=0)
         state = {"selected": data.get("model_provider"), "provider": provider}
         profile = data.get("profile")
-        # Isolated image analysis is launched with its own native profile. Route
-        # that profile through B too, even if it has an explicit old provider.
-        from .image_config import VISION_PROFILE
-        names = {VISION_PROFILE}
+        names = set()
         if isinstance(profile, str):
             names.add(profile)
         state["profiles"] = [{"name": name, "selected": values.get("model_provider")}

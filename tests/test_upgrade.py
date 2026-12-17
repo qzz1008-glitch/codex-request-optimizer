@@ -326,7 +326,7 @@ class UpgradeTests(unittest.TestCase):
             self.engine.run()
             self.assertTrue(pending.is_file())
             self.assertEqual(json.loads(settings_file.read_text(encoding="utf8")),
-                             {**protection, "image_analysis_mode": "optimized"})
+                             protection)
             self.assertEqual(self.config.read_bytes(), codex_config)
 
             # A stopped installation still has saved settings, even without a live entry.
@@ -335,9 +335,9 @@ class UpgradeTests(unittest.TestCase):
             self.engine.run()
             self.assertFalse(pending.exists())
             self.assertEqual(json.loads(settings_file.read_text(encoding="utf8")), choices)
-        self.assertEqual(writes, [protection, {"image_analysis_mode": "optimized"}])
+        self.assertEqual(writes, [protection])
 
-    def test_unavailable_image_tool_does_not_prevent_the_protection_defaults_or_first_connection(self):
+    def test_first_install_does_not_request_image_tool_management(self):
         writes = []
 
         def api(_port, path, values=None, **_kwargs):
@@ -358,7 +358,7 @@ class UpgradeTests(unittest.TestCase):
                                   "auto_image_zstd_level_enabled": True, "capacity_retry_enabled": True,
                                   "bad_request_retry_enabled": True}])
         journal = json.loads((self.data / "upgrade-result.json").read_text(encoding="utf8"))
-        self.assertEqual(journal["first_install_settings_errors"], {"image_analysis_mode": "control HTTP 400"})
+        self.assertNotIn("first_install_settings_errors", journal)
 
     def test_routed_upgrade_checks_worker_identity_even_when_provider_sync_fails(self):
         self.config.write_bytes(b"[invalid")

@@ -653,7 +653,7 @@ async function run(){
  assert.equal(await footerMessage.textContent(),'设置已保存。');
  await checkFooterMessage();
  assert.deepEqual(await geometry(page,settingsIds),beforeSave);cases++;
- for(const id of ['entry-port-message','context-message','image-isolation-message','storage-dir-message']){
+ for(const id of ['entry-port-message','context-message','image-migration-message','storage-dir-message']){
   await page.evaluate(id=>{setSettingsMessage('');feedbackText(id,'Synthetic field error: '+id,true);},id);await noPopup(page);
   assert((await page.locator('#settings-inline-feedback').textContent()).includes(id));
   await checkFooterMessage();

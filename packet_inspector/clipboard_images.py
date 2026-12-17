@@ -1,4 +1,4 @@
-"""Resolve clipboard references into the single shared image attachment cache."""
+"""Read and expire the clipboard aliases left by the former path cache."""
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ import weakref
 
 from .locking import file_lock
 from .image_names import SHORT_IMAGE_NAME, SHORT_IMAGE_STEM, registered_image_names
-from .request_context import IMAGE_PATH_ATTRIBUTE, local_image_path
+from .request_context import local_image_path
 
 CLIPBOARD_NAME = re.compile(r"codex-clipboard-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(?:png|jpe?g|webp|gif)", re.I)
 ATTACHMENT_NAME = re.compile(
@@ -25,15 +25,14 @@ _LOCKS_GUARD = threading.Lock()
 
 
 class ClipboardImageCache:
-    def __init__(self, directory, store, *, root=None, legacy_directories=(),
-                 max_file_bytes=50 * 1024 * 1024, ttl=7 * 24 * 3600):
+    def __init__(self, directory, *, root=None, legacy_directories=(), ttl=7 * 24 * 3600):
         self.root = Path(root or tempfile.gettempdir()).resolve()
-        self.directory, self.store = Path(directory).resolve(), store
+        self.directory = Path(directory).resolve()
         self.previous_directories = {Path(path).resolve() for path in legacy_directories}
         self.aliases_path = self.directory / ".clipboard-paths.json"
         with _LOCKS_GUARD:
             self.lock = _LOCKS.setdefault(os.path.normcase(str(self.directory)), threading.RLock())
-        self.max_file_bytes, self.ttl = max_file_bytes, ttl
+        self.ttl = ttl
 
     @staticmethod
     def _regular(path):
@@ -126,93 +125,3 @@ class ClipboardImageCache:
             pass
         finally:
             self.lock.release()
-
-    def prepare(self, paths, *, protected=None, bindings=None):
-        candidates = {}
-        for value in paths[:32]:
-            value = local_image_path(value)
-            if value and self._eligible(Path(value)):
-                candidates[value] = Path(value)
-        if (not candidates or self.directory.is_symlink()
-                or getattr(self.directory, "is_junction", lambda: False)()):
-            return {}
-        protected = protected if protected is not None else set()
-        pinned = set(protected)
-        bindings = bindings or {}
-        copied = {}
-        try:
-            self.directory.mkdir(parents=True, exist_ok=True)
-            with self.lock, file_lock(self.directory / ".clipboard-paths.lock"):
-                aliases = self._load()
-                # Pin all retained references before a store call can prune them.
-                for value, path in candidates.items():
-                    key = os.path.normcase(str(path.resolve()))
-                    record = aliases.get(key, {})
-                    bound = self._retained(Path(bindings[value])) if value in bindings else None
-                    cached = bound or self._cached(record) or self._retained(path)
-                    if cached is not None and self._regular(cached):
-                        if cached.parent.resolve() == self.directory:
-                            cached.touch()
-                        pinned.add(cached)
-                for value, path in candidates.items():
-                    try:
-                        key = os.path.normcase(str(path.resolve()))
-                        record = aliases.get(key, {})
-                        cached = self._cached(record)
-                        bound = self._retained(Path(bindings[value])) if value in bindings else None
-                        retained = bound or self._retained(path)
-                        direct = path.parent.resolve() in {self.directory, *self.previous_directories}
-                        source = path if self._regular(path) else None
-                        info = source.stat() if source else None
-                        fresh = (source is None or direct or
-                                 (record.get("size") == info.st_size and record.get("mtime") == info.st_mtime_ns))
-                        if retained is not None:
-                            cached, fresh = retained, True
-                        if fresh and cached is not None and self._regular(cached) and 0 < cached.stat().st_size <= self.max_file_bytes:
-                            target = cached
-                        else:
-                            if source is None:
-                                continue
-                            info = source.stat()
-                            if not 0 < info.st_size <= self.max_file_bytes:
-                                continue
-                            with source.open("rb") as stream:
-                                payload = stream.read(self.max_file_bytes + 1)
-                            if not 0 < len(payload) <= self.max_file_bytes:
-                                continue
-                            extension = ".jpg" if source.suffix.lower() == ".jpeg" else source.suffix.lower()
-                            target = self.store(payload, extension, pinned)
-                            if target is None:
-                                continue
-                        target.touch()
-                        protected.add(target)
-                        pinned.add(target)
-                        copied[value] = str(target)
-                        if not direct:
-                            aliases[key] = {"name": target.name, "path": str(target), "used": time.time(),
-                                            "size": info.st_size if info else record.get("size"),
-                                            "mtime": info.st_mtime_ns if info else record.get("mtime")}
-                    except OSError:
-                        # Path-only references can still use their original if copying fails.
-                        continue
-                self._save(aliases)
-        except OSError:
-            pass
-        return copied
-
-
-def rewrite_clipboard_text(text, copied):
-    original = local_image_path(text)
-    if original in copied:
-        start = len(text) - len(text.lstrip())
-        end = len(text.rstrip())
-        return text[:start] + copied[original] + text[end:]
-
-    def replace(match):
-        target = copied.get(local_image_path(match[1]))
-        if target is None:
-            return match[0]
-        start, end = match.span(1)
-        return match[0][:start - match.start()] + target + match[0][end - match.start():]
-
-    return IMAGE_PATH_ATTRIBUTE.sub(replace, text)

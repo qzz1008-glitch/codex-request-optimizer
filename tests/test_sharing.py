@@ -139,7 +139,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), original)
 
 
-    def test_active_and_image_profiles_share_the_connection_and_restore_only_owned_fields(self):
+    def test_active_profile_shares_the_connection_and_retired_image_profile_is_untouched(self):
         self.config.write_text('profile="work"\nmodel_provider="root"\n[profiles.work]\nmodel_provider="work-old"\n'
                                '[profiles.isolated-vision]\nmodel_provider="image-old"\n')
         layer = self.root / 'isolated-vision.config.toml'
@@ -148,11 +148,13 @@ class ConfigurationTests(unittest.TestCase):
         active = self.root / 'work.config.toml'
         active.write_text('model_provider="external-work"\n')
         self.shared.activate('http://127.0.0.1:47844/relay/local/sharing/client')
-        for path in (self.config, layer, active):
+        for path in (self.config, active):
             data = tomllib.loads(path.read_text())
             self.assertEqual(data['model_provider'], SHARED_PROVIDER)
-            for values in data.get('profiles', {}).values():
-                self.assertEqual(values['model_provider'], SHARED_PROVIDER)
+        data = tomllib.loads(self.config.read_text())
+        self.assertEqual(data['profiles']['work']['model_provider'], SHARED_PROVIDER)
+        self.assertEqual(data['profiles']['isolated-vision']['model_provider'], 'image-old')
+        self.assertEqual(tomllib.loads(layer.read_text())['model_provider'], 'image-external')
         layer.write_text(layer.read_text().replace('model="keep"', 'model="changed"'))
         active.write_text('model_provider="user-new-choice"\n')
         self.shared.restore()
@@ -166,7 +168,8 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(tomllib.loads(active.read_text())['model_provider'], 'user-new-choice')
 
     def test_multifile_activation_failure_rolls_back_and_legacy_recovery_is_supported(self):
-        layer = self.root / 'isolated-vision.config.toml'
+        self.config.write_text('profile="work"\nmodel_provider="original"\n')
+        layer = self.root / 'work.config.toml'
         layer.write_text('model_provider="image"\n')
         originals = {path: path.read_bytes() for path in (self.config, layer)}
         write = ConfigLink._write

@@ -1,4 +1,4 @@
-"""Upgrade configuration changes are explicit, reversible and mode preserving."""
+"""Old registrations are retired at cutover and survive a failed handover."""
 import hashlib
 import json
 from pathlib import Path
@@ -7,9 +7,9 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from packet_inspector.config_link import ConfigLink
-from packet_inspector.image_config import ImageToolConfig
+from packet_inspector.image_config import cleanup_retired_tool, tool_directory
 from packet_inspector.restart_notice import RestartNotices
+from packet_inspector.server import InspectorServer
 from packet_inspector.upgrade_compatibility import configuration_upgrade
 
 
@@ -24,131 +24,135 @@ class ConfigurationUpgradeTests(unittest.TestCase):
         self.config.write_text('model="test"\n[tools]\nweb_search=false\n', encoding="utf8")
         self.settings = self.data / "settings.json"
         self.state = self.data / "image-tool.json"
-        probe = patch("packet_inspector.image_config.verify_view_image_feature")
-        self.probe = probe.start()
-        self.addCleanup(probe.stop)
-        stamp = patch.object(ImageToolConfig, "native_configuration_stamp", return_value={"build": "new"})
-        self.stamp = stamp.start()
-        self.addCleanup(stamp.stop)
+        self.profile = self.root / "isolated-vision.config.toml"
+        self.notices = RestartNotices(self.data, self.config)
 
-    def disabled(self):
-        manager = ImageToolConfig(ConfigLink(self.config, self.data / "codex-link.json"), self.data, lambda: "")
-        with manager.change("disabled"):
-            pass
-        self.config.write_text(self.config.read_text(encoding="utf8").replace("[tools]", "[tools]\nview_image=false"), encoding="utf8")
-        state = json.loads(self.state.read_text(encoding="utf8"))
-        state["native_capability"] = {"build": "old"}
-        self.state.write_text(json.dumps(state), encoding="utf8")
-        self.settings.write_text(json.dumps({"image_analysis_mode": "disabled", "relay_token": "preserve"}), encoding="utf8")
-        self.probe.reset_mock()
+    def legacy(self, *, disabled=False, target=50000):
+        self.settings.write_text(json.dumps({"image_direct_limit_bytes":target,
+            "image_analysis_mode": "disabled" if disabled else "optimized",
+            "image_isolation_enabled":not disabled, "relay_token":"fixture"}))
+        config = self.config.read_text() + "[features]\nview_image=false\njs_repl=true\n"
+        config += "[mcp_servers.isolated_vision]\ncommand='original'\n"
+        state = {"config":str(self.config.resolve()), "schema_version":5, "enabled":not disabled}
+        if disabled:
+            config += "enabled=false\n"
+            state.update(mode="disabled", disabled_original={"native_feature_present": True, "native_feature":True,
+                "mcp_present":True,"mcp_enabled_present":False})
+        else:
+            state.update(mode="optimized", managed_mcp={"command":"original"}, profile_created=True, managed_profile={},
+                         originals=[{"table":"features","name":"view_image","present":False,"value":None},
+                                    {"table":"mcp_servers","name":"isolated_vision","present":False,"value":None}],
+                         created_tables=["mcp_servers"])
+            self.profile.touch()
+        self.config.write_text(config)
+        self.state.write_text(json.dumps(state))
 
-    def older_image_tool(self):
-        cli = self.root / "codex"
-        cli.touch()
-        manager = ImageToolConfig(ConfigLink(self.config, self.data / "codex-link.json"), self.data, lambda: "")
-        with patch("packet_inspector.image_config.find_codex_cli", return_value=str(cli)), \
-             patch.object(manager, "_validate"), manager.change("optimized"):
-            pass
-        script = manager.installation.directory / "server.ps1"
-        old = b"# Earlier managed image tool\n"
-        script.write_bytes(old)
-        manifest = manager.installation.manifest
-        state = json.loads(manifest.read_text(encoding="utf8"))
-        state["files"][script.name] = hashlib.sha256(old).hexdigest()
-        manifest.write_text(json.dumps(state), encoding="utf8")
-        self.settings.write_text(json.dumps({"image_analysis_mode": "optimized"}), encoding="utf8")
-        return script
+    def server(self, **opts):
+        server = InspectorServer(("127.0.0.1",0), self.data,self.config,"http://127.0.0.1:9/v1",**opts)
+        self.addCleanup(server.server_close)
+        return server
 
     def test_default_native_mode_does_not_create_optional_configuration(self):
-        before = self.config.read_bytes()
+        raw = self.config.read_bytes()
         with configuration_upgrade(self.data, self.config) as result:
             self.assertEqual(result["image_tools"]["state"], "skipped")
-        self.assertEqual(self.config.read_bytes(), before)
+        self.server()
+        self.assertEqual(self.config.read_bytes(), raw)
         self.assertFalse(self.state.exists())
-        self.probe.assert_not_called()
+        self.assertFalse(tool_directory(self.config).exists())
 
-    def test_unparseable_codex_file_defers_optional_tool_refresh(self):
-        self.disabled()
-        self.config.write_bytes(b"model=[")
-        original = self.state.read_bytes()
-        with configuration_upgrade(self.data, self.config) as result:
-            self.assertEqual(result["image_tools"], {"state": "deferred", "error": "TOMLDecodeError"})
-        self.assertEqual(self.config.read_bytes(), b"model=[")
-        self.assertEqual(self.state.read_bytes(), original)
-        with self.assertRaisesRegex(RuntimeError, "handover failed"):
-            with configuration_upgrade(self.data, self.config):
-                raise RuntimeError("handover failed")
-
-    def test_legacy_disabled_mode_is_cleaned_once_and_remains_disabled(self):
-        self.disabled()
-        settings = self.settings.read_bytes()
-        for _ in range(2):
-            with configuration_upgrade(self.data, self.config):
-                parsed = tomllib.loads(self.config.read_text(encoding="utf8"))
-                self.assertEqual(parsed["tools"], {"web_search": False})
-                self.assertIs(parsed["features"]["view_image"], False)
-        self.probe.assert_called_once()
-        self.assertEqual(self.settings.read_bytes(), settings)
-        self.assertEqual(json.loads(self.state.read_text(encoding="utf8"))["mode"], "disabled")
-
-    def test_failed_handover_restores_migration_files_and_completion_stamp(self):
-        self.disabled()
-        before = {path: path.read_bytes() for path in (self.config, self.settings, self.state)}
-        with self.assertRaisesRegex(RuntimeError, "handover failed"):
-            with configuration_upgrade(self.data, self.config):
-                raise RuntimeError("handover failed")
-        for path, raw in before.items():
-            self.assertEqual(path.read_bytes(), raw, path.name)
-        self.assertFalse(RestartNotices(self.data, self.config).snapshot()["items"])
-
-    def test_reload_notice_is_added_only_after_the_configuration_commit(self):
-        self.disabled()
-        notices = RestartNotices(self.data, self.config)
+    def test_upgrade_restores_native_before_handover_and_notifies_after_commit(self):
+        self.legacy()
+        candidate = self.server(worker_id="a"*32)
+        self.assertIn("isolated_vision", self.config.read_text())
         with configuration_upgrade(self.data, self.config):
-            self.assertFalse(notices.snapshot()["items"])
-        self.assertTrue(any(item["key"] == "image_analysis_mode" for item in notices.snapshot()["items"]))
+            candidate.worker_control({"action":"upgrade_prepare"})
+            self.assertEqual(candidate.settings["image_direct_limit_bytes"],50000)
+            self.assertNotIn("image_analysis_mode",candidate.settings)
+            doc = tomllib.loads(self.config.read_text())
+            self.assertEqual(doc["features"],{"js_repl":True})
+            self.assertEqual(doc["tools"],{"web_search":False})
+            self.assertNotIn("mcp_servers",doc)
+            self.assertFalse(self.notices.snapshot()["items"])
+        self.assertTrue(any(row["key"]=="image_analysis_mode" for row in self.notices.snapshot()["items"]))
+        self.assertEqual(len(list(self.root.glob("config.toml.inspector-backup-*"))),1)
+        with configuration_upgrade(self.data,self.config) as result:
+            self.assertFalse(result["image_tools"]["changed"])
+        self.assertEqual(len(list(self.root.glob("config.toml.inspector-backup-*"))),1)
 
-    def test_asset_only_upgrade_preserves_config_and_marks_restart_once(self):
-        with patch("packet_inspector.image_tool_install.find_powershell", return_value="powershell.exe"), \
-             patch.object(ImageToolConfig, "available_modes", return_value=("optimized",)):
-            script = self.older_image_tool()
-            before, old = self.config.read_bytes(), script.read_bytes()
-            notices = RestartNotices(self.data, self.config)
-            with configuration_upgrade(self.data, self.config) as result:
-                self.assertTrue(result["image_tools"]["changed"])
-                self.assertNotEqual(script.read_bytes(), old)
-                self.assertFalse(notices.snapshot()["items"])
-            self.assertEqual(self.config.read_bytes(), before)
-            marked = notices.snapshot()
-            self.assertTrue(any(item["key"] == "image_analysis_mode" for item in marked["items"]))
-            with configuration_upgrade(self.data, self.config) as result:
-                self.assertFalse(result["image_tools"]["changed"])
-            self.assertEqual(notices.snapshot()["revision"], marked["revision"])
+    def test_disabled_mode_restores_user_setting_and_external_tool(self):
+        self.legacy(disabled=True)
+        with configuration_upgrade(self.data,self.config):
+            doc=tomllib.loads(self.config.read_text())
+            self.assertTrue(doc["features"]["view_image"])
+            self.assertEqual(doc["mcp_servers"]["isolated_vision"],{"command":"original"})
 
-    def test_asset_only_upgrade_rollback_preserves_concurrent_config_edit(self):
-        with patch("packet_inspector.image_tool_install.find_powershell", return_value="powershell.exe"), \
-             patch.object(ImageToolConfig, "available_modes", return_value=("optimized",)):
-            script = self.older_image_tool()
-            manifest = script.with_name("installation.json")
-            old = script.read_bytes(), manifest.read_bytes()
-            edited = b'user_value="preserve"\n' + self.config.read_bytes()
-            with self.assertRaisesRegex(RuntimeError, "handover failed"):
-                with configuration_upgrade(self.data, self.config) as result:
-                    self.assertTrue(result["image_tools"]["changed"])
-                    self.config.write_bytes(edited)
-                    raise RuntimeError("handover failed")
-            self.assertEqual((script.read_bytes(), manifest.read_bytes()), old)
-            self.assertEqual(self.config.read_bytes(), edited)
-            self.assertFalse(RestartNotices(self.data, self.config).snapshot()["items"])
+    def test_manual_upgrade_starts_native_and_replaces_zero_target(self):
+        self.legacy(target=0)
+        server=self.server()
+        self.assertEqual(server.settings["image_direct_limit_bytes"],100000)
+        self.assertNotIn("isolated_vision",self.config.read_text())
+        self.assertNotIn("view_image",self.config.read_text())
+        self.assertNotIn("image_isolation_enabled",json.loads(self.settings.read_text()))
 
-    def test_external_configuration_edits_are_preserved_on_rollback(self):
-        self.disabled()
-        with self.assertRaisesRegex(ValueError, "并发修改"):
-            with configuration_upgrade(self.data, self.config):
-                self.config.write_text(self.config.read_text(encoding="utf8") + '\nuser_value="preserve"\n', encoding="utf8")
-                raise RuntimeError("handover failed")
-        self.assertIn('user_value="preserve"', self.config.read_text(encoding="utf8"))
+    def test_handover_failure_restores_exact_bytes(self):
+        self.legacy()
+        before = {p:p.read_bytes() for p in (self.config,self.profile,self.settings,self.state)}
+        with self.assertRaisesRegex(RuntimeError,"handover"):
+            with configuration_upgrade(self.data,self.config):
+                raise RuntimeError("handover")
+        for path,original in before.items():
+            self.assertEqual(path.read_bytes(),original)
+        self.assertFalse(self.notices.snapshot()["items"])
 
+    def test_concurrent_user_edit_during_failed_handover_is_preserved(self):
+        self.legacy()
+        edit='model="replacement"\n'
+        with self.assertRaises(RuntimeError):
+            with configuration_upgrade(self.data,self.config):
+                self.config.write_text(edit)
+                raise RuntimeError("handover")
+        self.assertEqual(self.config.read_text(),edit)
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_external_mcp_and_user_feature_overrides_are_untouched(self):
+        self.legacy()
+        self.config.write_text(self.config.read_text().replace("original","custom").replace("view_image=false","view_image=true"))
+        raw=self.config.read_bytes()
+        with configuration_upgrade(self.data,self.config):
+            pass
+        self.assertEqual(self.config.read_bytes(),raw)
+        self.assertFalse(self.notices.snapshot()["items"])
+
+    def test_unparseable_config_defers_and_preserves_registration_for_retry(self):
+        self.legacy()
+        raw=self.state.read_bytes()
+        self.config.write_bytes(b"[broken")
+        with configuration_upgrade(self.data,self.config) as result:
+            self.assertEqual(result["image_tools"]["state"],"deferred")
+        self.assertEqual(self.state.read_bytes(),raw)
+
+    def test_cleanup_waits_for_restart_and_respects_file_ownership(self):
+        self.legacy()
+        folder = tool_directory(self.config)
+        folder.mkdir(parents=True)
+        script = folder/"server.ps1"
+        script.write_bytes(b"old script")
+        keep = folder/"keep.txt"
+        keep.touch()
+        (folder/"installation.json").write_text(json.dumps({"owner":"codex-packet-inspector/isolated-image-tool",
+            "files":{script.name:hashlib.sha256(script.read_bytes()).hexdigest()}}))
+        with configuration_upgrade(self.data,self.config):
+            pass
+        with patch("packet_inspector.desktop_restart.desktop_started_at_ns",return_value=1):
+            cleanup_retired_tool(self.config,self.data)
+        self.assertTrue(script.exists())
+        with patch("packet_inspector.desktop_restart.desktop_started_at_ns",return_value=2**63):
+            script.write_bytes(b"user edit")
+            cleanup_retired_tool(self.config,self.data)
+            self.assertTrue(script.exists())
+            script.write_bytes(b"old script")
+            cleanup_retired_tool(self.config,self.data)
+        self.assertTrue(keep.exists())
+        self.assertFalse(script.exists())
+        self.assertFalse(self.profile.exists())
+        self.assertFalse(self.state.exists())

@@ -382,13 +382,16 @@ context.renderHeaders({image_upload_optimized:true,image_upload_images:[null,{},
 assert.equal(forwardedFacts()['图片压缩'],undefined,'Invalid dimensions must not be shown');
 context.renderHeaders({source:'live',image_upload_optimized:false,image_upload_images:[{original_width:2560,original_height:1440,width:2560,height:1440}]});
 assert.equal(forwardedFacts()['图片压缩'],undefined,'Unmodified images must not show an image compression row');
-// Image optimization has its own setting, independent of request-size protection.
+// Direct WebP viewing is independent of request-size protection.
+const direct={image_direct_count:1,image_upload_optimized:true,image_upload_images:[{bytes:50,original_bytes:100}]};
+assert(context.packetProtection(direct).optimization);
+assert.deepEqual(uniqueImageRows([{id:'direct',...direct}]),['direct']);
 context.state.status.packet_size_protection_enabled=false;context.state.status.capacity_retry_enabled=false;
 context.renderHeaders({source:'live',image_isolation_applied:true,image_paths:[image]});
 assert.equal(rows()[3].classList.contains('protection-inactive'),false);
 assert.equal(rows()[0].classList.contains('protection-inactive'),true);
 context.state.status.image_analysis_mode='native';context.renderProtectionPanelState();
-assert.equal(rows()[3].dataset.hint,'可在设置中开启解图优化');
+assert.equal(rows()[3].dataset.hint,'');
 assert.equal(descendants(details('optimization')).filter(child=>child.tag==='button').every(button=>!button.disabled),true,
   'Turning a feature off must not disable access to images saved in an earlier request');
 english=true;

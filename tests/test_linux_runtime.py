@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from packet_inspector import launch
 from packet_inspector.config_link import ConfigLink
-from packet_inspector.image_config import ImageToolConfig
+from packet_inspector.image_config import retire_image_tool
 from packet_inspector.updates import Updates
 from packet_inspector.server import Handler
 from scripts.build_inspector import LINUX_FILES, package_release
@@ -77,22 +77,17 @@ class LinuxRuntimeTests(unittest.TestCase):
             start.assert_called_once_with(["--port", "47849"], on_started=None)
             linux.assert_not_called()
 
-    def test_unsupported_image_optimization_cannot_change_config_or_install_files(self):
+    def test_direct_images_need_no_config_or_installer(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             config = root / "codex" / "config.toml"
             config.parent.mkdir()
             before = b'model = "gpt-6.1-sol"\n'
             config.write_bytes(before)
-            manager = ImageToolConfig(ConfigLink(config, root / "data"), root / "data", lambda: "http://127.0.0.1:47844")
-            manager.installation.supported = False
-            self.assertEqual(tuple(manager.available_modes()), ("native", "disabled"))
-            with self.assertRaisesRegex(ValueError, "Linux"):
-                with manager.change("optimized"):
-                    self.fail("unsupported mode was applied")
+            with retire_image_tool(ConfigLink(config, root / "data"), root / "data") as changed:
+                self.assertFalse(changed)
             self.assertEqual(config.read_bytes(), before)
-            self.assertFalse(manager.installation.directory.exists())
-            self.assertFalse(manager.path.exists())
+            self.assertFalse((config.parent / "tools").exists())
 
     def test_unsupported_updater_never_downloads_or_runs_a_windows_exe(self):
         with tempfile.TemporaryDirectory() as folder:

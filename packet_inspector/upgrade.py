@@ -337,9 +337,8 @@ class Upgrade:
             paths.append(self.canonical)
         codex_files = {self.config, *self.config.parent.glob("*.config.toml")}
         paths.extend(sorted(codex_files - {self.config}))
-        from .image_tool_install import ASSETS, ImageToolInstallation
-        tool = ImageToolInstallation(self.config.parent)
-        paths.extend(tool.directory / name for name in (*ASSETS, tool.manifest.name))
+        from .image_config import LEGACY_FILES, tool_directory
+        paths.extend(tool_directory(self.config) / name for name in LEGACY_FILES)
         manifest = []
         for path in dict.fromkeys(paths):
             saved = backup / (str(len(manifest)) + ".backup")
@@ -484,10 +483,10 @@ class Upgrade:
                     path.unlink(missing_ok=True)
             raise
 
-    def _apply_first_install_defaults(self, *, codex_writable=True):
+    def _apply_first_install_defaults(self):
         self._report("正在应用首次安装的请求保护设置…")
         # Automatic compression requires size protection. Apply them together,
-        # independently of optional image tool provisioning.
+        # independently of relay-side image compression.
         defaults = {
             "request_protection": {
                 "packet_size_protection_enabled": True,
@@ -496,11 +495,8 @@ class Upgrade:
                 "capacity_retry_enabled": True,
                 "bad_request_retry_enabled": True,
             },
-            "image_analysis_mode": {"image_analysis_mode": "optimized"},
         }
         for name, settings in defaults.items():
-            if name == "image_analysis_mode" and not codex_writable:
-                continue
             try:
                 local_json(self.port, "/api/settings", settings, timeout=60)
             except (OSError, ValueError, http.client.HTTPException) as exc:
@@ -656,7 +652,7 @@ class Upgrade:
             if sharing_restart is not None:
                 self._sharing_record("complete")
             if first_install:
-                self._apply_first_install_defaults(codex_writable=codex_backed_up)
+                self._apply_first_install_defaults()
             first_run = self.data_dir / FIRST_RUN_PENDING
             try:
                 if first_install:

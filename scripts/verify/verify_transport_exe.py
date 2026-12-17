@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 from packet_inspector import VERSION
 from packet_inspector.config_link import ConfigLink, PROVIDER
-from packet_inspector.image_config import find_codex_cli
+from packet_inspector.codex_runtime import find_codex_cli
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -448,18 +448,16 @@ class AutomaticTransportTests(unittest.TestCase):
                     self.assertEqual(server.settings['zstd_level'], 9)
                     self.assertEqual(server.settings['image_zstd_level'], 11)
 
-    def test_image_rewrite_skips_compression_for_small_body_and_keeps_paths(self):
-        from packet_inspector.image_isolation import ImageIsolation
+    def test_image_rewrite_skips_zstd_for_small_inline_webp(self):
+        from packet_inspector.image_routing import DirectImages
+        from packet_inspector.overflow import encode_changed_info
         from tests.test_image_isolation import request_body
-        with tempfile.TemporaryDirectory() as folder:
-            isolation = ImageIsolation(Path(folder))
-            with patch('zstandard.ZstdCompressor', wraps=zstandard.ZstdCompressor) as compressor:
-                result, coding, meta = isolation.prepare(encode(request_body()), {}, '/responses', 'zstd',
-                                                          zstd_level=16, auto_zstd_level=True, budget_bytes=300000)
-                compressor.assert_not_called()
-            self.assertEqual((coding, meta['relay_zstd_level']), ('identity', None))
-            self.assertNotIn(b'data:image', result)
-            self.assertTrue(meta['image_paths'])
+        changed, _ = DirectImages().rewrite(encode(request_body()), {}, 100000)
+        with patch('zstandard.ZstdCompressor', wraps=zstandard.ZstdCompressor) as compressor:
+            result = encode_changed_info(changed, {}, '/responses', 'zstd', 16,
+                                         auto_zstd_level=True, budget_bytes=300000)
+            compressor.assert_not_called()
+        self.assertIn(b'data:image/webp', result.body)
 
 
 class AutomaticRelayTests(unittest.TestCase):

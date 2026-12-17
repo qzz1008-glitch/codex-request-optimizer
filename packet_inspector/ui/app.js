@@ -407,7 +407,7 @@ globalThis.InspectorRestartNotice = {
   },
   create({status, request, busy=()=>false, openLogs=()=>{}}) {
     const $=id=>document.getElementById(id), labels={connection:"Codex 接入",context_tokens:"窗口上限",
-      compact_tokens:"压缩阈值",capacity_retry:"容量重试",image_analysis_mode:"解图优化",
+      compact_tokens:"压缩阈值",capacity_retry:"容量重试",image_analysis_mode:"恢复原生图片查看",
       entry_port:"中转入口",sharing:"共享额度来源",storage_dir:"数据目录"};
     const notice=$("restart-notice"),badge=$("restart-notice-open");
     const dialog=$("settings-dialog");
@@ -1597,7 +1597,7 @@ function packetProtection(p) {
     predictive:p.usage_override_applied===true,
     overflow:overflowTriggered(p),
     retry:p.native_retry_advised===true||autoRetryCount(p)>0,
-    optimization:p.image_isolation_applied===true||Number.isSafeInteger(p.image_isolation_removed)&&p.image_isolation_removed>0
+    optimization:p.image_direct_count>0&&p.image_upload_optimized===true||p.image_isolation_applied===true||Number.isSafeInteger(p.image_isolation_removed)&&p.image_isolation_removed>0
   };
 }
 const protectionLabels={predictive:"大小预测",overflow:"超限压缩",retry:"容量重试",optimization:"解图优化"};
@@ -1615,6 +1615,7 @@ function imageOptimizationRows(packets) {
   const chronological=[...packets].sort((a,b)=>a.created-b.created||String(a.id).localeCompare(String(b.id)));
   for(const packet of chronological) {
     if(!packetProtection(packet).optimization)continue;
+    if(packet.image_direct_count>0&&packet.image_upload_images?.some(image=>image.cached!==true))marked.add(packet.id);
     const session=packet.thread_id||"";
     if(!seen.has(session))seen.set(session,new Set());
     const images=seen.get(session);
@@ -1858,7 +1859,7 @@ function renderList() {
   const sessionCount=selectedSessionGroup()?.packet_count;
   const total=!filtered?state.status.storage.count:!state.filters.kind && !state.filters.status && state.filters.thread && Number.isFinite(sessionCount)?sessionCount:null;
   setText($("record-count"),total===null?nf.format(state.packets.length)+(state.canLoadMore?"+":"")+t(" 条"):nf.format(total)+t(" 条"));
-  const signature=JSON.stringify([state.selected,state.status.budget_bytes,state.older,state.canLoadMore,state.sort,state.direction,state.filters,state.packets.map(p=>[p.id,p.created,p.method,p.is_compaction,requestKind(p),p.state,p.status,p.duration_ms,p.decoded_bytes,p.outbound_wire_bytes,p.outbound_content_encoding,p.thread_id,transferVersion(p),p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,p.native_retry_delay_ms,p.relay_error,p.upstream_usage?.input_tokens,p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites])]);
+  const signature=JSON.stringify([state.selected,state.status.budget_bytes,state.older,state.canLoadMore,state.sort,state.direction,state.filters,state.packets.map(p=>[p.id,p.created,p.method,p.is_compaction,requestKind(p),p.state,p.status,p.duration_ms,p.decoded_bytes,p.outbound_wire_bytes,p.outbound_content_encoding,p.thread_id,transferVersion(p),p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,p.native_retry_delay_ms,p.relay_error,p.upstream_usage?.input_tokens,p.image_upload_optimized,p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites])]);
   if(signature===state.listVersion)return;
   state.listVersion=signature;
   const root=$("packet-rows"), fragment=document.createDocumentFragment(); renderSort();
@@ -2090,7 +2091,7 @@ function fillSettings() {
   fillCapacityRetry();
   fillBadRequestRetry();
   fillProxySettings();
-  fillImageAnalysisMode();
+  fillImageTarget();
   $("startup-hint").textContent=t(s.start_on_login_supported?(s.startup_state_known===false?"无法读取开机启动状态，请重新保存设置":"登录 Windows 后自动启动"):"开机启动仅支持已安装的 Windows 版本");
   renderConnectionActions();
   renderCompressionMode();renderLanguageSelection();fillStorageDirectories();fillPacketProtection();syncContextControls();
@@ -2163,32 +2164,14 @@ async function testProxySettings() {
   }
   if($("settings-dialog").open)setProxyTestStatus(draft===proxySettingsDraft()?status:"stale",elapsedMs);
 }
-function imageAnalysisMode(status=state.status) {
-  return status?.image_analysis_mode;
-}
-function selectedImageAnalysisMode() {
-  return $("image-analysis-mode").checked?"optimized":"native";
-}
-function imageAnalysisModeSupported(mode,status=state.status) {
-  return status?.image_analysis_modes?.includes(mode)===true;
-}
-function legacyImageAnalysisPending() {
-  return state.status?.image_analysis_mode==="disabled"&&imageAnalysisModeSupported("native");
-}
-function fillImageAnalysisMode() {
-  const input=$("image-analysis-mode"),nativeSupported=imageAnalysisModeSupported("native");
-  const canSwitch=nativeSupported&&imageAnalysisModeSupported("optimized");
-  if(!settingsEditing)input.checked=imageAnalysisMode()==="optimized";
-  input.disabled=settingsSaving||!canSwitch;
-  const limit=$("image-direct-limit");
-  if(!settingsEditing)limit.value=(state.status?.image_direct_limit_bytes??100000)/1000;
-  limit.disabled=input.disabled||!input.checked;
-  const feedback=$("image-isolation-message");
-  let message="";
-  if(!input.checked&&legacyImageAnalysisPending())message="保存后恢复原生图片解析";
-  else if(!canSwitch)message=nativeSupported?"当前中转仅支持原生图片解析":"当前中转暂不支持此功能";
-  uiI18n.text(feedback,message);
-  feedback.hidden=!message;
+function fillImageTarget() {
+  const s=state.status;
+  const imageLimit=$("image-direct-limit");
+  if(!settingsEditing)imageLimit.value=(s.image_direct_limit_bytes||100000)/1000;
+  imageLimit.disabled=settingsSaving;
+  const migration=$("image-migration-message");
+  migration.hidden=!s.image_migration_error;
+  migration.textContent=s.image_migration_error||"";
 }
 function fillZstdLevel() {
   const s=state.status,input=$("zstd-level");
@@ -2846,7 +2829,6 @@ function readSettingsDraft() {
     capacity_retry_delay_seconds:$("capacity-retry-delay").value,
     bad_request_retry_enabled:$("bad-request-retry").checked,
     bad_request_retry_max_retries:$("bad-request-retry").checked?$("bad-request-retry-count").value:String(state.status.bad_request_retry_max_retries??3),
-    image_analysis_mode:selectedImageAnalysisMode(),
     image_direct_limit_bytes:$("image-direct-limit").value,
     storage_dir:$("storage-dir").value,
     linux_data_directories:state.status.linux_data_directories?linuxStorageDraft():"{}",
@@ -2856,7 +2838,6 @@ function readSettingsDraft() {
     theme:uiAppearance.activeTheme
   };
   if(settingsBaseline&&!draft.packet_size_protection_enabled)draft.budget=settingsBaseline.budget;
-  if(settingsBaseline&&draft.image_analysis_mode!=="optimized")draft.image_direct_limit_bytes=settingsBaseline.image_direct_limit_bytes;
   if(settingsBaseline&&!draft.capacity_retry_enabled) {
     draft.capacity_retry_max_retries=settingsBaseline.capacity_retry_max_retries;
     draft.capacity_retry_delay_seconds=settingsBaseline.capacity_retry_delay_seconds;
@@ -2883,7 +2864,7 @@ function updateSettingsSaveState(clearMessage=true) {
       (!target||node.value.trim()!==(state.status?.linux_data_directories?.[target]||"")));
   }
   renderSettingsTabMarkers(dialog);
-  const canSave=dirty||(settingsEditing&&legacyImageAnalysisPending());
+  const canSave=dirty;
   $("settings-save").disabled=settingsSaving||!!linkSaving||!canSave||!!serverList?.request;
   $("settings-restore").disabled=settingsSaving||!dirty;$("settings-close").disabled=settingsSaving;
   if(clearMessage&&settingsEditing&&!settingsSaving)setSettingsMessage(dirty?"有未保存的修改":"");
@@ -2896,7 +2877,6 @@ function finishSettingsSave() {
 async function saveSettings() {
   if(!settingsEditing||settingsSaving||linkSaving||!settingsBaseline||serverList?.request)return;
   const draft=readSettingsDraft(),changed=new Set(changedSettings(draft)),s=state.status;
-  if(legacyImageAnalysisPending())changed.add("image_analysis_mode");
   if(!changed.size)return;
   for(const input of $("settings-dialog").querySelectorAll(".settings-content input:not(:disabled)")) {
     const target=input.dataset.linuxStorageTarget;
@@ -2927,7 +2907,6 @@ async function saveSettings() {
     ["capacity_retry_delay_seconds","capacity_retry_delay_seconds",Number(draft.capacity_retry_delay_seconds)],
     ["bad_request_retry_enabled","bad_request_retry_enabled",draft.bad_request_retry_enabled],
     ["bad_request_retry_max_retries","bad_request_retry_max_retries",Number(draft.bad_request_retry_max_retries)],
-    ["image_analysis_mode","image_analysis_mode",draft.image_analysis_mode,imageAnalysisModeSupported(draft.image_analysis_mode,s)],
     ["image_direct_limit_bytes","image_direct_limit_bytes",Math.round(Number(draft.image_direct_limit_bytes)*1000)],
     ["storage_dir","storage_dir",draft.storage_dir===s.data_dir?"":draft.storage_dir],
     ["linux_data_directories","linux_data_directories",JSON.parse(draft.linux_data_directories),!!s.linux_data_directories],
@@ -2948,7 +2927,7 @@ async function saveSettings() {
     const result=await api("/api/settings",values);
     state.status={...state.status,...result};
     restartNotices.ingest();
-    if(entries.some(([field])=>["image_analysis_mode","capacity_retry_enabled","capacity_retry_max_retries","linux_data_directories"].includes(field)))
+    if(entries.some(([field])=>["capacity_retry_enabled","capacity_retry_max_retries","linux_data_directories"].includes(field)))
       globalThis.InspectorConnectionControls?.poll?.();
     for(const [field] of entries)settingsBaseline[field]=draft[field];
   });
@@ -2989,7 +2968,7 @@ async function saveSettings() {
       await apply();
       saved++;
     }
-    if(changedSettings().length||legacyImageAnalysisPending())throw Error("有未保存的修改");
+    if(changedSettings().length)throw Error("有未保存的修改");
   } catch(failure) {error=failure;}
   finally {
     settingsSaving=false;settingsRevision++;
@@ -3394,11 +3373,11 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
 function renderProtectionPanelState() {
   const panel=$("packet-protection-panel");if(!panel)return;
   const enabled={size:state.status?.packet_size_protection_enabled===true,retry:state.status?.capacity_retry_enabled===true||state.status?.bad_request_retry_enabled===true,
-    optimization:state.status?.image_analysis_mode?state.status.image_analysis_mode==="optimized":state.status?.image_isolation_enabled===true};
+    optimization:true};
   for(const row of panel.querySelectorAll("[data-protection]")) {
     const inactive=!enabled[row.dataset.protection];
     row.classList.toggle("protection-inactive",inactive);
-    const hint={retry:"可在设置中开启自动重试",optimization:"可在设置中开启解图优化"};
+    const hint={retry:"可在设置中开启自动重试"};
     row.dataset.hint=inactive?t(hint[row.dataset.protection]||"可在设置中开启请求大小保护"):"";
   }
 }
@@ -3608,7 +3587,10 @@ function requestProtectionPanel(m) {
     if(paths.length)optimization.append(renderImagePaths(paths,{
       showDirectoryRow:false,fileSizes,remote:!!(m.ssh_connection_key||m.wsl_connection_key),packetId:m.id
     }));
-    else fact(optimization,t("图片路径"),"—");
+    else if(m.image_direct_count>0&&m.image_upload_images?.length) {
+      const sizes=m.image_upload_images.map(image=>compact(image.original_bytes)+" → "+compact(image.bytes));
+      fact(optimization,t("图片大小"),sizes.join("\n")).lastChild.classList.add("image-compression-details");
+    } else fact(optimization,t("图片路径"),"—");
   }
   return steps;
 }
@@ -4739,7 +4721,6 @@ $("zstd-level-dialog").addEventListener("click",event=>{
   const dialog=$("zstd-level-dialog"),rect=dialog.getBoundingClientRect();
   if(event.target===dialog&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom))closeZstdLevelPicker();
 });
-$("image-analysis-mode").addEventListener("change",()=>{fillImageAnalysisMode();});
 action("settings-save",saveSettings);
 action("updates-check",()=>performUpdate("check"));
 action("updates-install",()=>performUpdate($("updates-install").hasAttribute("data-stop")?"cancel":"install"));

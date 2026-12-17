@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import tomllib
+import tomlkit
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
@@ -1075,9 +1076,8 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         self.assertNotIn("tunnel_write", self.calls)
         self.assertFalse(self.relays.needs_resume())
 
-    def test_linux_image_directory_is_probed_and_tool_is_managed_per_ssh_account(self):
-        settings = ["native", "/home/test/custom-data"]
-        self.relays.image_settings = lambda identity: tuple(settings)
+    def test_linux_history_preview_is_scoped_to_active_account_without_tool_management(self):
+        self.relays.image_settings = lambda identity: "/home/test/custom-data"
         real_ssh = self.relays.ssh
         image_calls = []
 
@@ -1088,11 +1088,7 @@ class WindowsRemoteRelayTests(unittest.TestCase):
                 image_calls.append(action)
                 if action == "tunnel_image_probe":
                     return {"directory": options["data_dir"] + "/images"}
-                if action == "tunnel_image_tool":
-                    return {"registration": {"command": "/usr/bin/python3", "args": ["-I", "/home/test/server.py"]},
-                            "files_changed": True}
-                if action == "tunnel_image_uninstall":
-                    return {}
+                self.fail("unexpected tool management action")
             return real_ssh(host, action, **options)
 
         self.relays.ssh = ssh
@@ -1110,64 +1106,58 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         self.relays.set_hosts([self.host])
         self.assertIsNotNone(self.relays.find(token))
         self.assertEqual(self.relays.route(token, provider)[1], key)
-        settings[0] = "optimized"
         self.relays.retry_limit = lambda: 25
         result = self.relays(self.host, "settings")
         self.assertTrue(result["reload_required"])
-        self.assertNotIn("codex_restart", result)
-        self.assertIn("image_analysis_mode", result["pending_settings"])
+        self.assertNotIn("image_analysis_mode", result["pending_settings"])
         self.assertIn("capacity_retry", result["pending_settings"])
-        self.assertEqual(self.relays.image_target(key).directory, "/home/test/custom-data/images")
+        self.assertIsNone(self.relays.image_target(key))
         current = tomllib.loads(self.config.read_text(encoding="utf8"))
         self.assertEqual(current["model_providers"][PROVIDER]["stream_max_retries"], 25)
-        self.assertFalse(current["features"]["view_image"])
-        self.assertIn("isolated_vision", current["mcp_servers"])
-        self.assertEqual(self.relays(self.host, "restore")["state"], "disconnected")
-        self.assertIsNone(self.relays.image_target(key))
-        self.assertIsNone(self.relays.image_target(key, preview=True))
-        self.assert_restored_provider(self.config, self.original)
+        self.assertNotIn("isolated_vision", current.get("mcp_servers",{}))
+        self.assertNotIn("view_image", current.get("features",{}))
 
-    def test_optimizer_resume_updates_ssh_image_tool_and_keeps_reconnect_manual(self):
+    def test_optimizer_resume_restores_legacy_tool_and_keeps_reconnect_manual(self):
         images = []
-        files_changed = True
-
-        def ssh(host, action, **options):
-            nonlocal files_changed
+        def ssh(host,action,**options):
             if action == "tunnel_image_probe":
                 return {"directory": "/home/test/images"}
-            if action == "tunnel_image_tool":
-                images.append(options["source"])
-                changed, files_changed = files_changed, False
-                return {"registration": {"command": "/usr/bin/python3", "args": ["-I", "/home/test/server.py"]},
-                        "files_changed": changed}
+            if action == "tunnel_image_uninstall":
+                images.append(action)
+                return {}
             if action == "tunnel_reconnect":
                 self.calls.append(action)
-                return {"state": "reloaded", "codex_restart": {"supported": True}}
-            return self.ssh(host, action, **options)
+                return {"state":"reloaded","codex_restart":{"supported":True}}
+            return self.ssh(host,action,**options)
 
         self.relays.ssh = ssh
-        self.relays.image_settings = lambda _: ("optimized", "")
-        key = self.relays(self.host, "activate")["account_key"]
-        self.assertFalse(self.relays(self.host, "reconnect")["reload_required"])
-        before = self.config.read_bytes()
+        self.relays.image_settings = lambda _: ""
+        key = self.relays(self.host,"activate")["account_key"]
+        self.assertFalse(self.relays(self.host,"reconnect")["reload_required"])
+        record = dict(self.relays.records())[key]
+        record["image_fields"] = [
+            {"keys":["features","view_image"],"present":False,"before":None,"applied":False},
+            {"keys":["mcp_servers","isolated_vision"],"present":False,"before":None,"applied":{"command":"old"}}]
+        self.relays._save(key,record)
+        doc = tomlkit.parse(self.config.read_text(encoding="utf8"))
+        doc.setdefault("features",{})["view_image"] = False
+        doc["mcp_servers"] = {"isolated_vision":{"command":"old"}}
+        self.config.write_text(tomlkit.dumps(doc),encoding="utf8")
         self.relays.close()
         self.calls.clear()
-        images.clear()
-        files_changed = True
         resumed = self.manager()
         resumed.ssh = ssh
         resumed.image_settings = self.relays.image_settings
-        self.assertTrue(resumed.needs_resume(self.host))
-        pending = resumed(self.host, None)
+        pending = resumed(self.host,None)
         self.assertTrue(pending["reload_required"])
-        self.assertEqual(pending["pending_settings"], ["image_analysis_mode"])
-        self.assertTrue(dict(resumed.records())[key]["reload_required"])
-        self.assertEqual(len(images), 1)
-        self.assertEqual(before, self.config.read_bytes())
-        self.assertNotIn("tunnel_write", self.calls)
-        self.assertNotIn("tunnel_reconnect", self.calls)
-        self.assertFalse(resumed(self.host, "reconnect")["reload_required"])
-        self.assertFalse(resumed(self.host, "settings")["reload_required"])
+        self.assertIn("image_analysis_mode",pending["pending_settings"])
+        self.assertEqual(images,["tunnel_image_uninstall"])
+        self.assertNotIn("view_image",self.config.read_text(encoding="utf8"))
+        self.assertNotIn("isolated_vision",self.config.read_text(encoding="utf8"))
+        self.assertNotIn("tunnel_reconnect",self.calls)
+        self.assertFalse(resumed(self.host,"reconnect")["reload_required"])
+        self.assertFalse(resumed(self.host,"settings")["reload_required"])
+        self.assertEqual(len(images),1)
 
     def test_migration_alone_never_requests_reconnect_even_after_upgrade(self):
         linked = self.relays(self.host, "activate")

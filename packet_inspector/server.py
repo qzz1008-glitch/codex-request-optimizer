@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from contextlib import nullcontext, suppress
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -63,13 +63,14 @@ from .size_thresholds import DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES, compression
 from .usage_trigger import raw_chunks, request_size as usage_trigger_size
 from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
                        remaining_compaction_time)
-from .image_config import IMAGE_MODES, LEGACY_IMAGE_WORKER_HEADER, ImageToolConfig, image_mode
+from .image_config import LEGACY_IMAGE_WORKER_HEADER, cleanup_retired_tool, retire_image_tool
 from .image_isolation import (ImageIsolation, ImageIsolationFailure, MAX_IMAGE_BYTES, check_image_directory,
-                              resolve_image_directory, is_analysis_request)
-from .image_routing import DEFAULT_DIRECT_BYTES, ImageRouting
+                              resolve_image_directory)
+from .image_routing import DirectImages
+from .image_webp import DEFAULT_DIRECT_BYTES
 from .image_preview import image_content_type, read_local_image, recorded_image_path
 from .image_names import MAX_STORAGE_DIRECTORY_BYTES
-from .linux_images import LinuxImageTransfer, SETTINGS_BYTES, linux_data_directories
+from .linux_images import SETTINGS_BYTES, linux_data_directories
 from .sharing import Sharing, SharingError, forwarding_headers, allowed_request as sharing_request_allowed
 from .sharing_errors import prepare_shared_error
 from .shared_egress import SharedEgress
@@ -151,8 +152,10 @@ def protection_settings(saved, *, default_enabled=False):
     budget = values.get("budget_bytes", DEFAULT_BUDGET_BYTES)
     values["budget_bytes"] = (max(MIN_BUDGET_BYTES, min(MAX_BODY, budget))
                               if type(budget) is int else DEFAULT_BUDGET_BYTES)
+    values.pop("image_analysis_mode", None)
+    values.pop("image_isolation_enabled", None)
     direct = values.get("image_direct_limit_bytes")
-    values["image_direct_limit_bytes"] = (direct if type(direct) is int and 0 <= direct <= MAX_IMAGE_BYTES
+    values["image_direct_limit_bytes"] = (direct if type(direct) is int and 0 < direct <= MAX_IMAGE_BYTES
                                           else DEFAULT_DIRECT_BYTES)
     size_protection = values["packet_size_protection_enabled"] is True
     conversation_auto = values.get("auto_zstd_level_enabled") is True
@@ -202,15 +205,13 @@ class InspectorServer(ThreadingHTTPServer):
                          "capacity_retry_delay_seconds": DEFAULT_DELAY_SECONDS,
                          "bad_request_retry_enabled": False,
                          "bad_request_retry_max_retries": DEFAULT_BAD_REQUEST_RETRIES,
-                         "image_isolation_enabled": False, "image_analysis_mode": "native", "image_save_dir": "",
+                         "image_save_dir": "",
                          "auto_detect_providers": True, "provider_routes": {},
                          "log_dir": "", "cache_dir": "",
                          **protection_settings(saved),
                          **(grouped_paths(self.data_dir, saved.get("storage_dir", ""))
                             if not settings_exist or isinstance(saved.get("storage_dir"), str) else {})}
         self.settings.pop("ui_token", None)
-        self.settings["image_analysis_mode"] = image_mode(saved)
-        self.settings["image_isolation_enabled"] = self.settings["image_analysis_mode"] == "optimized"
         saved_linux_directories = saved.get("linux_data_directories", {})
         self.settings["linux_data_directories"] = linux_data_directories(
             saved_linux_directories, previous=saved_linux_directories
@@ -260,7 +261,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.provider_next_scan = 0
         self.upgrade_draining = False
         self.session_label_updates = SessionLabelUpdates()
-        self.linux_images = LinuxImageTransfer()
+        self.direct_images = DirectImages()
         self.token_windows = TokenWindows()
         self.cache_dir = resolve_directory(self.data_dir, self.settings["cache_dir"])
         self.log_dir = resolve_directory(self.data_dir, self.settings["log_dir"])
@@ -290,8 +291,9 @@ class InspectorServer(ThreadingHTTPServer):
         self.local_opener = build_opener(ProxyHandler({}), DiagnosticHTTPHandler(), DiagnosticHTTPSHandler(), NoRedirect())
         self.overflow = OverflowCompactor(self.cache_dir)
         self.compression_policy = CompressionPolicy(self.store)
-        self._startup_step("image_tools.initialize")
-        self.image_config = ImageToolConfig(self.link, self.data_dir, lambda: self.endpoint)
+        self._startup_step("images.initialize")
+        self.image_migration_error = ""
+        self.next_image_cleanup = 0
         self.image_isolation = ImageIsolation(self.data_dir, self.settings["image_save_dir"])
         self.default_image_save_dir = resolve_image_directory(self.data_dir)
         self.configuration_prepared = False
@@ -397,6 +399,11 @@ class InspectorServer(ThreadingHTTPServer):
                     self.auto_sync_providers()
             self.overflow.maintenance()
             self.image_isolation.maintenance(self.overflow.busy)
+            self.direct_images.maintenance()
+            if time.monotonic() >= self.next_image_cleanup and self.worker_state != "standby":
+                self.next_image_cleanup = time.monotonic() + 600
+                with suppress(OSError, ValueError, TypeError, AttributeError):
+                    cleanup_retired_tool(self.link.config, self.data_dir)
             self.updates.poll()
             self.store.reclaimer.run(self.overflow.busy)
             self.retry_journal.prune()
@@ -406,16 +413,14 @@ class InspectorServer(ThreadingHTTPServer):
         return processed
 
     def _refresh_image_configuration(self):
-        managed_mode = self.image_config.mode()
-        if managed_mode in {"optimized", "disabled"} and self.settings["image_analysis_mode"] == managed_mode:
-            try:
-                if managed_mode == "optimized" or self.image_config.needs_native_refresh():
-                    with self.image_config.change(managed_mode) as changed:
-                        pass
-                    if changed:
-                        self.restart_notices.mark("image_analysis_mode")
-            except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
-                self.image_config.installation_error = clean_text(str(exc))[:250]
+        try:
+            with retire_image_tool(self.link, self.data_dir) as changed:
+                pass
+            if changed:
+                self.restart_notices.mark("image_analysis_mode")
+            self.image_migration_error = ""
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            self.image_migration_error = clean_text(str(exc))[:250]
         self.configuration_prepared = True
 
     def worker_control(self, data):
@@ -438,9 +443,6 @@ class InspectorServer(ThreadingHTTPServer):
                             saved.update(grouped_paths(self.data_dir, saved["storage_dir"]))
                         self.settings = {**self.settings, **protection_settings(saved)}
                         self.settings["upstream"] = self._default_upstream()
-                        self.settings["image_analysis_mode"] = image_mode(saved)
-                        self.settings["image_isolation_enabled"] = self.settings["image_analysis_mode"] == "optimized"
-                    self.image_config = ImageToolConfig(self.link, self.data_dir, lambda: self.endpoint)
                     self.image_isolation = ImageIsolation(self.data_dir, self.settings["image_save_dir"])
                     self.configuration_prepared = True
             elif action == "activate":
@@ -718,11 +720,10 @@ class InspectorServer(ThreadingHTTPServer):
 
     def linux_image_settings(self, identity):
         settings = self.settings
-        return settings["image_analysis_mode"], settings["linux_data_directories"].get(identity, "")
+        return settings["linux_data_directories"].get(identity, "")
 
     def refresh_remote_settings(self, previous, candidate):
-        if (previous["image_analysis_mode"] != candidate["image_analysis_mode"]
-                or capacity_retry_limit(previous) != capacity_retry_limit(candidate)):
+        if capacity_retry_limit(previous) != capacity_retry_limit(candidate):
             self.connections.refresh_settings()
             return
         before, after = (settings["linux_data_directories"] for settings in (previous, candidate))
@@ -825,12 +826,9 @@ class InspectorServer(ThreadingHTTPServer):
                                           or resolve_directory(self.data_dir, self.settings["cache_dir"]) != self.cache_dir
                                           or resolve_image_directory(self.data_dir, self.settings["image_save_dir"])
                                           != self.image_isolation.directory),
-                "image_isolation_enabled": self.settings["image_isolation_enabled"],
                 "image_direct_limit_bytes": self.settings["image_direct_limit_bytes"],
                 "linux_data_directories": self.settings["linux_data_directories"],
-                "image_analysis_mode": self.settings["image_analysis_mode"],
-                "image_analysis_modes": list(self.image_config.available_modes()),
-                "image_isolation_supported": True, "image_tool": self.image_config.status(),
+                "image_migration_error": self.image_migration_error,
                 "image_preview_supported": True,
                 "image_save_dir": str(self.image_isolation.directory),
                 "image_save_dir_default": str(self.default_image_save_dir), "image_save_dir_supported": True,
@@ -990,7 +988,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._body(64 * 1024)
             except (OSError, ValueError):
                 pass
-            self._json(404, {"error": "image_tool_uses_stdio"})
+            self._json(404, {"error": "image_tool_retired"})
             return
         if path.startswith(relay_prefix + "/"):
             sharing_prefix = urlsplit(self.server.sharing.client_endpoint).path
@@ -1366,20 +1364,10 @@ class Handler(BaseHTTPRequestHandler):
                         if not isinstance(data[key], bool):
                             raise ValueError("invalid boolean setting: " + key)
                         candidate[key] = data[key]
-                if "image_isolation_enabled" in data and not isinstance(data["image_isolation_enabled"], bool):
-                    raise ValueError("invalid boolean setting: image_isolation_enabled")
-                if "image_analysis_mode" in data:
-                    mode = data["image_analysis_mode"]
-                    if not isinstance(mode, str) or mode not in IMAGE_MODES:
-                        raise ValueError("invalid image analysis mode")
-                    if "image_isolation_enabled" in data and data["image_isolation_enabled"] != (mode == "optimized"):
-                        raise ValueError("图片解析设置冲突")
-                    candidate["image_analysis_mode"] = mode
-                elif "image_isolation_enabled" in data:
-                    candidate["image_analysis_mode"] = "optimized" if data["image_isolation_enabled"] else "native"
-                candidate["image_isolation_enabled"] = candidate["image_analysis_mode"] == "optimized"
+                if {"image_analysis_mode", "image_isolation_enabled"} & data.keys():
+                    raise ValueError("图片工具设置已移除，请刷新界面后重试。")
                 for key, low, high in (("budget_bytes", MIN_BUDGET_BYTES, MAX_BODY),
-                                       ("image_direct_limit_bytes", 0, MAX_IMAGE_BYTES),
+                                       ("image_direct_limit_bytes", 1, MAX_IMAGE_BYTES),
                                        ("max_storage_mb", MIN_LEGACY_STORAGE_MB, MAX_LEGACY_STORAGE_MB),
                                        ("max_storage_bytes", MIN_LEGACY_STORAGE_BYTES, MAX_STORAGE_BYTES),
                                        ("max_packets", 10, MAX_PACKETS), ("max_detail_packets", 0, MAX_PACKETS),
@@ -1405,34 +1393,29 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("详情上限不能大于记录上限")
                 candidate["max_detail_packets"] = candidate["max_packets"]
                 previous = self.server.settings
-                change = (self.server.image_config.change(candidate["image_analysis_mode"])
-                          if {"image_isolation_enabled", "image_analysis_mode"} & data.keys() else nullcontext())
-                with change:
-                    self.server.save_settings(candidate)
-                    retry_config_applied = False
-                    try:
-                        retry_keys = ("capacity_retry_enabled", "capacity_retry_max_retries")
-                        retry_changed = any(candidate[key] != previous[key] for key in retry_keys)
-                        if retry_changed and self.server.connection_profile()["active"]:
+                self.server.save_settings(candidate)
+                retry_config_applied = False
+                try:
+                    retry_keys = ("capacity_retry_enabled", "capacity_retry_max_retries")
+                    retry_changed = any(candidate[key] != previous[key] for key in retry_keys)
+                    if retry_changed and self.server.connection_profile()["active"]:
+                        self.server.sync_providers(notify_restart=False)
+                        retry_config_applied = True
+                    if "start_on_login" in data and (
+                            candidate["start_on_login"] != previous["start_on_login"] or not self.server.startup_state_known):
+                        with self.server.installation_guard:
+                            configure_startup(candidate["start_on_login"], self.server.data_dir,
+                                                  self.server.link.config, self.server.port)
+                        self.server.startup_state_known = True
+                except Exception:
+                    self.server.save_settings(previous)
+                    if retry_config_applied:
+                        try:
                             self.server.sync_providers(notify_restart=False)
-                            retry_config_applied = True
-                        if "start_on_login" in data and (
-                                candidate["start_on_login"] != previous["start_on_login"] or not self.server.startup_state_known):
-                            with self.server.installation_guard:
-                                configure_startup(candidate["start_on_login"], self.server.data_dir,
-                                                      self.server.link.config, self.server.port)
-                            self.server.startup_state_known = True
-                    except Exception:
-                        self.server.save_settings(previous)
-                        if retry_config_applied:
-                            try:
-                                self.server.sync_providers(notify_restart=False)
-                            except Exception:
-                                pass  # sync_providers retains the configuration error in status.
-                        raise
+                        except Exception:
+                            pass  # sync_providers retains the configuration error in status.
+                    raise
                 self.server.image_isolation = image_isolation
-                self.server.restart_notices.change("image_analysis_mode", previous["image_analysis_mode"],
-                                                   candidate["image_analysis_mode"])
                 if retry_config_applied:
                     self.server.restart_notices.change("capacity_retry", capacity_retry_limit(previous),
                                                        capacity_retry_limit(candidate))
@@ -1731,10 +1714,8 @@ class Handler(BaseHTTPRequestHandler):
             zstd_level = self.server.settings["image_zstd_level" if json_image else "zstd_level"]
             protection_enabled = self.server.settings["packet_size_protection_enabled"]
             budget = self.server.settings["budget_bytes"]
-            image_enabled = self.server.settings["image_isolation_enabled"]
             direct_limit = self.server.settings["image_direct_limit_bytes"]
             image_isolation = self.server.image_isolation
-            image_configured = self.server.image_config.state.get("enabled", False)
             image_origin = ssh_origin or wsl_origin
             auto_mode_key = "auto_image_zstd_level_enabled" if json_image else "auto_zstd_level_enabled"
             auto_zstd_level = (protection_enabled and self.server.settings[auto_mode_key]
@@ -1742,9 +1723,6 @@ class Handler(BaseHTTPRequestHandler):
             auto_eligible = (auto_zstd_level and writes_responses and not json_image and response_path.endswith("/responses")
                              and self.headers.get("Content-Encoding", "identity").strip().lower() in {"", "identity", "zstd"})
             auto_ticket = self.server.compression_policy.reserve() if auto_eligible else None
-        image_worker = image_enabled and writes_responses and is_analysis_request(body, self.headers)
-        if image_worker:
-            auto_zstd_level, auto_eligible, auto_ticket = False, False, None
         packet_id = None
         capture_meta = {}
         if self.server.settings["capture_enabled"]:
@@ -1793,7 +1771,6 @@ class Handler(BaseHTTPRequestHandler):
         applied_zstd_level = None
         overflow_progress = None
         overflow_meta = {}
-        image_route = None
         compressing = False
 
         def mark_compressing():
@@ -1819,30 +1796,15 @@ class Handler(BaseHTTPRequestHandler):
         compression_scope = hashlib.sha256(upstream.encode()).hexdigest()
         auto_key, auto_decision = None, None
         try:
-            if image_enabled and not image_worker and not image_origin and not image_configured:
-                raise ImageIsolationFailure("image_configuration_missing", "图片隔离配置不完整，请在设置中重新启用。", 503)
             rewritten = None
-            if image_enabled and not image_worker and writes_responses:
-                target = self.server.remote_relays.image_target(ssh_origin) if ssh_origin else None
-                original_headers = headers
-
-                def rewrite_images():
-                    if target:
-                        return self.server.linux_images.rewrite(body, original_headers, target, image_origin,
-                                                                routing=image_route)
-                    return image_isolation.rewrite(body, original_headers, routing=image_route)
-
-                if not image_origin or target:
-                    image_route = ImageRouting(self.server.cache_dir, upstream, image_origin, suffix, direct_limit, budget)
-                    try:
-                        rewritten = image_route.apply(rewrite_images)
-                    except (ImageIsolationFailure, ImportError):
-                        raise
-                    except Exception as exc:
-                        if not target or not isinstance(exc, (OSError, ValueError, TypeError)):
-                            raise ImageIsolationFailure("image_preparation_failed", "图片隔离准备失败，原请求未发送。", 503) from None
-                        image_route = None
-                        update(image_isolation_error="linux_image_upload_unconfirmed")
+            if writes_responses:
+                try:
+                    rewritten = self.server.direct_images.rewrite(
+                        body, headers, direct_limit, history=None if image_origin else image_isolation)
+                except (ImageIsolationFailure, ImportError):
+                    raise
+                except Exception as exc:
+                    raise ImageIsolationFailure("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from exc
             if auto_eligible:
                 if capture_meta.get("inspection") != "json":
                     try:
@@ -1887,7 +1849,7 @@ class Handler(BaseHTTPRequestHandler):
                 except (ImageIsolationFailure, ImportError):
                     raise
                 except Exception:
-                    raise ImageIsolationFailure("image_preparation_failed", "图片隔离准备失败，原请求未发送。", 503) from None
+                    raise ImageIsolationFailure("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from None
 
             encoded = encode_transport(zstd_level)
             last_attempted_level = encoded.attempted_zstd_level
@@ -1903,15 +1865,7 @@ class Handler(BaseHTTPRequestHandler):
                     update(relay_auto_zstd_fast_wire_bytes=first_wire_bytes)
             # A native compact request may itself be too large to reach the server.
             # Only in that case may retention run before the compact completes.
-            if protection_enabled and image_route and image_route.native and len(encoded.body) > budget:
-                reduced = image_route.reduce(rewrite_images)
-                if reduced:
-                    rewritten = reduced
-                    encoded = encode_transport(zstd_level)
-                    last_attempted_level = encoded.attempted_zstd_level
             outbound_body, outbound_encoding, applied_zstd_level, _ = encoded
-            if image_route and image_route.counts:
-                update(**image_route.fields())
 
             source_body = body
             if rewritten is not None:
@@ -1925,11 +1879,10 @@ class Handler(BaseHTTPRequestHandler):
                 input_encoding = self.headers.get("Content-Encoding", "identity").strip().lower()
                 transport_input_bytes = (len(body) if input_encoding in {"", "identity"}
                                          else capture_meta.get("decoded_bytes"))
-            linux_image_analysis = bool(image_worker and image_origin)
-            if protection_enabled and (json_image or linux_image_analysis) and self.command == "POST" and compression == "zstd":
+            if protection_enabled and json_image and self.command == "POST" and compression == "zstd":
                 prepared_image, upload_meta = optimize_image_request(
                     body, headers, suffix, encoded, budget_bytes=budget,
-                    zstd_level=AUTO_IMAGE_ZSTD_LEVEL if auto_zstd_level else zstd_level, analysis=linux_image_analysis)
+                    zstd_level=AUTO_IMAGE_ZSTD_LEVEL if auto_zstd_level else zstd_level)
                 outbound_body, outbound_encoding, applied_zstd_level, _ = prepared_image
                 transport_input_bytes = upload_meta.pop("transport_input_bytes", transport_input_bytes)
                 update(**upload_meta)
@@ -1938,7 +1891,7 @@ class Handler(BaseHTTPRequestHandler):
             # The displayed compressed packet is measured before summary
             # substitution. Capture both sides of this stage after image work,
             # before overflow can replace the body and its encoding.
-            check_overflow = protection_enabled and not image_worker and writes_responses
+            check_overflow = protection_enabled and writes_responses
             if check_overflow and len(outbound_body) > budget:
                 overflow_progress = OverflowProgress(len(outbound_body), outbound_encoding, budget)
             update(transport_content_encoding=outbound_encoding, transport_zstd_level=applied_zstd_level,
@@ -1949,24 +1902,11 @@ class Handler(BaseHTTPRequestHandler):
                 # Promote the next request from the first pass even if level 16 brought this one under budget.
                 next_phase = self.server.compression_policy.finish(auto_key, auto_decision, first_wire_bytes, budget)
                 update(relay_auto_zstd_next_phase=next_phase)
-            if image_worker:
-                if not image_origin:
-                    image_isolation.observe_request(body, dict(self.headers.items()))
-                update(image_isolation_worker=True)
             if check_overflow:
-                def reduce_images(items, candidate, *, emergency=False):
-                    reduced = image_route.reduce(rewrite_images, items=items, candidate=candidate)
-                    if emergency and not reduced:
-                        reduced = image_route.reduce(rewrite_images, items=items, candidate=candidate, all_images=True)
-                    if reduced:
-                        update(**reduced[1], **image_route.fields())
-                    return bool(reduced)
-
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
-                    auto_zstd_level=auto_zstd_level, progress=overflow_progress,
-                    reduce_images=reduce_images if image_route and image_route.direct else None)
+                    auto_zstd_level=auto_zstd_level, progress=overflow_progress)
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
                 applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)
@@ -1974,7 +1914,7 @@ class Handler(BaseHTTPRequestHandler):
             # Never request native compaction on the turn that generated a new
             # summary. Subsequent turns measure only what is actually uploaded.
             prediction_ready = not auto_zstd_level or last_attempted_level == AUTO_ZSTD_HIGH_LEVEL
-            if (protection_enabled and not image_worker and prediction_ready
+            if (protection_enabled and prediction_ready
                     and not overflow_meta.get("overflow_compaction_calls")):
                 pending = overflow_meta.get("overflow_pending_count", 0)
                 trigger_size = usage_trigger_size(body, dict(self.headers.items()), self.command, suffix,
@@ -2103,8 +2043,7 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception as exc:
                         self.server.retry_journal._error(exc)
                 observe_usage = self.command == "POST" and urlsplit(suffix).path.rstrip("/").endswith("/responses")
-                watch_compact = image_route and status == 200 and image_route.observe_response()
-                if packet_id or watch_compact:
+                if packet_id:
                     response_summary = ResponseSummary(response, keep_detail=bool(packet_id and self.server.store.max_detail_count))
                 usage_stream = NativeRetryStream(response, update, rewrite_usage=trigger_size is not None,
                                                 policy=native_policy, on_event=diagnostic.record if diagnostic else None) if observe_usage else None
@@ -2156,15 +2095,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(error_status, error_payload)
         finally:
             fields = {"relay_error": relay_error} if relay_error else {}
-            try:
-                if response_summary:
-                    fields["response_summary"] = response_summary.finish(relay_state)
-                    if response_summary.detail:
-                        fields["response_detail"] = response_summary.detail
-            finally:
-                if image_route and image_route.observing:
-                    image_route.finish_response(relay_state == "complete" and
-                                                fields.get("response_summary", {}).get("status") == "completed")
+            if response_summary:
+                fields["response_summary"] = response_summary.finish(relay_state)
+                if response_summary.detail:
+                    fields["response_detail"] = response_summary.detail
             try:
                 if observation:
                     observation.finish()

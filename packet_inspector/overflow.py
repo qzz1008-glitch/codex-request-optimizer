@@ -589,16 +589,16 @@ class OverflowCompactor:
 
     def prepare(self, original, original_encoding, body, headers, path, upstream,
                 compression, budget, compact, *, request_scope=None, zstd_level=DEFAULT_ZSTD_LEVEL,
-                auto_zstd_level=False, progress=None, reduce_images=None):
+                auto_zstd_level=False, progress=None):
         if request_scope is None:
             with self.request_scope() as scope:
                 return self._prepare(original, original_encoding, body, headers, path, upstream,
-                                      compression, budget, compact, scope, zstd_level, auto_zstd_level, progress, reduce_images)
+                                      compression, budget, compact, scope, zstd_level, auto_zstd_level, progress)
         return self._prepare(original, original_encoding, body, headers, path, upstream,
-                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level, progress, reduce_images)
+                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level, progress)
 
     def _prepare(self, original, original_encoding, body, headers, path, upstream,
-                 compression, budget, compact, scope, zstd_level, auto_zstd_level, progress, reduce_images):
+                 compression, budget, compact, scope, zstd_level, auto_zstd_level, progress):
         """Return wire bytes/encoding/metrics; compact accepts the shared deadline.
 
         The original turn has NOT been sent. No inference retries occur here.
@@ -753,12 +753,6 @@ class OverflowCompactor:
                         else:
                             hi = mid - 1
                 if plan is None:
-                    # A history of protected image messages may leave no viable
-                    # checkpoint. Only try paths here when the wire is over budget.
-                    if reduce_images and reduce_images(items, current, emergency=True):
-                        result, encoding = wire(current)
-                        attempt.update(image_fallback=True, wire_bytes_after=len(result))
-                        continue
                     if not attempt["safe_cut_count"]:
                         raise OverflowFailure("overflow_no_safe_prefix", "没有可安全压缩的旧上下文；最新内容或工具定义可能过大。")
                     raise OverflowFailure("overflow_compaction_too_large", "最小安全压缩请求仍超过上传限制；原请求未发送。")
@@ -784,8 +778,6 @@ class OverflowCompactor:
                     else:
                         next_replacement = rebuild_prefix(current[:cut], summary)
                         candidate = next_replacement + current[cut:]
-                    if reduce_images:
-                        reduce_images(items, candidate)
                     candidate_wire, candidate_encoding = wire(candidate)
                     attempt.update(wire_bytes_after=len(candidate_wire), rebuilt_input_items=len(candidate), saved_as=None)
                     if native:

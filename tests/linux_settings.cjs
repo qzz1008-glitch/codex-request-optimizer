@@ -1,4 +1,4 @@
-/* Linux capability gating and compatibility with existing Windows workers. */
+/* Direct image targets, Linux storage and update capability gating. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 let chromium;
 try{({chromium}=require('playwright'));}catch(_){console.log(JSON.stringify({skipped:'Playwright is not installed'}));process.exit(0);}
@@ -16,18 +16,18 @@ let browser,cases=0;
   await page.addScriptTag({content:source.slice(0,source.indexOf('globalThis.InspectorConnections ='))});
   await page.evaluate(()=>{
     window.$=id=>document.getElementById(id);window.settingsSaving=false;window.settingsEditing=false;
-    window.state={status:{image_analysis_mode:'native',image_isolation_supported:true,image_analysis_modes:['native','disabled']}};
+    window.state={status:{image_direct_limit_bytes:100000}};
     Object.assign(window,{linkSaving:false,settingsLanguage:null,settingsBaseline:null,settingsRevision:0,contextSettings:null,
       imageSaves:[],imageRestarts:null});
     window.storageLimitSettings=()=>({toBackend:value=>Number(value)*1000000});
     window.renderEntryPortStatus=()=>{};
     window.renderStatus=()=>{};
-    window.fillSettings=()=>fillImageAnalysisMode();
+    window.fillSettings=()=>fillImageTarget();
     window.el=(tag,cls,text)=>Object.assign(document.createElement(tag),{className:cls,textContent:text});
     window.restartNotices={ingest(){imageRestarts=state.status.restart_notice;}};
     window.api=async(path,values)=>{
       imageSaves.push({path,values});
-      return {...values,restart_notice:{revision:1,items:[{key:'image_analysis_mode',target:'chatgpt'}]}};
+      return {...values,restart_notice:{revision:1,items:[]}};
     };
     window.updateStatus={supported:false,current_version:'0.8.7',state:'idle'};
     window.updateBusy=false;window.updateAction='';window.updateFeedbackVisible=false;
@@ -38,35 +38,24 @@ let browser,cases=0;
   await page.addScriptTag({content:source.slice(source.indexOf('function renderSettingsIndicator('),source.indexOf('const $ = (id)'))+
     '\n'+source.slice(source.indexOf('function motionEnabled('),source.indexOf('function renderWindowState('))+
     '\n'+source.slice(source.indexOf('function setText('),source.indexOf('function renderNodeKey('))+
-    '\n'+source.slice(source.indexOf('function imageAnalysisMode('),source.indexOf('function fillZstdLevel('))+
+    '\n'+source.slice(source.indexOf('function fillImageTarget('),source.indexOf('function fillZstdLevel('))+
     '\n'+source.slice(source.indexOf('function storageDirectoryBytes('),source.indexOf('function fillDirectoryOpenButtons('))+
     '\n'+source.slice(source.indexOf('function readSettingsDraft('),source.indexOf('async function loadUpdates('))});
   await page.evaluate(()=>{
     bindStorageDirectoryLimit($('storage-dir'));
-    $('image-analysis-mode').addEventListener('change',()=>{fillImageAnalysisMode();updateSettingsSaveState();});
   });
   const go=await require('./fixtures/settings_navigation.cjs')(page,source);
-  const toggle=page.locator('#request-protection-settings #image-analysis-mode');
-  const hint=page.locator('#image-isolation-hint');
-  const modeMessage=page.locator('#image-isolation-message');
-  const englishHint='Images over the limit use a separate session. Set to 0 to analyze all images separately.';
-  const directLimit=page.locator('#image-direct-limit');
+  const directLimit=page.locator('#compression-settings #image-direct-limit');
+  assert.equal(await page.locator('#image-analysis-mode').count(),0);
   for(const lang of ['zh','en']){
-    await page.evaluate(lang=>{uiI18n.setLanguage(lang);fillImageAnalysisMode();renderUpdates();},lang);
-    const name=lang==='zh'?'解图优化':'Image analysis optimization';
-    await go('request-protection');
-    assert.equal(await page.getByRole('switch',{name,exact:true}).getAttribute('id'),'image-analysis-mode');
-    const modeBox=await toggle.boundingBox();
-    const protectionBox=await page.locator('#packet-size-protection').boundingBox();
-    assert.equal(modeBox.x,protectionBox.x,'The image switch aligns with the other protection switches');
-    const labelBox=await page.locator('#image-analysis-mode-label').boundingBox(),hintBox=await hint.boundingBox();
-    assert(hintBox.x===labelBox.x&&hintBox.y>=labelBox.y+labelBox.height&&hintBox.x+hintBox.width<modeBox.x,
-      'The mode hint sits under its label, clear of the switch');
-    assert.equal(await toggle.isChecked(),false);
-    assert.equal(await toggle.isDisabled(),true);
-    assert.equal(await hint.textContent(),lang==='zh'?'单张图片超过上限时由独立会话解析，设为 0 则全部独立解析':englishHint);
-    assert.equal(await directLimit.isDisabled(),true);
-    assert.equal(await modeMessage.textContent(),lang==='zh'?'当前中转仅支持原生图片解析':'This relay supports native image analysis only');
+    await page.evaluate(lang=>{uiI18n.setLanguage(lang);fillImageTarget();renderUpdates();},lang);
+    await go('compression');
+    assert(await directLimit.isVisible());
+    assert.equal(await directLimit.isDisabled(),false);
+    assert.equal(await directLimit.inputValue(),'100');
+    assert.equal(await page.locator('#image-direct-limit-label').innerText(),lang==='zh'?'单图目标大小':'Target per image');
+    assert.match(await page.locator('#image-direct-hint').innerText(),/120%/);
+    cases++;
     await go('general');
     assert.equal(await page.locator('#updates-settings .settings-note').count(),0);
     assert.equal(await page.locator('#updates-notes-open').isVisible(),false);
@@ -74,56 +63,23 @@ let browser,cases=0;
     assert.equal(await page.locator('#updates-install').isVisible(),false);
     assert.match(await page.locator('#updates-message').textContent(),/Linux/);cases++;
   }
-  await page.evaluate(()=>{state.status.image_analysis_modes=['native','optimized'];state.status.updates_supported=true;state.status.image_analysis_mode='optimized';updateStatus={state:'available',latest_version:'1.0.1'};fillImageAnalysisMode();renderUpdates();});
-  assert.equal(await toggle.isDisabled(),false);
-  assert.equal(await toggle.isChecked(),true);
-  assert.equal(await hint.textContent(),englishHint);
+  await page.evaluate(()=>{state.status.updates_supported=true;updateStatus={state:'available',latest_version:'1.0.1'};fillImageTarget();renderUpdates();});
   assert.equal(await page.locator('#updates-check').isDisabled(),false);
   assert.equal(await page.locator('#updates-notes-open').innerText(),'1.0.1');
   assert(await page.locator('#updates-install').isVisible());
   assert.equal(await page.locator('#updates-install').isDisabled(),false);
   assert.equal(await page.locator('#updates-install').getAttribute('aria-label'),'Install update');cases++;
-  await go('request-protection');
-  const save=page.locator('#settings-save');
-  for(const [status,before,after,values] of [
-    [{image_analysis_mode:'optimized',image_analysis_modes:['native','optimized']},'optimized','native',{image_analysis_mode:'native'}],
-    [{image_analysis_mode:'disabled',image_analysis_modes:['native','disabled']},'disabled','native',{image_analysis_mode:'native'}],
-    [{image_analysis_modes:['native','optimized'],image_analysis_mode:'native'},'native','optimized',{image_analysis_mode:'optimized'}],
-  ]){
-    await page.evaluate(status=>{
-      state.status=status;settingsEditing=false;settingsBaseline=null;fillImageAnalysisMode();
-      settingsBaseline=readSettingsDraft();settingsEditing=true;updateSettingsSaveState();
-    },status);
-    assert.equal(await toggle.isChecked(),before==='optimized');
-    if(before==='disabled'){
-      assert.equal(await modeMessage.textContent(),'Save to restore native image analysis');
-      assert.equal(await page.locator('#settings-restore').isDisabled(),true);
-    }else{
-      assert.equal(await save.isDisabled(),true);
-      await toggle.press('Space');
-    }
-    assert.equal(await toggle.isChecked(),after==='optimized');
-    assert.equal(await directLimit.isEnabled(),after==='optimized');
-    if(before==='optimized'){
-      assert.equal(await hint.textContent(),englishHint);
-    }
-    assert.deepEqual(await page.evaluate(()=>imageSaves),[],'Choosing a mode does not save it');
-    assert.equal(await save.isDisabled(),false);
-    await page.evaluate(()=>saveSettings());
-    assert.deepEqual(await page.evaluate(()=>imageSaves.splice(0)),[{path:'/api/settings',values}]);
-    assert.deepEqual(await page.evaluate(()=>imageRestarts),{revision:1,items:[{key:'image_analysis_mode',target:'chatgpt'}]});
-    assert.equal(await page.evaluate(()=>imageAnalysisMode()),after);
-    assert.equal(await save.isDisabled(),true);cases++;
-  }
-  assert.equal(await directLimit.inputValue(),'100');
+  await go('compression');
+  await page.evaluate(()=>{settingsBaseline=readSettingsDraft();settingsEditing=true;});
   await directLimit.fill('0');
-  await page.evaluate(()=>updateSettingsSaveState());
-  assert.deepEqual(await page.evaluate(()=>imageSaves),[]);
-  await page.evaluate(()=>saveSettings());
-  assert.deepEqual(await page.evaluate(()=>imageSaves.splice(0)),[{path:'/api/settings',values:{image_direct_limit_bytes:0}}]);
+  assert.equal(await directLimit.evaluate(node=>node.checkValidity()),false);
+  await directLimit.fill('35');
+  await page.evaluate(()=>{updateSettingsSaveState();return saveSettings();});
+  assert.deepEqual(await page.evaluate(()=>imageSaves.splice(0)),[{path:'/api/settings',values:{image_direct_limit_bytes:35000}}]);
+  assert.deepEqual(await page.evaluate(()=>imageRestarts.items),[]);
   await page.evaluate(()=>{
     uiI18n.floatingFeedback();
-    state.status={image_analysis_mode:'native',storage_dir_supported:true,storage_dir_max_bytes:111,
+    state.status={image_direct_limit_bytes:35000,storage_dir_supported:true,storage_dir_max_bytes:111,
       linux_data_directories:{'ssh-build':'~/saved','offline':'~/offline'}};
     settingsEditing=false;settingsBaseline=null;
     renderLinuxStorageTargets({targets:[{kind:'ssh',id:'ssh-build',name:'192.0.2.10',
@@ -131,7 +87,7 @@ let browser,cases=0;
       {kind:'local',id:'local',name:'local'},
       {kind:'ssh',id:'remote-ssh-discovered:wsl-local',name:'wsl-local',
        image_storage:{data_dir:'',directory:'/home/test/.cache/codex-request-optimizer/images'}}]});
-    fillImageAnalysisMode();settingsBaseline=readSettingsDraft();settingsEditing=true;updateSettingsSaveState();
+    fillImageTarget();settingsBaseline=readSettingsDraft();settingsEditing=true;updateSettingsSaveState();
   });
   await go('linux');
   const folderName={name:'Data folder',exact:true};
@@ -228,8 +184,8 @@ let browser,cases=0;
     await page.setViewportSize({width,height:900});
     await checkDirectoryAlignment();
   }
-  await go('request-protection');
-  assert.equal(await toggle.evaluate(node=>node.closest('.settings-controls').scrollWidth<=node.closest('.settings-controls').clientWidth+1),true);
+  await go('compression');
+  assert.equal(await directLimit.evaluate(node=>node.closest('.settings-controls').scrollWidth<=node.closest('.settings-controls').clientWidth+1),true);
   await go('linux');
   await page.evaluate(()=>renderLinuxStorageTargets({targets:[],error:'unavailable'}));
   assert(await page.locator('#server-empty').isHidden(),'A failed detection must not be presented as an empty list');
@@ -240,7 +196,7 @@ let browser,cases=0;
   await go('record-storage');
   assert(await page.locator('#server-detect').isHidden());
   assert(await localFolder.isVisible());
-  await page.evaluate(()=>{settingsSaving=true;fillImageAnalysisMode();renderUpdates();});
-  assert.equal(await toggle.isDisabled(),true);cases++;
+  await page.evaluate(()=>{settingsSaving=true;fillImageTarget();renderUpdates();});
+  assert.equal(await directLimit.isDisabled(),true);cases++;
   console.log(JSON.stringify({linux_settings:'passed',browser_cases:cases}));
 })().catch(error=>{console.error(error.stack);process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();});

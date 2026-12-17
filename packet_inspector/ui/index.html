@@ -571,27 +571,6 @@
           </div>
         </div>
       </div>
-      <div class="settings-row">
-        <div class="settings-caption">
-          <span id="image-analysis-mode-label" class="settings-key">解图优化</span>
-          <p id="image-isolation-hint" class="settings-note">单张图片超过上限时由独立会话解析，设为 0 则全部独立解析</p>
-        </div>
-        <div class="settings-controls">
-          <div class="settings-switch" data-settings-field="image_analysis_mode">
-            <input id="image-analysis-mode" type="checkbox" switch role="switch" aria-labelledby="image-analysis-mode-label" aria-describedby="image-isolation-hint">
-          </div>
-        </div>
-        <div class="settings-subrow">
-          <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">直传上限</label>
-          <div class="settings-controls" data-settings-field="image_direct_limit_bytes">
-            <label class="settings-value-unit">
-              <input id="image-direct-limit" type="number" min="0" max="52428.8" step="0.001" value="100" aria-labelledby="image-direct-limit-label" aria-describedby="image-direct-limit-unit image-isolation-hint" required disabled>
-              <span id="image-direct-limit-unit">KB</span>
-            </label>
-          </div>
-        </div>
-      </div>
-      <p id="image-isolation-message" data-feedback-source data-feedback-target="settings-inline-feedback" class="help" role="status" hidden></p>
       <div class="settings-row" data-settings-field="capacity_retry">
         <div class="settings-caption">
           <span id="capacity-retry-label" class="settings-key">容量重试</span>
@@ -678,7 +657,20 @@
             <button id="image-zstd-level-open" class="zstd-level-trigger" type="button" data-settings-field="image_zstd_level" aria-labelledby="image-zstd-level-label image-zstd-level-key image-zstd-level-value" aria-haspopup="dialog" aria-controls="zstd-level-dialog" aria-expanded="false" disabled><span id="image-zstd-level-value">6级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
         </div>
+        <div class="settings-subrow">
+          <div class="settings-caption settings-subkey">
+            <label id="image-direct-limit-label" for="image-direct-limit">单图目标大小</label>
+            <span id="image-direct-hint" class="settings-note">对话图片以 WebP 直发，单张不超过目标的 120%</span>
+          </div>
+          <div class="settings-controls" data-settings-field="image_direct_limit_bytes">
+            <label class="settings-value-unit">
+              <input id="image-direct-limit" type="number" min="0.001" max="52428.8" step="0.001" value="100" aria-describedby="image-direct-limit-unit image-direct-hint" required>
+              <span id="image-direct-limit-unit">kB</span>
+            </label>
+          </div>
+        </div>
       </div>
+      <p id="image-migration-message" data-feedback-source data-feedback-target="settings-inline-feedback" class="help" role="status" hidden></p>
     </section>
     <section id="context-settings" role="tabpanel" aria-labelledby="context-settings-tab" hidden>
       <div class="context-grid">

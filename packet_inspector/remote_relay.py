@@ -18,7 +18,7 @@ import tomlkit
 from .config_link import validate_upstream
 from .connection_plan import ConfigSnapshot
 from .connection_policy import native_compression
-from .linux_images import LinuxImageTarget, linux_image_edits, probe_image_directory
+from .linux_images import LinuxImageTarget, probe_image_directory, retire_linux_image_fields
 from .network_diagnostics import safe_text
 from .provider_defaults import API_UPSTREAM
 from .provider_migration import provider_selection_changed
@@ -368,11 +368,12 @@ class RemoteRelays:
     def _images(self, host, key, record, files, account, active, action):
         if not self.image_settings or not record:
             return None
-        mode, data_dir = self.image_settings(host.id) if active else ("native", "")
-        desired = mode, data_dir
+        data_dir = self.image_settings(host.id) if active else ""
+        previous = [*record.get("image_pending", []), *record.get("image_fields", [])]
         with self.guard:
             cached = self.image_targets.get(key)
-        if active and action != "activate" and cached and cached[0] == desired:
+        if (active and not previous and action != "activate" and cached and cached[0] == data_dir
+                and time.monotonic() - cached[3] < 600):
             return cached[1]
         if not active and action != "restore":
             return None
@@ -383,21 +384,15 @@ class RemoteRelays:
             return self._call(host, operation, **account, **options)
 
         status = {"data_dir": data_dir, "directory": "", "error": ""}
-        staging_directory = ""
         if active:
             try:
                 status["directory"] = probe_image_directory(send, data_dir)
             except (OSError, ValueError) as exc:
                 status["error"] = safe_text(str(exc), limit=240)
         try:
-            if mode != "optimized" or status["directory"]:
-                previous = [*record.get("image_pending", []), *record.get("image_fields", [])]
-                edit, fields, uninstall, files_changed = linux_image_edits(files["config.toml"], previous, mode, send)
-                if files_changed:
-                    remember_pending_settings(record, {"image_analysis_mode"})
+            if previous:
+                edit, uninstall = retire_linux_image_fields(files["config.toml"], previous)
                 if edit is not None:
-                    record["image_pending"] = fields
-                    self._save(key, record)
                     expected = {name: hashlib.sha256(raw).hexdigest() if raw is not None else None
                                 for name, raw in files.items()}
                     changes = {"config.toml": base64.b64encode(edit).decode("ascii")}
@@ -405,19 +400,17 @@ class RemoteRelays:
                     files["config.toml"] = edit
                     if outcome["changed"]:
                         remember_pending_settings(record, {"image_analysis_mode"})
-                if files_changed or edit is not None or fields or previous:
-                    record["image_fields"] = fields
-                    record.pop("image_pending", None)
-                    self._save(key, record)
-                if mode == "optimized":
-                    staging_directory = status["directory"]
-                elif uninstall:
+                        self._save(key, record)
+                if uninstall:
                     send("image_uninstall")
+                record.pop("image_fields", None)
+                record.pop("image_pending", None)
+                self._save(key, record)
         except (OSError, ValueError) as exc:
             status["error"] = safe_text(str(exc), limit=240)
         with self.guard:
             if active:
-                self.image_targets[key] = (desired, status, LinuxImageTarget(staging_directory, send))
+                self.image_targets[key] = (data_dir, status, LinuxImageTarget("", send), time.monotonic())
             else:
                 self.image_targets.pop(key, None)
         return status
