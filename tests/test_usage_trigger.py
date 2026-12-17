@@ -280,6 +280,37 @@ class UsageRelayTests(unittest.TestCase):
                 client.close()
             self.assertEqual(self.up.requests[-1][0], body)
 
+    def test_small_budget_prediction_respects_automatic_and_fixed_modes(self):
+        import zstandard
+        self.server.settings["auto_detect_providers"] = True
+        small = request_body(text_bytes=79_000).ljust(80_000)
+        compressible = request_body(compressible=True, text_bytes=100_000)
+        large = request_body(text_bytes=158_000)
+        samples = ((True, small, [], False), (True, compressible, [1], False),
+                   (True, large, [1, 16], True), (False, large, [1], True), (False, small, [1], False))
+        for auto, raw, attempts, predicted in samples:
+            with self.subTest(auto=auto, size=len(raw)), patch(
+                    "zstandard.ZstdCompressor", wraps=zstandard.ZstdCompressor) as compressor:
+                status, settings = self.api({"auto_zstd_level_enabled": auto, "budget_bytes": 100_000, "zstd_level": 1})
+                self.assertEqual(status, 200)
+                self.assertEqual(settings["native_compact_trigger_bytes"], 50_000)
+                client, response = self.post(raw)
+                try:
+                    self.assertEqual(response.status, 200)
+                    result = json.loads(response.read()[len(DELTA):].split(b"data: ", 1)[1].strip())
+                finally:
+                    client.close()
+                self.assertEqual([call.kwargs["level"] for call in compressor.call_args_list], attempts)
+                self.assertEqual(self.up.requests[-1][0], raw)
+                meta = self.server.store.list(limit=1)[0]
+                if not attempts:
+                    self.assertEqual(meta["transport_wire_bytes"], 80_000)
+                    self.assertIsNone(meta.get("relay_auto_zstd_fast_wire_bytes"))
+                    self.assertIsNone(meta.get("usage_override_request_bytes"))
+                self.assertEqual(meta.get("usage_override_applied", False), predicted)
+                expected = REPORTED_INPUT_TOKENS if predicted else USAGE["input_tokens"]
+                self.assertEqual(result["response"]["usage"]["input_tokens"], expected)
+
     def test_prediction_uses_smaller_same_request_encoding_and_preserves_high_phase(self):
         import base64
         import random

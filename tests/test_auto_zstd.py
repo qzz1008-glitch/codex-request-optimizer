@@ -343,8 +343,10 @@ class AutomaticTransportTests(unittest.TestCase):
                     if level == 1:
                         compressor.assert_not_called()
                         self.assertIs(result.body, incoming)
+                        self.assertIsNone(result.attempted_zstd_level)
                     else:
                         compressor.assert_called_once_with(level=16)
+                        self.assertEqual(result.attempted_zstd_level, 16)
                         self.assertLessEqual(len(result.body), len(incoming))
                     self.assertEqual(zstandard.ZstdDecompressor().decompress(result.body), raw)
 

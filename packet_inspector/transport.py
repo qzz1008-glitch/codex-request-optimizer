@@ -17,6 +17,12 @@ class PreparedRequest(NamedTuple):
     body: bytes
     encoding: str
     zstd_level: int | None = None
+    # A real compression attempt can lose to the incoming encoding.
+    rejected_zstd_level: int | None = None
+
+    @property
+    def attempted_zstd_level(self):
+        return self.zstd_level or self.rejected_zstd_level
 
 
 def validate_zstd_level(value):
@@ -66,7 +72,7 @@ def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
     compressed = zstandard.ZstdCompressor(level=level).compress(decoded)
     if len(compressed) < len(body):
         return PreparedRequest(compressed, "zstd", level)
-    return PreparedRequest(body, encoding or "identity")
+    return PreparedRequest(body, encoding or "identity", rejected_zstd_level=level)
 
 
 def prepare_request_info(body, headers, method, path, mode, zstd_level=DEFAULT_ZSTD_LEVEL, *,

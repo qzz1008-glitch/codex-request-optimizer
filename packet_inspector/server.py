@@ -1841,15 +1841,18 @@ class Handler(BaseHTTPRequestHandler):
                     raise ImageIsolationFailure("image_preparation_failed", "图片隔离准备失败，原请求未发送。", 503) from None
 
             encoded = encode_transport(zstd_level)
+            last_attempted_level = encoded.attempted_zstd_level
             first_wire_bytes = len(encoded.body)
             if (auto_eligible and auto_zstd_level and zstd_level == MIN_ZSTD_LEVEL
                     and first_wire_bytes >= trigger_threshold(budget)):
                 high = encode_transport(AUTO_ZSTD_HIGH_LEVEL)
+                last_attempted_level = high.attempted_zstd_level
                 if len(high.body) < first_wire_bytes:
                     encoded = high
                     zstd_level = AUTO_ZSTD_HIGH_LEVEL
-                update(relay_auto_zstd_fast_wire_bytes=first_wire_bytes)
-            outbound_body, outbound_encoding, applied_zstd_level = encoded
+                if last_attempted_level is not None:
+                    update(relay_auto_zstd_fast_wire_bytes=first_wire_bytes)
+            outbound_body, outbound_encoding, applied_zstd_level, _ = encoded
 
             source_body = body
             if rewritten is not None:
@@ -1868,7 +1871,7 @@ class Handler(BaseHTTPRequestHandler):
                 prepared_image, upload_meta = optimize_image_request(
                     body, headers, suffix, encoded, budget_bytes=budget,
                     zstd_level=AUTO_IMAGE_ZSTD_LEVEL if auto_zstd_level else zstd_level, analysis=linux_image_analysis)
-                outbound_body, outbound_encoding, applied_zstd_level = prepared_image
+                outbound_body, outbound_encoding, applied_zstd_level, _ = prepared_image
                 transport_input_bytes = upload_meta.pop("transport_input_bytes", transport_input_bytes)
                 update(**upload_meta)
                 if upload_meta.get("image_upload_optimized"):
@@ -1882,7 +1885,10 @@ class Handler(BaseHTTPRequestHandler):
                 # Promote the next request from the first pass even if level 16 brought this one under budget.
                 next_phase = self.server.compression_policy.finish(auto_key, auto_decision, first_wire_bytes, budget)
                 update(relay_auto_zstd_next_phase=next_phase)
-            if protection_enabled and not image_worker:
+            # Small automatic requests can exceed the prediction threshold while
+            # skipping zstd altogether. Count an actual high pass even if fast won.
+            prediction_ready = not auto_zstd_level or last_attempted_level == AUTO_ZSTD_HIGH_LEVEL
+            if protection_enabled and not image_worker and prediction_ready:
                 trigger_size = usage_trigger_size(body, dict(self.headers.items()), self.command, suffix, len(outbound_body), budget)
                 if trigger_size is not None:
                     update(usage_override_request_bytes=trigger_size, usage_override_trigger_bytes=trigger_threshold(budget))
