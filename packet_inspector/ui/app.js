@@ -5741,13 +5741,11 @@ class TokenTrendView {
       if(point?.node){chart.hoverNode=point.node;point.node.classList.toggle("trend-hover-node",true);}
       else if(point)chart.focusLayer.append(this.svgNode("circle",{cx:point.x,cy:point.y,r:3.6,fill:point.series.color,class:"trend-sample trend-hover-node"}));
       chart.tooltip.hidden=false;
-      const estimated=chart.key!=="size"&&requestTokenUsage(anchor.packet,this.tokenData(anchor.packet))?.estimated===true;
-      const details=chart.key==="size"&&point?overflowSizeRows(point.packet):[];
-      if(details.length) {
-        chart.tooltip.replaceChildren(...details.flatMap(([label,value])=>[
-          el("span","",label),el("strong","",typeof value==="string"?value:Number.isSafeInteger(value)?nf.format(value/1000)+" KB":"—")
-        ]));
-      }else chart.tooltip.replaceChildren(el("span","",t(chart.key==="size"?"转发请求":estimated?"输入 Token（估算）":"输入 Token")),el("strong","",point?(chart.key==="size"?TokenTrendView.sizeLabel(point.value):(estimated?"≈ ":"")+nf.format(point.value)):"—"));
+      const isSize=chart.key==="size";
+      const estimated=!isSize&&requestTokenUsage(anchor.packet,this.tokenData(anchor.packet))?.estimated===true;
+      const label=isSize?"转发请求":estimated?"输入 Token（估算）":"输入 Token";
+      const value=!point?"—":isSize?TokenTrendView.sizeLabel(point.value):(estimated?"≈ ":"")+nf.format(point.value);
+      chart.tooltip.replaceChildren(el("span","",t(label)),el("strong","",value));
       const rect=chart.svg.getBoundingClientRect(),panelTop=rect.top-originY;
       const px=rect.left-originX+chart.bounds.x(anchor.packet.created)*rect.width/chart.bounds.width;
       const py=panelTop+(point?point.y:(chart.bounds.top+chart.bounds.height-chart.bounds.bottom)/2)*rect.height/chart.bounds.height;

@@ -728,8 +728,9 @@ function eventRows(){return [
   const next=token.points.at(-1);token.svg.onpointermove({clientX:next.x,clientY:next.y});
   assert.equal(result.hover,id(103));assert.equal(token.tooltip.hidden,false);assert.equal(size.tooltip.hidden,false);
   assert.equal(token.tooltip.children.length,2);assert.match(nodeText(token.tooltip),/输入 Token（估算）\s*≈\s*300/);
-  assert.equal(result.timeTooltip.textContent,result.time(next.packet.created,true));assert.ok(nodeText(size.tooltip).includes('400 KB'));
-  for(const text of ['超限压缩前','大小上限','350 KB','实际上传','300 KB'])assert.ok(nodeText(size.tooltip).includes(text),text);
+  assert.equal(result.timeTooltip.textContent,result.time(next.packet.created,true));
+  assert.deepEqual(size.tooltip.children.map(node=>node.textContent),['转发请求','400 KB'],
+   'Overflow markers show only the plotted size, like ordinary points');
   assert.equal(chartNodes(size,'trend-hover-node').length,1);
   for(const chart of result.charts){const node=chartNodes(chart,'trend-hover-node')[0];assert.equal(node.dataset.packet,id(103));assert.equal(node.children[0].tag,'path');assert.equal(chart.focusLayer.children.length,0);}
   token.svg.onpointerleave();assert.equal(result.hover,null);assert.equal(result.hoverChart,null);
