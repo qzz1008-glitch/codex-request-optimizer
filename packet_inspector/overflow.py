@@ -619,16 +619,18 @@ class OverflowCompactor:
 
     def prepare(self, original, original_encoding, body, headers, path, upstream,
                 compression, budget, compact, *, request_scope=None, zstd_level=DEFAULT_ZSTD_LEVEL,
-                auto_zstd_level=False, progress=None):
+                auto_zstd_level=False, progress=None, native_tail=None):
         if request_scope is None:
             with self.request_scope() as scope:
                 return self._prepare(original, original_encoding, body, headers, path, upstream,
-                                      compression, budget, compact, scope, zstd_level, auto_zstd_level, progress)
+                                      compression, budget, compact, scope, zstd_level, auto_zstd_level, progress,
+                                      native_tail)
         return self._prepare(original, original_encoding, body, headers, path, upstream,
-                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level, progress)
+                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level, progress,
+                             native_tail)
 
     def _prepare(self, original, original_encoding, body, headers, path, upstream,
-                 compression, budget, compact, scope, zstd_level, auto_zstd_level, progress):
+                 compression, budget, compact, scope, zstd_level, auto_zstd_level, progress, native_tail):
         """Return wire bytes/encoding/metrics; compact accepts the shared deadline.
 
         The original turn has NOT been sent. No inference retries occur here.
@@ -699,16 +701,21 @@ class OverflowCompactor:
             if auto_zstd_level:
                 zstd_level = AUTO_ZSTD_HIGH_LEVEL
 
-            def wire(candidate):
+            def prepare_candidate(candidate):
                 changed = decoded[:span[0]] + encode(candidate) + decoded[span[1]:]
                 if len(changed) > MAX_BODY:
                     raise OverflowFailure("overflow_body_limit", "替换后的上下文超过本地解析限制。")
-                prepared = encode_changed_info(changed, headers, path, compression, zstd_level,
-                                               auto_zstd_level=auto_zstd_level, budget_bytes=budget,
-                                               overflow_count=overflow_count)
+                return encode_changed_info(changed, headers, path, compression, zstd_level,
+                                           auto_zstd_level=auto_zstd_level, budget_bytes=budget,
+                                           overflow_count=overflow_count)
+
+            def measured(prepared):
                 metrics["relay_zstd_level"] = prepared.zstd_level
                 metrics["overflow_attempted_zstd_level"] = prepared.attempted_zstd_level
                 return prepared.body, prepared.encoding
+
+            def wire(candidate):
+                return measured(prepare_candidate(candidate))
 
             def checkpoint(prefix, attempt):
                 request_body = self._checkpoint_request(value, prefix, lower.get("x-codex-turn-metadata"))
@@ -763,6 +770,24 @@ class OverflowCompactor:
 
             result, encoding = wire(current) if mapping else (original, original_encoding)
             detail["wire_bytes_after_cache_lookup"] = len(result)
+            # The actual V2 request (including tool results and any cached
+            # replacement) is now known. Send that request once with its own
+            # trigger, deferring only a suffix that can safely be reinserted.
+            if native and native_tail is not None and value.get("stream") is True and len(result) > budget:
+                plan = native_tail.plan(current, len(replacement), thread, prepare_candidate, budget)
+                if plan:
+                    cut, prepared = plan
+                    progress.round_sizes = [len(result), len(prepared.body)]
+                    result, encoding = measured(prepared)
+                    covered += cut - len(replacement)
+                    deferred = len(current) - cut - 1
+                    detail.update(strategy="native_deferred_tail", stage="ready_to_forward",
+                                  resumable_covered_items=covered, native_tail_items=deferred,
+                                  final_wire_bytes=len(result), final_encoding=encoding)
+                    metrics.update(overflow_strategy=detail["strategy"], overflow_covered_items=covered,
+                                   overflow_compaction_calls=1, overflow_final_wire_bytes=len(result),
+                                   overflow_pending_count=overflow_count, native_tail_items=deferred)
+                    return result, encoding, metrics
             smallest_wire_bytes = len(result)
             calls = 0
             while len(result) > budget:

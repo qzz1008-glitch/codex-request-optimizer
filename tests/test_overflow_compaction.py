@@ -23,6 +23,7 @@ from packet_inspector.overflow import (CheckpointStream, OverflowCompactor, Over
                                        COMPACTION_TIMEOUT_SECONDS,
                                        MAX_DIAGNOSTIC_ROUNDS, MAX_HISTORY_CHECKPOINTS, REPLACEMENT_FORMAT, digest,
                                        encode_changed, rebuild_prefix, safe_cuts, truncate_user_parts)
+from packet_inspector.native_tail import NativeTail
 from packet_inspector.server import InspectorServer
 from packet_inspector.transport import prepare_request
 
@@ -1196,7 +1197,7 @@ class OverflowRelayTests(unittest.TestCase):
         with closing(sqlite3.connect(self.server.overflow.path)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM mappings").fetchone()[0], 0)
 
-    def test_http_native_compaction_uses_small_pre_summary_and_validates_both_uploads(self):
+    def test_http_native_overflow_uses_one_original_compaction_and_restores_uncovered_suffix(self):
         contexts = [native_context(1, "codex_apps_open_page"), native_context(2, "future_agent_context_v9")]
         history = [message(i, 700) for i in range(70)] + contexts + [message(i, 700) for i in range(70, 140)]
         value = json.loads(native_body(history))
@@ -1206,16 +1207,192 @@ class OverflowRelayTests(unittest.TestCase):
         self.server.settings.update(budget_bytes=budget, auto_detect_providers=True)
         status, body = self.post(value["input"], client_metadata=value["client_metadata"])
         self.assertEqual((status, body), (200, compact_complete()))
+        self.assertEqual(len(self.up.requests), 1)
+        size, compact, request = self.up.requests[0]
+        self.assertTrue(compact)
+        self.assertLessEqual(size, budget)
+        cut = len(request["input"]) - 1
+        self.assertGreater(cut, len(history) * 3 // 4)
+        self.assertLess(cut, len(history))
+        self.assertEqual(request, {**value, "input": history[:cut] + [value["input"][-1]]})
+        followup = message("next", 90, "user")
+        self.assertEqual(self.post([checkpoint_item(), followup]), (200, complete()))
+        self.assertEqual(self.up.requests[-1][2]["input"], [checkpoint_item(), *history[cut:], followup])
+
+    def native_tool_history(self):
+        prefix = [message(i, 400) for i in range(6)]
+        suffix = [{"type": "reasoning", "encrypted_content": "reasoning-opaque"},
+                  {"type": "custom_tool_call", "name": "exec", "call_id": "test-group", "input": "inspect"},
+                  {"type": "custom_tool_call_output", "call_id": "test-group", "output": "answer" * 260}]
+        return prefix, suffix
+
+    def post_native(self, history, **options):
+        value = json.loads(native_body(history))
+        return self.post(value["input"], client_metadata=value["client_metadata"], **options)
+
+    def test_native_tool_group_survives_small_requests_restart_and_next_native_compaction(self):
+        prefix, suffix = self.native_tool_history()
+        self.assertEqual(self.post_native(prefix + suffix), (200, compact_complete()))
+        self.assertEqual(len(self.up.requests), 1)
+        self.assertEqual(self.up.requests[0][2]["input"], [*prefix, {"type": "compaction_trigger"}])
+        self.server.overflow = OverflowCompactor(self.server.cache_dir)
+        retained, next_user = message("retained", 40, "user"), message("H", 90, "user")
+        checkpoint = checkpoint_item(id="server-id")
+        expected = [retained, checkpoint, *suffix, next_user]
+        self.server.settings.update(packet_size_protection_enabled=False)
+        for request in ([retained, checkpoint, next_user], expected, [retained, checkpoint, next_user]):
+            self.assertEqual(self.post(request), (200, complete()))
+            self.assertEqual(self.up.requests[-1][2]["input"], expected)
+        self.server.settings.update(packet_size_protection_enabled=True)
+        updated = checkpoint_item("S2")
+        response = compact_complete(updated)
+        with patch(__name__ + ".compact_complete", return_value=response):
+            self.assertEqual(self.post_native([retained, checkpoint, next_user]), (200, response))
+        self.assertEqual(self.up.requests[-1][2]["input"], [*expected, {"type": "compaction_trigger"}])
+        self.assertEqual(self.post([updated, next_user]), (200, complete()))
+        self.assertEqual(self.up.requests[-1][2]["input"], [updated, next_user])
+        self.diagnostics()
+        with closing(sqlite3.connect(self.server.data_dir / "native-compaction.sqlite")) as db:
+            self.assertIsNotNone(db.execute("SELECT retired FROM tails").fetchone()[0])
+
+    def test_retirement_waits_for_delivery_and_only_reclaims_superseded_history(self):
+        def exchange():
+            return NativeTail(self.server.data_dir, "local", {"session_id": "same"})
+
+        def save(tag):
+            from packet_inspector.sharing_credentials import protect
+            state = exchange()
+            state.pending = digest("same"), protect(encode([message(tag, 40)]))
+            state._commit(checkpoint_item(tag))
+
+        def active():
+            with closing(sqlite3.connect(self.server.data_dir / "native-compaction.sqlite")) as db:
+                return dict(db.execute("SELECT tag,retired IS NULL FROM tails"))
+
+        save("first")
+        old = digest("first")
+        state = exchange()
+        headers = {"session_id": "same"}
+        state.restore(native_body([checkpoint_item("first")]), headers)
+        reply = compact_complete(checkpoint_item("full"))
+        stream = state.prepare_response([reply[:10], reply[10:]])
+        self.assertEqual(next(stream), reply[:10])
+        stream.close()
+        self.assertEqual(active(), {old: True})
+        self.assertEqual(b"".join(state.prepare_response([reply])), reply)
+        self.assertEqual(active(), {old: False})
+        exchange().restore(make_body([checkpoint_item("first")]), headers)
+        self.assertEqual(active(), {old: True})
+        self.assertEqual(b"".join(state.prepare_response([reply])), reply)
+        save("live")
+        with patch("packet_inspector.native_tail.time.time", return_value=time.time() + 8 * 86400):
+            save("later")
+        self.assertEqual(active(), {digest("live"): True, digest("later"): True})
+
+    def test_restoration_keeps_prior_body_rewrites_and_rechecks_the_combined_size(self):
+        prefix, suffix = self.native_tool_history()
+        self.assertEqual(self.post_native(prefix + suffix), (200, compact_complete()))
+        supplied = [checkpoint_item(), message("original", 80, "user")]
+        revised = [checkpoint_item(), message("rewritten", 100, "user")]
+        with patch.object(self.server.direct_images, "rewrite",
+                          return_value=(make_body(revised), {"image_direct_count": 1})):
+            self.assertEqual(self.post(supplied), (200, complete()))
+        self.assertEqual(self.up.requests[-1][2]["input"], [revised[0], *suffix, revised[1]])
+        self.assertGreater(self.up.requests[-1][0], len(make_body(revised)))
+        # The original request fits. Its restored history pushes it over budget.
+        larger = [checkpoint_item(), message("larger", 2600, "user")]
+        self.assertLess(len(make_body(larger)), 4000)
+        self.up.requests.clear()
+        with patch(__name__ + ".compact_complete", return_value=compact_complete(checkpoint_item("auxiliary"))):
+            self.assertEqual(self.post(larger), (200, complete()))
+        self.assertEqual([compact for _, compact, _ in self.up.requests], [True, False])
+        self.assertEqual(self.up.requests[0][2]["input"][:-1], [checkpoint_item(), *suffix])
+        self.assertTrue(all(size <= 4000 for size, _, _ in self.up.requests))
+
+    def test_native_exact_limit_and_disabled_protection_leave_the_original_request_untouched(self):
+        prefix, suffix = self.native_tool_history()
+        request = json.loads(native_body(prefix + suffix))
+        exact = len(make_body(request["input"], client_metadata=request["client_metadata"]))
+        for enabled, budget in [(True, exact), (False, exact - 1)]:
+            self.server.settings.update(packet_size_protection_enabled=enabled, budget_bytes=budget)
+            self.assertEqual(self.post_native(prefix + suffix), (200, compact_complete()))
+            self.assertEqual(self.up.requests[-1], (exact, True, request))
         self.assertEqual(len(self.up.requests), 2)
-        self.assertTrue(all(size <= budget for size, _, _ in self.up.requests))
-        summary_request, native_request = [request[2] for request in self.up.requests]
-        self.assertLess(len(summary_request["input"]), len(history) // 4)
-        self.assertEqual(summary_request["input"][-1], {"type": "compaction_trigger"})
-        self.assertEqual(ciphertext(native_request["input"]), "opaque-checkpoint")
-        self.assertEqual(native_request["client_metadata"], value["client_metadata"])
-        self.assertEqual(native_request["input"][-1], value["input"][-1])
-        self.assertGreater(len(native_request["input"]), len(history) * 3 // 4)
-        self.assertEqual([i for i in native_request["input"] if i.get("id") in {c["id"] for c in contexts}], contexts)
+        self.assertFalse((self.server.data_dir / "native-compaction.sqlite").exists())
+
+    def test_native_user_suffix_or_storage_pressure_keeps_full_compaction(self):
+        prefix, suffix = self.native_tool_history()
+        user = message("must-be-retained", 1900, "user")
+        cases = [([*prefix, user], 64 * 1024 * 1024), ([*prefix, *suffix], 1)]
+        for i, (history, capacity) in enumerate(cases):
+            self.up.requests.clear()
+            with patch("packet_inspector.native_tail.MAX_TAIL_BYTES", capacity):
+                self.assertEqual(self.post_native(history, session=f"full-{i}"), (200, compact_complete()))
+            self.assertEqual(len(self.up.requests), 2)
+            self.assertTrue(all(compact and size <= 4000 for size, compact, _ in self.up.requests))
+            final = self.up.requests[-1][2]["input"]
+            self.assertEqual(final[-2:], [history[-1], {"type": "compaction_trigger"}])
+            self.assertEqual(ciphertext(final), "opaque-checkpoint")
+        self.assertEqual(self.post([checkpoint_item()]), (200, complete()))
+        self.assertEqual(self.up.requests[-1][2]["input"], [checkpoint_item()])
+
+    def test_incomplete_or_unsaved_partial_checkpoint_is_never_published(self):
+        prefix, suffix = self.native_tool_history()
+        self.up.fail = True
+        status, error = self.post_native(prefix + suffix)
+        self.assertEqual(status, 502)
+        self.assertEqual(json.loads(error)["error"]["code"], "overflow_compaction_incomplete")
+        self.up.fail = False
+        with patch.object(NativeTail, "_commit", side_effect=sqlite3.OperationalError("disk unavailable")):
+            status, error = self.post_native(prefix + suffix)
+        self.assertEqual(status, 503)
+        self.assertEqual(json.loads(error)["error"]["code"], "native_tail_write")
+        self.assertNotIn(b"opaque-checkpoint", error)
+        failure = event_bytes({"type": "response.failed", "response": {"status": "failed"}})
+        with patch(__name__ + ".compact_complete", return_value=failure):
+            self.assertEqual(self.post_native(prefix + suffix), (200, failure))
+        self.assertEqual(self.post([checkpoint_item()]), (200, complete()))
+        self.assertEqual(self.up.requests[-1][2]["input"], [checkpoint_item()])
+        with closing(sqlite3.connect(self.server.data_dir / "native-compaction.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM tails").fetchone()[0], 0)
+
+    def test_native_tail_is_scoped_and_rejects_conflicting_tool_results(self):
+        prefix, suffix = self.native_tool_history()
+        headers = {"ChatGPT-Account-Id": "fixture", "Authorization": "Bearer first"}
+        for _ in range(2):
+            self.assertEqual(self.post_native(prefix + suffix, headers=headers), (200, compact_complete()))
+        for opts in ({"session": "other", "headers": headers}, {"headers": {"ChatGPT-Account-Id": "other"}}):
+            status, error = self.post([checkpoint_item()], **opts)
+            self.assertEqual(status, 409)
+            self.assertEqual(json.loads(error)["error"]["code"], "native_tail_scope")
+        status, error = self.post([checkpoint_item(), {**suffix[-1], "output": "changed"}], headers=headers)
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(error)["error"]["code"], "native_tail_conflict")
+        self.assertEqual(len(self.up.requests), 2)
+        headers["Authorization"] = "Bearer refreshed"
+        self.assertEqual(self.post([checkpoint_item(), suffix[-1]], headers=headers), (200, complete()))
+        self.assertEqual(self.up.requests[-1][2]["input"], [checkpoint_item(), *suffix])
+
+    def test_next_partial_compaction_replaces_tail_only_after_a_valid_response(self):
+        prefix, first = self.native_tool_history()
+        self.assertEqual(self.post_native(prefix + first), (200, compact_complete()))
+        checkpoint = checkpoint_item()
+        second = [{**i, "call_id": "second"} if "call_id" in i else i for i in first]
+        question = message("later", 400, "user")
+        next_input = [checkpoint, question, *second]
+        status, error = self.post_native(next_input)
+        self.assertEqual(status, 502)
+        self.assertEqual(json.loads(error)["error"]["code"], "native_tail_collision")
+        new_checkpoint = checkpoint_item("different")
+        reply = compact_complete(new_checkpoint)
+        with patch(__name__ + ".compact_complete", return_value=reply):
+            self.assertEqual(self.post_native(next_input), (200, reply))
+        self.assertEqual(len(self.up.requests), 3)
+        self.assertEqual(self.up.requests[-1][2]["input"],
+                         [checkpoint, *first, question, {"type": "compaction_trigger"}])
+        for item, expected in ((checkpoint, first), (new_checkpoint, second)):
+            self.assertEqual(self.post([item]), (200, complete()))
+            self.assertEqual(self.up.requests[-1][2]["input"], [item, *expected])
 
     def test_rebuilt_image_history_stays_inline_and_reuses_the_same_checkpoint(self):
         from tests.test_image_isolation import image_part

@@ -63,6 +63,7 @@ from .size_thresholds import DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES, compression
 from .usage_trigger import raw_chunks, request_size as usage_trigger_size
 from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
                        remaining_compaction_time)
+from .native_tail import NativeTail
 from .image_config import LEGACY_IMAGE_WORKER_HEADER, cleanup_retired_tool, retire_image_tool, retirement_pending
 from .image_isolation import (ImageIsolation, ImageIsolationFailure, MAX_IMAGE_BYTES, check_image_directory,
                               resolve_image_directory)
@@ -1774,6 +1775,7 @@ class Handler(BaseHTTPRequestHandler):
         applied_zstd_level = None
         overflow_progress = None
         overflow_meta = {}
+        native_tail = NativeTail(self.server.data_dir, upstream, headers) if writes_responses else None
         compressing = False
 
         def mark_compressing():
@@ -1808,6 +1810,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise
                 except Exception as exc:
                     raise ImageIsolationFailure("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from exc
+                # Restore before measuring even small packets or when size protection
+                # was switched off after accepting a partial native checkpoint.
+                restored = native_tail.restore(body, headers, rewritten[0] if rewritten else None)
+                if restored:
+                    rewritten = (restored[0], {**(rewritten[1] if rewritten else {}), **restored[1]})
             if auto_eligible:
                 if capture_meta.get("inspection") != "json":
                     try:
@@ -1909,7 +1916,8 @@ class Handler(BaseHTTPRequestHandler):
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
-                    auto_zstd_level=auto_zstd_level, progress=overflow_progress)
+                    auto_zstd_level=auto_zstd_level, progress=overflow_progress,
+                    native_tail=native_tail if response_path.endswith("/responses") else None)
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
                 applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)
@@ -1979,7 +1987,8 @@ class Handler(BaseHTTPRequestHandler):
                                                        capacity_retry_diagnostic=summary))
             except Exception as exc:
                 self.server.retry_journal._error(exc)
-        if capacity_retry or bad_request_retry_enabled or trigger_size is not None:
+        native_exchange = bool(native_tail and (native_tail.pending or native_tail.retiring))
+        if capacity_retry or bad_request_retry_enabled or trigger_size is not None or native_exchange:
             headers = {key: value for key, value in headers.items() if key.lower() != "accept-encoding"}
             headers["Accept-Encoding"] = "identity"
         request = Request(upstream + suffix,
@@ -2053,6 +2062,13 @@ class Handler(BaseHTTPRequestHandler):
                                                 policy=native_policy, on_event=diagnostic.record if diagnostic else None) if observe_usage else None
                 rewrite_response = bool(getattr(response, "changed", False) or (
                     usage_stream is not None and usage_stream.enabled and usage_stream.rewrite_response))
+                chunks = usage_stream.chunks() if usage_stream is not None else raw_chunks(response)
+                if native_exchange and status == 200:
+                    relay_phase = "upstream_read"
+                    chunks = native_tail.prepare_response(chunks)
+                    if native_tail.pending:
+                        elapsed = round((time.monotonic() - native_tail.started) * 1000, 1)
+                        update(overflow_compaction_ms=elapsed, overflow_round_durations_ms=[elapsed])
                 relay_phase = "downstream_headers"
                 update(status=status, state="streaming", response_type=response.headers.get("Content-Type", ""),
                        headers_ms=round((time.monotonic() - started) * 1000, 1))
@@ -2070,7 +2086,7 @@ class Handler(BaseHTTPRequestHandler):
                 notify(diagnostic.record if diagnostic else None, "downstream_headers_sent", status=status)
                 if self.command != "HEAD":
                     relay_phase = "upstream_read"
-                    for chunk in usage_stream.chunks() if usage_stream is not None else raw_chunks(response):
+                    for chunk in chunks:
                         network_trace.feed(chunk)
                         if observation:
                             observation.feed(chunk)
@@ -2085,6 +2101,12 @@ class Handler(BaseHTTPRequestHandler):
                         received += len(chunk)
                         relay_phase = "upstream_read"
                 relay_state = "complete"
+        except OverflowFailure as exc:
+            network_error = exc
+            relay_error = diagnostic_error = exc.code
+            if not sent_headers:
+                update(status=exc.status)
+                self._json(exc.status, {"error": {"code": exc.code, "message": exc.message}})
         except (BrokenPipeError, ConnectionResetError) as exc:
             network_error = exc
             relay_state = "client_disconnected"
