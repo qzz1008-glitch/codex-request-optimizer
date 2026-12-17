@@ -3028,6 +3028,7 @@ function renderUpdates() {
     available:"发现新版本，可以升级。",downloading:"正在下载并校验",upgrading:"升级中，仍可使用"};
   const message=$("updates-message");
   const showCurrent=!!manualUpdateCheck?.timer&&u?.manually_confirmed_version===currentVersion;
+  const percent=updateBusy?0:u?.download_percent;
   message.hidden=supported&&(
     !displayedState||["idle","complete"].includes(displayedState)||(displayedState==="current"&&!showCurrent)
   );
@@ -3035,6 +3036,8 @@ function renderUpdates() {
     :!supported?t("Linux 版请通过替换安装包更新")
     :displayedState==="error"?t(u.error)
     :latestVersion?t("最新版本：")
+    :displayedState==="downloading"&&Number.isInteger(percent)&&percent>=0&&percent<=100
+      ?t("正在下载 {percent}%").replace("{percent}",percent)
     :t(labels[displayedState]||labels.idle);
   setText($("updates-status-text"),statusText);
   message.dataset.hintOverflow="";
@@ -4672,7 +4675,7 @@ action("settings-save",saveSettings);
 action("updates-check",()=>performUpdate("check"));
 action("updates-install",()=>performUpdate("install"));
 action("updates-notes-open",openUpdateNotes);
-setInterval(()=>{if(!document.hidden&&!settingsSaving&&!updateBusy&&["checking","downloading","upgrading"].includes(updateStatus?.state))loadUpdates();},2000);
+setInterval(()=>{if(!document.hidden&&!settingsSaving&&!updateBusy&&["checking","downloading","upgrading"].includes(updateStatus?.state))loadUpdates();},1000);
 // GET reads the local release cache. The service owns the GitHub check schedule.
 function refreshUpdateNotice() {
   if(!document.hidden&&!settingsSaving&&state.status&&state.status.updates_supported!==false)void loadUpdates();

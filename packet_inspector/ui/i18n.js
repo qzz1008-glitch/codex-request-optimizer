@@ -981,6 +981,7 @@ const uiI18n = (() => {
     "已是最新版本。":"You are up to date.",
     "发现新版本，可以升级。":"A new version is available.",
     "正在下载并校验":"Downloading",
+    "正在下载 {percent}%":"Download {percent}%",
     "升级中，仍可使用":"Updating · Online",
     "设置":"Settings",
     "语言":"Language",

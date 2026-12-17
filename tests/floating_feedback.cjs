@@ -8,8 +8,8 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'No brows
 const root=path.join(__dirname,'../packet_inspector/ui'),read=name=>fs.readFileSync(path.join(root,name),'utf8'),app=read('app.js');
 const extract=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));
 const updateLabels={
- zh:{check:'检查更新',install:'立即升级',checking:'正在检查更新',downloading:'正在下载并校验',upgrading:'升级中，仍可使用'},
- en:{check:'Check for updates',install:'Install update',checking:'Checking for updates',downloading:'Downloading',upgrading:'Updating · Online'},
+ zh:{check:'检查更新',install:'立即升级',checking:'正在检查更新',downloading:'正在下载 100%',upgrading:'升级中，仍可使用'},
+ en:{check:'Check for updates',install:'Install update',checking:'Checking for updates',downloading:'Download 100%',upgrading:'Updating · Online'},
 };
 let browser,cases=0;
 async function load(tray=false){
@@ -155,7 +155,7 @@ async function run(){
   assert.deepEqual([logo.width,logo.height],[16,16]);
   for(const status of ['checking','current','available','downloading','upgrading','complete','error']){
    await page.evaluate(status=>{
-    const result={state:status,current_version:'1.0.0',latest_version:'1.1.0',error:'Synthetic update error '.repeat(30)};
+    const result={state:status,current_version:'1.0.0',latest_version:'1.1.0',download_percent:100,error:'Synthetic update error '.repeat(30)};
     if(status==='current'){
      manualUpdateCheck={};
      Object.assign(result,{latest_version:'1.0.0',manually_confirmed_version:'1.0.0'});
@@ -244,11 +244,11 @@ async function run(){
  const touch=await page.context().newCDPSession(page);
  await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true});
  await page.setViewportSize({width:320,height:900});
- for(const language of ['zh','en']){
-  await page.evaluate(language=>{
+ for(const language of ['zh','en'])for(const status of ['downloading','upgrading']){
+  await page.evaluate(({language,status})=>{
    uiI18n.setLanguage(language,{persist:false});
-   updateStatus={state:'upgrading',current_version:'1.10.100'};renderUpdates();
-  },language);
+   updateStatus={state:status,current_version:'1.10.100',download_percent:100};renderUpdates();
+  },{language,status});
   assert.equal((await installButton.boundingBox()).width,44);
   assert(await controls.evaluate(node=>node.scrollWidth===node.clientWidth),'Touch buttons leave room for the full upgrade status');
  }
@@ -432,6 +432,14 @@ async function run(){
   assert.equal(await checkButton.isDisabled(),true);
   assert.equal(await installButton.getAttribute('aria-busy'),'true');
   assert.equal(await installButton.isDisabled(),true);
+  assert.equal((await feedback.textContent()).trim(),language==='zh'?'正在下载并校验':'Downloading',
+    'Older relays without download progress keep their generic status');
+  for(const percent of [0,37,37,100]){
+   await page.evaluate(async value=>{cachedUpdate.download_percent=value;await loadUpdates();},percent);
+   assert.equal((await feedback.textContent()).trim(),(language==='zh'?'正在下载 ':'Download ')+percent+'%');
+  }
+  await page.evaluate(async()=>{cachedUpdate.state='upgrading';await loadUpdates();});
+  assert.equal((await feedback.textContent()).trim(),updateLabels[language].upgrading);
   await page.evaluate(async()=>{cachedUpdate={state:'complete',current_version:'1.1.0'};await loadUpdates();});
   assert.equal(await feedback.isVisible(),false);
   assert.equal(await updates.locator('#updates-versions').textContent(),'1.1.0');

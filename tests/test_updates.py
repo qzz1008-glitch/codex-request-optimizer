@@ -131,6 +131,64 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(arguments[arguments.index("--data-dir") + 1], str(self.directory.resolve()))
         self.assertNotIn("fixture-credential", self.updates.state_path.read_text())
 
+    def test_download_progress_follows_bytes_even_while_the_network_pauses(self):
+        paused, resume = threading.Event(), threading.Event()
+        updates, observed = self.updates, []
+        first_chunk = len(self.package) * 3 // 8
+        expected = first_chunk * 100 // len(self.package)
+
+        class PausedReply(Reply):
+            def read(self, size=-1):
+                observed.append(updates.status().get("download_percent"))
+                if self.tell() == 0:
+                    return super().read(first_chunk)
+                if self.tell() == first_chunk:
+                    paused.set()
+                    resume.wait(5)
+                return super().read(size)
+
+        self.opener.open.side_effect = [self.release_reply(), PausedReply(self.package)]
+        updates.check()
+        with patch("packet_inspector.updates.github_credential", return_value=""), \
+                patch("packet_inspector.updates.subprocess.Popen") as launch:
+            updates.start("install")
+            try:
+                self.assertTrue(paused.wait(3))
+                status = updates.status()
+                self.assertEqual(status["state"], "downloading")
+                self.assertEqual(status["download_percent"], expected)
+                self.assertNotIn("asset", status)
+                self.assertNotIn("download_percent", updates.cached())
+                self.assertEqual(updates.start("install")["download_percent"], expected)
+                launch.assert_not_called()
+            finally:
+                resume.set()
+                updates.task.join(3)
+            self.assertEqual(observed, [0, expected, 100])
+            self.assertEqual(updates.status()["state"], "upgrading")
+            self.assertNotIn("download_percent", updates.status())
+            launch.assert_called_once()
+
+    def test_failed_download_removes_progress_and_retry_starts_at_zero(self):
+        starts = []
+
+        def download(*_args, **_kwargs):
+            starts.append(self.updates.status()["download_percent"])
+            return Reply(self.package[:5] if len(starts) == 1 else self.package)
+
+        with patch("packet_inspector.updates.github_credential", return_value=""), \
+                patch("packet_inspector.updates.subprocess.Popen") as launch:
+            for state in ("error", "upgrading"):
+                self.opener.open.return_value = self.release_reply()
+                self.updates.check()
+                with patch.object(self.updates, "_request", side_effect=download):
+                    self.updates.start("install")
+                    self.updates.task.join(3)
+                self.assertEqual(self.updates.status()["state"], state)
+                self.assertNotIn("download_percent", self.updates.status())
+            self.assertEqual(starts, [0, 0])
+            launch.assert_called_once()
+
     def test_selects_formal_exe_among_documents_and_legacy_assets(self):
         formal = self.release["assets"][0]
         self.release["assets"] = [
@@ -334,6 +392,7 @@ class UpdateTests(unittest.TestCase):
                 self.assertTrue(entered.wait(1))
                 self.assertEqual(self.updates.cached()["state"], "available")
                 self.assertEqual(result["state"], "downloading")
+                self.assertEqual(result["download_percent"], 0)
                 self.assertEqual(self.updates.status()["state"], "downloading")
                 task = self.updates.task
                 self.assertEqual(self.updates.start("install")["state"], "downloading")
