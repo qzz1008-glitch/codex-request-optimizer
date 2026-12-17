@@ -1322,9 +1322,9 @@ class LANSharingTests(unittest.TestCase):
         self.guest.sharing.connect(self.start())
         self.guest.settings.update(packet_size_protection_enabled=True, budget_bytes=50001,
                                    auto_zstd_level_enabled=False, zstd_level=3)
-        # Keep the actual zstd upload above the 40,001-byte prediction threshold
+        # Keep the actual zstd upload above the 45,001-byte prediction threshold
         # and below the 50,001-byte limit, without triggering overflow compression.
-        content = base64.b64encode(random.Random(42).randbytes(44000)).decode("ascii")
+        content = base64.b64encode(random.Random(42).randbytes(47000)).decode("ascii")
         client, response, _ = self.request_guest(content=content)
         try:
             result = response.read()
@@ -1338,7 +1338,7 @@ class LANSharingTests(unittest.TestCase):
         self.assertEqual(usage['total_tokens'], 39)
         self.assertEqual(usage['responses'], 1)
         packet = self.guest.store.list()[0]
-        self.assertGreaterEqual(packet['usage_override_request_bytes'], 40001)
+        self.assertGreaterEqual(packet['usage_override_request_bytes'], 45001)
         self.assertLess(packet['usage_override_request_bytes'], 50001)
         self.assertEqual(packet['reported_usage']['input_tokens'], REPORTED_INPUT_TOKENS)
         credential = next(row for row in self.owner.sharing.status()['credentials'] if row['direction'] == 'out')
