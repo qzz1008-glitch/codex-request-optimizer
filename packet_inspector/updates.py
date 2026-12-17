@@ -17,6 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from . import VERSION
 from .locking import file_lock
+from .managed_runtime import retry_windows_replace
 from .proxy_settings import SelectedProxyHandler, system_proxies
 from .router import atomic_json
 
@@ -96,6 +97,41 @@ def github_opener():
     return build_opener(SelectedProxyHandler(system_proxies()), GitHubRedirect())
 
 
+def _read_update_state(path):
+    try:
+        state = json.loads(path.read_text(encoding="utf8"))
+        if isinstance(state, dict):
+            return state
+    except (OSError, ValueError):
+        pass
+    return {"state": "idle"}
+
+
+def clear_update_after_install(directory, launcher=None):
+    """Forget the previous settings job under upgrade.lock after a verified install."""
+    path = directory / "update-state.json"
+    cached = _read_update_state(path)
+    if not path.exists():
+        return
+    # Invalidate the job first. Only the periodic check cooldown survives.
+    atomic_json(path, {"state": "idle", "attempted": time.time()})
+    target = cached.get("latest_version")
+    if not target:
+        return
+    version_tuple(target)
+    folder = directory.resolve() / "updates" / target
+    if not folder.is_dir() or folder.resolve() != folder:
+        return
+    asset = cached.get("asset")
+    name = asset.get("name", ASSET) if isinstance(asset, dict) else ASSET
+    if name not in {ASSET, LEGACY_ASSET}:
+        return
+    package = folder / name
+    retry_windows_replace(package.with_suffix(".download").unlink, True)
+    if package != launcher:
+        retry_windows_replace(package.unlink, True)
+
+
 class Updates:
     def __init__(self, directory, config, port, current_version=VERSION, *, opener=None, periodic_checks=False):
         self.supported = os.name == "nt"
@@ -107,7 +143,7 @@ class Updates:
         self.defaults = {"repository": channel["repository"], "automatic": False, "seen_version": ""}
         self.opener = opener or github_opener()
         self.guard, self.task = threading.Lock(), None
-        self.action = ""
+        self.pending = None
         self._download_percent = None
         self.periodic_checks = periodic_checks
         self.next_poll = 0
@@ -117,19 +153,38 @@ class Updates:
         return {**self.defaults, **saved}
 
     def cached(self):
+        return _read_update_state(self.state_path)
+
+    def _replace_state(self, previous, updated, *, blocking=True):
+        # A manual upgrade runs independently of update-check.lock. Serialize
+        # only local state transitions with handover, never the network I/O.
         try:
-            return json.loads(self.state_path.read_text(encoding="utf8"))
-        except (OSError, ValueError):
-            return {"state": "idle"}
+            with file_lock(self.directory / "upgrade.lock", blocking=blocking):
+                if self.cached() != previous:
+                    return False
+                atomic_json(self.state_path, updated)
+                return True
+        except BlockingIOError:
+            return False
 
     def status(self):
         cached = self.cached()
+        # Recover a stale download left by a previous version of the updater.
+        if (cached.get("state") in {"downloading", "upgrading"} and cached.get("latest_version")
+                and version_tuple(cached["latest_version"]) <= version_tuple(self.current_version)):
+            try:
+                with file_lock(self.directory / "upgrade.lock", blocking=False):
+                    if self.cached() == cached:
+                        clear_update_after_install(self.directory)
+                    cached = self.cached()
+            except OSError:
+                cached = self.cached()
         if cached.get("state") == "available":
             installed = version_tuple(self.current_version)
             if version_tuple(cached["latest_version"]) <= installed:
-                cached = {key: value for key, value in cached.items() if key not in {"asset", "release_notes", "release_notes_complete"}}
-                cached["state"] = "current"
-                atomic_json(self.state_path, cached)
+                settled = {"state": "current", "checked": cached.get("checked", 0)}
+                if self._replace_state(cached, settled, blocking=False):
+                    cached = settled
             elif cached.get("release_notes"):
                 cached["release_notes"] = [note for note in cached["release_notes"] if version_tuple(note["version"]) > installed]
         result_path = self.directory / "upgrade-result.json"
@@ -137,13 +192,15 @@ class Updates:
             result = json.loads(result_path.read_text(encoding="utf8"))
             if result.get("finished", 0) >= cached.get("upgrade_started", 0):
                 cancelled = result.get("state") == "cancelled"
-                cached = {**cached, "state": "available" if cancelled else "complete" if result.get("state") == "complete" else "error",
-                          "error": "" if cancelled else result.get("error", ""), "finished": result.get("finished")}
-                atomic_json(self.state_path, cached)
-        if self.task and self.task.is_alive() and cached.get("state") not in {"checking", "downloading", "upgrading"}:
+                settled = {**cached, "state": "available" if cancelled else "complete" if result.get("state") == "complete" else "error",
+                           "error": "" if cancelled else result.get("error", ""), "finished": result.get("finished")}
+                if self._replace_state(cached, settled, blocking=False):
+                    cached = settled
+        pending = self.pending
+        if pending and self.task and self.task.is_alive() and pending[1] == cached:
             # A queued thread may not have written its first state yet. Report
             # it as busy so the UI cannot drop feedback or submit it twice.
-            cached = {**cached, "state": "checking" if self.action == "check" else "downloading", "error": ""}
+            cached = {**cached, "state": "checking" if pending[0] == "check" else "downloading", "error": ""}
         # Live progress belongs to this worker. Don't rewrite the release
         # cache (including the release notes) for every chunk.
         percent = self._download_percent
@@ -225,9 +282,11 @@ class Updates:
             pass
         return [notes[version] for version in sorted(notes, reverse=True)], complete
 
-    def check(self, *, manual=False):
+    def check(self, *, manual=False, previous=None):
         if not self.supported:
             raise ValueError("Linux 服务器版不使用 Windows EXE 更新源。")
+        if previous is None:
+            previous = self.cached()
         repository = self.settings()["repository"]
         token = ""
         api = "https://api.github.com/repos/" + repository + "/releases"
@@ -262,8 +321,7 @@ class Updates:
                 raise ValueError("正式版文件信息无效。")
             result["asset"] = {"id": asset["id"], "name": asset["name"], "size": asset["size"], "sha256": asset["digest"][7:]}
             result["release_notes"], result["release_notes_complete"] = self._release_notes(api, token, release, installed, offered)
-        atomic_json(self.state_path, result)
-        return result
+        return result if self._replace_state(previous, result) else None
 
     def install(self):
         if not self.supported:
@@ -281,28 +339,40 @@ class Updates:
             raise ValueError("更新文件名无效。")
         executable = folder / asset_name
         self._download_percent = 0
-        atomic_json(self.state_path, {**cached, "state": "downloading"})
+        downloading = {**cached, "state": "downloading"}
+        if not self._replace_state(cached, downloading):
+            return self.status()
         if not executable.exists() or self._hash(executable) != asset["sha256"]:
             temporary = executable.with_suffix(".download")
             try:
                 token = github_credential()
                 url = "https://api.github.com/repos/" + cached["repository"] + "/releases/assets/" + str(asset["id"])
-                digest, received = hashlib.sha256(), 0
-                with self._request(url, token, binary=True) as response, temporary.open("wb") as stream:
+                temporary.write_bytes(b"")
+                if self.cached() != downloading:
+                    return self.status()
+                received = 0
+                with self._request(url, token, binary=True) as response:
                     while chunk := response.read(64 * 1024):
-                        received += len(chunk)
-                        if received > asset["size"]:
+                        if received + len(chunk) > asset["size"]:
                             raise ValueError("正式版文件大小与版本信息不符。")
-                        stream.write(chunk)
-                        digest.update(chunk)
+                        # Close the handle during network reads. On Windows the
+                        # installer can then unlink it, and r+b never recreates it.
+                        with temporary.open("r+b") as stream:
+                            stream.seek(received)
+                            stream.write(chunk)
+                        received += len(chunk)
                         self._download_percent = received * 100 // asset["size"]
-                if received != asset["size"] or digest.hexdigest() != asset["sha256"]:
+                if received != asset["size"] or self._hash(temporary) != asset["sha256"]:
                     raise ValueError("正式版文件 SHA-256 校验失败。")
-                temporary.replace(executable)
+                with file_lock(self.directory / "upgrade.lock"):
+                    if self.cached() != downloading:
+                        return self.status()
+                    temporary.replace(executable)
             finally:
                 temporary.unlink(missing_ok=True)
-        started = time.time()
-        atomic_json(self.state_path, {**cached, "state": "upgrading", "upgrade_started": started})
+        upgrading = {**cached, "state": "upgrading", "upgrade_started": time.time()}
+        if not self._replace_state(downloading, upgrading):
+            return self.status()
         subprocess.Popen([str(executable), *(["--upgrade"] if asset_name == ASSET else ["--quiet"]), "--data-dir", str(self.directory.resolve()),
                           "--config", str(self.config.resolve()), "--port", str(self.port)],
                          env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
@@ -316,10 +386,12 @@ class Updates:
 
     def _check_with_status(self, previous, periodic, *, manual):
         attempted = time.time()
+        checking = {**previous, "state": "checking", "error": "",
+                    "attempted": attempted, "periodic_check": periodic}
+        if not self._replace_state(previous, checking):
+            return None
         try:
-            atomic_json(self.state_path, {**previous, "state": "checking", "error": "",
-                                          "attempted": attempted, "periodic_check": periodic})
-            return self.check(manual=manual)
+            return self.check(manual=manual, previous=checking)
         except Exception:
             state = previous.get("state")
             if state not in {"available", "current", "complete"}:
@@ -328,7 +400,7 @@ class Updates:
                     state = "available" if previous.get("asset") else "current"
             cached = {**previous, "state": state, "attempted": attempted, "error": ""}
             cached.pop("periodic_check", None)
-            atomic_json(self.state_path, cached)
+            self._replace_state(checking, cached)
             return None
 
     def start(self, action, *, periodic=False, manual=False):
@@ -339,13 +411,13 @@ class Updates:
         with self.guard:
             if self.task and self.task.is_alive():
                 return self.status()
-            self.action = action
+            previous = self.cached()
+            self.pending = (action, previous)
             self._download_percent = 0 if action == "install" else None
             def run():
                 try:
                     with file_lock(self.directory / "update-check.lock", blocking=False):
-                        previous = self.cached()
-                        if periodic and previous.get("state") == "upgrading":
+                        if self.cached() != previous or (periodic and previous.get("state") == "upgrading"):
                             return
                         try:
                             if action == "check":
@@ -355,11 +427,17 @@ class Updates:
                                     return
                             self.install()
                         except Exception as exc:
+                            cached = self.cached()
+                            if cached != previous and cached.get("state") not in {"downloading", "upgrading"}:
+                                return
                             # Keep the diagnostic short and avoid persisting request details.
                             error = str(exc)[:300] if isinstance(exc, ValueError) else "检查或升级失败：" + type(exc).__name__
-                            atomic_json(self.state_path, {**self.cached(), "state": "error", "error": error})
+                            self._replace_state(cached, {**cached, "state": "error", "error": error})
                 except BlockingIOError:
                     pass
+                finally:
+                    self.pending = None
+                    self._download_percent = None
             self.task = threading.Thread(target=run, daemon=True)
             self.task.start()
         return self.status()

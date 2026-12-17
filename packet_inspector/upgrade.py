@@ -30,7 +30,7 @@ from packet_inspector.sharing_handover import (PROTOCOL as SHARING_HANDOVER_PROT
 from packet_inspector.startup_diagnostics import STARTUP_SECONDS, startup_environment, wait_for_startup
 from packet_inspector.upgrade_compatibility import configuration_upgrade
 from packet_inspector.sharing_upgrade import CANCELLED_EXIT, SharingUpgrade, UpgradeCancelled
-from packet_inspector.updates import version_tuple
+from packet_inspector.updates import clear_update_after_install, version_tuple
 
 
 PHASES = ("validate", "backup", "candidate", "compatibility", "handover", "switch", "verify", "record", "cleanup")
@@ -722,6 +722,10 @@ class Upgrade:
                 # bookkeeping or cleanup must never roll it back or report a
                 # working upgrade as failed.
                 self.journal.update(result)
+                try:
+                    clear_update_after_install(self.data_dir, self.downloaded_launcher.source if self.downloaded_launcher else None)
+                except (OSError, ValueError):
+                    result["update_state_warning"] = True
                 self._stage("record", "正在保存更新结果…")
                 if self.downloaded_launcher is not None:
                     outcome = self.downloaded_launcher.after_install(self.payload / self.canonical.name)

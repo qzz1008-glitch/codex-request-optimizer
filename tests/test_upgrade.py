@@ -344,12 +344,15 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(json.loads((self.data / "router-state.json").read_text(encoding="utf8"))["active"], "2" * 32)
 
     def test_routed_upgrade_refreshes_installation_then_commits_the_new_tray(self):
+        update_path = self.data / "update-state.json"
+        atomic_json(update_path, {"state": "downloading", "latest_version": "9.0.0", "asset": {"id": 123}})
         atomic_json(self.data / "router-state.json", {"active": "1" * 32, "token": "fixture-control"})
         self.engine._wait_entry = Mock(return_value={"worker_id": "2" * 32, "desktop_refresh_supported": True})
         with patch("packet_inspector.upgrade.local_json", side_effect=self.health):
             self.engine.run()
         self.assertEqual([call.args[2] for call in self.control.call_args_list],
                          ["upgrade_prepare", "installation_refresh", "desktop_refresh"])
+        self.assertEqual(json.loads(update_path.read_text(encoding="utf8"))["state"], "idle")
         self.assertFalse((self.data / FIRST_RUN_PENDING).exists())
         self.engine._stop_candidate.assert_not_called()
 
@@ -538,6 +541,9 @@ class UpgradeTests(unittest.TestCase):
         self.engine._start_candidate.assert_called_once()
 
     def test_post_switch_failure_switches_back_before_stopping_candidate(self):
+        update_path = self.data / "update-state.json"
+        downloading = {"state": "downloading", "latest_version": "9.0.0", "asset": {"id": 123}}
+        atomic_json(update_path, downloading)
         atomic_json(self.data / "router-state.json", {"active": "1" * 32, "token": "fixture-control"})
         self.engine._wait_entry = Mock(side_effect=RuntimeError("post-switch failure"))
         calls = []
@@ -550,6 +556,7 @@ class UpgradeTests(unittest.TestCase):
                 self.engine.run()
         self.assertEqual(calls, [{"worker_id": "2" * 32, "expected_active": "1" * 32},
                                  {"worker_id": "1" * 32, "expected_active": "2" * 32}])
+        self.assertEqual(json.loads(update_path.read_text(encoding="utf8")), downloading)
         self.engine._stop_candidate.assert_called_once()
 
     def test_desktop_window_is_closed_and_reopened_even_if_switch_fails(self):

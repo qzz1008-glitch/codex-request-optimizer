@@ -11,7 +11,8 @@ from unittest.mock import Mock, patch
 from urllib.request import Request
 
 from packet_inspector.router import atomic_json
-from packet_inspector.updates import ASSET, LEGACY_ASSET, GitHubRedirect, Updates, version_tuple
+from packet_inspector.locking import file_lock
+from packet_inspector.updates import ASSET, LEGACY_ASSET, GitHubRedirect, Updates, clear_update_after_install, version_tuple
 
 
 class Reply(io.BytesIO):
@@ -275,6 +276,117 @@ class UpdateTests(unittest.TestCase):
                 self.updates.install()
         launch.assert_not_called()
         self.assertEqual(self.updates.status()["state"], "current")
+
+    def test_new_worker_retires_old_busy_state_only_after_verified_handover(self):
+        self.opener.open.return_value = self.release_reply()
+        offer = self.updates.check()
+        for state, version in (("downloading", "9.1.1"), ("upgrading", "9.1.10")):
+            with self.subTest(state=state):
+                atomic_json(self.updates.state_path, {**offer, "state": state, "upgrade_started": 1, "error": "old"})
+                worker = Updates(self.directory, self.updates.config, 47844, version, opener=self.opener)
+                with file_lock(self.directory / "upgrade.lock"):
+                    self.assertEqual(worker.status()["state"], state)
+                    self.assertEqual(worker.cached()["state"], state)
+                status = worker.status()
+                self.assertEqual(status["state"], "idle")
+                self.assertEqual(status["current_version"], version)
+                self.assertEqual(set(worker.cached()), {"state", "attempted"})
+
+    def test_successful_install_clears_the_previous_job_and_only_its_files(self):
+        self.opener.open.return_value = self.release_reply()
+        offer = self.updates.check()
+        folder = self.directory / "updates" / offer["latest_version"]
+        folder.mkdir(parents=True)
+        (folder / ASSET).write_bytes(self.package)
+        (folder / ASSET).with_suffix(".download").write_bytes(b"partial")
+        (folder / "other.exe").write_bytes(b"unrelated")
+        manual = self.directory / ASSET
+        manual.write_bytes(b"manual")
+        with file_lock(self.directory / "upgrade.lock"):
+            clear_update_after_install(self.directory, manual)
+        self.assertEqual([item.name for item in folder.iterdir()], ["other.exe"])
+        self.assertEqual(manual.read_bytes(), b"manual")
+        self.assertEqual(self.updates.status()["state"], "idle")
+        self.updates.periodic_checks = True
+        with patch.object(self.updates, "start") as start:
+            self.updates.poll()
+            start.assert_not_called()
+
+    def test_manual_upgrade_during_slow_download_discards_late_bytes_and_errors(self):
+        for failure in (False, True):
+            with self.subTest(failure=failure):
+                entered, resume = threading.Event(), threading.Event()
+                class SlowReply(Reply):
+                    def read(self, size=-1):
+                        if not self.tell():
+                            return super().read(5)
+                        entered.set()
+                        resume.wait(3)
+                        if failure:
+                            raise TimeoutError()
+                        return super().read(size)
+
+                response = SlowReply(self.package)
+                self.opener.open.side_effect = [self.release_reply(), response]
+                self.updates.check()
+                with patch("packet_inspector.updates.github_credential", return_value=""), \
+                        patch("packet_inspector.updates.subprocess.Popen") as launch:
+                    self.updates.start("install")
+                    try:
+                        self.assertTrue(entered.wait(2))
+                        self.assertEqual(self.updates.status()["download_percent"], 500 // len(self.package))
+                        partial = next(self.directory.rglob("*.download"))
+                        self.assertEqual(partial.read_bytes(), self.package[:5])
+                        with file_lock(self.directory / "upgrade.lock", blocking=False):
+                            clear_update_after_install(self.directory)
+                        self.assertFalse(partial.exists())
+                        status = self.updates.status()
+                        self.assertEqual(status["state"], "idle")
+                        self.assertNotIn("download_percent", status)
+                    finally:
+                        resume.set()
+                        self.updates.task.join(timeout=3)
+                    self.assertFalse(self.updates.task.is_alive())
+                    launch.assert_not_called()
+                self.assertTrue(response.closed)
+                self.assertFalse(list(self.directory.rglob("*.download")))
+                self.assertFalse(list(self.directory.rglob(ASSET)))
+                self.assertEqual(self.updates.cached()["state"], "idle")
+
+    def test_manual_upgrade_during_cached_package_verification_cannot_launch_again(self):
+        self.opener.open.return_value = self.release_reply()
+        offer = self.updates.check()
+        package = self.directory / "updates" / offer["latest_version"] / ASSET
+        package.parent.mkdir(parents=True)
+        package.write_bytes(self.package)
+        def verify(_path):
+            with file_lock(self.directory / "upgrade.lock"):
+                clear_update_after_install(self.directory)
+            return self.sha
+        with patch.object(self.updates, "_hash", side_effect=verify), \
+                patch("packet_inspector.updates.subprocess.Popen") as launch:
+            self.assertEqual(self.updates.install()["state"], "idle")
+            self.assertFalse(package.exists())
+            launch.assert_not_called()
+
+    def test_superseded_check_cannot_start_automatic_install_or_restore_stale_offer(self):
+        self.updates.configure({"automatic": True})
+        for failure in (False, True):
+            def handover(*args, **kwargs):
+                with file_lock(self.directory / "upgrade.lock"):
+                    clear_update_after_install(self.directory)
+                if failure:
+                    raise TimeoutError()
+                return self.release_reply()
+            with self.subTest(failure=failure), patch.object(self.updates, "install") as install:
+                self.opener.open.side_effect = [self.release_reply()]
+                self.updates.check()
+                self.opener.open.side_effect = handover
+                self.updates.start("check")
+                self.updates.task.join(timeout=3)
+                install.assert_not_called()
+                self.assertEqual(self.updates.cached()["state"], "idle")
+                self.assertTrue(self.updates.settings()["automatic"])
 
     def test_redirect_rejects_non_github_host_and_removes_credential_for_download_host(self):
         handler = GitHubRedirect()

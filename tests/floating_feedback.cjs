@@ -438,7 +438,14 @@ async function run(){
    await page.evaluate(async value=>{cachedUpdate.download_percent=value;await loadUpdates();},percent);
    assert.equal((await feedback.textContent()).trim(),(language==='zh'?'正在下载 ':'Download ')+percent+'%');
   }
-  await page.evaluate(async()=>{cachedUpdate.state='upgrading';await loadUpdates();});
+  await page.evaluate(async()=>{cachedUpdate={state:'idle',current_version:'1.1.0'};await loadUpdates();});
+  assert.equal(await updates.locator('#updates-versions').textContent(),'1.1.0');
+  assert(await checkButton.isEnabled());
+  assert(await installButton.isHidden());
+  assert(await notesLink.isHidden());
+  assert(await feedback.isHidden());
+  assert.equal(await updates.locator('.update-spinner:visible').count(),0);
+  await page.evaluate(async()=>{cachedUpdate={state:'upgrading',current_version:'1.0.0'};await loadUpdates();});
   assert.equal((await feedback.textContent()).trim(),updateLabels[language].upgrading);
   await page.evaluate(async()=>{cachedUpdate={state:'complete',current_version:'1.1.0'};await loadUpdates();});
   assert.equal(await feedback.isVisible(),false);
