@@ -64,6 +64,25 @@ class EntryPortTests(unittest.TestCase):
                                   headers={"Origin": "https://example.invalid"})[0], 403)
 
     @unittest.skipUnless(os.name == "nt", "Windows update reminders")
+    def test_settings_cancel_request_reaches_only_the_matching_installer(self):
+        from packet_inspector.updates import InstallTicket
+        ticket = InstallTicket(self.data, "d" * 32)
+        ticket.pending.parent.mkdir(exist_ok=True)
+        ticket.pending.touch()
+        self.server.updates.state_path.write_text(json.dumps({
+            "state": "upgrading", "latest_version": "99.1.0", "install_id": ticket.key
+        }), encoding="utf8")
+        request = {"action": "cancel", "cancel_id": ticket.key}
+        self.assertEqual(self.api("/api/updates", request, port=self.ui.port,
+                                  headers={"Origin": "https://example.invalid"})[0], 403)
+        self.assertTrue(ticket.pending.exists())
+        code, result = self.api("/api/updates", request, port=self.ui.port)
+        self.assertEqual(code, 200)
+        self.assertTrue(result["cancelling"])
+        self.assertNotIn("cancel_id", result)
+        self.assertTrue(ticket.cancelled.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows update reminders")
     def test_update_dot_acknowledgement_is_shared_by_desktop_and_service(self):
         repository = self.server.updates.settings()["repository"]
         for port, other, version in [(self.ui.port, self.server.port, "99.1.0"), (self.server.port, self.ui.port, "99.2.0")]:

@@ -30,7 +30,7 @@ from packet_inspector.sharing_handover import (PROTOCOL as SHARING_HANDOVER_PROT
 from packet_inspector.startup_diagnostics import STARTUP_SECONDS, startup_environment, wait_for_startup
 from packet_inspector.upgrade_compatibility import configuration_upgrade
 from packet_inspector.sharing_upgrade import CANCELLED_EXIT, SharingUpgrade, UpgradeCancelled
-from packet_inspector.updates import clear_update_after_install, version_tuple
+from packet_inspector.updates import InstallTicket, clear_update_after_install, version_tuple
 
 
 PHASES = ("validate", "backup", "candidate", "compatibility", "handover", "switch", "verify", "record", "cleanup")
@@ -69,6 +69,14 @@ class Upgrade:
         self.confirm_interruption = confirm_interruption
         self.runtime_resources = runtime_resources
         self.downloaded_launcher = downloaded_launcher
+        self.install_ticket = None
+        self.stopped_from_settings = False
+
+    def _check_cancel(self, *, seal=False):
+        ticket = self.install_ticket
+        if ticket and (ticket.seal() if seal else ticket.cancelled.exists()):
+            self.stopped_from_settings = True
+            raise UpgradeCancelled("已中止升级，现有服务保持运行。")
 
     def _sharing_record(self, phase, error=None):
         if self.journal is not None:
@@ -83,6 +91,7 @@ class Upgrade:
                 self.journal["sharing_journal_warning"] = True
 
     def _confirm_sharing_restart(self, shared):
+        self._check_cancel()
         if self.confirm_interruption is None:
             raise ValueError(SHARING_UPGRADE_UNSUPPORTED)
         state = json.loads((self.data_dir / "router-state.json").read_text(encoding="utf8"))
@@ -93,11 +102,14 @@ class Upgrade:
         self._sharing_record("confirmation_requested")
         if self.confirm_interruption({"roles": roles}) is not True:
             self._sharing_record("cancelled")
+            self._check_cancel()
             raise UpgradeCancelled("已暂不升级，现有服务保持运行。")
         self._sharing_record("confirmed")
         return plan
 
     def _stage(self, phase, message):
+        if phase in {"validate", "backup"}:
+            self._check_cancel()
         if self.journal is not None:
             phases = self.journal["phases"]
             if phases:
@@ -560,6 +572,9 @@ class Upgrade:
         backup, backup_manifest = self._backup(include_entry=health is None)
         codex_backed_up = not any(item.get("read_denied") for item in backup_manifest)
         windows = self._application_windows()
+        # No cancellation after this point: installing files, migrating
+        # settings and handing over service ownership must stay coordinated.
+        self._check_cancel(seal=True)
         remember_upgrade_profile(self.data_dir, self.default_profile, windows)
         version_dir = self.data_dir / "bin" / "versions" / manifest["sha256"][app.name]
         version_dir.mkdir(parents=True, exist_ok=True)
@@ -713,6 +728,8 @@ class Upgrade:
         self.completed_steps = 0
         self.data_dir.mkdir(parents=True, exist_ok=True)
         with file_lock(self.data_dir / "upgrade.lock", blocking=False):
+            if self.downloaded_launcher and self.downloaded_launcher.from_settings:
+                self.install_ticket = InstallTicket.current(self.data_dir)
             self.journal = {"state": "running", "started": time.time(), "phases": []}
             self._save_journal()
             result = None
@@ -758,6 +775,8 @@ class Upgrade:
                              else "升级完成。旧服务会在请求结束后退出。", self.total_steps)
             except Exception as exc:
                 if result is None:
+                    if self.install_ticket:
+                        self.install_ticket.discard()
                     self.journal.update(state="cancelled" if isinstance(exc, UpgradeCancelled) else "failed",
                                         error=str(exc)[:500], finished=time.time())
                     if self.journal["phases"]:
@@ -878,6 +897,8 @@ def main(argv=None, *, default_profile=None, open_after=False, runtime_resources
             if sys.stdout is not None:
                 print(json.dumps(result, ensure_ascii=False))
             return 0
+        except UpgradeCancelled:
+            return CANCELLED_EXIT
         except Exception:
             return 1
     from packet_inspector.upgrade_window import run_upgrade_window

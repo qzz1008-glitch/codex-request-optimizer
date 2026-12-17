@@ -1219,6 +1219,8 @@ class Handler(BaseHTTPRequestHandler):
             updates = self.server.updates
             if data.get("action") == "acknowledge":
                 result = updates.acknowledge(data)
+            elif data.get("action") == "cancel":
+                result = updates.cancel(data.get("cancel_id"))
             elif data.get("action") == "configure":
                 result = updates.configure(data)
             else:

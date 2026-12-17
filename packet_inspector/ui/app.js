@@ -3005,22 +3005,29 @@ function renderUpdates() {
   const before=$("settings-dialog").open&&!document.hidden&&motionEnabled()?version.getBoundingClientRect():null;
   const currentVersion=u?.current_version||state.status?.version;
   setText(version,currentVersion||"");
-  const displayedState=updateBusy?(updateAction==="check"?"checking":"downloading"):u?.state;
+  const displayedState=updateAction==="check"?"checking":updateAction==="install"?"downloading":u?.state;
   const checking=displayedState==="checking",installing=["downloading","upgrading"].includes(displayedState);
   const busy=checking||installing,available=displayedState==="available";
+  const cancelling=installing&&(updateAction==="cancel"||u?.cancelling);
+  const canStop=!!(supported&&installing&&!updateBusy&&!cancelling&&u?.cancel_id);
+  const stopped=available&&!!updateStoppedTimer;
   const cachedUpdate=checking&&!updateBusy&&u?.periodic_check&&u.latest_version!==currentVersion;
-  const latestVersion=supported&&(available||cachedUpdate)?u.latest_version||"":"";
+  const latestVersion=supported&&!stopped&&(available||cachedUpdate)?u.latest_version||"":"";
   const checkButton=$("updates-check"),installButton=$("updates-install");
   const installWasHidden=installButton.hidden;
   const disabled=settingsSaving||busy||!supported;
   checkButton.disabled=disabled;
   checkButton.setAttribute("aria-busy",String(supported&&checking));
   installButton.hidden=!supported||!(available||installing);
-  installButton.disabled=disabled;
-  installButton.setAttribute("aria-busy",String(supported&&installing));
+  installButton.disabled=canStop?settingsSaving:disabled;
+  installButton.toggleAttribute("data-stop",canStop);
+  installButton.setAttribute("aria-label",t(canStop?"中止升级":"立即升级"));
+  if(canStop)installButton.dataset.hint=t("中止升级");
+  else delete installButton.dataset.hint;
+  installButton.setAttribute("aria-busy",String(supported&&installing&&!canStop));
   const notesLink=$("updates-notes-open"),message=$("updates-message");
   // Keep the space used by the localized label and the clickable release number.
-  if(!supported||!installing)message.style.removeProperty("inline-size");
+  if(!supported||(!installing&&!stopped))message.style.removeProperty("inline-size");
   else if(!notesLink.hidden){
     const width=message.getBoundingClientRect().width;
     if(width)message.style.inlineSize=`${width}px`;
@@ -3041,6 +3048,8 @@ function renderUpdates() {
   const statusText=message.hidden?""
     :!supported?t("Linux 版请通过替换安装包更新")
     :displayedState==="error"?t(u.error)
+    :cancelling?t("正在中止")
+    :stopped?t("已中止升级")
     :latestVersion?t("最新版本：")
     :displayedState==="downloading"&&Number.isInteger(percent)&&percent>=0&&percent<=100
       ?downloadLabel(percent)
@@ -3072,12 +3081,18 @@ function slideUpdateVersion(version,before,showInstall) {
   if(showInstall)$("updates-install").animate([{opacity:0},{opacity:1}],
     {...timing,delay:70,duration:150,fill:"backwards"});
 }
-let manualUpdateCheck=null;
+let manualUpdateCheck=null,updateStoppedTimer=null;
 function clearUpdateConfirmation() {
   clearTimeout(manualUpdateCheck?.timer);
   manualUpdateCheck=null;
+  clearTimeout(updateStoppedTimer);
+  updateStoppedTimer=null;
 }
 function receiveUpdateStatus(result) {
+  if(result.state==="available"&&(updateAction==="cancel"||updateStatus?.cancelling)&&$("settings-dialog").open){
+    clearUpdateConfirmation();
+    updateStoppedTimer=setTimeout(()=>{updateStoppedTimer=null;renderUpdates();},1400);
+  }
   updateStatus=result;
   if(!manualUpdateCheck||result.state==="checking")return;
   // A failed check can return the last successful result from the on-disk cache.
@@ -3191,7 +3206,7 @@ let updatePollTimer=null,updatePollDelay=0;
 function syncUpdatePolling() {
   const phase=updateStatus?.state;
   const active=!document.hidden&&["checking","downloading","upgrading"].includes(phase);
-  const delay=!active?0:phase==="downloading"&&$("settings-dialog").open?200:1000;
+  const delay=!active?0:(phase==="downloading"||updateStatus.cancelling)&&$("settings-dialog").open?200:1000;
   if(delay===updatePollDelay)return;
   clearInterval(updatePollTimer);
   updatePollDelay=delay;
@@ -3211,17 +3226,24 @@ async function loadUpdates() {
 }
 async function performUpdate(which) {
   if(updateStatus?.supported===false||state.status?.updates_supported===false)return;
-  if(settingsSaving||updateBusy||["checking","downloading","upgrading"].includes(updateStatus?.state))return;
+  if(settingsSaving||updateBusy)return;
+  const cancelling=which==="cancel";
+  if(cancelling){
+    if(!updateStatus?.cancel_id||!["downloading","upgrading"].includes(updateStatus.state))return;
+  }else if(["checking","downloading","upgrading"].includes(updateStatus?.state))return;
   if(which==="install"&&updateStatus?.state!=="available")return;
   clearUpdateConfirmation();
   if(which==="check")manualUpdateCheck={previousCheck:updateStatus?.checked};
   updateRevision++;updateBusy=true;updateAction=which;renderUpdates();
   try {
-    receiveUpdateStatus(await api("/api/updates",{action:which}));
+    const data={action:which};
+    if(cancelling)data.cancel_id=updateStatus.cancel_id;
+    receiveUpdateStatus(await api("/api/updates",data));
   }
   catch(error){
     clearUpdateConfirmation();
     if(which==="install")updateStatus={...updateStatus,state:"error",error:error.message};
+    if(cancelling)setSettingsMessage(error.message,true);
   }
   finally {updateBusy=false;updateAction="";syncUpdatePolling();renderUpdates();}
 }
@@ -4712,7 +4734,7 @@ $("zstd-level-dialog").addEventListener("click",event=>{
 $("image-analysis-mode").addEventListener("change",()=>{fillImageAnalysisMode();});
 action("settings-save",saveSettings);
 action("updates-check",()=>performUpdate("check"));
-action("updates-install",()=>performUpdate("install"));
+action("updates-install",()=>performUpdate($("updates-install").hasAttribute("data-stop")?"cancel":"install"));
 action("updates-notes-open",openUpdateNotes);
 // GET reads the local release cache. The service owns the GitHub check schedule.
 function refreshUpdateNotice() {

@@ -31,6 +31,7 @@ ENGLISH = {
     "暂停服务并升级": "Pause services & update", "暂不升级": "Not now",
     "已暂不升级": "Update postponed",
     "已暂不升级，现有服务保持运行。": "Update postponed. Existing services remain running.",
+    "已中止升级，现有服务保持运行。": "Update stopped. Existing services remain running.",
     "正在暂停旧版共享，准备切换服务…": "Pausing sharing on the old version before switching services…",
     "正在切换服务，请稍候…": "Switching services. Please wait…",
     "正在等待旧请求结束并退出旧版共享服务…": "Waiting for existing requests to finish and the old sharing service to exit…",
@@ -463,6 +464,8 @@ def run_upgrade_window(engine, *, open_after=False):
                 view.request_confirmation(completed)
             elif state == "cancelled":
                 view.cancelled(message)
+                if getattr(engine, "stopped_from_settings", False):
+                    view.close()
                 return
             else:
                 view.finish(state != "failed", "" if state == "open_failed" else message)
@@ -471,6 +474,9 @@ def run_upgrade_window(engine, *, open_after=False):
                 if state == "complete" and open_after:
                     window.after(800, window.destroy)
                 return
+        ticket = getattr(engine, "install_ticket", None)
+        if view.state == "confirming" and ticket and ticket.cancelled.exists():
+            view.decide_confirmation(False)
         refresh_timer = window.after(100, refresh)
     view.show()
     threading.Thread(target=work, name="application-upgrade", daemon=True).start()

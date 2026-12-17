@@ -14,6 +14,7 @@ from packet_inspector.frontend_dev import DESKTOP_PROFILE, FIRST_RUN_PENDING
 from packet_inspector.locking import file_lock
 from packet_inspector.router import PROTOCOL, atomic_json
 from packet_inspector.upgrade import Upgrade
+from packet_inspector.updates import InstallTicket, Updates
 from packet_inspector.sharing_upgrade import UpgradeCancelled
 
 
@@ -77,6 +78,31 @@ class UpgradeTests(unittest.TestCase):
         # Cancellation releases the upgrade lock, allowing a later retry.
         with file_lock(self.data / "upgrade.lock", blocking=False):
             pass
+
+    def test_settings_stop_during_preparation_leaves_the_running_installation_untouched(self):
+        before = self.config.read_bytes()
+        updates = Updates(self.data, self.config, 47844, current_version="8.0.0")
+        updates.supported = True
+        ticket = InstallTicket(self.data, "3" * 32)
+        ticket.pending.parent.mkdir(parents=True)
+        ticket.pending.touch()
+        atomic_json(updates.state_path, {"state": "upgrading", "install_id": ticket.key,
+                                       "latest_version": "9.0.0", "upgrade_started": 1})
+        self.engine.downloaded_launcher = Mock(from_settings=True)
+        def cancel_before_install():
+            self.assertTrue(updates.cancel(ticket.key)["cancelling"])
+            return []
+        self.engine._application_windows.side_effect = cancel_before_install
+        with patch("packet_inspector.upgrade.local_json", side_effect=self.health), \
+                patch("packet_inspector.upgrade.remember_upgrade_profile") as write_profile:
+            with self.assertRaises(UpgradeCancelled):
+                self.engine.run()
+        write_profile.assert_not_called()
+        self.engine._start_candidate.assert_not_called()
+        self.control.assert_not_called()
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(updates.status()["state"], "available")
+        self.assertFalse(ticket.pending.exists() or ticket.cancelled.exists())
 
     def test_service_owner_change_after_confirmation_invalidates_consent(self):
         plan, calls = self.old_sharing()

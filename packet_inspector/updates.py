@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -107,6 +108,48 @@ def _read_update_state(path):
     return {"state": "idle"}
 
 
+class InstallTicket:
+    """The settings worker and the detached installer race to claim one file."""
+
+    def __init__(self, directory, key):
+        self.key = key
+        self.pending = directory / "updates" / (key + ".pending")
+        self.cancelled = self.pending.with_suffix(".cancelled")
+
+    @classmethod
+    def from_state(cls, directory, state):
+        key = state.get("install_id")
+        if state.get("state") == "upgrading" and isinstance(key, str) and re.fullmatch("[0-9a-f]{32}", key):
+            return cls(directory, key)
+        return None
+
+    @classmethod
+    def current(cls, directory):
+        return cls.from_state(directory, _read_update_state(directory / "update-state.json"))
+
+    def cancel(self):
+        try:
+            self.pending.replace(self.cancelled)
+        except FileNotFoundError:
+            pass  # The installer has already closed the cancellation window.
+
+    def seal(self):
+        self.pending.unlink(missing_ok=True)
+        return self.cancelled.exists()
+
+    def discard(self):
+        self.pending.unlink(missing_ok=True)
+        self.cancelled.unlink(missing_ok=True)
+
+
+class _Download:
+    def __init__(self):
+        self.key = uuid.uuid4().hex
+        self.cancelled = False
+        self.done = threading.Event()
+        self.error = None
+
+
 def clear_update_after_install(directory, launcher=None):
     """Forget the previous settings job under upgrade.lock after a verified install."""
     path = directory / "update-state.json"
@@ -115,6 +158,9 @@ def clear_update_after_install(directory, launcher=None):
         return
     # Invalidate the job first. Only the periodic check cooldown survives.
     atomic_json(path, {"state": "idle", "attempted": time.time()})
+    ticket = InstallTicket.from_state(directory, cached)
+    if ticket:
+        ticket.discard()
     target = cached.get("latest_version")
     if not target:
         return
@@ -144,6 +190,7 @@ class Updates:
         self.opener = opener or github_opener()
         self.guard, self.task = threading.Lock(), None
         self.pending = None
+        self._download = None
         self._download_percent = None
         self.periodic_checks = periodic_checks
         self.next_poll = 0
@@ -194,7 +241,11 @@ class Updates:
                 cancelled = result.get("state") == "cancelled"
                 settled = {**cached, "state": "available" if cancelled else "complete" if result.get("state") == "complete" else "error",
                            "error": "" if cancelled else result.get("error", ""), "finished": result.get("finished")}
+                settled.pop("install_id", None)
                 if self._replace_state(cached, settled, blocking=False):
+                    ticket = InstallTicket.from_state(self.directory, cached)
+                    if ticket:
+                        ticket.discard()
                     cached = settled
         pending = self.pending
         if pending and self.task and self.task.is_alive() and pending[1] == cached:
@@ -206,8 +257,32 @@ class Updates:
         percent = self._download_percent
         if cached.get("state") == "downloading" and percent is not None:
             cached["download_percent"] = percent
-        return {**self.settings(), **{key: value for key, value in cached.items() if key != "asset"},
+        download = self._download
+        ticket = InstallTicket.from_state(self.directory, cached)
+        if cached.get("state") == "downloading" and download:
+            if download.cancelled:
+                cached["cancelling"] = True
+            else:
+                cached["cancel_id"] = download.key
+        elif ticket:
+            if ticket.pending.exists():
+                cached["cancel_id"] = ticket.key
+            elif ticket.cancelled.exists():
+                cached["cancelling"] = True
+        return {**self.settings(), **{key: value for key, value in cached.items() if key not in {"asset", "install_id"}},
                 "current_version": self.current_version, "supported": self.supported}
+
+    def cancel(self, key):
+        if not self.supported or not isinstance(key, str) or not key:
+            raise ValueError("无效的更新操作。")
+        with self.guard:
+            ticket = InstallTicket.current(self.directory)
+            if ticket and ticket.key == key:
+                ticket.cancel()
+            elif self._download and self._download.key == key:
+                self._download.cancelled = True
+                self._download.done.set()
+        return self.status()
 
     def configure(self, data):
         if not self.supported:
@@ -323,6 +398,37 @@ class Updates:
             result["release_notes"], result["release_notes_complete"] = self._release_notes(api, token, release, installed, offered)
         return result if self._replace_state(previous, result) else None
 
+    def _receive(self, job, temporary, release):
+        # Opening a connection or reading a chunk can block. A cancelled reader
+        # may finish later, but cannot write into another attempt's file.
+        try:
+            asset = release["asset"]
+            token = github_credential()
+            if job.cancelled:
+                return
+            url = "https://api.github.com/repos/" + release["repository"] + "/releases/assets/" + str(asset["id"])
+            received = 0
+            with self._request(url, token, binary=True) as response:
+                while not job.cancelled and (chunk := response.read(64 * 1024)):
+                    if received + len(chunk) > asset["size"]:
+                        raise ValueError("正式版文件大小与版本信息不符。")
+                    with self.guard:
+                        if job.cancelled:
+                            return
+                        # Close the handle during network reads so a manual
+                        # install can unlink it. r+b never recreates a file.
+                        with temporary.open("r+b") as stream:
+                            stream.seek(received)
+                            stream.write(chunk)
+                        received += len(chunk)
+                        self._download_percent = received * 100 // asset["size"]
+            if received != asset["size"]:
+                raise ValueError("正式版文件 SHA-256 校验失败。")
+        except Exception as exc:
+            job.error = exc
+        finally:
+            job.done.set()
+
     def install(self):
         if not self.supported:
             raise ValueError("Linux 服务器版请通过替换 Linux 安装包更新。")
@@ -338,45 +444,55 @@ class Updates:
         if asset_name not in {ASSET, LEGACY_ASSET}:
             raise ValueError("更新文件名无效。")
         executable = folder / asset_name
+        job = self._download or _Download()
         self._download_percent = 0
         downloading = {**cached, "state": "downloading"}
-        if not self._replace_state(cached, downloading):
+        if job.cancelled or not self._replace_state(cached, downloading):
             return self.status()
-        if not executable.exists() or self._hash(executable) != asset["sha256"]:
-            temporary = executable.with_suffix(".download")
-            try:
-                token = github_credential()
-                url = "https://api.github.com/repos/" + cached["repository"] + "/releases/assets/" + str(asset["id"])
+        temporary = executable.with_suffix(".download")
+        ticket = InstallTicket(self.directory, job.key) if asset_name == ASSET else None
+        try:
+            if not executable.exists() or self._hash(executable) != asset["sha256"]:
                 temporary.write_bytes(b"")
-                if self.cached() != downloading:
+                if self.cached() != downloading or job.cancelled:
                     return self.status()
-                received = 0
-                with self._request(url, token, binary=True) as response:
-                    while chunk := response.read(64 * 1024):
-                        if received + len(chunk) > asset["size"]:
-                            raise ValueError("正式版文件大小与版本信息不符。")
-                        # Close the handle during network reads. On Windows the
-                        # installer can then unlink it, and r+b never recreates it.
-                        with temporary.open("r+b") as stream:
-                            stream.seek(received)
-                            stream.write(chunk)
-                        received += len(chunk)
-                        self._download_percent = received * 100 // asset["size"]
-                if received != asset["size"] or self._hash(temporary) != asset["sha256"]:
+                threading.Thread(target=self._receive, args=(job, temporary, cached), daemon=True).start()
+                job.done.wait()
+                if job.cancelled:
+                    return self.status()
+                if job.error:
+                    raise job.error
+                if self._hash(temporary) != asset["sha256"]:
                     raise ValueError("正式版文件 SHA-256 校验失败。")
                 with file_lock(self.directory / "upgrade.lock"):
-                    if self.cached() != downloading:
+                    if self.cached() != downloading or job.cancelled:
                         return self.status()
                     temporary.replace(executable)
-            finally:
-                temporary.unlink(missing_ok=True)
-        upgrading = {**cached, "state": "upgrading", "upgrade_started": time.time()}
-        if not self._replace_state(downloading, upgrading):
-            return self.status()
-        subprocess.Popen([str(executable), *(["--upgrade"] if asset_name == ASSET else ["--quiet"]), "--data-dir", str(self.directory.resolve()),
-                          "--config", str(self.config.resolve()), "--port", str(self.port)],
-                         env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            upgrading = {**cached, "state": "upgrading", "upgrade_started": time.time()}
+            with self.guard:
+                if job.cancelled:
+                    return self.status()
+                if ticket:
+                    ticket.pending.touch(exist_ok=False)
+                    upgrading["install_id"] = ticket.key
+                if not self._replace_state(downloading, upgrading):
+                    if ticket:
+                        ticket.discard()
+                    return self.status()
+                self._download = None
+            subprocess.Popen([str(executable), *(["--upgrade"] if asset_name == ASSET else ["--quiet"]), "--data-dir", str(self.directory.resolve()),
+                              "--config", str(self.config.resolve()), "--port", str(self.port)],
+                             env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception:
+            if ticket:
+                ticket.discard()
+            if not job.cancelled:
+                raise
+        finally:
+            temporary.unlink(missing_ok=True)
+            if job.cancelled:
+                self._replace_state(downloading, {**cached, "state": "available", "error": ""})
         return self.status()
 
     @staticmethod
@@ -412,12 +528,15 @@ class Updates:
             if self.task and self.task.is_alive():
                 return self.status()
             previous = self.cached()
+            if previous.get("state") == "upgrading":
+                return self.status()
             self.pending = (action, previous)
+            self._download = _Download() if action == "install" else None
             self._download_percent = 0 if action == "install" else None
             def run():
                 try:
                     with file_lock(self.directory / "update-check.lock", blocking=False):
-                        if self.cached() != previous or (periodic and previous.get("state") == "upgrading"):
+                        if self.cached() != previous:
                             return
                         try:
                             if action == "check":
@@ -425,6 +544,7 @@ class Updates:
                                 if (periodic or checked is None or checked["state"] != "available"
                                         or not self.settings()["automatic"]):
                                     return
+                                self._download = _Download()
                             self.install()
                         except Exception as exc:
                             cached = self.cached()
@@ -438,6 +558,7 @@ class Updates:
                 finally:
                     self.pending = None
                     self._download_percent = None
+                    self._download = None
             self.task = threading.Thread(target=run, daemon=True)
             self.task.start()
         return self.status()

@@ -12,7 +12,7 @@ from urllib.request import Request
 
 from packet_inspector.router import atomic_json
 from packet_inspector.locking import file_lock
-from packet_inspector.updates import ASSET, LEGACY_ASSET, GitHubRedirect, Updates, clear_update_after_install, version_tuple
+from packet_inspector.updates import ASSET, LEGACY_ASSET, GitHubRedirect, InstallTicket, Updates, clear_update_after_install, version_tuple
 
 
 class Reply(io.BytesIO):
@@ -169,6 +169,98 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(updates.status()["state"], "upgrading")
             self.assertNotIn("download_percent", updates.status())
             launch.assert_called_once()
+
+    def test_stalled_download_cancels_and_retries_before_the_old_read_returns(self):
+        entered, resume, closed = threading.Event(), threading.Event(), threading.Event()
+
+        class Stalled(Reply):
+            def read(self, size=-1):
+                if not self.tell():
+                    return super().read(4)
+                entered.set()
+                resume.wait(10)
+                return super().read(size)
+
+            def close(self):
+                super().close()
+                closed.set()
+
+        self.opener.open.side_effect = [self.release_reply(), Stalled(self.package), Reply(self.package)]
+        updates = self.updates
+        updates.check()
+        offered = updates.cached()
+        with patch("packet_inspector.updates.github_credential", return_value=""), \
+                patch("packet_inspector.updates.subprocess.Popen") as launch:
+            try:
+                updates.start("install")
+                self.assertTrue(entered.wait(3))
+                status = updates.status()
+                self.assertGreater(status["download_percent"], 0)
+                old = status["cancel_id"]
+                self.assertEqual(updates.cancel("unrelated")["cancel_id"], old)
+                updates.cancel(old)
+                updates.task.join(2)
+                self.assertFalse(updates.task.is_alive())
+                self.assertEqual(updates.status()["state"], "available")
+                self.assertEqual(updates.cached()["asset"], offered["asset"])
+                self.assertNotIn("download_percent", updates.status())
+                self.assertFalse(list(self.directory.rglob("*.download")))
+                launch.assert_not_called()
+                updates.start("install")
+                updates.task.join(3)
+                retry = updates.status()
+                self.assertEqual(retry["state"], "upgrading")
+                self.assertNotEqual(old, retry["cancel_id"])
+                self.assertEqual(updates.cancel(old)["cancel_id"], retry["cancel_id"])
+            finally:
+                resume.set()
+            self.assertTrue(closed.wait(3))
+            self.assertEqual(next(self.directory.rglob(ASSET)).read_bytes(), self.package)
+            self.assertNotIn("download_percent", updates.status())
+            launch.assert_called_once()
+
+    def test_cancel_during_package_verification_cannot_launch_the_installer(self):
+        self.opener.open.side_effect = [self.release_reply(), Reply(self.package)]
+        updates = self.updates
+        updates.check()
+
+        def verify(_path):
+            updates.cancel(updates.status()["cancel_id"])
+            return self.sha
+
+        with patch("packet_inspector.updates.github_credential", return_value=""), \
+                patch.object(updates, "_hash", side_effect=verify), \
+                patch("packet_inspector.updates.subprocess.Popen") as launch:
+            updates.start("install")
+            updates.task.join(3)
+            self.assertEqual(updates.status()["state"], "available")
+            self.assertFalse(list(self.directory.rglob("*.download")))
+            launch.assert_not_called()
+
+    def test_install_ticket_accepts_only_the_current_job_before_sealing(self):
+        self.opener.open.side_effect = [self.release_reply(), Reply(self.package)]
+        updates = self.updates
+        updates.check()
+        with patch("packet_inspector.updates.github_credential", return_value=""), \
+                patch("packet_inspector.updates.subprocess.Popen"):
+            status = updates.install()
+            ticket = InstallTicket.current(self.directory)
+            self.assertEqual(status["cancel_id"], ticket.key)
+            stopping = updates.cancel(ticket.key)
+            self.assertTrue(stopping["cancelling"])
+            self.assertNotIn("cancel_id", stopping)
+            self.assertTrue(ticket.seal())
+            atomic_json(self.directory / "upgrade-result.json", {"state":"cancelled", "finished":status["upgrade_started"]+1})
+            self.assertEqual(updates.status()["state"], "available")
+            self.assertFalse(ticket.cancelled.exists())
+            (self.directory / "upgrade-result.json").unlink()
+            status = updates.install()
+            retry = InstallTicket.current(self.directory)
+            self.assertFalse(retry.seal())
+            too_late = updates.cancel(status["cancel_id"])
+            self.assertNotIn("cancel_id", too_late)
+            self.assertNotIn("cancelling", too_late)
+            self.assertEqual(too_late["state"], "upgrading")
 
     def test_failed_download_removes_progress_and_retry_starts_at_zero(self):
         starts = []

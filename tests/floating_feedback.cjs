@@ -79,6 +79,57 @@ async function checkDownloadPolling(page){
  await page.evaluate(()=>{cachedUpdate.state='complete';});
  assert.equal(await polls(3000),1,'A terminal status stops active polling');
  cases++;
+ const install=page.locator('#updates-install'),check=page.locator('#updates-check');
+ const versionX=()=>page.locator('#updates-versions').evaluate(node=>node.getBoundingClientRect().left);
+ for(const language of ['zh','en']){
+  await page.evaluate(lang=>{
+   uiI18n.setLanguage(lang,{persist:false});
+   window.actions=[];
+   window.offer={state:'available',current_version:'1.0.0',latest_version:'1.0.1'};
+   window.api=async(path,data)=>{
+    if(path!=='/api/updates')throw Error('Unexpected request');
+    if(data){
+     actions.push(data);
+     if(data.action==='install')cachedUpdate={...offer,state:'downloading',download_percent:1,cancel_id:'job'};
+     if(data.action==='cancel')cachedUpdate={...offer,state:cachedUpdate.state,cancelling:true};
+    }
+    return {...cachedUpdate};
+   };
+   updateStatus={...offer};renderUpdates();
+   document.getAnimations().filter(a=>a.id==='update-version').forEach(a=>a.finish());
+  },language);
+  const initial=await versionX();
+  const click=()=>install.evaluate(button=>button.click());
+  await click();
+  assert.equal(await versionX(),initial);
+  assert(await install.isEnabled()&&await check.isDisabled());
+  assert(await install.locator('rect').isVisible()&&await install.locator('path').isHidden());
+  assert.equal(await install.getAttribute('aria-label'),language==='zh'?'中止升级':'Stop update');
+  assert.equal(await install.locator('.update-spinner').isVisible(),false);
+  if(language==='en'){
+   await page.evaluate(()=>{cachedUpdate.state='upgrading';});
+   await page.clock.runFor(200);
+   assert(await install.isEnabled(),'Preparation remains cancellable while the installer holds a ticket');
+  }
+  await click();
+  assert(await install.isDisabled()&&await check.isDisabled());
+  assert.deepEqual(await page.evaluate(()=>actions),[{action:'install'},{action:'cancel',cancel_id:'job'}]);
+  await page.evaluate(()=>{cachedUpdate={...offer};});
+  await page.clock.runFor(200);
+  assert.equal(await page.locator('#updates-status-text').textContent(),language==='zh'?'已中止升级':'Update stopped');
+  assert.equal(await versionX(),initial);
+  assert(await install.isEnabled()&&await check.isEnabled());
+  await page.clock.runFor(1400);
+  assert(await page.locator('#updates-notes-open').isVisible());
+  await click();
+  await page.evaluate(()=>{cachedUpdate={...offer,state:'upgrading'};});
+  await page.clock.runFor(200);
+  assert(await install.isDisabled()&&await install.locator('.update-spinner').isVisible(),'A sealed installer cannot be stopped');
+  await page.evaluate(()=>{cachedUpdate={state:'complete',current_version:'1.0.1'};});
+  await page.clock.runFor(1000);
+  assert(await install.isHidden());
+  cases++;
+ }
 }
 async function run(){
  browser=await chromium.launch({executablePath,headless:true});

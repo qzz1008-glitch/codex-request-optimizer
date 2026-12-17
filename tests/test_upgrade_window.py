@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from packet_inspector.sharing_upgrade import CANCELLED_EXIT, UpgradeCancelled
+from packet_inspector.updates import InstallTicket
 
 try:
     import tkinter as tk
@@ -85,6 +86,37 @@ class UpgradeWindowTests(unittest.TestCase):
                 gc.collect()
                 self.assertEqual(mutations, ["pause-and-update"] if approved else [])
                 self.assertEqual(engine._open_window.call_count, int(approved))
+
+    def test_settings_stop_dismisses_pending_sharing_confirmation_without_approval(self):
+        self.window.destroy()
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            ticket = InstallTicket(root, "a" * 32)
+            ticket.pending.parent.mkdir()
+            ticket.pending.touch()
+            engine = SimpleNamespace(data_dir=root, payload=root, total_steps=9, completed_steps=0,
+                                     install_ticket=ticket, _open_window=Mock())
+            def work():
+                if not engine.confirm_interruption({"roles": ["quota_out"]}):
+                    engine.stopped_from_settings = ticket.cancelled.exists()
+                    raise UpgradeCancelled("已中止升级，现有服务保持运行。")
+            engine.run = work
+            request = UpgradeWindow.request_confirmation
+            timed_out = Mock()
+            def stop_while_waiting(view, callback):
+                request(view, callback)
+                ticket.cancel()
+                # Bound the test if the cancellation is ignored or the dialog stays open.
+                timer = view.window.after(2500, lambda: (timed_out(), view.window.destroy()))
+                view.window.bind("<Destroy>", lambda event: view.window.after_cancel(timer)
+                                 if event.widget is view.window else None, add="+")
+            with patch.object(UpgradeWindow, "show", lambda _view: None), \
+                 patch.object(UpgradeWindow, "request_confirmation", stop_while_waiting):
+                self.assertEqual(run_upgrade_window(engine, open_after=True), CANCELLED_EXIT)
+            timed_out.assert_not_called()
+            self.assertTrue(engine.stopped_from_settings)
+            engine._open_window.assert_not_called()
+            gc.collect()
 
     def test_destroying_pending_confirmation_releases_the_waiting_worker_without_approval(self):
         self.window.destroy()

@@ -13,8 +13,9 @@ from packet_inspector.frontend_dev import (BuildProfile, DESKTOP_PROFILE, PORTAB
     installed_profile, load_profile, remember_upgrade_profile, resolve_profile)
 from packet_inspector.managed_runtime import sha256_file
 from packet_inspector.router import PROTOCOL, atomic_json
+from packet_inspector.sharing_upgrade import CANCELLED_EXIT
 from packet_inspector.upgrade import run_integrated
-from packet_inspector.updates import ASSET
+from packet_inspector.updates import ASSET, InstallTicket, Updates
 
 
 class SelfUpgradeTests(unittest.TestCase):
@@ -137,6 +138,23 @@ class SelfUpgradeTests(unittest.TestCase):
         atomic_json(self.data / "update-state.json", {"state": "upgrading", "latest_version": version,
                                                      "asset": {"sha256": sha256_file(source)}})
         return source
+
+    def test_settings_can_stop_the_downloaded_application_before_it_starts(self):
+        source = self.settings_download("9.0.1", b"new GitHub executable")
+        updates = Updates(self.data, self.config, 47844, current_version="9.0.0")
+        updates.supported = True
+        ticket = InstallTicket(self.data, "b" * 32)
+        ticket.pending.touch()
+        atomic_json(updates.state_path, {**updates.cached(), "install_id": ticket.key, "upgrade_started": 1})
+        self.assertTrue(updates.cancel(ticket.key)["cancelling"])
+        with patch("packet_inspector.VERSION", "9.0.1"), \
+                patch("packet_inspector.upgrade.sys.executable", str(source)), \
+                patch("packet_inspector.upgrade.local_json", side_effect=ConnectionRefusedError), \
+                patch("packet_inspector.upgrade.Upgrade._start_candidate") as start:
+            self.assertEqual(run_integrated(self.arguments, quiet=True, force=True), CANCELLED_EXIT)
+        start.assert_not_called()
+        self.assertEqual(updates.status()["state"], "available")
+        self.assertFalse(ticket.cancelled.exists())
 
     def test_successive_settings_upgrades_replace_the_same_downloaded_exe(self):
         self.run_launcher(self.executable, "9.0.0")
