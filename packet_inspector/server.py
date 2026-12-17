@@ -2056,7 +2056,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.retry_journal._error(exc)
                 observe_usage = self.command == "POST" and urlsplit(suffix).path.rstrip("/").endswith("/responses")
                 if packet_id:
-                    response_summary = ResponseSummary(response)
+                    response_summary = ResponseSummary(response, keep_detail=self.server.store.max_detail_count != 0)
                 usage_stream = NativeRetryStream(response, update, rewrite_usage=trigger_size is not None,
                                                 policy=native_policy, on_event=diagnostic.record if diagnostic else None) if observe_usage else None
                 rewrite_response = bool(getattr(response, "changed", False) or (
@@ -2124,6 +2124,8 @@ class Handler(BaseHTTPRequestHandler):
             fields = {"relay_error": relay_error} if relay_error else {}
             if response_summary:
                 fields["response_summary"] = response_summary.finish(relay_state)
+                if response_summary.detail:
+                    fields["response_detail"] = response_summary.detail
             update(state=relay_state, response_bytes=received,
                    duration_ms=round((time.monotonic() - started) * 1000, 1), **fields)
             self.close_connection = True

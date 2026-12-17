@@ -3296,7 +3296,7 @@ function packetDetailVersion(p) {
     p.transport_input_bytes,p.transport_wire_bytes,p.inline_image_bytes,p.image_isolation_decoded_before,p.image_isolation_decoded_after,
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
     p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
-    p.upstream_usage,p.reported_usage,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
+    p.upstream_usage,p.reported_usage,p.response_summary?.status,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
     p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
 }
@@ -3332,7 +3332,7 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
   if(changed||detailsChanged) {
     state.path="";state.text=null;$("body-results").hidden=true;
     await loadTree("");
-  }
+  } else if(m.response_summary)appendRequestReply(m);
 }
 function renderProtectionPanelState() {
   const panel=$("packet-protection-panel");if(!panel)return;
@@ -3902,12 +3902,42 @@ function scrollRequestTextOnFirstShow() {
   root.scrollTop=root.scrollHeight;
   view.textScrollInitialized=true;
 }
+function requestReplyEntry(m) {
+  if(!m||m.details_evicted)return null;
+  const summary=m.response_summary;
+  const reply=m.response_detail??summary;
+  if(typeof reply?.text!=="string"||!reply.text.trim())return null;
+  const incomplete=["failed","cancelled","incomplete","interrupted"].includes(summary?.status);
+  const created=Number.isFinite(m.created)&&Number.isFinite(m.duration_ms)?m.created+m.duration_ms/1000:null;
+  return {role:"assistant",label:t("本次回复"),reply:true,created,text:reply.text,
+    name:reply.text_truncated?t("已截断"):incomplete?t("未完成"):""};
+}
+function appendRequestReply(m) {
+  const view=requestBodyView;
+  if(!view?.messages||view.id!==m.id||view.id!==state.selected||view.messages.at(-1)?.reply)return;
+  const reply=requestReplyEntry(m);
+  if(!reply)return;
+  const root=$("request-body-text"),query=$("tree-query").value.trim();
+  const follow=root.clientHeight>0&&!query&&root.scrollHeight-root.scrollTop-root.clientHeight<=3&&!hasTextSelectionWithin(root);
+  const node=renderRequestTextEntry(reply);
+  // Leave selected text and expanded tool calls intact when the response finishes.
+  if(view.messages.length)root.append(node);
+  else root.replaceChildren(node);
+  view.messages.push(reply);
+  if(!requestBodyTextMode)return;
+  view.output=null;
+  setRequestBodyActions(view,true);
+  if(follow)root.scrollTop=root.scrollHeight;
+  if(query&&!query.startsWith("/")&&!$("body-results").hidden)searchBody(query,false).catch(fail);
+}
 function setRequestBodyTextMode(enabled) {
   requestBodyTextMode=enabled;
   const view=requestBodyView,root=$("request-body-text"),available=view?.id===state.selected;
   const showText=enabled&&available;
   if(showText&&!view.messages) {
     view.messages=requestTextMessages(view.body,view.sourceSizes);
+    const reply=state.detail?.id===view.id?requestReplyEntry(state.detail):null;
+    if(reply)view.messages.push(reply);
     const fragment=document.createDocumentFragment();
     for(const entry of view.messages)fragment.append(renderRequestTextEntry(entry));
     if(!fragment.firstChild)fragment.append(el("p","muted",t("没有可显示的消息或活动。")));
@@ -4110,9 +4140,10 @@ function requestTextSearchHits(messages,query) {
   }
   return hits;
 }
-async function searchBody(query) {
+async function searchBody(query,focusFirst=true) {
   const id=state.selected,sequence=++requestBodySequence,root=$("body-results"),textMode=requestBodyTextMode;
-  $("request-body-view").hidden=false;clearJsonFocus();
+  $("request-body-view").hidden=false;
+  if(focusFirst)clearJsonFocus();
   try {
     const pending=ensureJsonView(id,sequence);
     root.hidden=false;root.replaceChildren(el("small","muted",t("加载中…")));
@@ -4132,7 +4163,7 @@ async function searchBody(query) {
       const n=el("div","search-hit");
       n.append(link(hit.label||hit.path||t("根节点"),()=>jump(hit)),el("p","",hit.preview));root.append(n);
     }
-    if(results.length) {
+    if(results.length&&focusFirst) {
       if(textMode)jump(results[0]);
       else {state.path=results[0].path||"";focusJsonPath(view,state.path);}
     }

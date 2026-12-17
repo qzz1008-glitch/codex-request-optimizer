@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from packet_inspector.analyzer import encode
-from packet_inspector.response_summary import ResponseSummary, MAX_EVENT_BYTES, MAX_SUMMARY_BYTES
+from packet_inspector.response_summary import ResponseSummary, MAX_DETAIL_TEXT, MAX_EVENT_BYTES, MAX_SUMMARY_BYTES
 from packet_inspector.storage import Store
 from packet_inspector.usage_trigger import UsageStream
 from tests.response_fixtures import Response, frame
@@ -30,6 +30,33 @@ def collect(payload, mode="text/event-stream", chunk=7, state="complete", **kwar
 
 
 class ResponseSummaryTests(unittest.TestCase):
+    def test_reply_detail_is_bounded_and_redacted_across_delta_boundaries(self):
+        observer = ResponseSummary(Response(b"", content_type="text/event-stream"), keep_detail=True)
+        secret = "sk-" + "b" * 40
+        observer.feed(frame("response.output_text.delta", delta="界" * 600 + secret[:16]))
+        observer.feed(frame("response.output_text.delta", delta=secret[16:] + " end"))
+        summary = observer.finish("client_disconnected")
+        self.assertEqual(summary["status"], "interrupted")
+        self.assertTrue(summary["text_truncated"])
+        self.assertEqual(observer.detail, {"text": "界" * 600 + "[credential redacted] end", "text_truncated": False})
+
+        reply = "文" * (MAX_DETAIL_TEXT + 1)
+        output = [dict(message("hidden"), channel="analysis"), message(reply)]
+        payload = json.dumps({"status": "completed", "output": output}, ensure_ascii=False).encode()
+        observer = ResponseSummary(Response(payload, content_type="application/json"), keep_detail=True)
+        observer.feed(payload)
+        summary = observer.finish("complete")
+        self.assertLessEqual(len(encode(summary)), MAX_SUMMARY_BYTES)
+        self.assertEqual(observer.detail, {"text": reply[:-1], "text_truncated": True})
+
+    def test_short_and_tool_only_results_do_not_duplicate_content_in_detail(self):
+        for output in ([message("short")], [{"type": "function_call", "name": "exec", "arguments": "private"}]):
+            observer = ResponseSummary(Response(b"", content_type="text/event-stream"), keep_detail=True)
+            observer.feed(frame("response.completed", response={"output": output}))
+            summary = observer.finish("complete")
+            self.assertNotIn("private", json.dumps(summary))
+            self.assertIsNone(observer.detail)
+
     def test_split_stream_uses_final_visible_output_without_duplicate_deltas_or_reasoning(self):
         output = [message("你好，已完成。"), {"type": "reasoning", "summary": [{"text": "private reasoning"}]},
                   {"type": "function_call", "name": "functions.exec", "arguments": "private args"},
@@ -118,6 +145,19 @@ class SummaryRetentionTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_long_reply_is_only_kept_with_request_details(self):
+        store = Store(self.root, max_detail_count=1)
+        packet = store.add({"method": "POST"}, {"body": {"input": "question"}})
+        detail = {"text": "visible " * 150, "text_truncated": False}
+        summary = collect(frame("response.completed", response={"output": [message(detail["text"])]}))
+        store.update(packet, state="complete", status=200, response_summary=summary, response_detail=detail)
+        self.assertEqual(store.get(packet)[0]["response_detail"], detail)
+        self.assertNotIn("response_detail", store.list()[0])
+        store.configure_limits(store.max_bytes, store.max_count, max_detail_count=0)
+        meta, _ = store.get(packet)
+        self.assertNotIn("response_detail", meta)
+        self.assertEqual(meta["response_summary"], summary)
 
     def test_summary_survives_detail_eviction_and_is_deleted_with_its_request(self):
         store = Store(self.root, max_count=2, max_detail_count=0)

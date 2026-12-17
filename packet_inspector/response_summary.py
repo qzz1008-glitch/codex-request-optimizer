@@ -1,4 +1,4 @@
-"""Bounded, passive excerpts of visible Responses output, kept with each packet."""
+"""Bounded, passive capture of visible Responses text and its short excerpt."""
 from __future__ import annotations
 
 import json
@@ -9,6 +9,7 @@ from .response_events import SSEBuffer, decode_sse, response_media_type, TERMINA
 
 MAX_EVENT_BYTES = 4 * 1024 * 1024
 MAX_TEXT = 500
+MAX_DETAIL_TEXT = 64 * 1024
 MAX_TOOLS = 8
 MAX_SUMMARY_BYTES = 4096
 CREDENTIALS = re.compile(KEY_PATTERN.pattern, re.I | re.ASCII)
@@ -21,7 +22,7 @@ def safe_text(value):
 
 
 class ResponseSummary:
-    def __init__(self, response):
+    def __init__(self, response, *, keep_detail=False):
         self.mode = response_media_type(response.headers)
         self.enabled = response.headers.get("Content-Encoding", "identity").lower() in {"", "identity"} and self.mode in {
             "", "text/event-stream", "application/json"}
@@ -29,6 +30,8 @@ class ResponseSummary:
         self.pending = self.sse.buffer
         self.text = ""
         self.text_truncated = False
+        self.text_limit = MAX_DETAIL_TEXT if keep_detail else MAX_TEXT
+        self.detail = None
         self.tools = []
         self.tools_truncated = False
         self.response_id = ""
@@ -42,13 +45,14 @@ class ResponseSummary:
         if not isinstance(text, str) or not text:
             return
         # Redact before persisting; media, tool arguments and reasoning are never extracted.
-        safe = safe_text(text)
-        remaining = max(0, MAX_TEXT - len(self.text))
-        self.text += safe[:remaining]
-        self.text_truncated |= len(safe) > remaining
+        # Join deltas before redaction so a split credential or media URI stays hidden.
+        remaining = self.text_limit - len(self.text)
+        if remaining:
+            self.text += text[:remaining]
+        self.text_truncated |= len(text) > remaining
 
     def _item(self, item, *, text=True):
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or item.get("channel") == "analysis":
             return
         kind = item.get("type", "")
         if isinstance(kind, str) and kind.endswith("_call"):
@@ -60,7 +64,7 @@ class ResponseSummary:
                         self.tools.append(name)
                     else:
                         self.tools_truncated = True
-        if text and kind == "message" and item.get("role", "assistant") == "assistant" and item.get("channel") != "analysis":
+        if text and kind == "message" and item.get("role", "assistant") == "assistant":
             content = item.get("content")
             for part in content if isinstance(content, list) else []:
                 if isinstance(part, dict) and part.get("type") in {"output_text", "refusal"}:
@@ -173,4 +177,8 @@ class ResponseSummary:
                 result["tools"].pop(); result["tools_truncated"] = True
             else:
                 result["text"] = result["text"][:-100]; result["text_truncated"] = True
+        # Short replies already fit in the summary. Only longer text needs detail storage.
+        if self.text_limit > MAX_TEXT and len(text) > len(result["text"]):
+            self.detail = {"text": text[:self.text_limit],
+                           "text_truncated": self.text_truncated or len(text) > self.text_limit}
         return result

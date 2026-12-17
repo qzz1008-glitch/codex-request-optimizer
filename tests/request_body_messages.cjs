@@ -80,7 +80,7 @@ const context = {
     return { view, metadata: { id } };
   },
   link: (label, onClick) => Object.assign(element('button', '', label), { onClick }),
-  renderHeaders() {}, clearCopyFeedback() {}, jsonValueNode: () => element('div'),
+  renderHeaders() {}, clearCopyFeedback() {}, jsonValueNode: () => element('div'), hasTextSelectionWithin: () => false,
   fail(error) { throw error; }
 };
 
@@ -170,6 +170,48 @@ vm.runInContext(source.slice(first, last), context);
   assert.equal(withoutInput.preview, 'readiness');
   assert.equal(context.renderRequestTextEntry(withoutInput).firstChild.firstChild.textContent, 'readiness');
   assert.equal(withoutInput.parts[0].text, 'Ready');
+
+  const reply = 'Visible reply <b>literal</b>\nOnly here';
+  const finished = { id, created: 100, duration_ms: 1500,
+    response_summary: { status: 'completed', text: 'Visible', text_truncated: true },
+    response_detail: { text: reply, text_truncated: false } };
+  const count = rows.length;
+  context.appendRequestReply({ ...finished, id: 'different-request' });
+  context.appendRequestReply({ id, response_summary: { text: '  ', tools: ['exec'] } });
+  assert.equal(rows.length, count);
+  $('request-body-text').scrollTop = 10;
+  context.state.detail = finished;
+  context.appendRequestReply(finished);
+  context.appendRequestReply(finished);
+  assert.equal(rows.length, count + 1);
+  assert.equal(rows.at(-1).dataset.role, 'assistant');
+  assert.equal(rows.at(-1).firstChild.firstChild.textContent, '本次回复');
+  assert.equal(rows.at(-1).children[1].textContent, reply);
+  assert.equal(messages.at(-1).created, 101.5);
+  assert.equal($('request-body-text').scrollTop, 10);
+  assert.equal($('request-body-text').children[1], rows[1]);
+  assert.equal(rows[1].open, true);
+  assert.equal(context.requestTextSearchHits(messages, 'Only here')[0].index, count);
+  assert.equal(context.requestBodyView.output.text.trimEnd(), text + '\n本次回复\n' + reply);
+  await context.switchRequestBodyTextMode(false);
+  assert.deepEqual(JSON.parse(context.requestBodyView.output.text), view.body);
+  await context.switchRequestBodyTextMode(true);
+  assert.ok(context.requestBodyView.output.text.includes(reply));
+
+  context.requestBodyView = null;
+  context.state.detail = { id, response_summary: finished.response_summary };
+  await context.loadTree('');
+  const legacy = $('request-body-text').children.at(-1);
+  assert.equal(legacy.firstChild.firstChild.textContent, '本次回复 · 已截断');
+  assert.equal(legacy.children[1].textContent, 'Visible');
+  assert.equal(context.requestReplyEntry({response_summary: {status: 'interrupted', text: 'partial'}}).name, '未完成');
+  context.state.detail = { id };
+  context.requestBodyView = { id, body: { input: [] } };
+  context.setRequestBodyTextMode(true);
+  assert.equal($('request-body-text').firstChild.className, 'muted');
+  context.appendRequestReply(finished);
+  assert.equal($('request-body-text').children.length, 1);
+  assert.equal($('request-body-text').firstChild.dataset.role, 'assistant');
   context.state.detail.details_evicted = true;
   await context.loadTree('');
   assert.equal(context.requestBodyView, null);

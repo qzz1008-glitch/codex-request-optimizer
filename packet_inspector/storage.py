@@ -29,7 +29,7 @@ RETAINED_DETAILS = "coalesce(json_extract(meta,'$.details_evicted'),0)=0"
 LEGACY_USAGE = """instr(meta,'"attribution"')>0 AND (
     json_type(meta,'$.upstream_usage.attribution') IS NOT NULL OR
     json_type(meta,'$.reported_usage.attribution') IS NOT NULL)"""
-DETAIL_META_FIELDS = {"headers", "input_items"}
+DETAIL_META_FIELDS = {"headers", "input_items", "response_detail"}
 DEFAULT_STORAGE_BYTES = 500_000_000
 
 
@@ -46,7 +46,7 @@ def summary_values(row):
         coalesce(json_extract({row}.meta,'$.capture_owner'),'relay'),
         coalesce(json_extract({row}.meta,'$.wire_bytes'),-1),
         coalesce(length({row}.content),0)+length(cast({row}.meta AS BLOB)),
-        json_remove({row}.meta,'$.input_items','$.headers','$.top_fields','$.input_groups')"""
+        json_remove({row}.meta,'$.input_items','$.headers','$.top_fields','$.input_groups','$.response_detail')"""
 
 
 class Store:

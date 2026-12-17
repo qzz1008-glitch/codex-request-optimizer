@@ -43,8 +43,9 @@ class ResponseIntegrityTests(unittest.TestCase):
             try:
                 body = json.dumps({"model": "test", "input": [{"role": "user",
                                   "content": "x" * 55_000}]}).encode()
+                reply = "visible result " * 50
                 usage = {"status": "completed", "id": "resp-integrity",
-                         "output": [{"type": "message", "content": [{"type": "output_text", "text": "visible result"}]}],
+                         "output": [{"type": "message", "content": [{"type": "output_text", "text": reply}]}],
                          "usage": {"input_tokens": 40, "output_tokens": 2, "total_tokens": 42,
                                    "attribution": {"items": {"opaque": {"input_tokens": 40}}}}}
                 responses = [
@@ -73,7 +74,9 @@ class ResponseIntegrityTests(unittest.TestCase):
                         self.assertEqual(packet["state"], "complete")
                         self.assertNotIn("attribution", packet["upstream_usage"])
                         self.assertEqual(packet["upstream_usage"]["input_tokens"], 40)
-                        self.assertEqual(packet["response_summary"]["text"], "visible result")
+                        self.assertEqual(packet["response_summary"]["text"], reply[:500])
+                        self.assertNotIn("response_detail", packet)
+                        self.assertEqual(relay.store.get(packet["id"])[0]["response_detail"]["text"], reply)
                         self.assertEqual(packet["response_summary"]["response_id"], "resp-integrity")
                 self.assertEqual(received, [body, body])
                 self.assertEqual(config.read_text(encoding="utf8"), 'model="test"\n')
