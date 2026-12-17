@@ -8,8 +8,8 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'No brows
 const root=path.join(__dirname,'../packet_inspector/ui'),read=name=>fs.readFileSync(path.join(root,name),'utf8'),app=read('app.js');
 const extract=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));
 const updateLabels={
- zh:{check:'检查更新',install:'立即升级',checking:'正在检查更新',downloading:'正在下载 100%',upgrading:'升级中，仍可使用'},
- en:{check:'Check for updates',install:'Install update',checking:'Checking for updates',downloading:'Download 100%',upgrading:'Updating · Online'},
+ zh:{check:'检查更新',install:'立即升级',checking:'正在检查更新',downloading:'正在下载 100%',upgrading:'升级中'},
+ en:{check:'Check for updates',install:'Install update',checking:'Checking for updates',downloading:'Download 100%',upgrading:'Updating'},
 };
 let browser,cases=0;
 async function load(tray=false){

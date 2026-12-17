@@ -3025,7 +3025,7 @@ function renderUpdates() {
   if(latestVersion)notesLink.setAttribute("aria-label",t("查看 {version} 的更新内容").replace("{version}",latestVersion));
   else notesLink.removeAttribute("aria-label");
   const labels={idle:"可检查 GitHub 上的最新版本。",checking:"正在检查更新",current:"已是最新版本。",
-    available:"发现新版本，可以升级。",downloading:"正在下载并校验",upgrading:"升级中，仍可使用"};
+    available:"发现新版本，可以升级。",downloading:"正在下载并校验",upgrading:"升级中"};
   const message=$("updates-message");
   const showCurrent=!!manualUpdateCheck?.timer&&u?.manually_confirmed_version===currentVersion;
   const percent=updateBusy?0:u?.download_percent;

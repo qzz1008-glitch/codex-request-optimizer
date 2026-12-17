@@ -982,7 +982,7 @@ const uiI18n = (() => {
     "发现新版本，可以升级。":"A new version is available.",
     "正在下载并校验":"Downloading",
     "正在下载 {percent}%":"Download {percent}%",
-    "升级中，仍可使用":"Updating · Online",
+    "升级中":"Updating",
     "设置":"Settings",
     "语言":"Language",
     "界面语言":"Language",
