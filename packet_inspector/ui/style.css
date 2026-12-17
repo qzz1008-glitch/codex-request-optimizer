@@ -1799,7 +1799,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .overflow-round-after{white-space:pre;min-inline-size:5.15em}
 .overflow-round-after[data-state="failed"]{color:var(--danger)}
-.overflow-round-time{margin-inline-start:14px;color:var(--muted);white-space:nowrap}
+.overflow-round-time{margin-inline-start:14px;inline-size:4.25em;text-align:end;color:var(--muted);white-space:nowrap}
 .overflow-round-spinner{
   display:inline-block;vertical-align:middle;inline-size:12px;block-size:12px;
   border-radius:50%;color:light-dark(#7051c8,#c1adff);

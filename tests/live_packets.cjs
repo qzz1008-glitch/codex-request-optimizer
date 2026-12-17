@@ -95,7 +95,7 @@ async function checkPacketProgress(page) {
   }));
   const [first]=await sizePositions();
   await refresh({...p,request_stage:'compacting',overflow_round:11,overflow_original_wire_bytes:1053650,
-    overflow_round_started_ms:Date.now()-4200,overflow_round_durations_ms:[6750,800,3210,7506,3814,5500,1000,3200,6040,10002],
+    overflow_round_started_ms:Date.now()-4200,overflow_round_durations_ms:[6750,800,3210,108220,3814,5500,1000,3200,6040,10002],
     overflow_round_sizes:[1053650,953650,738453,601523,542150,416701,323000,270000,180000,152000,112358,null]});
   assert.equal(await rounds.count(),11);
   assert.equal(await rounds.last().locator(':scope > span:first-child').textContent(),'第11轮');
@@ -103,6 +103,14 @@ async function checkPacketProgress(page) {
   assert.equal(positions[0][0],first[0],'Reaching double digits must not shift the size column');
   assert.equal(positions[0][1],14,'Sizes start next to the round number');
   assert.ok(positions.every(pos=>pos.every((n,i)=>n===positions[0][i])),JSON.stringify(positions));
+  const seconds=await times.evaluateAll(cells=>cells.filter(cell=>cell.textContent.endsWith('秒')).map(cell=>{
+    const unit=document.createRange();
+    unit.selectNodeContents(cell.firstChild);
+    unit.setStart(cell.firstChild,cell.textContent.length-1);
+    return unit.getBoundingClientRect().left;
+  }));
+  assert.equal(seconds.length,10);
+  assert.ok(Math.max(...seconds)-Math.min(...seconds)<0.5,'The 秒 suffix must align across completed and live rounds');
   await refresh(original);
   assert.equal(await page.evaluate(()=>overflowClockTimer),null);
 }
