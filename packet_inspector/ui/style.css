@@ -1305,7 +1305,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .server-table thead{position:sticky;inset-block-start:0;z-index:1;background:var(--panel)}
 #settings-dialog .server-table thead th{
   padding-block:var(--server-header-padding);border-block-end:1px solid var(--line);color:var(--muted);
-  font-size:var(--settings-detail-size);font-weight:500;line-height:var(--settings-label-line-height)
+  font-size:var(--settings-detail-size);font-weight:600;line-height:var(--settings-label-line-height)
 }
 #settings-dialog .server-table thead th:first-child{inline-size:calc(var(--settings-path-label) + var(--settings-path-gap))}
 #settings-dialog .server-table th:first-child{padding-inline-end:var(--settings-path-gap)}
