@@ -218,15 +218,15 @@ class ImageCacheTests(unittest.TestCase):
         payload = b"\x89PNG\r\n\x1a\nsynthetic first"
         first = self.request(payload)
         first["input"].insert(0, {"role": "user", "content": str(path)})
-        original = self.cache._store
-        def store(url, protected):
-            if base64.b64encode(payload).decode() in url:
+        original = self.cache._store_payload
+        def store(data, extension, protected):
+            if data == payload:
                 self.age(path)
                 entered.set()
                 if not release.wait(4):
                     raise RuntimeError("parallel preparation did not finish")
-            return original(url, protected)
-        with patch.object(self.cache, "_store", store), ThreadPoolExecutor(max_workers=1) as pool:
+            return original(data, extension, protected)
+        with patch.object(self.cache, "_store_payload", store), ThreadPoolExecutor(max_workers=1) as pool:
             pending = pool.submit(self.cache.prepare, encode(first), {}, "/responses", "off")
             try:
                 self.assertTrue(entered.wait(3))

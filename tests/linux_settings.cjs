@@ -49,7 +49,8 @@ let browser,cases=0;
   const toggle=page.locator('#request-protection-settings #image-analysis-mode');
   const hint=page.locator('#image-isolation-hint');
   const modeMessage=page.locator('#image-isolation-message');
-  const englishHint='Analyze images in a separate session. Recommended with request size protection';
+  const englishHint='Images over the limit use a separate session. Set to 0 to analyze all images separately.';
+  const directLimit=page.locator('#image-direct-limit');
   for(const lang of ['zh','en']){
     await page.evaluate(lang=>{uiI18n.setLanguage(lang);fillImageAnalysisMode();renderUpdates();},lang);
     const name=lang==='zh'?'解图优化':'Image analysis optimization';
@@ -63,7 +64,8 @@ let browser,cases=0;
       'The mode hint sits under its label, clear of the switch');
     assert.equal(await toggle.isChecked(),false);
     assert.equal(await toggle.isDisabled(),true);
-    assert.equal(await hint.textContent(),lang==='zh'?'由独立会话解析图片，使用请求大小保护时建议开启':englishHint);
+    assert.equal(await hint.textContent(),lang==='zh'?'单张图片超过上限时由独立会话解析，设为 0 则全部独立解析':englishHint);
+    assert.equal(await directLimit.isDisabled(),true);
     assert.equal(await modeMessage.textContent(),lang==='zh'?'当前中转仅支持原生图片解析':'This relay supports native image analysis only');
     await go('general');
     assert.equal(await page.locator('#updates-settings .settings-note').count(),0);
@@ -101,6 +103,7 @@ let browser,cases=0;
       await toggle.press('Space');
     }
     assert.equal(await toggle.isChecked(),after==='optimized');
+    assert.equal(await directLimit.isEnabled(),after==='optimized');
     if(before==='optimized'){
       assert.equal(await hint.textContent(),englishHint);
     }
@@ -112,6 +115,12 @@ let browser,cases=0;
     assert.equal(await page.evaluate(()=>imageAnalysisMode()),after);
     assert.equal(await save.isDisabled(),true);cases++;
   }
+  assert.equal(await directLimit.inputValue(),'100');
+  await directLimit.fill('0');
+  await page.evaluate(()=>updateSettingsSaveState());
+  assert.deepEqual(await page.evaluate(()=>imageSaves),[]);
+  await page.evaluate(()=>saveSettings());
+  assert.deepEqual(await page.evaluate(()=>imageSaves.splice(0)),[{path:'/api/settings',values:{image_direct_limit_bytes:0}}]);
   await page.evaluate(()=>{
     uiI18n.floatingFeedback();
     state.status={image_analysis_mode:'native',storage_dir_supported:true,storage_dir_max_bytes:111,

@@ -944,6 +944,10 @@ class RelayTests(unittest.TestCase):
             ssh.route.return_value = (self.server.settings["upstream"], "fixture-account")
             locate = ssh.image_target
             locate.return_value = target
+            self.assertEqual(self.relay(source, path)[0], 200)
+            self.assertFalse(entered.is_set())
+            self.assertTrue(forwarded_body() == source)
+            self.server.settings["image_direct_limit_bytes"] = 0
             count = len(self.up.requests)
             pending = threading.Thread(target=lambda: sent.append(self.relay(source, path)))
             pending.start()

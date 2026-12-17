@@ -1124,6 +1124,30 @@ class OverflowRelayTests(unittest.TestCase):
         self.assertGreater(len(native_request["input"]), len(history) * 3 // 4)
         self.assertEqual([i for i in native_request["input"] if i.get("id") in {c["id"] for c in contexts}], contexts)
 
+    def test_rebuilt_image_history_uses_paths_and_reuses_the_same_checkpoint(self):
+        from tests.test_image_isolation import image_part
+        self.server.settings.update(budget_bytes=10000, image_isolation_enabled=True)
+        self.server.image_config.state["enabled"] = True
+        photos = [{"role":"user", "content":[image_part(1024)]} for _ in range(4)]
+        items = photos + [message(i, 700) for i in range(14)]
+        self.assertEqual(self.post(items)[0], 200)
+        # The first summary sees all the pictures. Reassembly converts only
+        # the two oldest occurrences, even though all four have identical bytes.
+        def kinds(value):
+            return [row["content"][0]["type"] for row in value["input"][:4]]
+        self.assertTrue(self.up.requests[0][1])
+        self.assertEqual(kinds(self.up.requests[0][2]), ["input_image"] * 4)
+        sent = self.up.requests[-1][2]
+        self.assertEqual(kinds(sent), ["input_text"] * 2 + ["input_image"] * 2)
+        first_count = len(self.up.requests)
+        self.assertEqual(self.post(items + [message("next", 25)])[0], 200)
+        self.assertEqual(len(self.up.requests), first_count + 1)
+        self.assertTrue(self.up.requests[-1][2]["input"][:-1] == sent["input"])
+        self.assertTrue(all(size <= 10000 for size, _, _ in self.up.requests))
+        with self.server.overflow._connect() as db:
+            saved = db.execute("SELECT output FROM mappings").fetchone()[0]
+            self.assertNotIn("image_url", saved.decode())
+
     def test_http_overflow_and_cache_reuse_preserve_standalone_delegations(self):
         self.server.settings["budget_bytes"] = 6000
         notices = [delegation_notice(n) for n in range(1, 6)]

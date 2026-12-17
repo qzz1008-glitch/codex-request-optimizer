@@ -121,7 +121,7 @@ def main():
             original_config=tomllib.loads(config.read_text(encoding="utf8"))
             assert "isolated_vision" not in original_config.get("mcp_servers",{})
             model_requests=len(upstream.requests)
-            installed=api("/api/settings",{"image_isolation_enabled":True})
+            installed=api("/api/settings",{"image_isolation_enabled":True,"image_direct_limit_bytes":0})
             assert installed["image_tool"]["managed_tool_installed"]
             image_config=tomllib.loads(config.read_text(encoding="utf8"))
             assert image_config.get("model_providers")==original_config.get("model_providers")

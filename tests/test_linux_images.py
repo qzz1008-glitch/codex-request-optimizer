@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from packet_inspector.analyzer import encode
+from packet_inspector.image_routing import ImageRouting
 from packet_inspector.isolated_image_tool import ImageTool, analyze
 from packet_inspector.linux_image_control import linux_image_runtime
 from packet_inspector.linux_images import LinuxImageTarget, LinuxImageTransfer, linux_image_edits
@@ -53,6 +54,30 @@ class ImageTransferTests(unittest.TestCase):
 
     def rewrite(self):
         return self.transfer.rewrite(encode(self.request), {}, self.target, "device/account")
+
+    def test_small_attachments_bypass_ssh_until_compaction_retires_them(self):
+        size = len(TEST_ATTACHMENT)
+        self.request["input"].append({"role":"user", "content":[image_input()]})
+        with tempfile.TemporaryDirectory() as root:
+            def run(path, origin="account"):
+                route = ImageRouting(Path(root), "upstream", origin, path, size, size * 5)
+                def rewrite():
+                    return self.transfer.rewrite(encode(self.request), {"session_id":"same"}, self.target,
+                                                 origin, routing=route)
+                result = route.apply(rewrite)
+                if route.observe_response():
+                    route.finish_response(True)
+                return result
+
+            self.assertIsNone(run("/responses"))
+            self.assertIsNone(run("/responses/compact"))
+            self.assertIsNone(run("/responses", "other-account"))
+            self.assertEqual(self.calls, [])
+            changed, meta = run("/responses")
+            self.assertEqual(meta["image_isolation_removed"], 1)
+            self.assertEqual(meta["image_path_bytes"], [size])
+            self.assertEqual(json.loads(changed)["input"][1]["content"][0]["type"], "input_image")
+            self.assertTrue(run("/responses")[0] == changed)
 
     def test_replaces_paths_only_after_confirming_bytes_and_reuploads_if_missing(self):
         changed, metadata = self.rewrite()

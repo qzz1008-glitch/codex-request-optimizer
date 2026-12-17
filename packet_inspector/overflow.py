@@ -138,6 +138,11 @@ def user_text_parts(item):
     return None
 
 
+def _has_attachment(item):
+    return (isinstance(item, dict) and item.get("role") == "user" and isinstance(item.get("content"), list)
+            and any(isinstance(part, dict) and part.get("type") == "input_image" for part in item["content"]))
+
+
 def protected(item):
     if is_native_context_item(item):
         return True
@@ -520,6 +525,11 @@ class OverflowCompactor:
                     output = json.loads(row[0])
                 except (ValueError, TypeError):
                     output = None
+                # Inline user pictures are available in the verified input.
+                # Resolve references only after matching the prefix fingerprint.
+                if isinstance(output, list):
+                    output = [items[i] if type(i) is int and 0 <= i < covered and _has_attachment(items[i])
+                              else i for i in output]
                 if not isinstance(output, list) or not output or not all(isinstance(i, dict) for i in output):
                     candidate["result"] = "invalid_output"
                     continue
@@ -551,6 +561,10 @@ class OverflowCompactor:
     def _save(self, key, scope, covered, items, output, *, fits, overflow_count):
         now = time.time()
         identity = (key, scope, covered, digest(items[:covered]))
+        # Do not duplicate image bodies in the checkpoint database.
+        source = {id(item): i for i, item in enumerate(items[:covered]) if _has_attachment(item)}
+        if source:
+            output = [source.get(id(item), item) for item in output]
         row = (*identity, encode(output), now)
         with self.db_lock, self._connect() as db:
             if fits:
@@ -575,16 +589,16 @@ class OverflowCompactor:
 
     def prepare(self, original, original_encoding, body, headers, path, upstream,
                 compression, budget, compact, *, request_scope=None, zstd_level=DEFAULT_ZSTD_LEVEL,
-                auto_zstd_level=False, progress=None):
+                auto_zstd_level=False, progress=None, reduce_images=None):
         if request_scope is None:
             with self.request_scope() as scope:
                 return self._prepare(original, original_encoding, body, headers, path, upstream,
-                                      compression, budget, compact, scope, zstd_level, auto_zstd_level, progress)
+                                      compression, budget, compact, scope, zstd_level, auto_zstd_level, progress, reduce_images)
         return self._prepare(original, original_encoding, body, headers, path, upstream,
-                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level, progress)
+                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level, progress, reduce_images)
 
     def _prepare(self, original, original_encoding, body, headers, path, upstream,
-                 compression, budget, compact, scope, zstd_level, auto_zstd_level, progress):
+                 compression, budget, compact, scope, zstd_level, auto_zstd_level, progress, reduce_images):
         """Return wire bytes/encoding/metrics; compact accepts the shared deadline.
 
         The original turn has NOT been sent. No inference retries occur here.
@@ -686,7 +700,7 @@ class OverflowCompactor:
                 cuts = [c for c in safe_cuts(tail) if any(not protected(i) for i in tail[:c])]
                 attempt["safe_cut_count"] = len(cuts)
                 if not cuts:
-                    raise OverflowFailure("overflow_no_safe_prefix", "没有可安全压缩的旧上下文；最新内容或工具定义可能过大。")
+                    return None
                 context = [item for item in items[:covered] if protected(item)]
                 estimate, headroom = self._native_allowance(plan_scope, budget)
                 metrics.update(overflow_strategy="native_minimal_prefix", overflow_summary_estimate_bytes=estimate,
@@ -727,8 +741,6 @@ class OverflowCompactor:
                 else:
                     cuts = [c for c in safe_cuts(current) if c > len(replacement) and any(not protected(i) for i in current[:c])]
                     attempt["safe_cut_count"] = len(cuts)
-                    if not cuts:
-                        raise OverflowFailure("overflow_no_safe_prefix", "没有可安全压缩的旧上下文；最新内容或工具定义可能过大。")
                     # Generation fallback still maximizes reusable coverage.
                     lo, hi, plan = 0, len(cuts) - 1, None
                     while lo <= hi:
@@ -741,6 +753,14 @@ class OverflowCompactor:
                         else:
                             hi = mid - 1
                 if plan is None:
+                    # A history of protected image messages may leave no viable
+                    # checkpoint. Only try paths here when the wire is over budget.
+                    if reduce_images and reduce_images(items, current, emergency=True):
+                        result, encoding = wire(current)
+                        attempt.update(image_fallback=True, wire_bytes_after=len(result))
+                        continue
+                    if not attempt["safe_cut_count"]:
+                        raise OverflowFailure("overflow_no_safe_prefix", "没有可安全压缩的旧上下文；最新内容或工具定义可能过大。")
                     raise OverflowFailure("overflow_compaction_too_large", "最小安全压缩请求仍超过上传限制；原请求未发送。")
                 cut, request_wire, request_encoding = plan[:3]
                 next_covered = covered + cut if native else covered + cut - len(replacement)
@@ -764,6 +784,8 @@ class OverflowCompactor:
                     else:
                         next_replacement = rebuild_prefix(current[:cut], summary)
                         candidate = next_replacement + current[cut:]
+                    if reduce_images:
+                        reduce_images(items, candidate)
                     candidate_wire, candidate_encoding = wire(candidate)
                     attempt.update(wire_bytes_after=len(candidate_wire), rebuilt_input_items=len(candidate), saved_as=None)
                     if native:

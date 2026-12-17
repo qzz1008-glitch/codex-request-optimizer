@@ -64,7 +64,9 @@ from .usage_trigger import raw_chunks, request_size as usage_trigger_size
 from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
                        remaining_compaction_time)
 from .image_config import IMAGE_MODES, LEGACY_IMAGE_WORKER_HEADER, ImageToolConfig, image_mode
-from .image_isolation import ImageIsolation, ImageIsolationFailure, check_image_directory, resolve_image_directory, is_analysis_request
+from .image_isolation import (ImageIsolation, ImageIsolationFailure, MAX_IMAGE_BYTES, check_image_directory,
+                              resolve_image_directory, is_analysis_request)
+from .image_routing import DEFAULT_DIRECT_BYTES, ImageRouting
 from .image_preview import image_content_type, read_local_image, recorded_image_path
 from .image_names import MAX_STORAGE_DIRECTORY_BYTES
 from .linux_images import LinuxImageTransfer, SETTINGS_BYTES, linux_data_directories
@@ -149,6 +151,9 @@ def protection_settings(saved, *, default_enabled=False):
     budget = values.get("budget_bytes", DEFAULT_BUDGET_BYTES)
     values["budget_bytes"] = (max(MIN_BUDGET_BYTES, min(MAX_BODY, budget))
                               if type(budget) is int else DEFAULT_BUDGET_BYTES)
+    direct = values.get("image_direct_limit_bytes")
+    values["image_direct_limit_bytes"] = (direct if type(direct) is int and 0 <= direct <= MAX_IMAGE_BYTES
+                                          else DEFAULT_DIRECT_BYTES)
     size_protection = values["packet_size_protection_enabled"] is True
     conversation_auto = values.get("auto_zstd_level_enabled") is True
     values["auto_zstd_level_enabled"] = conversation_auto and size_protection
@@ -821,6 +826,7 @@ class InspectorServer(ThreadingHTTPServer):
                                           or resolve_image_directory(self.data_dir, self.settings["image_save_dir"])
                                           != self.image_isolation.directory),
                 "image_isolation_enabled": self.settings["image_isolation_enabled"],
+                "image_direct_limit_bytes": self.settings["image_direct_limit_bytes"],
                 "linux_data_directories": self.settings["linux_data_directories"],
                 "image_analysis_mode": self.settings["image_analysis_mode"],
                 "image_analysis_modes": list(self.image_config.available_modes()),
@@ -1373,6 +1379,7 @@ class Handler(BaseHTTPRequestHandler):
                     candidate["image_analysis_mode"] = "optimized" if data["image_isolation_enabled"] else "native"
                 candidate["image_isolation_enabled"] = candidate["image_analysis_mode"] == "optimized"
                 for key, low, high in (("budget_bytes", MIN_BUDGET_BYTES, MAX_BODY),
+                                       ("image_direct_limit_bytes", 0, MAX_IMAGE_BYTES),
                                        ("max_storage_mb", MIN_LEGACY_STORAGE_MB, MAX_LEGACY_STORAGE_MB),
                                        ("max_storage_bytes", MIN_LEGACY_STORAGE_BYTES, MAX_STORAGE_BYTES),
                                        ("max_packets", 10, MAX_PACKETS), ("max_detail_packets", 0, MAX_PACKETS),
@@ -1725,6 +1732,7 @@ class Handler(BaseHTTPRequestHandler):
             protection_enabled = self.server.settings["packet_size_protection_enabled"]
             budget = self.server.settings["budget_bytes"]
             image_enabled = self.server.settings["image_isolation_enabled"]
+            direct_limit = self.server.settings["image_direct_limit_bytes"]
             image_isolation = self.server.image_isolation
             image_configured = self.server.image_config.state.get("enabled", False)
             image_origin = ssh_origin or wsl_origin
@@ -1785,6 +1793,7 @@ class Handler(BaseHTTPRequestHandler):
         applied_zstd_level = None
         overflow_progress = None
         overflow_meta = {}
+        image_route = None
         compressing = False
 
         def mark_compressing():
@@ -1797,7 +1806,8 @@ class Handler(BaseHTTPRequestHandler):
             # The summary has its own HTTP request. It must not mark the
             # conversation request as sent, even after several rounds.
             update(**overflow_progress.packet_fields())
-            return self._checkpoint(upstream, suffix, headers, compact_body, encoding,
+            checkpoint_url = urlsplit(suffix)._replace(path=response_path.removesuffix("/compact")).geturl()
+            return self._checkpoint(upstream, checkpoint_url, headers, compact_body, encoding,
                 packet_id=packet_id, session_id=overflow_progress.session_id,
                 opener=request_opener, deadline=deadline, round_progress=overflow_progress.rounds[-1])
 
@@ -1813,20 +1823,26 @@ class Handler(BaseHTTPRequestHandler):
                 raise ImageIsolationFailure("image_configuration_missing", "图片隔离配置不完整，请在设置中重新启用。", 503)
             rewritten = None
             if image_enabled and not image_worker and writes_responses:
-                if image_origin:
-                    target = self.server.remote_relays.image_target(ssh_origin) if ssh_origin else None
+                target = self.server.remote_relays.image_target(ssh_origin) if ssh_origin else None
+                original_headers = headers
+
+                def rewrite_images():
                     if target:
-                        try:
-                            rewritten = self.server.linux_images.rewrite(body, headers, target, image_origin)
-                        except (OSError, ValueError, TypeError, ImportError):
-                            update(image_isolation_error="linux_image_upload_unconfirmed")
-                else:
+                        return self.server.linux_images.rewrite(body, original_headers, target, image_origin,
+                                                                routing=image_route)
+                    return image_isolation.rewrite(body, original_headers, routing=image_route)
+
+                if not image_origin or target:
+                    image_route = ImageRouting(self.server.cache_dir, upstream, image_origin, suffix, direct_limit, budget)
                     try:
-                        rewritten = image_isolation.rewrite(body, headers)
+                        rewritten = image_route.apply(rewrite_images)
                     except (ImageIsolationFailure, ImportError):
                         raise
-                    except Exception:
-                        raise ImageIsolationFailure("image_preparation_failed", "图片隔离准备失败，原请求未发送。", 503) from None
+                    except Exception as exc:
+                        if not target or not isinstance(exc, (OSError, ValueError, TypeError)):
+                            raise ImageIsolationFailure("image_preparation_failed", "图片隔离准备失败，原请求未发送。", 503) from None
+                        image_route = None
+                        update(image_isolation_error="linux_image_upload_unconfirmed")
             if auto_eligible:
                 if capture_meta.get("inspection") != "json":
                     try:
@@ -1885,7 +1901,17 @@ class Handler(BaseHTTPRequestHandler):
                     zstd_level = AUTO_ZSTD_HIGH_LEVEL
                 if last_attempted_level is not None:
                     update(relay_auto_zstd_fast_wire_bytes=first_wire_bytes)
+            # A native compact request may itself be too large to reach the server.
+            # Only in that case may retention run before the compact completes.
+            if protection_enabled and image_route and image_route.native and len(encoded.body) > budget:
+                reduced = image_route.reduce(rewrite_images)
+                if reduced:
+                    rewritten = reduced
+                    encoded = encode_transport(zstd_level)
+                    last_attempted_level = encoded.attempted_zstd_level
             outbound_body, outbound_encoding, applied_zstd_level, _ = encoded
+            if image_route and image_route.counts:
+                update(**image_route.fields())
 
             source_body = body
             if rewritten is not None:
@@ -1912,7 +1938,7 @@ class Handler(BaseHTTPRequestHandler):
             # The displayed compressed packet is measured before summary
             # substitution. Capture both sides of this stage after image work,
             # before overflow can replace the body and its encoding.
-            check_overflow = protection_enabled and not image_worker and writes_responses and response_path.endswith("/responses")
+            check_overflow = protection_enabled and not image_worker and writes_responses
             if check_overflow and len(outbound_body) > budget:
                 overflow_progress = OverflowProgress(len(outbound_body), outbound_encoding, budget)
             update(transport_content_encoding=outbound_encoding, transport_zstd_level=applied_zstd_level,
@@ -1928,10 +1954,19 @@ class Handler(BaseHTTPRequestHandler):
                     image_isolation.observe_request(body, dict(self.headers.items()))
                 update(image_isolation_worker=True)
             if check_overflow:
+                def reduce_images(items, candidate, *, emergency=False):
+                    reduced = image_route.reduce(rewrite_images, items=items, candidate=candidate)
+                    if emergency and not reduced:
+                        reduced = image_route.reduce(rewrite_images, items=items, candidate=candidate, all_images=True)
+                    if reduced:
+                        update(**reduced[1], **image_route.fields())
+                    return bool(reduced)
+
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
-                    auto_zstd_level=auto_zstd_level, progress=overflow_progress)
+                    auto_zstd_level=auto_zstd_level, progress=overflow_progress,
+                    reduce_images=reduce_images if image_route and image_route.direct else None)
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
                 applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)
@@ -2068,8 +2103,9 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception as exc:
                         self.server.retry_journal._error(exc)
                 observe_usage = self.command == "POST" and urlsplit(suffix).path.rstrip("/").endswith("/responses")
-                if packet_id:
-                    response_summary = ResponseSummary(response, keep_detail=self.server.store.max_detail_count != 0)
+                watch_compact = image_route and status == 200 and image_route.observe_response()
+                if packet_id or watch_compact:
+                    response_summary = ResponseSummary(response, keep_detail=bool(packet_id and self.server.store.max_detail_count))
                 usage_stream = NativeRetryStream(response, update, rewrite_usage=trigger_size is not None,
                                                 policy=native_policy, on_event=diagnostic.record if diagnostic else None) if observe_usage else None
                 rewrite_response = bool(getattr(response, "changed", False) or (
@@ -2119,6 +2155,16 @@ class Handler(BaseHTTPRequestHandler):
                        network_failure_phase=error_payload["error"]["phase"], network_error=error_payload["error"])
                 self._json(error_status, error_payload)
         finally:
+            fields = {"relay_error": relay_error} if relay_error else {}
+            try:
+                if response_summary:
+                    fields["response_summary"] = response_summary.finish(relay_state)
+                    if response_summary.detail:
+                        fields["response_detail"] = response_summary.detail
+            finally:
+                if image_route and image_route.observing:
+                    image_route.finish_response(relay_state == "complete" and
+                                                fields.get("response_summary", {}).get("status") == "completed")
             try:
                 if observation:
                     observation.finish()
@@ -2134,11 +2180,6 @@ class Handler(BaseHTTPRequestHandler):
             network_trace.record.update(downstream_headers_sent=sent_headers, relay_state=relay_state)
             network_trace.overflow_progress = overflow_progress
             network_trace.finish(network_error, phase=relay_phase)
-            fields = {"relay_error": relay_error} if relay_error else {}
-            if response_summary:
-                fields["response_summary"] = response_summary.finish(relay_state)
-                if response_summary.detail:
-                    fields["response_detail"] = response_summary.detail
             update(state=relay_state, response_bytes=received,
                    duration_ms=round((time.monotonic() - started) * 1000, 1), **fields)
             self.close_connection = True

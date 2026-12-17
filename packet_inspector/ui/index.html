@@ -574,11 +574,20 @@
       <div class="settings-row">
         <div class="settings-caption">
           <span id="image-analysis-mode-label" class="settings-key">解图优化</span>
-          <p id="image-isolation-hint" class="settings-note">由独立会话解析图片，使用请求大小保护时建议开启</p>
+          <p id="image-isolation-hint" class="settings-note">单张图片超过上限时由独立会话解析，设为 0 则全部独立解析</p>
         </div>
         <div class="settings-controls">
           <div class="settings-switch" data-settings-field="image_analysis_mode">
             <input id="image-analysis-mode" type="checkbox" switch role="switch" aria-labelledby="image-analysis-mode-label" aria-describedby="image-isolation-hint">
+          </div>
+        </div>
+        <div class="settings-subrow">
+          <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">直传上限</label>
+          <div class="settings-controls" data-settings-field="image_direct_limit_bytes">
+            <label class="settings-value-unit">
+              <input id="image-direct-limit" type="number" min="0" max="52428.8" step="0.001" value="100" aria-labelledby="image-direct-limit-label" aria-describedby="image-direct-limit-unit image-isolation-hint" required disabled>
+              <span id="image-direct-limit-unit">KB</span>
+            </label>
           </div>
         </div>
       </div>

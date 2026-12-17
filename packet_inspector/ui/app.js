@@ -2180,6 +2180,9 @@ function fillImageAnalysisMode() {
   const canSwitch=nativeSupported&&imageAnalysisModeSupported("optimized");
   if(!settingsEditing)input.checked=imageAnalysisMode()==="optimized";
   input.disabled=settingsSaving||!canSwitch;
+  const limit=$("image-direct-limit");
+  if(!settingsEditing)limit.value=(state.status?.image_direct_limit_bytes??100000)/1000;
+  limit.disabled=input.disabled||!input.checked;
   const feedback=$("image-isolation-message");
   let message="";
   if(!input.checked&&legacyImageAnalysisPending())message="保存后恢复原生图片解析";
@@ -2844,6 +2847,7 @@ function readSettingsDraft() {
     bad_request_retry_enabled:$("bad-request-retry").checked,
     bad_request_retry_max_retries:$("bad-request-retry").checked?$("bad-request-retry-count").value:String(state.status.bad_request_retry_max_retries??3),
     image_analysis_mode:selectedImageAnalysisMode(),
+    image_direct_limit_bytes:$("image-direct-limit").value,
     storage_dir:$("storage-dir").value,
     linux_data_directories:state.status.linux_data_directories?linuxStorageDraft():"{}",
     max_storage_mb:$("storage-limit").value,
@@ -2852,6 +2856,7 @@ function readSettingsDraft() {
     theme:uiAppearance.activeTheme
   };
   if(settingsBaseline&&!draft.packet_size_protection_enabled)draft.budget=settingsBaseline.budget;
+  if(settingsBaseline&&draft.image_analysis_mode!=="optimized")draft.image_direct_limit_bytes=settingsBaseline.image_direct_limit_bytes;
   if(settingsBaseline&&!draft.capacity_retry_enabled) {
     draft.capacity_retry_max_retries=settingsBaseline.capacity_retry_max_retries;
     draft.capacity_retry_delay_seconds=settingsBaseline.capacity_retry_delay_seconds;
@@ -2923,6 +2928,7 @@ async function saveSettings() {
     ["bad_request_retry_enabled","bad_request_retry_enabled",draft.bad_request_retry_enabled],
     ["bad_request_retry_max_retries","bad_request_retry_max_retries",Number(draft.bad_request_retry_max_retries)],
     ["image_analysis_mode","image_analysis_mode",draft.image_analysis_mode,imageAnalysisModeSupported(draft.image_analysis_mode,s)],
+    ["image_direct_limit_bytes","image_direct_limit_bytes",Math.round(Number(draft.image_direct_limit_bytes)*1000)],
     ["storage_dir","storage_dir",draft.storage_dir===s.data_dir?"":draft.storage_dir],
     ["linux_data_directories","linux_data_directories",JSON.parse(draft.linux_data_directories),!!s.linux_data_directories],
     ["max_storage_mb","max_storage_bytes",storage.toBackend(draft.max_storage_mb)],
@@ -3348,7 +3354,7 @@ function packetDetailVersion(p) {
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
     p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
     p.upstream_usage,p.reported_usage,p.response_summary?.status,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
-    p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites,
+    p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites,p.image_direct_bytes,p.image_direct_count,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
 }
 function transferVersion(p) {
@@ -3472,6 +3478,8 @@ function requestForwardingPanel(m) {
     // Older records only have the net change from replacing images with paths.
     fact(facts,t("图片大小"),"≈ "+bytes(m.image_isolation_decoded_before-m.image_isolation_decoded_after));
   }
+  if(Number.isSafeInteger(m.image_direct_count)&&m.image_direct_count>0)
+    fact(facts,t("直传图片"),t("{count} 张").replace("{count}",nf.format(m.image_direct_count))+" · "+compact(m.image_direct_bytes));
   if(m.image_upload_optimized===true) {
     const images=Array.isArray(m.image_upload_images)?m.image_upload_images.filter(image=>image&&typeof image==="object"&&!Array.isArray(image)):[];
     const changes=[];

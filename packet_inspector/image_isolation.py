@@ -211,12 +211,9 @@ class ImageIsolation:
             return None
         return info.st_size if stat.S_ISREG(info.st_mode) else None
 
-    def _store(self, image_url, protected, *, sizes=None):
+    def _store(self, image_url, protected):
         payload, extension = decode_inline_image(image_url)
-        path = self._store_payload(payload, extension, protected)
-        if sizes is not None:
-            sizes[str(path)] = len(payload)
-        return path
+        return self._store_payload(payload, extension, protected)
 
     def _store_payload(self, payload, extension, protected):
         digest = hashlib.sha256(payload).hexdigest()
@@ -269,18 +266,18 @@ class ImageIsolation:
                                        auto_zstd_level=auto_zstd_level, budget_bytes=budget_bytes)
         return prepared.body, prepared.encoding, dict(meta, relay_zstd_level=prepared.zstd_level)
 
-    def rewrite(self, raw, headers):
+    def rewrite(self, raw, headers, *, routing=None):
         """Return the rewritten plaintext and metrics before transport encoding."""
         protected = set()
         with self.lock:
             self.active_references[id(protected)] = protected
         try:
-            return self._rewrite(raw, headers, protected=protected)
+            return self._rewrite(raw, headers, protected=protected, routing=routing)
         finally:
             with self.lock:
                 self.active_references.pop(id(protected))
 
-    def _rewrite(self, raw, headers, *, protected):
+    def _rewrite(self, raw, headers, *, protected, routing):
         coding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
         try:
             decoded = decode_body(raw, coding)
@@ -292,7 +289,9 @@ class ImageIsolation:
         if body.get("previous_response_id") or body.get("conversation"):
             raise ImageIsolationFailure("image_server_context_unsupported", "服务器续接上下文可能已含图片；请使用完整上下文的新请求。")
         inputs = body.get("input", [])
-        replacements, image_sizes = [], {}
+        if routing:
+            routing.begin(body, headers)
+        replacements, image_sizes, direct_sources = [], {}, set()
         image_references, bindings, texts = request_image_paths(body), {}, []
         with self.lock:
             protected.update(self.refresh_references(image_references))
@@ -372,14 +371,24 @@ class ImageIsolation:
                         continue
                     if part.get("file_id"):
                         raise ImageIsolationFailure("image_reference_unsupported", "图片文件 ID 无法转换成本地路径，原图未转发。")
-                    image_path = self._store(part.get("image_url"), protected, sizes=image_sizes)
+                    payload, extension = decode_inline_image(part.get("image_url"))
+                    source = None
                     if field == "content" and j and isinstance(parts[j - 1], dict):
                         preceding = parts[j - 1].get("text")
                         tags = list(IMAGE_PATH_ATTRIBUTE.finditer(preceding)) if isinstance(preceding, str) else []
                         if len(tags) == 1:
                             source = local_image_path(tags[0][1])
-                            if source and self.clipboard.is_clipboard_source(Path(source)):
-                                bindings[source] = str(image_path)
+                    if routing and field == "content" and routing.allow(payload, i):
+                        if source:
+                            direct_sources.add(source)
+                        # Exclude this validated image from the unsupported-location
+                        # check only. Its original JSON span stays completely intact.
+                        parts[j] = None
+                        continue
+                    image_path = self._store_payload(payload, extension, protected)
+                    image_sizes[str(image_path)] = len(payload)
+                    if source and self.clipboard.is_clipboard_source(Path(source)):
+                        bindings[source] = str(image_path)
                     text = str(image_path)
                     index = index or JsonBytes(decoded)
                     a, b = index.spans[f"{pointer}/{j}"]
@@ -393,7 +402,8 @@ class ImageIsolation:
             return isinstance(value, list) and any(has_image(v) for v in value)
         if has_image(inputs):
             raise ImageIsolationFailure("image_location_unsupported", "当前图片位置不能安全替换，原图未转发。")
-        copied = self.clipboard.prepare(image_references, protected=protected, bindings=bindings)
+        references = [p for p in image_references if p not in direct_sources or p in bindings]
+        copied = self.clipboard.prepare(references, protected=protected, bindings=bindings)
         for target in set(copied.values()):
             path = str(Path(target).resolve())
             if path not in image_sizes:
@@ -405,7 +415,8 @@ class ImageIsolation:
         changed = decoded
         for start, end, replacement in sorted(replacements, reverse=True):
             changed = changed[:start] + replacement + changed[end:]
-        return changed, {"image_isolation_applied": True, "image_isolation_removed": images_removed,
+        applied = bool(images_removed or image_sizes or not (routing and routing.direct))
+        return changed, {"image_isolation_applied": applied, "image_isolation_removed": images_removed,
                          "native_image_tools_hidden": hidden_tools,
                          **image_path_metadata(image_sizes),
                          "image_path_rewrites": {source: target for source, target in copied.items() if source != target},

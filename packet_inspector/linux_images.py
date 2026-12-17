@@ -170,10 +170,10 @@ class LinuxImageTransfer:
                 self._known.popitem(last=False)
         return confirmed
 
-    def rewrite(self, raw, headers, target, scope):
+    def rewrite(self, raw, headers, target, scope, *, routing=None):
         encoding = headers.get("Content-Encoding", headers.get("content-encoding", "identity"))
         decoded = decode_body(raw, encoding)
-        if b'"input_image"' not in decoded:
+        if not routing and b'"input_image"' not in decoded:
             return None
         request = json.loads(decoded)
         if not isinstance(request, dict) or not isinstance(request.get("input"), list):
@@ -184,6 +184,8 @@ class LinuxImageTransfer:
             return None  # Existing Codex process still advertises the native reader.
         if native_image_advertised([request.get("tool_choice")]):
             return None
+        if routing:
+            routing.begin(request, headers)
         readers = {item.get("call_id") for item in inputs if isinstance(item, dict)
                    and item.get("name") in NATIVE_NAMES and isinstance(item.get("call_id"), str)}
         payloads, attachments, texts = {}, {}, {}
@@ -207,6 +209,8 @@ class LinuxImageTransfer:
                 try:
                     payload, extension = decode_inline_image(part.get("image_url"))
                 except ImageIsolationFailure:
+                    continue
+                if routing and field == "content" and routing.allow(payload, number):
                     continue
                 identity = hashlib.sha256(payload).hexdigest() + extension
                 payloads.setdefault(identity, payload)

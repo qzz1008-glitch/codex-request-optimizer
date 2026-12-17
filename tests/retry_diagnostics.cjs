@@ -295,6 +295,9 @@ context.renderHeaders({state:'complete',overflow_cache_hit:true,overflow_compact
   overflow_round_sizes:[302323,96248]});
 assert.deepEqual(roundFacts(),[['第1轮','complete','302.3 KB → 96.2 KB']],'First round starts with the measured cache replacement');
 // A normal generation request must expose its retained images inside protection.
+context.renderHeaders({source:'live',image_direct_count:2,image_direct_bytes:75200});
+assert.equal(forwardedFacts()['直传图片'],'2 张 · 75.2 KB');
+assert.equal(details('optimization'),undefined);
 const folder='C:\\retained-images\\',image=folder+'example.png';
 context.renderHeaders({source:'live',request_kind:'turn',image_isolation_applied:true,image_paths:[image,image]});
 assert.equal(protectionFacts()['解图优化'],'✓');
