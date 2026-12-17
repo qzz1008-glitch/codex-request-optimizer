@@ -2967,7 +2967,8 @@ function renderUpdates() {
   const displayedState=updateBusy?(updateAction==="check"?"checking":"downloading"):u?.state;
   const checking=displayedState==="checking",installing=["downloading","upgrading"].includes(displayedState);
   const busy=checking||installing,available=displayedState==="available";
-  const showLatest=u?.latest_version&&(available||checking&&!updateBusy&&u.periodic_check);
+  const cachedUpdate=checking&&!updateBusy&&u?.periodic_check&&u.latest_version!==currentVersion;
+  const latestVersion=supported&&(available||cachedUpdate)?u.latest_version||"":"";
   const checkButton=$("updates-check"),installButton=$("updates-install");
   const disabled=settingsSaving||busy||!supported;
   checkButton.disabled=disabled;
@@ -2976,9 +2977,11 @@ function renderUpdates() {
   installButton.disabled=disabled;
   installButton.setAttribute("aria-busy",String(supported&&installing));
   const notesLink=$("updates-notes-open");
-  notesLink.hidden=!supported||!available;
+  notesLink.hidden=!latestVersion;
   notesLink.disabled=settingsSaving;
-  setText($("updates-check-hint"),t(supported?"每 6 小时自动检查更新":"仅支持手动更新"));
+  setText(notesLink,latestVersion);
+  if(latestVersion)notesLink.setAttribute("aria-label",t("查看 {version} 的更新内容").replace("{version}",latestVersion));
+  else notesLink.removeAttribute("aria-label");
   const labels={idle:"可检查 GitHub 上的最新版本。",checking:"正在检查更新…",current:"已是最新版本。",available:"发现新版本，可以升级。",downloading:"正在下载并校验升级包…",upgrading:"正在升级，旧请求继续完成…"};
   const message=$("updates-message");
   const showCurrent=!!currentVersion&&u?.manually_confirmed_version===currentVersion;
@@ -2988,9 +2991,9 @@ function renderUpdates() {
   const statusText=message.hidden?""
     :!supported?t("Linux 版请通过替换安装包更新")
     :displayedState==="error"?t(u.error)
-    :showLatest?t("最新版本：{version}").replace("{version}",u.latest_version)
+    :latestVersion?t("最新版本：")
     :t(labels[displayedState]||labels.idle);
-  setText(message,statusText);
+  setText($("updates-status-text"),statusText);
   message.dataset.hintOverflow="";
   message.classList.toggle("error",supported&&displayedState==="error");
 }

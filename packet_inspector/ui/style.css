@@ -1457,11 +1457,13 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   font-size:var(--settings-value-size);line-height:var(--settings-label-line-height);font-variant-numeric:tabular-nums
 }
 #settings-dialog .updates-status{max-inline-size:clamp(9.75em,100% - 8.5em,28em)}
-#settings-dialog .updates-note{display:flex;align-items:center;gap:4px}
+#settings-dialog #updates-settings .settings-caption{display:flex;align-items:center;gap:4px}
+#settings-dialog #updates-message:has(>#updates-notes-open:not([hidden])){
+  display:inline-flex;align-items:center;flex:none;max-inline-size:none;overflow:visible
+}
 #settings-dialog .repository-link{
-  display:inline-grid;place-items:center;flex:none;color:inherit;border-radius:6px;
-  /* Keep a 24px hit target without increasing the description line height. */
-  inline-size:24px;block-size:24px;margin-block:-4px
+  display:inline-grid;place-items:center;flex:none;color:var(--muted);border-radius:6px;
+  inline-size:24px;block-size:24px
 }
 #settings-dialog .repository-link:hover{color:var(--ink);background:var(--bg)}
 #settings-dialog :is(#settings-close,.settings-icon-button){
@@ -1472,9 +1474,10 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .settings-icon-button svg{inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #settings-dialog .settings-icon-button[aria-busy=true] svg{display:none}
 #settings-dialog #updates-notes-open{
-  flex:none;padding:0 3px;border:0;background:transparent;white-space:nowrap;
-  font-size:var(--settings-detail-size);font-weight:550
+  flex:none;padding:0 2px;border:0;background:transparent;white-space:nowrap;
+  font-size:var(--settings-value-size);font-weight:550;font-variant-numeric:tabular-nums
 }
+#settings-dialog #updates-notes-open:lang(en){margin-inline-start:3px}
 #settings-dialog #updates-notes-open:hover{text-decoration:underline;text-underline-offset:3px}
 #updates-notes-dialog{
   inline-size:min(640px,calc(100vw - 32px));max-block-size:min(680px,calc(100dvh - 40px));
@@ -1566,9 +1569,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 @container settings-dialog (width > 390px){
   #settings-dialog #updates-settings{grid-template-columns:minmax(10rem,1fr) fit-content(70%)}
   #settings-dialog #updates-message{flex-shrink:1}
-  #settings-dialog .updates-status:has(~#updates-notes-open:not([hidden])),
-  #settings-dialog #updates-notes-open:lang(en){white-space:normal;line-height:1.25}
-  #settings-dialog #updates-notes-open:lang(en){inline-size:min-content;overflow-wrap:normal;word-break:normal}
 }
 @container settings-dialog (max-width:390px){
   #settings-dialog :is(#settings-restore,#settings-save){inline-size:68px;padding-inline:2px}

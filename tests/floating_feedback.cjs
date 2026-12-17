@@ -101,8 +101,7 @@ async function run(){
  const notesLink=updates.locator('#updates-notes-open'),notesDialog=page.locator('#updates-notes-dialog');
  const repositoryLink=updates.locator('#updates-repository');
  const feedback=updates.locator('#updates-message'),controls=updates.locator('.updates-controls');
- const checkHint=updates.locator('#updates-check-hint');
- const updateLayout=['updates-repository','updates-check-hint','settings-dialog','settings-save','settings-restore'];
+ const updateLayout=['updates-repository','settings-dialog','settings-save','settings-restore'];
  const checkUpdateAlignment=async()=>{
   const offsets=await updates.evaluate(row=>{
    const caption=row.querySelector('.settings-caption').getBoundingClientRect();
@@ -123,10 +122,8 @@ async function run(){
   assert.equal(await updates.locator('#updates-versions').textContent(),'1.0.0');
   assert.equal(await installButton.isVisible(),false);
   assert.equal(await notesLink.isVisible(),false);
-  const hintText=language==='zh'?'每 6 小时自动检查更新':'Checks every 6 hours';
-  assert(await checkHint.isVisible());
-  assert.equal(await checkHint.textContent(),hintText);
-  assert.equal(await checkButton.getAttribute('aria-describedby'),'updates-check-hint');
+  assert.equal(await updates.locator('.settings-note').count(),0);
+  assert.equal(await checkButton.getAttribute('aria-describedby'),null);
   for(const [button,label] of [[checkButton,updateLabels[language].check],[installButton,updateLabels[language].install]]){
    assert.equal((await button.textContent()).trim(),'','The controls use icons only');
     assert.equal(await button.getAttribute('data-hint'),null);
@@ -141,17 +138,15 @@ async function run(){
   assert.deepEqual(versionFont,budgetFont,'The version uses the size limit label typography');
   assert.deepEqual(statusFont,hintFont,'The update status uses the settings hint typography');
   const before=await geometry(page,['updates-check',...updateLayout]);
-  const [button,repository,hint]=before;
+  const [button,repository]=before;
   const [current]=await geometry(page,['updates-versions']);
   const [languageToggle]=await geometry(page,['language-toggle']);
   assert.equal(button[0]+button[2],languageToggle[0]+languageToggle[2],'Update actions align with the other controls on the right');
   await checkUpdateAlignment();
   assert(Math.abs(button[0]-current[0]-current[2]-6)<=1,'The check icon follows the current version');
   const title=await updates.locator('.settings-key').boundingBox();
-  assert(hint[0]===title.x&&hint[1]>=title.y+title.height,'The update description is below the title');
-  assert.equal(hint[3],16,'The update description fits on one line');
-  assert(Math.abs(repository[0]-hint[0]-hint[2]-4)<=1,'The GitHub link follows the description');
-  assert(Math.abs(repository[1]+repository[3]/2-hint[1]-hint[3]/2)<1,'The GitHub link centers on the description');
+  assert(Math.abs(repository[0]-title.x-title.width-4)<=1,'The GitHub link follows the software version title');
+  assert(Math.abs(repository[1]+repository[3]/2-title.y-title.height/2)<1,'The GitHub link centers on the title');
   assert(repository[2]>=24&&repository[3]>=24,'The GitHub link keeps a usable hit target');
   assert.equal(await repositoryLink.getAttribute('href'),'https://github.com/qzz1008-glitch/codex-request-optimizer');
   assert.equal(await repositoryLink.getAttribute('aria-label'),language==='zh'?'GitHub 仓库':'GitHub repository');
@@ -173,8 +168,7 @@ async function run(){
    assert.deepEqual(await geometry(page,[hasInstall?'updates-install':'updates-check',...updateLayout]),before,
     'The last update action stays aligned to the right edge');
    assert.equal(await notesLink.isVisible(),status==='available');
-   assert(await checkHint.isVisible());
-   assert.equal(await checkHint.textContent(),hintText);
+   assert.equal(await notesLink.textContent(),status==='available'?'1.1.0':'');
    assert(await repositoryLink.isVisible());
    await checkUpdateAlignment();
    assert.equal(await installButton.getAttribute('aria-busy'),String(installing));
@@ -183,7 +177,7 @@ async function run(){
    await noPopup(page);
    const hasFeedback=status!=='complete';
    assert.equal(await feedback.isVisible(),hasFeedback);
-   const feedbackText=await feedback.textContent();
+   const feedbackText=(await feedback.textContent()).trim();
    assert.equal(await feedback.getAttribute('title'),null);
    assert.equal(await feedback.getAttribute('data-hint-overflow'),'','Only clipped feedback needs a hint');
    const [version,result]=await geometry(page,hasFeedback?['updates-versions','updates-message']:['updates-versions']);
@@ -205,12 +199,14 @@ async function run(){
    if(status==='available'){
     assert(await installButton.locator('svg').evaluate(icon=>icon.getBBox().width>0),'The upgrade icon renders');
     assert.equal(await installButton.locator('svg circle').count(),0,'The upgrade icon has no outer ring');
-    const [notes]=await geometry(page,['updates-notes-open']);
-    assert(Math.abs(notes[0]-result[0]-result[2]-6)<=1,'The notes text follows the available version');
+    assert.equal(await notesLink.getAttribute('aria-label'),language==='zh'?'查看 1.1.0 的更新内容':'View release notes for 1.1.0');
+    assert.equal(await updates.getByText(language==='zh'?'更新内容':'Release notes',{exact:true}).count(),0);
+    const [prefix,notes]=await geometry(page,['updates-status-text','updates-notes-open']);
+    assert(Math.abs(notes[0]-prefix[0]-prefix[2])<=4,'The clickable version follows the latest version label');
     assert(await notesLink.evaluate(node=>{
      const {borderTopWidth,backgroundColor}=getComputedStyle(node);
      return borderTopWidth==='0px'&&backgroundColor==='rgba(0, 0, 0, 0)';
-    }),'Release notes look like text');
+    }),'The latest version looks like clickable text');
     assert(await controls.evaluate(node=>{
      const {left,right}=node.getBoundingClientRect(),notes=node.querySelector('#updates-notes-open');
      const priorScroll=node.scrollLeft;
@@ -218,10 +214,10 @@ async function run(){
      const bounds=notes.getBoundingClientRect();
      node.scrollLeft=priorScroll;
      return bounds.left>=left-1&&bounds.right<=right+1;
-    }),'The notes text can scroll into view on a narrow row');
+    }),'The latest version can scroll into view on a narrow row');
    }
    if(status==='current'){
-    assert.equal(await feedback.textContent(),language==='zh'?'已是最新版本。':'You are up to date.');
+    assert.equal(feedbackText,language==='zh'?'已是最新版本。':'You are up to date.');
     const {scrollWidth,clientWidth}=await feedback.evaluate(node=>({scrollWidth:node.scrollWidth,clientWidth:node.clientWidth}));
     assert.equal(scrollWidth,clientWidth,`The ${language} up-to-date message fits at ${width}px`);
    }
@@ -265,7 +261,7 @@ async function run(){
   assert.equal(await checkButton.isDisabled(),false);
   assert.deepEqual(await page.evaluate(()=>updateRequests.filter(action=>action!=='status')),['check']);cases++;
   const notesLabel=language==='zh'?'更新内容':'Release notes';
-  assert.equal(await notesLink.textContent(),notesLabel);
+  assert.equal(await notesLink.textContent(),'1.1.0');
   assert.equal(await notesDialog.isVisible(),false);
   await notesLink.press('Enter');
   await notesDialog.waitFor({state:'visible'});
@@ -330,8 +326,8 @@ async function run(){
   for(let reopen=0;reopen<2;reopen++){
    await page.evaluate(async()=>{closeSettings();await openSettings();});
    assert(await feedback.isVisible(),'an available update remains visible after reopening settings');
-   assert(await checkHint.isVisible(),'The update description remains visible after reopening settings');
-   assert((await feedback.textContent()).includes('1.1.0'));
+   assert(await notesLink.isVisible());
+   assert.equal(await notesLink.textContent(),'1.1.0');
    assert(await installButton.isVisible());
    assert.equal(await installButton.isDisabled(),false);
    assert.equal(await page.evaluate(()=>updateRequests.filter(action=>action==='check').length),1,'reopening reads cached status without another release check');cases++;
@@ -342,7 +338,7 @@ async function run(){
    await openSettings();
   });
   assert(await feedback.isVisible(),'a background release result is visible on opening settings');
-  assert((await feedback.textContent()).includes('0.10.0'));
+  assert.equal(await notesLink.textContent(),'0.10.0');
   assert.deepEqual(await page.evaluate(()=>updateRequests),['status']);
   assert(await installButton.isVisible());cases++;
   await notesLink.click();
@@ -350,6 +346,12 @@ async function run(){
   assert.equal(await notesDialog.getByRole('navigation').count(),0);
   await page.keyboard.press('Escape');
   assert.deepEqual(await page.evaluate(()=>updateRequests),['status'],'The dialog reads the cached release notes');
+  await page.evaluate(()=>{updateStatus={...cachedUpdate,state:'checking',periodic_check:true};renderUpdates();});
+  assert(await notesLink.isVisible(),'Background checks keep the cached latest version clickable');
+  assert.equal(await notesLink.textContent(),'0.10.0');
+  await page.evaluate(()=>{updateStatus.latest_version=updateStatus.current_version;renderUpdates();});
+  assert.equal(await notesLink.isVisible(),false,'A background check never links the installed version');
+  await page.evaluate(()=>{updateStatus={...cachedUpdate};renderUpdates();});
   await page.evaluate(async()=>{
    const request=window.api;
    window.api=async()=>{throw Error('offline');};
@@ -375,7 +377,7 @@ async function run(){
   assert.equal(await installButton.isVisible(),false);cases++;
   await page.evaluate(async()=>{closeSettings();cachedUpdate={state:'current',current_version:'1.1.0',latest_version:'1.1.0'};updateStatus=null;await openSettings();});
   assert.equal(await feedback.isVisible(),false,'a background up-to-date result is hidden when settings open');
-  assert.equal(await feedback.textContent(),'');
+  assert.equal((await feedback.textContent()).trim(),'');
   assert.equal(await checkButton.isDisabled(),false);
   assert.equal(await installButton.isVisible(),false);
   await checkButton.click();
@@ -385,7 +387,7 @@ async function run(){
    await loadUpdates();
   });
   assert(await feedback.isVisible(),'a manual up-to-date result is visible after polling');
-  assert.equal(await feedback.textContent(),language==='zh'?'已是最新版本。':'You are up to date.');
+  assert.equal((await feedback.textContent()).trim(),language==='zh'?'已是最新版本。':'You are up to date.');
   assert.equal(await checkButton.isDisabled(),false);
   assert.equal(await installButton.isVisible(),false);cases++;
   await page.evaluate(async()=>{
