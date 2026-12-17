@@ -178,13 +178,37 @@ class UsageStreamTests(unittest.TestCase):
         self.assertGreater(len(body), 1000000)
         self.assertLess(len(wire), TRIGGER_BYTES)
         self.assertIsNone(request_size(body, {}, "POST", "/responses", len(wire)))
-        self.assertEqual(request_size(body, {}, "POST", "/responses", 950000), 950000)
+        self.assertEqual(TRIGGER_BYTES, 980_000)
+        self.assertIsNone(request_size(body, {}, "POST", "/responses", 950000))
+        self.assertEqual(request_size(body, {}, "POST", "/responses", 980000), 980000)
         self.assertEqual(request_size(body, {}, "POST", "/responses", 1000000), 1000000)
-        self.assertIsNone(request_size(body, {}, "POST", "/responses", 949999))
-        self.assertIsNone(request_size(body, {}, "POST", "/responses", 79_999, 100_000))
-        self.assertEqual(request_size(body, {}, "POST", "/responses", 80_000, 100_000), 80_000)
         self.assertIsNone(request_size(request_body(kind="compaction"), {}, "POST", "/responses", 1000000))
         self.assertIsNone(request_size(body, {}, "POST", "/responses/compact", 1000000))
+
+    def test_prediction_boundaries_for_normal_and_pending_histories(self):
+        body = request_body(text_bytes=32)
+        for budget, normal, first, repeated in (
+                (50_001, 45_001, 35_001, 30_001),
+                (100_000, 90_000, 70_000, 60_000),
+                (150_000, 135_000, 106_875, 92_500),
+                (200_000, 180_000, 145_001, 126_668),
+                (250_000, 225_000, 184_375, 162_500),
+                (250_001, 225_001, 184_376, 162_501),
+                (300_000, 275_000, 225_000, 200_000),
+                (400_000, 375_000, 325_000, 300_000),
+                (500_000, 475_000, 425_000, 400_000),
+                (500_001, 475_002, 425_002, 400_001),
+                (600_000, 576_000, 530_000, 500_000),
+                (700_000, 677_000, 635_000, 600_000),
+                (800_000, 778_000, 740_000, 700_000),
+                (900_000, 879_000, 845_000, 800_000),
+                (1_000_000, 980_000, 950_000, 900_000),
+                (2_000_000, 1_980_000, 1_950_000, 1_900_000)):
+            for count, threshold in enumerate((normal, first, repeated, repeated)):
+                with self.subTest(budget=budget, count=count):
+                    args = (body, {}, "POST", "/responses")
+                    self.assertIsNone(request_size(*args, threshold - 1, budget, overflow_count=count))
+                    self.assertEqual(request_size(*args, threshold, budget, overflow_count=count), threshold)
 
     def test_missing_original_usage_never_displays_client_override(self):
         reader = TokenWindows()
@@ -256,8 +280,8 @@ class UsageRelayTests(unittest.TestCase):
             client.close()
 
     def test_one_switch_persists_both_protections_and_derives_the_threshold(self):
-        for enabled, budget, threshold in ((False, 1_000_000, 950_000), (True, 700_000, 650_000),
-                                           (True, 200_000, 163_334), (True, 950_000, 900_000)):
+        for enabled, budget, threshold in ((False, 1_000_000, 980_000), (True, 700_000, 677_000),
+                                           (True, 200_000, 180_000), (True, 950_000, 929_500)):
             status, result = self.api({"packet_size_protection_enabled": enabled, "budget_bytes": budget})
             self.assertEqual(status, 200)
             for key in ("packet_size_protection_enabled", "overflow_compaction_enabled", "native_compact_trigger_enabled"):
@@ -270,7 +294,7 @@ class UsageRelayTests(unittest.TestCase):
             self.assertNotIn("native_compact_trigger_enabled", saved)
 
     def test_custom_budget_takes_effect_on_next_request_and_disable_stops_both(self):
-        body = request_body(text_bytes=1_300_000)
+        body = request_body(text_bytes=1_324_000)
         for budget, enabled, expected_input in ((700000, True, REPORTED_INPUT_TOKENS), (800000, True, USAGE["input_tokens"]),
                                                (600000, False, USAGE["input_tokens"])):
             self.assertEqual(self.api({"packet_size_protection_enabled": enabled, "budget_bytes": budget})[0], 200)
@@ -288,9 +312,9 @@ class UsageRelayTests(unittest.TestCase):
         self.server.settings["auto_detect_providers"] = True
         small = request_body(text_bytes=69_000).ljust(69_999)
         original_80k = request_body(text_bytes=79_000).ljust(80_000)
-        # These compress to about 75 KB and 85 KB, on opposite sides of prediction.
-        medium = request_body(text_bytes=148_000)
-        large = request_body(text_bytes=168_000)
+        # These compress to about 85 KB and 93 KB, on opposite sides of prediction.
+        medium = request_body(text_bytes=168_000)
+        large = request_body(text_bytes=182_000)
         samples = ((True, small, [16], False), (True, original_80k, [16], False),
                    (True, medium, [16], False), (True, large, [16], True),
                    (True, small, [16], False), (True, large, [16], True),
@@ -300,7 +324,7 @@ class UsageRelayTests(unittest.TestCase):
                     "zstandard.ZstdCompressor", wraps=zstandard.ZstdCompressor) as compressor:
                 status, settings = self.api({"auto_zstd_level_enabled": auto, "budget_bytes": 100_000, "zstd_level": 1})
                 self.assertEqual(status, 200)
-                self.assertEqual(settings["native_compact_trigger_bytes"], 80_000)
+                self.assertEqual(settings["native_compact_trigger_bytes"], 90_000)
                 client, response = self.post(raw)
                 try:
                     self.assertEqual(response.status, 200)
@@ -316,7 +340,7 @@ class UsageRelayTests(unittest.TestCase):
                 if not predicted:
                     self.assertIsNone(meta.get("usage_override_request_bytes"))
                 self.assertEqual(meta.get("usage_override_applied", False), predicted)
-                self.assertEqual(meta["transport_wire_bytes"] >= 80_000, predicted)
+                self.assertEqual(meta["transport_wire_bytes"] >= 90_000, predicted)
                 expected = REPORTED_INPUT_TOKENS if predicted else USAGE["input_tokens"]
                 self.assertEqual(result["response"]["usage"]["input_tokens"], expected)
 
@@ -329,11 +353,12 @@ class UsageRelayTests(unittest.TestCase):
         body = json.dumps({'input': a + b + a}).encode()
         fast_size = len(zstandard.ZstdCompressor(level=1).compress(body))
         high_size = len(zstandard.ZstdCompressor(level=16).compress(body))
-        budget = fast_size + 50000  # The fast pass is exactly at the predictive threshold.
+        budget = fast_size + 50000  # The fast pass is at the high-level retry threshold.
         self.assertLess(high_size, fast_size)
         self.assertEqual(self.api({'auto_zstd_level_enabled': True, 'budget_bytes': budget})[0], 200)
         self.server.settings['auto_detect_providers'] = True
-        still_large = json.dumps({'input': base64.b64encode(rng.randbytes(915000)).decode()}).encode()
+        below_prediction = json.dumps({'input': base64.b64encode(rng.randbytes(915000)).decode()}).encode()
+        still_large = json.dumps({'input': base64.b64encode(rng.randbytes(940000)).decode()}).encode()
         large_sizes = {level: len(zstandard.ZstdCompressor(level=level).compress(still_large)) for level in (1, 16)}
         self.assertGreaterEqual(min(large_sizes.values()), fast_size)
         self.assertLessEqual(max(large_sizes.values()), budget)
@@ -342,6 +367,7 @@ class UsageRelayTests(unittest.TestCase):
         samples = ((b'{"input":"initial small context"}', 0, [], None, real_tokens),
                    (body, 1, [1, 16], 16, real_tokens),
                    (body, 17, [16], 16, real_tokens),
+                   (below_prediction, 17, [16], 16, real_tokens),
                    (still_large, 17, [16], 16, REPORTED_INPUT_TOKENS),
                    (b'{"input":"native compacted context"}', 0, [], None, real_tokens),
                    (still_large, 1, [1, 16], selected_level, REPORTED_INPUT_TOKENS))
@@ -388,12 +414,12 @@ class UsageRelayTests(unittest.TestCase):
             self.assertGreater(packet["overflow_original_wire_bytes"], 700000)
             final = packet["overflow_final_wire_bytes"]
             self.assertLessEqual(final, 700000)
-            self.assertGreaterEqual(final, 625000)
+            self.assertGreaterEqual(final, 635000)
             self.assertEqual(packet["overflow_pending_count"], 1)
             self.assertEqual(packet["overflow_cache_hit"], cached)
             self.assertEqual(packet["overflow_compaction_calls"] > 0, not cached)
             self.assertEqual(packet.get("usage_override_request_bytes"), final if cached else None)
-            self.assertEqual(packet.get("usage_override_trigger_bytes"), 625000 if cached else None)
+            self.assertEqual(packet.get("usage_override_trigger_bytes"), 635000 if cached else None)
             self.assertEqual(bool(packet.get("usage_override_applied")), cached)
             self.assertEqual(packet["upstream_usage"], USAGE)
             items.append(message("next", 100))
@@ -403,7 +429,7 @@ class UsageRelayTests(unittest.TestCase):
         self.server.settings["auto_detect_providers"] = True
         self.assertEqual(self.api({"auto_zstd_level_enabled": True, "budget_bytes": 100_000})[0], 200)
         items = [message(i, 30_000) for i in range(12)]
-        # The first rebuilt window still exceeds 80 KB. Only a later request
+        # The first rebuilt window still exceeds 90 KB. Only a later request
         # can trigger prediction. A second overflow lowers the threshold again.
         for index, (extra, count, fresh, threshold) in enumerate((
                 (0, 1, True, None), (100, 1, False, 70_000), (30_000, 2, True, None),
@@ -425,7 +451,7 @@ class UsageRelayTests(unittest.TestCase):
             final = packet["overflow_final_wire_bytes"]
             self.assertLessEqual(final, 100_000)
             if index == 0:
-                self.assertGreater(final, 80_000)
+                self.assertGreater(final, 90_000)
             if index == 5:
                 self.assertLess(final, 70_000)
             self.assertEqual(packet.get("usage_override_trigger_bytes"), threshold)
@@ -454,13 +480,13 @@ class UsageRelayTests(unittest.TestCase):
         with patch.object(self.server, "sync_providers"):
             self.server.worker_control({"action": "activate", "maintenance": False})
         self.assertTrue(self.server.settings["packet_size_protection_enabled"])
-        self.assertEqual(self.server.status()["native_compact_trigger_bytes"], 670000)
+        self.assertEqual(self.server.status()["native_compact_trigger_bytes"], 697200)
         saved = json.loads(self.server.settings_path.read_text(encoding="utf8"))
         self.assertNotIn("overflow_compaction_enabled", saved)
         self.assertNotIn("native_compact_trigger_enabled", saved)
 
     def test_live_stream_keeps_delta_and_right_panel_uses_original_usage(self):
-        body = request_body()
+        body = request_body(text_bytes=1_910_000)
         client, response = self.post(body, {"X-Test-Hold": "1", "X-Test-Missing-Type": "1"})
         try:
             self.assertEqual(response.read(len(DELTA)), DELTA)
@@ -555,7 +581,7 @@ class ProtectionMigrationTests(unittest.TestCase):
                     saved = json.loads(server.settings_path.read_text(encoding="utf8"))
                     self.assertNotIn("overflow_compaction_enabled", saved)
                     self.assertNotIn("native_compact_trigger_enabled", saved)
-                    self.assertEqual(server.status()["native_compact_trigger_bytes"], 700000)
+                    self.assertEqual(server.status()["native_compact_trigger_bytes"], 727500)
                 finally:
                     server.server_close()
 

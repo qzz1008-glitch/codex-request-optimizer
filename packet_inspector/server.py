@@ -59,7 +59,7 @@ from .network_diagnostics import NetworkDiagnostics, DiagnosticHTTPHandler, Diag
 from .proxy_settings import MAX_PROXY_SETTINGS_BYTES, ProxySettings, SelectedProxyHandler, system_proxies
 from .proxy_test import ProxyTester
 from .loopback_proxy import repair_loopback_proxy
-from .size_thresholds import DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES, trigger_threshold
+from .size_thresholds import DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES, compression_target, trigger_threshold
 from .usage_trigger import raw_chunks, request_size as usage_trigger_size
 from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
                        remaining_compaction_time)
@@ -1869,7 +1869,7 @@ class Handler(BaseHTTPRequestHandler):
             last_attempted_level = encoded.attempted_zstd_level
             first_wire_bytes = len(encoded.body)
             if (auto_eligible and zstd_level == MIN_ZSTD_LEVEL and last_attempted_level != AUTO_ZSTD_HIGH_LEVEL
-                    and first_wire_bytes >= trigger_threshold(budget)):
+                    and first_wire_bytes >= compression_target(budget)):
                 high = encode_transport(AUTO_ZSTD_HIGH_LEVEL)
                 last_attempted_level = high.attempted_zstd_level
                 if len(high.body) < first_wire_bytes:

@@ -2,8 +2,8 @@
 
 SMALL_BUDGET_BYTES = 100_000
 DEFAULT_BUDGET_BYTES = 1_000_000
-TOKEN_HEADROOM_BYTES = 50_000
-MIN_BUDGET_BYTES = TOKEN_HEADROOM_BYTES + 1
+MIN_BUDGET_BYTES = 50_001
+PREDICTION_BREAKPOINT_BYTES = 500_000
 # Ordinary Responses only. Image requests have their own automatic level.
 HIGH_ONLY_MAX_BYTES = 150_000
 SKIP_FAST_MAX_BYTES = 500_000
@@ -20,15 +20,16 @@ def _small_budget_threshold(budget_bytes, small_percent, default_percent):
     return budget_bytes - min(headroom, max_headroom)
 
 
-def _prediction_reserve(budget_bytes):
+def compression_target(budget_bytes):
+    """Keep the original fast-to-high zstd threshold and reference image target."""
     if budget_bytes >= DEFAULT_BUDGET_BYTES:
-        return TOKEN_HEADROOM_BYTES
-    return budget_bytes - _small_budget_threshold(budget_bytes, 80, 95)
+        return budget_bytes - 50_000
+    return _small_budget_threshold(budget_bytes, 80, 95)
 
 
-def _extra_reserve(reserve, overflow_count):
-    # Each unsynchronized overflow adds half the initial margin, up to double.
-    return reserve * min(2, overflow_count) // 2
+def _extra_reserve(compression_margin, overflow_count):
+    # Preserve the existing compression curve even as prediction moves later.
+    return compression_margin * min(2, overflow_count) // 2
 
 
 def auto_zstd_threshold(budget_bytes, overflow_count=0, *, image_request=False):
@@ -38,9 +39,25 @@ def auto_zstd_threshold(budget_bytes, overflow_count=0, *, image_request=False):
              else _small_budget_threshold(budget_bytes, 70, 90))
     if image_request or not overflow_count:
         return start
-    return start - _extra_reserve(_prediction_reserve(budget_bytes), overflow_count)
+    return start - _extra_reserve(budget_bytes - compression_target(budget_bytes), overflow_count)
+
+
+def _large_budget_reserve(budget_bytes, at_500_kb, at_1_mb):
+    """Interpolate bytes of headroom from 500 KB to 1 MB, then hold constant."""
+    span = DEFAULT_BUDGET_BYTES - PREDICTION_BREAKPOINT_BYTES
+    offset = min(budget_bytes, DEFAULT_BUDGET_BYTES) - PREDICTION_BREAKPOINT_BYTES
+    return at_500_kb + (at_1_mb - at_500_kb) * offset // span
 
 
 def trigger_threshold(budget_bytes, overflow_count=0):
-    reserve = _prediction_reserve(budget_bytes)
-    return budget_bytes - reserve - _extra_reserve(reserve, overflow_count)
+    """Final upload size that requests native compaction on an eligible turn."""
+    if not overflow_count:
+        if budget_bytes <= PREDICTION_BREAKPOINT_BYTES:
+            return budget_bytes - min(budget_bytes // 10, 25_000)
+        return budget_bytes - _large_budget_reserve(budget_bytes, 25_000, 20_000)
+    if overflow_count == 1 and budget_bytes > PREDICTION_BREAKPOINT_BYTES:
+        return budget_bytes - _large_budget_reserve(budget_bytes, 75_000, 50_000)
+    # Smaller budgets after one overflow and all budgets after two keep
+    # the existing thresholds tied to the compression margin.
+    target = compression_target(budget_bytes)
+    return target - _extra_reserve(budget_bytes - target, overflow_count)

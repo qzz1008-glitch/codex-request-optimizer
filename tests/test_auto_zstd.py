@@ -12,7 +12,7 @@ import zstandard
 from packet_inspector.analyzer import encode
 from packet_inspector.overflow import encode_changed_info
 from packet_inspector.server import InspectorServer
-from packet_inspector.size_thresholds import auto_zstd_threshold, trigger_threshold
+from packet_inspector.size_thresholds import auto_zstd_threshold, compression_target, trigger_threshold
 from packet_inspector.transport import prepare_request_info
 from packet_inspector.compression_policy import CompressionPolicy, select_phase
 from packet_inspector.storage import Store
@@ -21,7 +21,7 @@ from tests import test_packet_inspector as fixtures
 
 class PhaseSelectionTests(unittest.TestCase):
     def test_adaptive_thresholds_round_up_and_bound_the_reserved_space(self):
-        for budget, compression, prediction in (
+        for budget, compression, target in (
             (50_001, 0, 40_001), (100_000, 0, 80_000),
             (200_000, 144_445, 163_334), (300_000, 223_334, 250_000),
             (450_000, 350_000, 400_000), (500_000, 400_000, 450_000),
@@ -30,7 +30,7 @@ class PhaseSelectionTests(unittest.TestCase):
         ):
             with self.subTest(budget=budget):
                 self.assertEqual(auto_zstd_threshold(budget), compression)
-                self.assertEqual(trigger_threshold(budget), prediction)
+                self.assertEqual(compression_target(budget), target)
                 if compression:
                     self.assertEqual(select_phase(17, compression - 1, budget), 0)
                 self.assertEqual(select_phase(0, compression, budget), 17 if budget <= 500_000 else 1)
@@ -47,9 +47,11 @@ class PhaseSelectionTests(unittest.TestCase):
 
     def test_unsynced_overflows_lower_both_thresholds_with_a_floor(self):
         for budget, starts, triggers in (
-            (100_000, [0, 0, 0], [80_000, 70_000, 60_000]),
-            (300_000, [223_334, 198_334, 173_334], [250_000, 225_000, 200_000]),
-            (1_000_000, [900_000, 875_000, 850_000], [950_000, 925_000, 900_000]),
+            (100_000, [0, 0, 0], [90_000, 70_000, 60_000]),
+            (300_000, [223_334, 198_334, 173_334], [275_000, 225_000, 200_000]),
+            (500_000, [400_000, 375_000, 350_000], [475_000, 425_000, 400_000]),
+            (700_000, [600_000, 575_000, 550_000], [677_000, 635_000, 600_000]),
+            (1_000_000, [900_000, 875_000, 850_000], [980_000, 950_000, 900_000]),
         ):
             for count in (0, 1, 2, 3, 50):
                 self.assertEqual(auto_zstd_threshold(budget, count), starts[min(count, 2)])

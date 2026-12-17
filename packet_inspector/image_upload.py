@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from .analyzer import JsonBytes, decode_body, encode
 from .request_types import is_json_image_request
 from .transport import prepare_request_info
-from .size_thresholds import trigger_threshold
+from .size_thresholds import compression_target
 
 MAX_PIXELS = 32_000_000
 MIN_LONG_SIDE = 256
@@ -133,7 +133,7 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
         return prepared, {}
     started = time.monotonic()
     metrics = {"image_upload_optimized":False, "image_upload_iterations":0,
-               "image_upload_before_bytes":len(prepared.body), "image_upload_target_bytes":trigger_threshold(budget_bytes)}
+               "image_upload_before_bytes":len(prepared.body), "image_upload_target_bytes":compression_target(budget_bytes)}
     images = []
     try:
         decoded = decode_body(raw, encoding)
