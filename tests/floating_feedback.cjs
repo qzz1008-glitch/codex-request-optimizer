@@ -288,6 +288,18 @@ async function run(){
    }
    if(width>=1120)assert(await controls.evaluate(node=>node.scrollWidth===node.clientWidth),'The desktop update row fits without scrolling');
   }
+  const positions=await page.evaluate(()=>{
+   const show=(state,download_percent)=>{
+    updateStatus={state,current_version:'1.0.0',download_percent};
+    renderUpdates();
+    return $('updates-versions').getBoundingClientRect().left;
+   };
+   const active=[0,1,9,10,37,99,100,undefined].map(percent=>show('downloading',percent));
+   active.push(show('upgrading'));
+   return {active,complete:show('complete')};
+  });
+  assert.equal(new Set(positions.active).size,1,`The version stays fixed through download and installation in ${language} at ${width}px`);
+  assert.equal(positions.complete,current[0],'Completion releases the progress space');
   if(width===320){
    await page.evaluate(()=>{updateStatus={state:'idle',current_version:'1.0.0-'+'prerelease'.repeat(10)};renderUpdates();});
    assert(await controls.evaluate(node=>node.scrollWidth===node.clientWidth),'A long version leaves room for both icons');

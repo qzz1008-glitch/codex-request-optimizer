@@ -3029,6 +3029,7 @@ function renderUpdates() {
   const message=$("updates-message");
   const showCurrent=!!manualUpdateCheck?.timer&&u?.manually_confirmed_version===currentVersion;
   const percent=updateBusy?0:u?.download_percent;
+  const downloadLabel=value=>t("正在下载 {percent}%").replace("{percent}",value);
   message.hidden=supported&&(
     !displayedState||["idle","complete"].includes(displayedState)||(displayedState==="current"&&!showCurrent)
   );
@@ -3037,9 +3038,14 @@ function renderUpdates() {
     :displayedState==="error"?t(u.error)
     :latestVersion?t("最新版本：")
     :displayedState==="downloading"&&Number.isInteger(percent)&&percent>=0&&percent<=100
-      ?t("正在下载 {percent}%").replace("{percent}",percent)
+      ?downloadLabel(percent)
     :t(labels[displayedState]||labels.idle);
-  setText($("updates-status-text"),statusText);
+  const status=$("updates-status-text");
+  if(supported&&installing){
+    const labelsByLine=[downloadLabel(100),t(labels.downloading),t(labels.upgrading)].join("\n");
+    if(status.dataset.progressLabels!==labelsByLine)status.dataset.progressLabels=labelsByLine;
+  }else delete status.dataset.progressLabels;
+  setText(status,statusText);
   message.dataset.hintOverflow="";
   message.classList.toggle("error",supported&&displayedState==="error");
   if(before?.width&&before.left!==version.getBoundingClientRect().left)
