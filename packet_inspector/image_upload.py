@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from .analyzer import JsonBytes, decode_body, encode
 from .request_types import is_json_image_request
 from .transport import prepare_request_info
-from .usage_trigger import trigger_threshold
+from .size_thresholds import trigger_threshold
 
 MAX_PIXELS = 32_000_000
 MIN_LONG_SIDE = 256

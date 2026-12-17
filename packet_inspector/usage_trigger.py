@@ -8,18 +8,12 @@ from urllib.parse import urlsplit
 from .analyzer import classify_request, decode_body
 from .response_usage import compact_usage, token_values
 from .response_events import SSEBuffer, response_media_type, sse_fields, sse_payload
+from .size_thresholds import DEFAULT_BUDGET_BYTES, trigger_threshold
 
-DEFAULT_BUDGET_BYTES = 1_000_000
-TOKEN_HEADROOM_BYTES = 50_000
-MIN_BUDGET_BYTES = TOKEN_HEADROOM_BYTES + 1
-TRIGGER_BYTES = DEFAULT_BUDGET_BYTES - TOKEN_HEADROOM_BYTES
+TRIGGER_BYTES = trigger_threshold(DEFAULT_BUDGET_BYTES)
 # Client-only compaction signal, independent of the upload budget and real usage.
 REPORTED_INPUT_TOKENS = 9_999_999
 MAX_EVENT_BYTES = 4 * 1024 * 1024
-
-
-def trigger_threshold(budget_bytes):
-    return budget_bytes - TOKEN_HEADROOM_BYTES
 
 
 def request_size(body, headers, method, path, wire_bytes, budget_bytes=DEFAULT_BUDGET_BYTES):

@@ -59,8 +59,8 @@ from .network_diagnostics import NetworkDiagnostics, DiagnosticHTTPHandler, Diag
 from .proxy_settings import MAX_PROXY_SETTINGS_BYTES, ProxySettings, SelectedProxyHandler, system_proxies
 from .proxy_test import ProxyTester
 from .loopback_proxy import repair_loopback_proxy
-from .usage_trigger import (raw_chunks, request_size as usage_trigger_size,
-                            trigger_threshold, DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES)
+from .size_thresholds import DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES, trigger_threshold
+from .usage_trigger import raw_chunks, request_size as usage_trigger_size
 from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
                        remaining_compaction_time)
 from .image_config import IMAGE_MODES, LEGACY_IMAGE_WORKER_HEADER, ImageToolConfig, image_mode

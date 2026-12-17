@@ -2,6 +2,7 @@
 from urllib.parse import urlsplit
 from typing import NamedTuple
 from .request_types import is_json_image_request
+from .size_thresholds import auto_zstd_threshold
 
 DEFAULT_ZSTD_LEVEL = 3
 MIN_ZSTD_LEVEL = 1
@@ -46,7 +47,7 @@ def select_zstd_level(encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
 
 
 def below_auto_zstd_threshold(body_bytes, budget_bytes):
-    return body_bytes * 100 < budget_bytes * 90
+    return body_bytes < auto_zstd_threshold(budget_bytes)
 
 
 def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,

@@ -200,6 +200,7 @@ class ImageUploadTests(unittest.TestCase):
         raw = json.dumps({"images":[{"image_url":uri}],"prompt":"test"}).encode()
         original = prepare_request_info(raw,HEADERS,"POST",PATH,"zstd",6)
         result, metrics = optimize_image_request(raw,HEADERS,PATH,original,budget_bytes=100_000,zstd_level=6)
+        self.assertEqual(metrics["image_upload_target_bytes"],80_000)
         self.assertEqual(metrics["image_upload_iterations"],1)
         self.assertEqual(metrics["image_upload_outcome"],"over_budget")
         self.assertGreater(len(result.body),100_000)

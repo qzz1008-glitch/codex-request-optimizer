@@ -12,6 +12,7 @@ import zstandard
 from packet_inspector.analyzer import encode
 from packet_inspector.overflow import encode_changed_info
 from packet_inspector.server import InspectorServer
+from packet_inspector.size_thresholds import auto_zstd_threshold, trigger_threshold
 from packet_inspector.transport import prepare_request_info
 from packet_inspector.compression_policy import CompressionPolicy, select_phase
 from packet_inspector.storage import Store
@@ -19,6 +20,20 @@ from tests import test_packet_inspector as fixtures
 
 
 class PhaseSelectionTests(unittest.TestCase):
+    def test_adaptive_thresholds_round_up_and_bound_the_reserved_space(self):
+        for budget, compression, prediction in (
+            (50_001, 35_001, 40_001), (100_000, 70_000, 80_000),
+            (200_000, 144_445, 163_334), (300_000, 223_334, 250_000),
+            (450_000, 350_000, 400_000), (500_000, 400_000, 450_000),
+            (700_000, 600_000, 650_000), (1_000_000, 900_000, 950_000),
+            (1_000_001, 900_001, 950_001), (2_000_000, 1_800_000, 1_950_000),
+        ):
+            with self.subTest(budget=budget):
+                self.assertEqual(auto_zstd_threshold(budget), compression)
+                self.assertEqual(trigger_threshold(budget), prediction)
+                self.assertEqual(select_phase(17, compression - 1, budget), 0)
+                self.assertEqual(select_phase(0, compression, budget), 1)
+
     def test_unknown_session_uses_fixed_initial_threshold_after_small_body_check(self):
         for raw, expected in ((899999, 0), (900000, 1), (1499999, 1), (1500000, 17), (2000000, 17)):
             with self.subTest(raw=raw):
@@ -56,15 +71,15 @@ class CompressionPolicyTests(unittest.TestCase):
     def test_high_phase_does_not_drop_when_high_compression_reduces_wire_size(self):
         fast = self.begin()
         self.assertEqual(fast.phase, 1)
-        self.assertEqual(self.policy.finish(self.key, fast, 900, 1000), 17)
+        self.assertEqual(self.policy.finish(self.key, fast, 700, 1000), 17)
         for wire in (850, 800, 700, 100):
             high = self.begin()
             self.assertEqual(high.phase, 17)
             self.assertEqual(self.policy.finish(self.key, high, wire, 1000), 17)
         # A larger budget alone does not release a still-large raw context.
         self.assertEqual(self.begin(raw=10000, budget=2000).phase, 17)
-        self.assertEqual(self.begin(raw=899).phase, 0)
-        self.assertEqual(self.begin(raw=900).phase, 1)
+        self.assertEqual(self.begin(raw=699).phase, 0)
+        self.assertEqual(self.begin(raw=700).phase, 1)
         for key in (('upstream', 'child'), ('other-upstream', 'session')):
             self.assertEqual(self.begin(key=key).phase, 1)
             self.assertEqual(self.begin(raw=500, key=key).phase, 0)
@@ -90,7 +105,7 @@ class CompressionPolicyTests(unittest.TestCase):
         self.assertEqual((decision.previous_phase, decision.phase, decision.level), (17, 17, 16))
         self.assertEqual(self.policy.finish(self.key, decision, 100, 1000), 17)
         self.assertEqual(self.begin().level, 16)
-        self.assertEqual(self.begin(raw=899).phase, 0)
+        self.assertEqual(self.begin(raw=699).phase, 0)
         self.assertEqual(self.begin().level, 1)
 
     def test_late_old_requests_cannot_relock_or_release_a_newer_phase(self):
@@ -168,8 +183,8 @@ class CompressionPolicyTests(unittest.TestCase):
                     if active:
                         self.assertEqual(self.policy.begin(key, ticket, 1500000, 1000).phase, 17)
                     packet = self.record(key, relay_auto_zstd_ticket=ticket, relay_auto_zstd_next_phase=17,
-                                         relay_auto_zstd_budget_bytes=1000, image_isolation_decoded_after=890,
-                                         transport_content_encoding='identity', outbound_wire_bytes=890)
+                                         relay_auto_zstd_budget_bytes=1000, image_isolation_decoded_after=699,
+                                         transport_content_encoding='identity', outbound_wire_bytes=699)
                     self.assertEqual(self.store.get(packet, content=True)[1] is not None, details)
                     self.assertEqual(self.policy.level(key, 1500000, 1000), 1)
                     decision = self.begin(raw=1500000, key=key)
@@ -179,7 +194,7 @@ class CompressionPolicyTests(unittest.TestCase):
                     self.assertEqual(self.begin(raw=1500000, key=key).phase, 17)
 
     def test_legacy_history_uses_rewritten_size_without_a_saved_next_phase(self):
-        for rewritten, wire, level, expected in ((890, 890, None, 0), (900, 400, 16, 17)):
+        for rewritten, wire, level, expected in ((699, 699, None, 0), (700, 400, 16, 17)):
             with self.subTest(rewritten=rewritten):
                 key = ('upstream', f'legacy-image-{rewritten}')
                 self.record(key, image_isolation_decoded_after=rewritten, outbound_wire_bytes=wire,
@@ -191,9 +206,9 @@ class CompressionPolicyTests(unittest.TestCase):
     def test_legacy_summary_sizes_and_high_grade_recover_without_details_or_age_limit(self):
         self.store.configure_limits(512 * 1024**2, 2000, 0)
         cases = [
-            ({'relay_zstd_level': 17, 'outbound_wire_bytes': 850}, 17),
-            ({'relay_zstd_level': 16, 'outbound_wire_bytes': 850}, 17),
-            ({'relay_zstd_level': 1, 'outbound_wire_bytes': 900}, 17),
+            ({'relay_zstd_level': 17, 'outbound_wire_bytes': 650}, 17),
+            ({'relay_zstd_level': 16, 'outbound_wire_bytes': 650}, 17),
+            ({'relay_zstd_level': 1, 'outbound_wire_bytes': 700}, 17),
             ({'transport_content_encoding': 'zstd', 'transport_zstd_level': 17,
               'overflow_compaction_calls': 1, 'overflow_original_wire_bytes': 850,
               'outbound_wire_bytes': 100, 'relay_zstd_level': None}, 17),
@@ -203,7 +218,7 @@ class CompressionPolicyTests(unittest.TestCase):
             ({'overflow_compaction_calls': 1, 'overflow_original_wire_bytes': 950,
               'outbound_wire_bytes': 100, 'relay_zstd_level': None}, 17),
             ({'usage_override_request_bytes': 950, 'outbound_wire_bytes': 100}, 17),
-            ({'outbound_wire_bytes': 850}, 1),
+            ({'outbound_wire_bytes': 699}, 1),
         ]
         for index, (fields, expected) in enumerate(cases):
             with self.subTest(fields=fields):
@@ -244,7 +259,7 @@ class CompressionPolicyTests(unittest.TestCase):
     def test_current_small_original_releases_a_recovered_high_phase(self):
         key = ('upstream', 'compacted-history')
         self.record(key, relay_auto_zstd_next_phase=17)
-        decision = self.begin(raw=899, key=key)
+        decision = self.begin(raw=699, key=key)
         self.assertEqual((decision.previous_phase, decision.phase), (17, 0))
         self.assertEqual(self.begin(key=key).phase, 1)
 
@@ -278,8 +293,7 @@ class AutomaticTransportTests(unittest.TestCase):
 
     def test_current_original_size_takes_priority_at_the_strict_configured_boundary(self):
         empty_size = len(encode({'input': ''}))
-        for budget in (1000, 1753, 200000):
-            boundary = (budget * 90 + 99) // 100
+        for budget, boundary in ((1000, 700), (1753, 1228), (100_000, 70_000), (200_000, 144_445)):
             for size in (boundary - 1, boundary):
                 raw = encode({'input': 'x' * (size - empty_size)})
                 for level in (1, 16):
@@ -364,7 +378,7 @@ class AutomaticTransportTests(unittest.TestCase):
             self.assertIsNone(result.zstd_level)
 
     def test_rebuilt_bodies_use_the_selected_mode_and_report_the_actual_level(self):
-        raw = encode({'input': 'retained ' * 10000})
+        raw = encode({'input': 'retained ' * 8000})
         for budget in (100000, 110000):
             for level in (1, 16):
                 with self.subTest(budget=budget, level=level):
@@ -544,7 +558,7 @@ class AutomaticRelayTests(unittest.TestCase):
             self.assertEqual([call.kwargs['level'] for call in compressor.call_args_list], [1, 16])
         self.assertEqual(len(self.up.requests), before + 1)
         uploaded = self.up.requests[-1]['body']
-        self.assertLess(len(uploaded), budget * 9 // 10)
+        self.assertLess(len(uploaded), auto_zstd_threshold(budget))
         self.assertEqual(zstandard.ZstdDecompressor().decompress(uploaded), raw)
         meta, _ = self.latest()
         self.assertGreater(meta['relay_auto_zstd_fast_wire_bytes'], budget)
