@@ -166,6 +166,7 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
   --packet-marker-width:4px;
 }
 .packet-table tbody tr{--row-bg:var(--panel);--row-hover:var(--surface-hover,#f4f7fc);cursor:pointer;background:var(--row-bg);transition:background-color .12s ease}
+.packet-table tbody tr.request-compressing{--row-bg:var(--surface-purple,#f3edff);--row-hover:var(--surface-purple-active,#e9ddff)}
 .packet-table tbody tr.request-waiting{--row-bg:var(--surface-warning,#fff9e9);--row-hover:var(--surface-warning-hover,#fff1cd)}
 .packet-table tbody tr.request-streaming{--row-bg:var(--surface-info,#edf5ff);--row-hover:var(--surface-info-hover,#dfedff)}
 .packet-table tbody tr.request-complete{--row-bg:var(--surface-success,#f0f8f2);--row-hover:var(--surface-success-hover,#e2f1e6)}
@@ -492,6 +493,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .trend-tooltip{display:flex;align-items:baseline;gap:9px;padding:5px 10px;color:var(--muted)}
 .trend-tooltip strong{font-size:13px;font-weight:600;color:var(--ink)}
+#trend-size-tooltip{display:grid;grid-template-columns:auto auto;row-gap:0}
+#trend-size-tooltip strong{text-align:end}
 .trend-time-tooltip{border-radius:7px;padding:3px 8px;font-size:11px;line-height:16px}
 .image-path-item{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:4px 0}
 .image-path-name{flex:1;min-width:0;color:var(--ink);font:12px/1.6 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}

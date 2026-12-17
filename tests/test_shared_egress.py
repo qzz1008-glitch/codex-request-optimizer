@@ -129,7 +129,12 @@ class SharedEgressTests(unittest.TestCase):
         self.gated = True
         link = self.start()
         with patch.object(self.relay.sharing, 'authorization_factory', side_effect=AssertionError('Exit requested native authorization')):
-            with self.opener(link).open(self.request(), timeout=HTTP_TIMEOUT) as response:
+            request = self.request()
+            trace = self.relay.network_diagnostics.request(request.full_url, "POST", {}, request.data)
+            uploaded = threading.Event()
+            trace.on_uploaded = uploaded.set
+            with trace.active(), self.opener(link).open(request, timeout=HTTP_TIMEOUT) as response:
+                self.assertTrue(uploaded.is_set())
                 first = response.read1(65536)
                 self.assertIn(b'private-model-answer', first)
                 self.assertFalse(self.release_stream.is_set())
@@ -138,6 +143,8 @@ class SharedEgressTests(unittest.TestCase):
         self.assertEqual(self.dials, [('api.openai.com',443)])
         headers, body = self.requests[0]
         self.assertEqual(body, b'private-prompt-sentinel')
+        self.assertEqual(headers["Content-Length"], str(len(body)))
+        self.assertNotIn("Transfer-Encoding", headers)
         self.assertEqual(headers['Authorization'], 'Bearer dummy-private-account-secret')
         self.assertNotIn('Proxy-Authorization', headers)
         for private in (body, b'dummy-private-account-secret', b'private-model-answer'):

@@ -1584,6 +1584,8 @@ function packetStatus(p) {
   if(["client_disconnected","interrupted"].includes(p.state))return "interrupted";
   if(p.state==="streaming")return "streaming";
   if(p.state==="complete")return "complete";
+  if(p.state==="captured"&&["compressing","compacting"].includes(p.request_stage))return "compressing";
+  if(p.state==="captured"&&["preparing","sending"].includes(p.request_stage))return "preparing";
   return "waiting";
 }
 function autoRetryCount(p) {
@@ -1592,8 +1594,7 @@ function autoRetryCount(p) {
 function packetProtection(p) {
   return {
     predictive:p.usage_override_applied===true,
-    overflow:p.overflow_compaction_calls>0 || p.overflow_cache_hit===true ||
-      typeof p.relay_error==="string" && p.relay_error.startsWith("overflow_"),
+    overflow:overflowTriggered(p),
     retry:p.native_retry_advised===true||autoRetryCount(p)>0,
     optimization:p.image_isolation_applied===true||Number.isSafeInteger(p.image_isolation_removed)&&p.image_isolation_removed>0
   };
@@ -1624,6 +1625,40 @@ function imageOptimizationRows(packets) {
   return marked;
 }
 function overflowApplied(p) {return p.overflow_compaction_calls>0||p.overflow_cache_hit===true;}
+function overflowTriggered(p) {
+  return overflowApplied(p)||p.request_stage==="compacting"||String(p.relay_error||"").startsWith("overflow_");
+}
+function requestStageLabel(p) {
+  if(p.state!=="captured")return "";
+  switch(p.request_stage) {
+    case "preparing":return t("准备中");
+    case "compressing":return t("传输压缩中");
+    case "compacting":return p.overflow_round>0?t("超限压缩中 · 第 {round} 轮").replace("{round}",p.overflow_round):t("等待超限压缩");
+    case "sending":return t("发送中");
+    case "sent":return t("已发送，等待响应");
+    default:return "";
+  }
+}
+function overflowSizeRows(p,overview=false) {
+  if(!overflowTriggered(p))return [];
+  const rows=[[overview?t("处理前大小"):t("超限压缩前"),p.overflow_original_wire_bytes]];
+  const limit=p.overflow_budget_bytes??p.relay_auto_zstd_budget_bytes;
+  if(Number.isSafeInteger(limit)&&limit>0)rows.push([t("大小上限"),limit]);
+  const notSent=(p.state==="captured"&&p.request_stage==="compacting")||
+    (p.state==="relay_error"&&String(p.relay_error||"").startsWith("overflow_")&&p.relay_wire_bytes==null);
+  if(notSent) {
+    if(Number.isSafeInteger(p.overflow_current_wire_bytes)&&p.overflow_current_wire_bytes>=0&&p.overflow_current_wire_bytes<p.overflow_original_wire_bytes)
+      rows.push([t("当前大小"),p.overflow_current_wire_bytes]);
+    if(p.overflow_covered_items>0&&p.overflow_input_items>=p.overflow_covered_items)
+      rows.push([t("已保存进度"),t("{covered} / {total} 条").replace("{covered}",nf.format(p.overflow_covered_items)).replace("{total}",nf.format(p.overflow_input_items))]);
+    rows.push([t("原请求"),t("未发送")]);
+  } else {
+    const uploaded=!overview&&Number.isSafeInteger(p.outbound_wire_bytes)&&p.outbound_wire_bytes>=0&&
+      ["streaming","complete"].includes(p.state);
+    rows.push(uploaded?[t("实际上传"),p.outbound_wire_bytes]:[t("处理后大小"),p.relay_wire_bytes??p.outbound_wire_bytes]);
+  }
+  return rows;
+}
 function requestTokenUsage(p,data=null) {
   if(overflowApplied(p)) {
     const estimate=p.request_token_estimate??(data?.source==="codex_estimate"?data:null);
@@ -1822,7 +1857,7 @@ function renderList() {
   const sessionCount=selectedSessionGroup()?.packet_count;
   const total=!filtered?state.status.storage.count:!state.filters.kind && !state.filters.status && state.filters.thread && Number.isFinite(sessionCount)?sessionCount:null;
   setText($("record-count"),total===null?nf.format(state.packets.length)+(state.canLoadMore?"+":"")+t(" 条"):nf.format(total)+t(" 条"));
-  const signature=JSON.stringify([state.selected,state.status.budget_bytes,state.older,state.canLoadMore,state.sort,state.direction,state.filters,state.packets.map(p=>[p.id,p.created,p.method,p.is_compaction,requestKind(p),p.state,p.status,p.duration_ms,p.decoded_bytes,p.outbound_wire_bytes,p.outbound_content_encoding,p.thread_id,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,p.native_retry_delay_ms,p.relay_error,p.upstream_usage?.input_tokens,p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites])]);
+  const signature=JSON.stringify([state.selected,state.status.budget_bytes,state.older,state.canLoadMore,state.sort,state.direction,state.filters,state.packets.map(p=>[p.id,p.created,p.method,p.is_compaction,requestKind(p),p.state,p.status,p.duration_ms,p.decoded_bytes,p.outbound_wire_bytes,p.outbound_content_encoding,p.thread_id,transferVersion(p),p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,p.native_retry_delay_ms,p.relay_error,p.upstream_usage?.input_tokens,p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites])]);
   if(signature===state.listVersion)return;
   state.listVersion=signature;
   const root=$("packet-rows"), fragment=document.createDocumentFragment(); renderSort();
@@ -1840,10 +1875,13 @@ function renderList() {
     const before=el("span","packet-size",compact(original));
     before.dataset.hint=original===null?t("原始请求大小未记录"):bytes(original);
     const after=el("span","packet-size",compact(upload));
-    after.dataset.hint=upload===null?t("转发请求大小未记录"):bytes(upload);
+    const stage=requestStageLabel(p),details=overflowSizeRows(p);
+    const sizes=details.length?details.map(([key,value])=>key+"  "+(typeof value==="string"?value:bytes(value))):
+      [upload===null?t("转发请求大小未记录"):bytes(upload)];
+    after.dataset.hint=[stage,...sizes].filter(Boolean).join("\n");
     row.dataset.packetId=p.id;row.dataset.session=p.thread_id||"";
     const hints=[];
-    if(packetStatus(p)!=="complete")hints.push((states[p.state]||p.state)+(p.status?" · HTTP "+p.status:""));
+    if(packetStatus(p)!=="complete")hints.push((stage||states[p.state]||p.state)+(p.status?" · HTTP "+p.status:""));
     if(flags.retry)hints.push(p.native_retry_advised===true?t("已向 Codex 发送重试提示"):t("自动重试：{count} 次").replace("{count}",nf.format(autoRetryCount(p))));
     if(hints.length)row.dataset.hint=hints.join("\n");
     for (const [index,value] of [time,type,before].entries()) {
@@ -3253,14 +3291,18 @@ async function openSettings() {
   }
 }
 function packetDetailVersion(p) {
-  return JSON.stringify([p.state,p.status,p.duration_ms,p.outbound_wire_bytes,p.outbound_content_encoding,
+  return JSON.stringify([p.state,p.status,transferVersion(p),p.duration_ms,p.outbound_wire_bytes,p.outbound_content_encoding,
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
     p.transport_input_bytes,p.transport_wire_bytes,p.inline_image_bytes,p.image_isolation_decoded_before,p.image_isolation_decoded_after,
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
     p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
     p.upstream_usage,p.reported_usage,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
-    p.relay_wire_bytes,p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites,
+    p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
+}
+function transferVersion(p) {
+  return [p.request_stage,p.overflow_round,p.overflow_budget_bytes,p.overflow_input_items,
+    p.overflow_covered_items,p.overflow_current_wire_bytes,p.relay_wire_bytes];
 }
 async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=false}={}) {
   const requestId=++state.detailRequest;
@@ -3309,12 +3351,12 @@ function requestBasicsPanel(m) {
   const endings={completed:"完成",failed:"失败",incomplete:"未完成",cancelled:"已取消",interrupted:"已中断"};
   const ended=m.response_summary?.status,code=Number.isInteger(m.status)&&m.status>=100&&m.status<=599?m.status:null;
   const relayFailed=["relay_error","client_disconnected","interrupted"].includes(m.state);
-  const result=relayFailed?states[m.state]:code>=400?t("失败"):Object.hasOwn(endings,ended)?t(endings[ended]):m.state==="complete"?t("已结束"):states[m.state]||t("尚未收到");
+  const result=relayFailed?states[m.state]:code>=400?t("失败"):Object.hasOwn(endings,ended)?t(endings[ended]):m.state==="complete"?t("已结束"):requestStageLabel(m)||states[m.state]||t("尚未收到");
   const resultRow=fact(facts,t("结果"),result+(code!==null?" · HTTP "+code:""));
   if(relayFailed||code>=400||ended==="failed")resultRow.lastChild.classList.add("danger");
   else if(ended==="completed"||!Object.hasOwn(endings,ended)&&m.state==="complete")resultRow.lastChild.classList.add("request-result-success");
   fact(facts,t("总耗时"),Number.isFinite(m.duration_ms)&&m.duration_ms>=0?nf.format(Math.round(m.duration_ms/100)/10)+" "+t("秒"):"—");
-  const errorReason=m.network_error?.message||m.relay_error;
+  const errorReason=m.network_error?.message||(m.relay_error==="overflow_compaction_limit"?"超限压缩超时，原请求未发送":m.relay_error);
   if(typeof errorReason==="string"&&errorReason)fact(facts,t("错误原因"),t(errorReason)).classList.add("request-error-detail");
   if(m.source!=="live")fact(facts,t("数据来源"),t("历史重建（大小为估算）"));
   if(m.details_evicted)fact(facts,t("请求详情"),t("已回收"));
@@ -3426,11 +3468,8 @@ function requestProtectionPanel(m) {
   const predictive=item("predictive","size");
   if(predictive)fact(predictive,t("上下文占用"),tokens(m.upstream_usage?.input_tokens));
   const overflow=item("overflow","size");
-  if(overflow) {
-    fact(overflow,t("处理前大小"),size(m.overflow_original_wire_bytes));
-    const after=[m.relay_wire_bytes,m.outbound_wire_bytes].find(value=>Number.isSafeInteger(value)&&value>=0);
-    fact(overflow,t("处理后大小"),size(after));
-  }
+  if(overflow)for(const [label,value] of overflowSizeRows(m,true))
+    fact(overflow,label,typeof value==="string"?value:size(value));
   const retry=item("retry","retry");
   if(retry)renderRetryTime(retry,m);
   const optimization=item("optimization","optimization");
@@ -4697,7 +4736,7 @@ class TokenTrendView {
   static events(packet) {
     const result=[];
     if(packet.usage_override_applied===true)result.push("predictive");
-    if(packet.overflow_compaction_calls>0||packet.overflow_cache_hit===true||String(packet.relay_error||"").startsWith("overflow_"))result.push("overflow");
+    if(overflowTriggered(packet))result.push("overflow");
     if(packet.native_retry_advised===true||[packet.capacity_retry_count,packet.bad_request_retry_count].some(n=>Number.isInteger(n)&&n>0))result.push("retry");
     if(packet.is_compaction)result.push("compact");
     return result;
@@ -5583,7 +5622,12 @@ class TokenTrendView {
       else if(point)chart.focusLayer.append(this.svgNode("circle",{cx:point.x,cy:point.y,r:3.6,fill:point.series.color,class:"trend-sample trend-hover-node"}));
       chart.tooltip.hidden=false;
       const estimated=chart.key!=="size"&&requestTokenUsage(anchor.packet,this.tokenData(anchor.packet))?.estimated===true;
-      chart.tooltip.replaceChildren(el("span","",t(chart.key==="size"?"转发请求":estimated?"输入 Token（估算）":"输入 Token")),el("strong","",point?(chart.key==="size"?TokenTrendView.sizeLabel(point.value):(estimated?"≈ ":"")+nf.format(point.value)):"—"));
+      const details=chart.key==="size"&&point?overflowSizeRows(point.packet):[];
+      if(details.length) {
+        chart.tooltip.replaceChildren(...details.flatMap(([label,value])=>[
+          el("span","",label),el("strong","",typeof value==="string"?value:Number.isSafeInteger(value)?nf.format(value/1000)+" KB":"—")
+        ]));
+      }else chart.tooltip.replaceChildren(el("span","",t(chart.key==="size"?"转发请求":estimated?"输入 Token（估算）":"输入 Token")),el("strong","",point?(chart.key==="size"?TokenTrendView.sizeLabel(point.value):(estimated?"≈ ":"")+nf.format(point.value)):"—"));
       const rect=chart.svg.getBoundingClientRect(),panelTop=rect.top-originY;
       const px=rect.left-originX+chart.bounds.x(anchor.packet.created)*rect.width/chart.bounds.width;
       const py=panelTop+(point?point.y:(chart.bounds.top+chart.bounds.height-chart.bounds.bottom)/2)*rect.height/chart.bounds.height;

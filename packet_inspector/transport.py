@@ -50,7 +50,7 @@ def below_auto_zstd_threshold(body_bytes, budget_bytes):
 
 
 def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
-                 auto_zstd_level=False, budget_bytes=None, image_request=False):
+                 auto_zstd_level=False, budget_bytes=None, image_request=False, on_compress=None):
     level = select_zstd_level(encoding, zstd_level,
                               auto_zstd_level=auto_zstd_level, budget_bytes=budget_bytes)
     if image_request and auto_zstd_level:
@@ -69,6 +69,8 @@ def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
     # Native zstd stays byte-for-byte intact when no extra compression is needed.
     if auto_zstd_level and below_auto_zstd_threshold(len(decoded), budget_bytes):
         return PreparedRequest(body, encoding or "identity")
+    if on_compress:
+        on_compress()
     compressed = zstandard.ZstdCompressor(level=level).compress(decoded)
     if len(compressed) < len(body):
         return PreparedRequest(compressed, "zstd", level)
@@ -76,7 +78,7 @@ def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
 
 
 def prepare_request_info(body, headers, method, path, mode, zstd_level=DEFAULT_ZSTD_LEVEL, *,
-                         auto_zstd_level=False, budget_bytes=None):
+                         auto_zstd_level=False, budget_bytes=None, on_compress=None):
     encoding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
     # The Responses and JSON Images endpoints accept zstd request bodies.
     # Keep multipart image uploads and other endpoints byte-for-byte intact.
@@ -87,7 +89,7 @@ def prepare_request_info(body, headers, method, path, mode, zstd_level=DEFAULT_Z
     if eligible:
         return prepare_zstd(body, encoding, zstd_level,
                             auto_zstd_level=auto_zstd_level, budget_bytes=budget_bytes,
-                            image_request=is_json_image_request(path, headers))
+                            image_request=is_json_image_request(path, headers), on_compress=on_compress)
     return PreparedRequest(body, encoding or "identity")
 
 

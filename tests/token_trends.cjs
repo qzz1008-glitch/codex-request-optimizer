@@ -95,7 +95,7 @@ async function clocked(fn){
 function dualRows(){return [
  packet(101,{created:now-300,upstream_usage:{input_tokens:100},outbound_wire_bytes:100000}),
  packet(102,{created:now-200,usage_override_applied:true,usage_override_request_bytes:250000,outbound_wire_bytes:200000}),
- packet(103,{created:now-100,upstream_usage:{input_tokens:300},request_token_estimate:estimate(300),overflow_cache_hit:true,overflow_original_wire_bytes:400000,outbound_wire_bytes:300000}),
+ packet(103,{created:now-100,upstream_usage:{input_tokens:300},request_token_estimate:estimate(300),overflow_cache_hit:true,overflow_original_wire_bytes:400000,overflow_budget_bytes:350000,outbound_wire_bytes:300000}),
  packet(104,{created:now-50,is_compaction:true,outbound_wire_bytes:150000})];}
 function idleRows(){return [12,1].flatMap((hours,chunk)=>Array.from({length:13},(_,index)=>packet(800+chunk*20+index,{
  created:now-hours*3600+index*300,upstream_usage:{input_tokens:100+index*100},outbound_wire_bytes:100000+index*10000
@@ -729,6 +729,7 @@ function eventRows(){return [
   assert.equal(result.hover,id(103));assert.equal(token.tooltip.hidden,false);assert.equal(size.tooltip.hidden,false);
   assert.equal(token.tooltip.children.length,2);assert.match(nodeText(token.tooltip),/输入 Token（估算）\s*≈\s*300/);
   assert.equal(result.timeTooltip.textContent,result.time(next.packet.created,true));assert.ok(nodeText(size.tooltip).includes('400 KB'));
+  for(const text of ['超限压缩前','大小上限','350 KB','实际上传','300 KB'])assert.ok(nodeText(size.tooltip).includes(text),text);
   assert.equal(chartNodes(size,'trend-hover-node').length,1);
   for(const chart of result.charts){const node=chartNodes(chart,'trend-hover-node')[0];assert.equal(node.dataset.packet,id(103));assert.equal(node.children[0].tag,'path');assert.equal(chart.focusLayer.children.length,0);}
   token.svg.onpointerleave();assert.equal(result.hover,null);assert.equal(result.hoverChart,null);

@@ -469,6 +469,7 @@ class RequestTrace:
         self.capture_http_body = False
         self.finished = False
         self.overflow_progress = None
+        self.on_uploaded = None
         self.captured = bytearray()
         self.response_bytes = 0
         self.forwarded_bytes = 0
@@ -480,6 +481,14 @@ class RequestTrace:
             yield
         finally:
             ACTIVE_TRACE.reset(token)
+
+    def uploaded(self):
+        callback, self.on_uploaded = self.on_uploaded, None
+        if callback:
+            try:
+                callback()
+            except Exception:
+                self.journal.errors += 1
 
     def response(self, response):
         self.record["status"] = response.status
@@ -710,6 +719,9 @@ class _ObservedConnection:
             if sock is not None:
                 response.inspector_set_read_timeout = sock.settimeout
             return response
+        # http.client enters getresponse only after the entire request has
+        # been written. A prepared byte count alone is not a successful send.
+        self.trace.uploaded()
         self.trace.record["phase"] = "response_headers"
         started = time.monotonic()
         try:

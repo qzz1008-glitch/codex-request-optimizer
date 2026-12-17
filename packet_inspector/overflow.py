@@ -74,6 +74,17 @@ class OverflowProgress:
         return {"elapsed_ms": round((time.monotonic() - self.started) * 1000, 1), **self.fields,
                 "rounds": list(self.rounds), "omitted_rounds": total_rounds - len(self.rounds)}
 
+    def packet_fields(self):
+        """Small, current progress counters for the packet list and detail view."""
+        fields = self.fields
+        latest = self.rounds[-1] if self.rounds else {}
+        return {"overflow_budget_bytes": fields["budget_bytes"],
+                "overflow_original_wire_bytes": fields["initial_wire_bytes"],
+                "overflow_round": latest.get("round", 0),
+                "overflow_input_items": fields.get("input_items"),
+                "overflow_covered_items": fields["resumable_covered_items"],
+                "overflow_current_wire_bytes": latest.get("wire_bytes_after", latest.get("wire_bytes_before"))}
+
 
 def remaining_compaction_time(deadline):
     remaining = deadline - time.monotonic()
@@ -202,18 +213,22 @@ def safe_cuts(items):
 
 
 def encode_changed_info(decoded, headers, path, compression, zstd_level=DEFAULT_ZSTD_LEVEL, *,
-                        auto_zstd_level=False, budget_bytes=None):
+                        auto_zstd_level=False, budget_bytes=None, on_compress=None):
     original_encoding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity").strip().lower()
     if original_encoding == "gzip":
+        if on_compress:
+            on_compress()
         return PreparedRequest(gzip.compress(decoded, mtime=0), "gzip")
     if original_encoding == "zstd":
         if auto_zstd_level and compression == "zstd":
             return prepare_zstd(decoded, "identity", zstd_level,
-                                auto_zstd_level=True, budget_bytes=budget_bytes)
+                                auto_zstd_level=True, budget_bytes=budget_bytes, on_compress=on_compress)
         import zstandard
+        if on_compress:
+            on_compress()
         return PreparedRequest(zstandard.ZstdCompressor(level=zstd_level).compress(decoded), "zstd", zstd_level)
     return prepare_request_info(decoded, {}, "POST", path, compression, zstd_level,
-                                auto_zstd_level=auto_zstd_level, budget_bytes=budget_bytes)
+                                auto_zstd_level=auto_zstd_level, budget_bytes=budget_bytes, on_compress=on_compress)
 
 
 def encode_changed(decoded, headers, path, compression, zstd_level=DEFAULT_ZSTD_LEVEL, *,

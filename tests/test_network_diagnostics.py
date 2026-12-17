@@ -302,6 +302,8 @@ class NetworkRelayTests(unittest.TestCase):
                 journal = NetworkDiagnostics(self.root / "data", {"https": proxy})
                 opener = build_opener(ProxyHandler(journal.proxies), DiagnosticHTTPHandler(), DiagnosticHTTPSHandler())
                 trace = journal.request("https://upstream.invalid/responses", "POST", {}, b"{}")
+                uploaded = threading.Event()
+                trace.on_uploaded = uploaded.set
                 with patch("urllib.request.proxy_bypass", return_value=False):
                     try:
                         with trace.active():
@@ -311,6 +313,7 @@ class NetworkRelayTests(unittest.TestCase):
                         trace.finish(exc)
                     else:
                         self.fail("Synthetic proxy must fail before contacting an upstream")
+                self.assertFalse(uploaded.is_set(), "Proxy CONNECT and TLS must not count as a sent request")
                 record = next(r for r in journal.export()["records"] if r["id"] == trace.record["id"])
                 self.assertEqual(record["failure_phase"], expected)
                 self.assertEqual(record["socket_endpoint"]["port"], self.gateway.server_port)

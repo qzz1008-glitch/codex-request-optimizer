@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPSHandler, ProxyHandler, Request
 
 from .http_io import UPSTREAM_READ_TIMEOUT_SECONDS
+from .network_diagnostics import ACTIVE_TRACE
 from .sharing import NoRedirect, parse_link, pinned_tls_context
 from .sharing_auth import SharingError
 from .sharing_credentials import CLIENT_HEADER
@@ -14,6 +15,12 @@ EGRESS_HEADER = "X-Inspector-Shared-Egress"
 EGRESS_PROTOCOL = 2
 MISSING_EXIT_ROUTE_MESSAGE = "共享出口信息不完整，请更新借用方软件后重试。"
 UPSTREAM_HOSTS = frozenset({"chatgpt.com", "api.openai.com"})
+
+
+def _observed_body(body, trace):
+    # urllib3 advances the iterator after writing the preceding chunk.
+    yield body
+    trace.uploaded()
 
 
 def parse_egress_link(value):
@@ -124,7 +131,13 @@ class ExitOpener:
             headers = {key: value for key, value in request.header_items()
                        if key.lower() not in {"proxy-authorization", EGRESS_HEADER.lower(), CLIENT_HEADER.lower()}}
             headers["Connection"] = "close"
-            response = self.manager.urlopen(request.get_method(), request.full_url, body=request.data,
+            body = request.data
+            trace = ACTIVE_TRACE.get()
+            if trace and trace.on_uploaded and isinstance(body, bytes) and body:
+                # Preserve the same fixed length. Do not switch to chunked transfer.
+                headers["Content-Length"] = str(len(body))
+                body = _observed_body(body, trace)
+            response = self.manager.urlopen(request.get_method(), request.full_url, body=body,
                 headers=headers, redirect=False, retries=False, preload_content=False,
                 decode_content=False, timeout=urllib3.Timeout(connect=8, read=timeout))
             return ExitResponse(response, self.close if self.ephemeral else None)

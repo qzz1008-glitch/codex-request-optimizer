@@ -165,6 +165,8 @@ TREND_METADATA_FIELDS = (
     "usage_override_applied", "usage_override_request_bytes", "overflow_compaction_calls",
     "overflow_cache_hit", "overflow_original_wire_bytes", "relay_error", "capacity_retry_count",
     "native_retry_advised", "bad_request_retry_count", "outbound_wire_bytes",
+    "request_stage", "overflow_budget_bytes", "relay_auto_zstd_budget_bytes", "relay_wire_bytes",
+    "overflow_current_wire_bytes", "overflow_covered_items", "overflow_input_items",
 )
 
 

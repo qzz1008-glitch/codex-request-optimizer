@@ -1735,7 +1735,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 meta, content = inspect_request(body, dict(self.headers.items()), suffix)
                 capture_meta = meta
-                meta.update(method=self.command, path=safe_path(suffix), source="live",
+                meta.update(method=self.command, path=safe_path(suffix), source="live", request_stage="preparing",
                             capture_point="app_exit_before_downstream")
                 if ssh_origin:
                     meta["ssh_connection_key"] = ssh_origin
@@ -1776,6 +1776,28 @@ class Handler(BaseHTTPRequestHandler):
         trigger_size = None
         applied_zstd_level = None
         overflow_progress = None
+        overflow_meta = {}
+        compressing = False
+
+        def mark_compressing():
+            nonlocal compressing
+            if not compressing:
+                compressing = True
+                update(request_stage="compressing")
+
+        def summarize(compact_body, encoding, deadline):
+            # The summary has its own HTTP request. It must not mark the
+            # conversation request as sent, even after several rounds.
+            update(**overflow_progress.packet_fields())
+            return self._checkpoint(upstream, suffix, headers, compact_body, encoding,
+                packet_id=packet_id, session_id=overflow_progress.session_id,
+                opener=request_opener, deadline=deadline, round_progress=overflow_progress.rounds[-1])
+
+        def preparation_failed(code, status):
+            fields = overflow_progress.packet_fields() if overflow_progress else {}
+            update(state="relay_error", relay_error=code, status=status,
+                   duration_ms=round((time.monotonic() - started) * 1000, 1), **fields)
+
         compression_scope = hashlib.sha256(upstream.encode()).hexdigest()
         auto_key, auto_decision = None, None
         try:
@@ -1832,11 +1854,12 @@ class Handler(BaseHTTPRequestHandler):
             def encode_transport(level):
                 if rewritten is None:
                     return prepare_request_info(body, headers, self.command, suffix, compression, level,
-                                                auto_zstd_level=auto_zstd_level, budget_bytes=budget)
+                                                auto_zstd_level=auto_zstd_level, budget_bytes=budget,
+                                                on_compress=mark_compressing)
                 try:
                     return encode_changed_info(
                         rewritten[0], headers, suffix, compression, level,
-                        auto_zstd_level=auto_zstd_level, budget_bytes=budget)
+                        auto_zstd_level=auto_zstd_level, budget_bytes=budget, on_compress=mark_compressing)
                 except (ImageIsolationFailure, ImportError):
                     raise
                 except Exception:
@@ -1881,8 +1904,13 @@ class Handler(BaseHTTPRequestHandler):
             # The displayed compressed packet is measured before summary
             # substitution. Capture both sides of this stage after image work,
             # before overflow can replace the body and its encoding.
+            check_overflow = protection_enabled and not image_worker and writes_responses and response_path.endswith("/responses")
+            if check_overflow and len(outbound_body) > budget:
+                overflow_progress = OverflowProgress(len(outbound_body), outbound_encoding, budget)
             update(transport_content_encoding=outbound_encoding, transport_zstd_level=applied_zstd_level,
-                   transport_input_bytes=transport_input_bytes, transport_wire_bytes=len(outbound_body))
+                   transport_input_bytes=transport_input_bytes, transport_wire_bytes=len(outbound_body),
+                   request_stage="compacting" if overflow_progress else "preparing",
+                   **(overflow_progress.packet_fields() if overflow_progress else {}))
             if auto_decision is not None:
                 # Promote the next request from the first pass even if level 16 brought this one under budget.
                 next_phase = self.server.compression_policy.finish(auto_key, auto_decision, first_wire_bytes, budget)
@@ -1898,38 +1926,31 @@ class Handler(BaseHTTPRequestHandler):
                 if not image_origin:
                     image_isolation.observe_request(body, dict(self.headers.items()))
                 update(image_isolation_worker=True)
-            if protection_enabled and not image_worker and writes_responses and response_path.endswith("/responses"):
-                if len(outbound_body) > budget:
-                    overflow_progress = OverflowProgress(len(outbound_body), outbound_encoding, budget)
+            if check_overflow:
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
-                    lambda compact_body, encoding, deadline: self._checkpoint(upstream, suffix, headers, compact_body, encoding,
-                        packet_id=packet_id, session_id=overflow_progress.session_id,
-                        opener=request_opener, deadline=deadline, round_progress=overflow_progress.rounds[-1]),
-                    request_scope=scope, zstd_level=zstd_level, auto_zstd_level=auto_zstd_level, progress=overflow_progress)
-                applied_zstd_level = overflow_meta.get("relay_zstd_level", applied_zstd_level)
-                update(**overflow_meta)
+                    summarize, request_scope=scope, zstd_level=zstd_level,
+                    auto_zstd_level=auto_zstd_level, progress=overflow_progress)
+                applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)
         except ImageIsolationFailure as exc:
             self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, exc.status, packet_id)
-            update(state="relay_error", relay_error=exc.code, status=exc.status)
+            preparation_failed(exc.code, exc.status)
             self._json(exc.status, {"error": {"code": exc.code, "message": exc.message}})
             return
         except ImportError as exc:
             self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, 503, packet_id,
                 error_code="zstd_unavailable", overflow_progress=overflow_progress)
-            update(state="relay_error", relay_error="zstd_unavailable", status=503)
+            preparation_failed("zstd_unavailable", 503)
             self._json(503, {"error": {"code": "zstd_unavailable", "message": "缺少 zstd 依赖，请重新安装完整程序或关闭传输压缩。"}})
             return
         except OverflowFailure as exc:
             self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, exc.status, packet_id,
                 error_code=exc.code, overflow_progress=overflow_progress)
-            update(state="relay_error", relay_error=exc.code, status=exc.status,
-                   overflow_original_wire_bytes=len(outbound_body),
-                   duration_ms=round((time.monotonic() - started) * 1000, 1))
+            preparation_failed(exc.code, exc.status)
             self._json(exc.status, {"error": {"code": exc.code, "message": exc.message}})
             return
         except Exception as exc:
-            update(state="relay_error", relay_error="overflow_" + type(exc).__name__, status=503)
+            preparation_failed("overflow_" + type(exc).__name__, 503)
             self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, 503, packet_id,
                 error_code="overflow_preparation_failed", overflow_progress=overflow_progress)
             self._json(503, {"error": {"code": "overflow_preparation_failed", "message": "本地上传包准备失败；原请求未发送。"}})
@@ -1937,11 +1958,10 @@ class Handler(BaseHTTPRequestHandler):
         if outbound_body is not body:
             headers = {k: v for k, v in headers.items() if k.lower() != "content-encoding"}
             headers["Content-Encoding"] = outbound_encoding
-        update(relay_wire_bytes=len(outbound_body), relay_content_encoding=outbound_encoding,
+        update(request_stage="sending", relay_wire_bytes=len(outbound_body), relay_content_encoding=outbound_encoding,
                compression_applied=outbound_body is not body,
                relay_zstd_level=applied_zstd_level, relay_auto_zstd_level=auto_zstd_level,
-               relay_compression_scope=compression_scope)
-        update(native_retry_mode="native")
+               relay_compression_scope=compression_scope, native_retry_mode="native", **overflow_meta)
         retry_settings = self.server.settings
         capacity_retry = (retry_settings["capacity_retry_enabled"] and self.command == "POST"
                           and urlsplit(suffix).path.rstrip("/").endswith("/responses"))
@@ -1991,6 +2011,9 @@ class Handler(BaseHTTPRequestHandler):
             nonlocal network_trace
             if retry:
                 network_trace = new_network_trace()
+                update(request_stage="sending")
+            if packet_id:
+                network_trace.on_uploaded = lambda: update(request_stage="sent")
             notify(diagnostic.record if diagnostic else None, "attempt_started", attempt=retry + 1,
                    reason="bad_request" if retry else "initial", timeout_ms=round(timeout * 1000))
             try:

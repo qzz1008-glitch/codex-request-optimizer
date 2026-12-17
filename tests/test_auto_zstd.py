@@ -285,8 +285,11 @@ class AutomaticTransportTests(unittest.TestCase):
                 for level in (1, 16):
                     with self.subTest(budget=budget, size=size, level=level), patch(
                             'zstandard.ZstdCompressor', wraps=zstandard.ZstdCompressor) as compressor:
+                        started = []
                         result = prepare_request_info(raw, {}, 'POST', '/responses', 'zstd', level,
-                                                      auto_zstd_level=True, budget_bytes=budget)
+                                                      auto_zstd_level=True, budget_bytes=budget,
+                                                      on_compress=lambda: started.append(compressor.call_count))
+                        self.assertEqual(started, [] if size < boundary else [0])
                         if size < boundary:
                             compressor.assert_not_called()
                             self.assertTrue(result.body is raw, 'small original must pass through unchanged')

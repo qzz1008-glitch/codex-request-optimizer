@@ -863,6 +863,8 @@ class FakeModel(BaseHTTPRequestHandler):
         metadata = value.get("client_metadata", {})
         compact = "compaction" in metadata.get("x-codex-turn-metadata", "")
         self.server.requests.append((len(raw), compact, value))
+        if hasattr(self.server, "before_headers"):
+            self.server.before_headers(compact)
         kind = "compaction" if compact else "generation"
         if getattr(self.server, "reject_request_kind", None) == kind:
             body = encode({"error": {"message": "Upload rejected by test gateway", "code": "gateway_expectation_failed"}})
@@ -952,6 +954,56 @@ class OverflowRelayTests(unittest.TestCase):
         self.assertTrue(any(compact for _, compact, _ in self.up.requests))
         self.assertTrue(all(size <= 4000 for size, _, _ in self.up.requests))
 
+    def test_live_budget_change_and_progress_until_the_original_request_is_written(self):
+        self.server.settings.update(auto_detect_providers=True, auto_zstd_level_enabled=True, budget_bytes=1_000_000)
+        history = [message(i, 13_000) for i in range(38)]
+        self.assertEqual(self.post(history)[0], 200)
+        self.assertGreater(self.up.requests[0][0], 100_000)
+        self.up.requests.clear()
+        client = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=10)
+        try:
+            client.request("POST", "/api/settings", '{"budget_bytes":100000}', {"Content-Type": "application/json"})
+            self.assertEqual(json.loads(client.getresponse().read())["budget_bytes"], 100_000)
+        finally:
+            client.close()
+
+        summary_seen, original_seen = threading.Event(), threading.Event()
+        release_summary, release_original = threading.Event(), threading.Event()
+
+        def pause(compact):
+            (summary_seen if compact else original_seen).set()
+            (release_summary if compact else release_original).wait(10)
+
+        self.up.before_headers = pause
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(self.post, history + [message("tail", 50, "user")])
+            try:
+                self.assertTrue(summary_seen.wait(6))
+                pending = self.server.store.list(limit=1)[0]
+                self.assertEqual((pending["state"], pending["request_stage"]), ("captured", "compacting"))
+                self.assertEqual(pending["overflow_round"], 1)
+                self.assertEqual(pending["overflow_budget_bytes"], 100_000)
+                self.assertGreater(pending["overflow_original_wire_bytes"], 100_000)
+                self.assertNotIn("relay_wire_bytes", pending)
+                release_summary.set()
+                self.assertTrue(original_seen.wait(6))
+                end = time.monotonic() + 2
+                while True:
+                    sent = self.server.store.list(limit=1)[0]
+                    if sent.get("request_stage") == "sent" or time.monotonic() >= end:
+                        break
+                    time.sleep(.01)
+                self.assertEqual(sent["id"], pending["id"])
+                self.assertEqual((sent["state"], sent["request_stage"]), ("captured", "sent"))
+                self.assertGreater(sent["overflow_round"], 1)
+                self.assertEqual(sent["overflow_round"], sent["overflow_compaction_calls"])
+                self.assertEqual(sent["relay_wire_bytes"], self.up.requests[-1][0])
+                self.assertTrue(all(size <= 100_000 for size, _, _ in self.up.requests))
+            finally:
+                release_summary.set()
+                release_original.set()
+            self.assertEqual(result.result(), (200, complete()))
+
     def test_http_first_reuse_clear_and_native_threshold_unchanged(self):
         items = [message(i) for i in range(14)]
         for sample in (items, items + [message("new", 80)], [message("native-compact", 30)]):
@@ -1039,6 +1091,14 @@ class OverflowRelayTests(unittest.TestCase):
         progress = local["overflow"]
         self.assertEqual(progress["stage"], "request_summary")
         self.assertEqual(progress["budget_bytes"], budget)
+        failed = self.server.store.list(limit=1)[0]
+        self.assertEqual(failed["state"], "relay_error")
+        self.assertEqual(failed["request_stage"], "compacting")
+        self.assertEqual(failed["overflow_budget_bytes"], budget)
+        self.assertEqual(failed["overflow_round"], 4)
+        self.assertEqual(failed["overflow_covered_items"], progress["resumable_covered_items"])
+        self.assertEqual(failed["overflow_current_wire_bytes"], progress["rounds"][-1]["wire_bytes_before"])
+        self.assertNotIn("relay_wire_bytes", failed)
         self.assertEqual(progress["input_items"], len(items))
         self.assertGreater(progress["initial_wire_bytes"], budget)
         self.assertEqual(progress["resumed_covered_items"], 0)

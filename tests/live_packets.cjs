@@ -6,6 +6,48 @@ const edge=path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)',
 const executablePath=process.env.CRO_TEST_BROWSER||(fs.existsSync(edge)?edge:chromium.executablePath());
 if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser unavailable'}));process.exit(0);}
 const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',name),'utf8');
+async function checkPacketProgress(page) {
+  const row=page.locator('#packet-rows .selected'),details=page.locator('#headers-content');
+  const color=()=>row.evaluate(n=>getComputedStyle(n).getPropertyValue('--row-bg').trim());
+  const height=()=>row.evaluate(n=>n.offsetHeight);
+  const original=await page.evaluate(()=>data.rows.find(p=>p.thread_id==='s24'));
+  const refresh=async packet=>{
+    await page.evaluate(packet=>{
+      data.rows[data.rows.findIndex(p=>p.thread_id==='s24')]=packet;
+      data.publish();
+    },packet);
+    await page.waitForFunction(p=>data.wake&&state.detail?.state===p.state&&
+      state.detail?.request_stage===p.request_stage&&state.detail?.overflow_round===p.overflow_round,packet);
+  };
+  const baseline=await height();
+  const p={...original,state:'captured',status:null,upstream_usage:null,outbound_wire_bytes:null,request_stage:'compressing'};
+  await refresh(p);
+  assert.match(await details.textContent(),/传输压缩中/);
+  const purple=await color();
+  await refresh(Object.assign(p,{request_stage:'compacting',overflow_original_wire_bytes:953650,overflow_budget_bytes:100000,
+    overflow_round:1,overflow_input_items:381,overflow_covered_items:0,overflow_current_wire_bytes:953650}));
+  assert.match(await row.getAttribute('class'),/request-compressing/);
+  assert.equal(await color(),purple);
+  assert.match(await details.textContent(),/超限压缩中 · 第 1 轮/);
+  assert.match(await details.textContent(),/未发送/);
+  await refresh(Object.assign(p,{overflow_round:2,overflow_current_wire_bytes:738453,overflow_covered_items:114}));
+  assert.match(await details.textContent(),/超限压缩中 · 第 2 轮/);
+  const hint=await row.locator('.packet-compressed').getAttribute('data-hint');
+  assert.match(hint,/114 \/ 381 条/);
+  assert.match(hint,/100,000 B/);
+  assert.equal(await height(),baseline);
+  await refresh(Object.assign(p,{request_stage:'sending',overflow_compaction_calls:2,relay_wire_bytes:90000,outbound_wire_bytes:90000}));
+  assert.match(await details.textContent(),/发送中/);
+  assert.doesNotMatch(await details.textContent(),/已发送/);
+  const preparing=await color();
+  await refresh(Object.assign(p,{request_stage:'sent'}));
+  assert.match(await row.getAttribute('class'),/request-waiting/);
+  assert.match(await details.textContent(),/已发送，等待响应/);
+  assert.doesNotMatch(await details.textContent(),/未发送/);
+  assert.equal(new Set([purple,preparing,await color()]).size,3);
+  assert.equal(await height(),baseline);
+  await refresh(original);
+}
 async function checkPacketMotion(page) {
   await page.waitForFunction(()=>!state.listController&&!state.polling&&data.wake);
   await page.emulateMedia({reducedMotion:'no-preference'});
@@ -195,6 +237,7 @@ async function run(browser){
   assert.equal(await page.locator('#session-list').evaluate(el=>el.scrollTop),0);
   assert.equal(await page.locator('.session-item.selected').getAttribute('data-session'),'thread:s24');
   assert.equal(await page.evaluate(()=>data.snapshots),3,'Two writes during the first refresh coalesce');
+  await checkPacketProgress(page);
   await page.evaluate(()=>{const p=data.rows.find(p=>p.thread_id==='s24');p.status=429;p.state='error';data.publish();});
   await page.waitForFunction(()=>state.detail.status===429&&state.packets[0].status===429);
   await page.evaluate(()=>{setWorkspaceView('trends');data.add(28,'s5');});

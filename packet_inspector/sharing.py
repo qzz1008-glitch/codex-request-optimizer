@@ -16,10 +16,11 @@ import threading
 import time
 from urllib.parse import urlsplit
 from urllib.error import HTTPError
-from urllib.request import build_opener, HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request
+from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 
 from .analyzer import MAX_BODY, decode_body
 from .http_io import UPSTREAM_READ_TIMEOUT_SECONDS
+from .network_diagnostics import DiagnosticHTTPSHandler
 from .connection_policy import codex_auth
 from .sharing_auth import NativeAuthorization, SharingError
 from .sharing_config import SharedProvider
@@ -154,7 +155,7 @@ def pinned_tls_context(host, port, fingerprint):
 
 
 def pinned_opener(host, port, fingerprint):
-    return build_opener(ProxyHandler({}), HTTPSHandler(context=pinned_tls_context(host, port, fingerprint)), NoRedirect())
+    return build_opener(ProxyHandler({}), DiagnosticHTTPSHandler(context=pinned_tls_context(host, port, fingerprint)), NoRedirect())
 
 
 def tls_context(host, vault=None, purpose="quota"):

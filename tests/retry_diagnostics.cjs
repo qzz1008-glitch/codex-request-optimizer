@@ -266,6 +266,12 @@ assert.equal(forwardedFacts()['请求压缩'],'-');
 context.renderHeaders({source:'live',relay_error:'overflow_invalid_json',overflow_original_wire_bytes:1234567});
 assert.equal(protectionFacts()['超限压缩'],'✓');
 assert.deepEqual(fields(details('overflow')),{'处理前大小':'1234567','处理后大小':'—'});
+context.renderHeaders({source:'live',state:'relay_error',status:413,relay_error:'overflow_compaction_limit',
+  request_stage:'compacting',overflow_original_wire_bytes:952705,overflow_budget_bytes:100000,
+  overflow_covered_items:281,overflow_input_items:372,overflow_current_wire_bytes:302323,overflow_round:3});
+assert.equal(basicFacts()['错误原因'],'超限压缩超时，原请求未发送');
+assert.deepEqual(fields(details('overflow')),{'处理前大小':'952705','大小上限':'100000','当前大小':'302323',
+  '已保存进度':'281 / 372 条','原请求':'未发送'});
 // A normal generation request must expose its retained images inside protection.
 const folder='C:\\retained-images\\',image=folder+'example.png';
 context.renderHeaders({source:'live',request_kind:'turn',image_isolation_applied:true,image_paths:[image,image]});
