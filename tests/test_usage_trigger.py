@@ -18,7 +18,7 @@ from packet_inspector.analyzer import decode_body
 from packet_inspector.server import InspectorServer
 from packet_inspector.token_window import TokenWindows
 from packet_inspector.transport import prepare_request
-from packet_inspector.usage_trigger import UsageStream, request_size, TRIGGER_BYTES
+from packet_inspector.usage_trigger import REPORTED_INPUT_TOKENS, TRIGGER_BYTES, UsageStream, request_size
 
 USAGE = {"input_tokens": 123456, "output_tokens": 73, "total_tokens": 123529,
          "input_tokens_details": {"cached_tokens": 120000}, "future_usage": 17}
@@ -108,7 +108,8 @@ class UsageStreamTests(unittest.TestCase):
                 data = output[len(DELTA):].split(b"data: ", 1)[1].strip()
                 result = json.loads(data)
                 expected = completed()
-                expected["response"]["usage"].update(input_tokens=500000, total_tokens=500073)
+                expected["response"]["usage"].update(input_tokens=REPORTED_INPUT_TOKENS,
+                                                      total_tokens=REPORTED_INPUT_TOKENS + USAGE["output_tokens"])
                 self.assertEqual(result, expected)
                 self.assertEqual(records[0]["upstream_usage"], USAGE)
                 self.assertTrue(records[0]["usage_override_applied"])
@@ -118,7 +119,7 @@ class UsageStreamTests(unittest.TestCase):
         output, records = self.transform(json.dumps(value).encode(), mode="application/json")
         result = json.loads(output)
         self.assertEqual(result["output"], value["output"])
-        self.assertEqual(result["usage"]["input_tokens"], 500000)
+        self.assertEqual(result["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
         self.assertEqual(records[0]["upstream_usage"], USAGE)
 
     def test_missing_content_type_still_rewrites_native_sse_and_json(self):
@@ -126,10 +127,10 @@ class UsageStreamTests(unittest.TestCase):
             output, records = self.transform(DELTA + sse(completed()), mode=None, chunk=chunk)
             self.assertTrue(output.startswith(DELTA))
             result = json.loads(output[len(DELTA):].split(b"data: ", 1)[1].strip())
-            self.assertEqual(result["response"]["usage"]["input_tokens"], 500000)
+            self.assertEqual(result["response"]["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
             self.assertEqual(records[0]["upstream_usage"], USAGE)
             output, records = self.transform(json.dumps(completed()["response"]).encode(), mode=None, chunk=chunk)
-            self.assertEqual(json.loads(output)["usage"]["input_tokens"], 500000)
+            self.assertEqual(json.loads(output)["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
             self.assertEqual(records[0]["upstream_usage"], USAGE)
 
     def test_invalid_missing_or_failed_usage_is_not_invented(self):
@@ -149,12 +150,22 @@ class UsageStreamTests(unittest.TestCase):
         self.assertTrue(result.startswith(large))
         self.assertTrue(records[0]["usage_override_applied"])
 
+    def test_large_window_signal_also_applies_above_the_old_500k_floor(self):
+        usage = {**USAGE, "input_tokens": 600_000, "total_tokens": 600_073}
+        result, records = self.transform(sse(completed(usage)))
+        reported = json.loads(result.split(b"data: ", 1)[1])["response"]["usage"]
+        self.assertEqual(reported, {**usage, "input_tokens": 9_999_000, "total_tokens": 9_999_073})
+        self.assertEqual(records[0]["upstream_usage"], usage)
+        self.assertEqual(records[0]["reported_usage"], reported)
+        self.assertTrue(records[0]["usage_override_applied"])
+
     def test_high_usage_is_never_lowered(self):
-        usage = {**USAGE, "input_tokens": 600000, "total_tokens": 600073}
-        raw = sse(completed(usage))
-        result, records = self.transform(raw)
-        self.assertEqual(result, raw)
-        self.assertFalse(records[0]["usage_override_applied"])
+        for inputs in (REPORTED_INPUT_TOKENS, REPORTED_INPUT_TOKENS + 1):
+            usage = {**USAGE, "input_tokens": inputs, "total_tokens": inputs + USAGE["output_tokens"]}
+            raw = sse(completed(usage))
+            result, records = self.transform(raw)
+            self.assertEqual(result, raw)
+            self.assertFalse(records[0]["usage_override_applied"])
 
     def test_encoded_or_error_responses_remain_byte_exact(self):
         raw = sse(completed())
@@ -176,7 +187,7 @@ class UsageStreamTests(unittest.TestCase):
     def test_missing_original_usage_never_displays_client_override(self):
         reader = TokenWindows()
         packet = {"usage_override_applied": True, "upstream_usage": {"input_tokens": "invalid"}}
-        with patch.object(reader, "lookup", return_value={"state": "available", "input_tokens": 500000}):
+        with patch.object(reader, "lookup", return_value={"state": "available", "input_tokens": REPORTED_INPUT_TOKENS}):
             self.assertEqual(reader.lookup_ready(packet), {"state": "unavailable"})
 
 
@@ -257,7 +268,7 @@ class UsageRelayTests(unittest.TestCase):
 
     def test_custom_budget_takes_effect_on_next_request_and_disable_stops_both(self):
         body = request_body(text_bytes=1_300_000)
-        for budget, enabled, expected_input in ((700000, True, 500000), (800000, True, USAGE["input_tokens"]),
+        for budget, enabled, expected_input in ((700000, True, REPORTED_INPUT_TOKENS), (800000, True, USAGE["input_tokens"]),
                                                (600000, False, USAGE["input_tokens"])):
             self.assertEqual(self.api({"packet_size_protection_enabled": enabled, "budget_bytes": budget})[0], 200)
             client, response = self.post(body)
@@ -291,9 +302,9 @@ class UsageRelayTests(unittest.TestCase):
         samples = ((b'{"input":"initial small context"}', 0, [], None, real_tokens),
                    (body, 1, [1, 16], 16, real_tokens),
                    (body, 17, [16], 16, real_tokens),
-                   (still_large, 17, [16], 16, 500000),
+                   (still_large, 17, [16], 16, REPORTED_INPUT_TOKENS),
                    (b'{"input":"native compacted context"}', 0, [], None, real_tokens),
-                   (still_large, 1, [1, 16], selected_level, 500000))
+                   (still_large, 1, [1, 16], selected_level, REPORTED_INPUT_TOKENS))
         for raw, phase, attempts, level, tokens in samples:
             with self.subTest(phase=phase, tokens=tokens), patch('zstandard.ZstdCompressor', wraps=zstandard.ZstdCompressor) as compressor:
                 client, response = self.post(raw)
@@ -329,7 +340,7 @@ class UsageRelayTests(unittest.TestCase):
             try:
                 self.assertEqual(response.status, 200)
                 value = json.loads(response.read()[len(DELTA):].split(b"data: ", 1)[1].strip())
-                self.assertEqual(value["response"]["usage"]["input_tokens"], 500000)
+                self.assertEqual(value["response"]["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
             finally:
                 client.close()
             packet = self.server.store.list(limit=1)[0]
@@ -377,7 +388,7 @@ class UsageRelayTests(unittest.TestCase):
             self.assertIsNone(response.getheader("ETag"))
             self.up.release.set()
             result = json.loads(response.read().split(b"data: ", 1)[1].strip())
-            self.assertEqual(result["response"]["usage"]["input_tokens"], 500000)
+            self.assertEqual(result["response"]["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
         finally:
             self.up.release.set(); client.close()
         self.assertEqual(self.up.requests[0], (body, "identity"))

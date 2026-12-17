@@ -436,15 +436,18 @@ class SessionSummaries:
             return window
         # A late native notification may echo an earlier relay override, even
         # after a new request starts. Read the relay's provenance after the log.
+        # Summaries without reported_usage can echo either generation of the signal.
+        inputs = window["input_tokens"]
+        known_signal = inputs in (500_000, REPORTED_INPUT_TOKENS)
         try:
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.2)) as db:
                 override = db.execute("""SELECT 1 FROM packet_summaries
                     WHERE thread=? AND created<=? AND method='POST'
                     AND CASE WHEN json_valid(meta) THEN json_type(meta,'$.usage_override_applied')='true'
                         AND CASE WHEN json_type(meta,'$.reported_usage.input_tokens')='integer'
-                                 THEN json_extract(meta,'$.reported_usage.input_tokens') ELSE ? END=?
+                                 THEN json_extract(meta,'$.reported_usage.input_tokens')=? ELSE ? END
                         ELSE 0 END LIMIT 1""",
-                    (thread, window["recorded_at"], REPORTED_INPUT_TOKENS, window["input_tokens"])).fetchone()
+                    (thread, window["recorded_at"], inputs, known_signal)).fetchone()
         except sqlite3.Error:
             return {"state": "unavailable"}
         return {"state": "unavailable"} if override else window

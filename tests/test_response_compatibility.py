@@ -9,7 +9,7 @@ from packet_inspector.overflow import CheckpointStream, OverflowFailure
 from packet_inspector.response_events import decode_sse, stream_event_class
 from packet_inspector.response_summary import ResponseSummary
 from packet_inspector.retry_diagnostics import ResponseObservation
-from packet_inspector.usage_trigger import UsageStream
+from packet_inspector.usage_trigger import REPORTED_INPUT_TOKENS, UsageStream
 from tests.response_fixtures import Response
 
 
@@ -52,7 +52,7 @@ class ResponseCompatibilityTests(unittest.TestCase):
         records = []
         result = b"".join(UsageStream(Response(body, chunk=1), lambda **v: records.append(v)).chunks())
         expected = {**value, "type": "response.completed"}
-        expected["response"]["usage"].update(input_tokens=500000, total_tokens=500007)
+        expected["response"]["usage"].update(input_tokens=REPORTED_INPUT_TOKENS, total_tokens=REPORTED_INPUT_TOKENS + 7)
         self.assertEqual(decode_sse(result), expected)
         self.assertIn(b"id: preserved\n", result)
         self.assertEqual(records[0]["upstream_usage"], USAGE)

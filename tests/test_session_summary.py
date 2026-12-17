@@ -12,6 +12,7 @@ from packet_inspector.token_window import TokenWindows
 from packet_inspector.analyzer import inspect_request
 from packet_inspector.request_context import INDEX_TASK_PREFIX, NEXT_MESSAGE_PREFIX, TITLE_REQUEST_PREFIX
 from packet_inspector.storage import Store
+from packet_inspector.usage_trigger import REPORTED_INPUT_TOKENS
 from tests.test_token_window import THREAD, event
 
 
@@ -237,21 +238,32 @@ class SessionSummaryTests(unittest.TestCase):
         self.assertEqual((window["input_tokens"], window["source"]), (500000, "upstream_response"))
 
     def test_delayed_native_prediction_cannot_supply_the_next_generation(self):
+        self._check_delayed_prediction(REPORTED_INPUT_TOKENS, 500_000)
+
+    def test_legacy_prediction_cannot_supply_the_next_generation(self):
+        self._check_delayed_prediction(500_000, REPORTED_INPUT_TOKENS)
+
+    def _check_delayed_prediction(self, inputs, other):
         with self.rollout.open("a", encoding="utf8") as stream:
-            stream.write(json.dumps(event(at=113, inputs=500000, outputs=73)) + "\n")
+            stream.write(json.dumps(event(at=113, inputs=inputs, outputs=73)) + "\n")
         meta = {"path": "/v1/responses", "status": 200, "state": "complete", "duration_ms": 2000}
         with closing(sqlite3.connect(self.capture / "packets.sqlite")) as db:
             db.execute("INSERT INTO packet_summaries VALUES (?,?,?,?,?)", ("next", 110, THREAD, "POST", json.dumps(meta)))
             db.commit()
-            window = self.reader.read(self.capture)["sessions"][0]["token_window"]
-            self.assertEqual((window["input_tokens"], window["source"]), (500000, "codex_history"))
-
-            for previous in ({"usage_override_applied": True, "reported_usage": {"input_tokens": 500000}},
-                             {"usage_override_applied": True}):
+            for previous, suppressed in (
+                ({}, False),
+                ({"usage_override_applied": True, "reported_usage": {"input_tokens": other}}, False),
+                ({"usage_override_applied": True, "reported_usage": {"input_tokens": inputs}}, True),
+                ({"usage_override_applied": True}, True),
+            ):
                 with self.subTest(previous=previous):
                     db.execute("UPDATE packet_summaries SET meta=? WHERE id='b'", (json.dumps(previous),))
                     db.commit()
-                    self.assertEqual(self.reader.read(self.capture)["sessions"][0]["token_window"], {"state": "unavailable"})
+                    window = self.reader.read(self.capture)["sessions"][0]["token_window"]
+                    if suppressed:
+                        self.assertEqual(window, {"state": "unavailable"})
+                    else:
+                        self.assertEqual((window["input_tokens"], window["source"]), (inputs, "codex_history"))
 
     def test_sidebar_uses_last_captured_tokens_until_new_usage_is_available(self):
         generation = {"path": "/v1/responses", "status": 200, "state": "complete"}

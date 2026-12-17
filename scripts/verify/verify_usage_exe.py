@@ -10,6 +10,7 @@ import threading
 import time
 from urllib.request import ProxyHandler, Request, build_opener
 
+from packet_inspector.usage_trigger import REPORTED_INPUT_TOKENS
 from tests.test_usage_trigger import Upstream, USAGE, DELTA, request_body, sse, completed
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,7 +77,8 @@ def main():
         changed = post(request_body(text_bytes=1_850_000), {"X-Test-Missing-Type": "1"})
         assert changed.startswith(DELTA)
         usage = json.loads(changed[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]["usage"]
-        assert usage["input_tokens"] == 500000 and usage["total_tokens"] == 500073
+        assert usage["input_tokens"] == REPORTED_INPUT_TOKENS
+        assert usage["total_tokens"] == REPORTED_INPUT_TOKENS + USAGE["output_tokens"]
         packet = api("/api/packets?limit=1")[0]
         assert packet["usage_override_applied"] and packet["upstream_usage"] == USAGE
         assert 950000 <= packet["usage_override_request_bytes"] < 1000000
@@ -86,14 +88,14 @@ def main():
         custom = api("/api/settings", {"packet_size_protection_enabled": True, "budget_bytes": 700000})
         assert custom["native_compact_trigger_bytes"] == 650000
         changed = post(request_body(text_bytes=1_300_000))
-        assert json.loads(changed[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]["usage"]["input_tokens"] == 500000
+        assert json.loads(changed[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]["usage"]["input_tokens"] == REPORTED_INPUT_TOKENS
         from tests.test_overflow_compaction import message
         items = [message(i, 140000) for i in range(18)]
         for cached in (False, True):
             body = json.dumps({"model": "test", "stream": True, "input": items,
                               "client_metadata": {"x-codex-turn-metadata": '{"request_kind":"turn"}'}}).encode()
             changed = post(body, {"X-Test-Missing-Type": "1"})
-            assert json.loads(changed[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]["usage"]["input_tokens"] == 500000
+            assert json.loads(changed[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]["usage"]["input_tokens"] == REPORTED_INPUT_TOKENS
             packet = api("/api/packets?limit=1")[0]
             assert packet["overflow_cache_hit"] == cached
             assert (packet["overflow_compaction_calls"] > 0) != cached
@@ -110,7 +112,7 @@ def main():
         assert config.read_bytes() == config_before
         print(json.dumps({"packaged_usage_trigger": "ok", "version": status["version"],
                           "trigger_bytes": status["native_compact_trigger_bytes"],
-                          "trigger_uses_zstd_wire_bytes": True, "reported_input_tokens": 500000,
+                          "trigger_uses_zstd_wire_bytes": True, "reported_input_tokens": REPORTED_INPUT_TOKENS,
                           "right_panel_keeps_original": True, "native_compaction_not_rewritten": True,
                           "missing_content_type_supported": True,
                           "combined_protection_verified": True, "custom_budget_verified": True,

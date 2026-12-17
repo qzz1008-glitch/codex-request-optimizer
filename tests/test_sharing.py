@@ -29,6 +29,7 @@ from packet_inspector.sharing_auth import NativeAuthorization
 from packet_inspector.sharing_config import SharedProvider, SHARED_PROVIDER
 from packet_inspector.sharing_role import MachineSharingRole
 from packet_inspector.sharing_credentials import CLIENT_HEADER
+from packet_inspector.usage_trigger import REPORTED_INPUT_TOKENS
 from tests.relay_fixture import HTTP_TIMEOUT, wait_for_idle
 
 
@@ -1322,7 +1323,7 @@ class LANSharingTests(unittest.TestCase):
         client, response, _ = self.request_guest()
         try:
             result = response.read()
-            self.assertIn(b'500000', result)
+            self.assertIn(str(REPORTED_INPUT_TOKENS).encode(), result)
         finally:
             client.close()
         wait_for_idle(self.guest)
@@ -1331,7 +1332,7 @@ class LANSharingTests(unittest.TestCase):
         self.assertEqual(usage['output_tokens'], 2)
         self.assertEqual(usage['total_tokens'], 39)
         self.assertEqual(usage['responses'], 1)
-        self.assertEqual(self.guest.store.list()[0]['reported_usage']['input_tokens'], 500000)
+        self.assertEqual(self.guest.store.list()[0]['reported_usage']['input_tokens'], REPORTED_INPUT_TOKENS)
         credential = next(row for row in self.owner.sharing.status()['credentials'] if row['direction'] == 'out')
         self.assertEqual(credential['totals']['cost_nanos'], 94_000)
 
