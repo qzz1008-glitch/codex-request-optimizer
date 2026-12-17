@@ -36,6 +36,7 @@ let browser,cases=0;
     $('settings-dialog').showModal();
   });
   await page.addScriptTag({content:source.slice(source.indexOf('function renderSettingsIndicator('),source.indexOf('const $ = (id)'))+
+    '\n'+source.slice(source.indexOf('function motionEnabled('),source.indexOf('function renderWindowState('))+
     '\n'+source.slice(source.indexOf('function setText('),source.indexOf('function renderNodeKey('))+
     '\n'+source.slice(source.indexOf('function imageAnalysisMode('),source.indexOf('function fillZstdLevel('))+
     '\n'+source.slice(source.indexOf('function storageDirectoryBytes('),source.indexOf('function fillDirectoryOpenButtons('))+

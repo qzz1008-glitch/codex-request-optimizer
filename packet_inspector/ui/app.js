@@ -2962,14 +2962,17 @@ function renderUpdates() {
   const u=updateStatus;
   const supported=u?.supported!==false&&state.status?.updates_supported!==false;
   renderUpdateDot(supported);
+  const version=$("updates-versions");
+  const before=$("settings-dialog").open&&!document.hidden&&motionEnabled()?version.getBoundingClientRect():null;
   const currentVersion=u?.current_version||state.status?.version;
-  setText($("updates-versions"),currentVersion||"");
+  setText(version,currentVersion||"");
   const displayedState=updateBusy?(updateAction==="check"?"checking":"downloading"):u?.state;
   const checking=displayedState==="checking",installing=["downloading","upgrading"].includes(displayedState);
   const busy=checking||installing,available=displayedState==="available";
   const cachedUpdate=checking&&!updateBusy&&u?.periodic_check&&u.latest_version!==currentVersion;
   const latestVersion=supported&&(available||cachedUpdate)?u.latest_version||"":"";
   const checkButton=$("updates-check"),installButton=$("updates-install");
+  const installWasHidden=installButton.hidden;
   const disabled=settingsSaving||busy||!supported;
   checkButton.disabled=disabled;
   checkButton.setAttribute("aria-busy",String(supported&&checking));
@@ -2984,7 +2987,7 @@ function renderUpdates() {
   else notesLink.removeAttribute("aria-label");
   const labels={idle:"可检查 GitHub 上的最新版本。",checking:"正在检查更新…",current:"已是最新版本。",available:"发现新版本，可以升级。",downloading:"正在下载并校验升级包…",upgrading:"正在升级，旧请求继续完成…"};
   const message=$("updates-message");
-  const showCurrent=!!currentVersion&&u?.manually_confirmed_version===currentVersion;
+  const showCurrent=!!manualUpdateCheck?.timer&&u?.manually_confirmed_version===currentVersion;
   message.hidden=supported&&(
     !displayedState||["idle","complete"].includes(displayedState)||(displayedState==="current"&&!showCurrent)
   );
@@ -2996,6 +2999,39 @@ function renderUpdates() {
   setText($("updates-status-text"),statusText);
   message.dataset.hintOverflow="";
   message.classList.toggle("error",supported&&displayedState==="error");
+  if(before?.width&&before.left!==version.getBoundingClientRect().left)
+    slideUpdateVersion(version,before,installWasHidden&&!installButton.hidden);
+}
+function slideUpdateVersion(version,before,showInstall) {
+  // Move the text together so the scrolling container never clips the returning version.
+  const group=version.parentElement;
+  for(const animation of group.parentElement.getAnimations({subtree:true}))
+    if(animation.id==="update-version")animation.cancel();
+  const after=version.getBoundingClientRect(),shift=before.left-after.left;
+  if(!after.width||Math.abs(shift)<1)return;
+  const timing={id:"update-version",duration:220,easing:"cubic-bezier(.2,.8,.2,1)"};
+  const reveal=Math.max(0,Math.min(shift,group.clientWidth-after.width));
+  group.animate([
+    {transform:`translateX(${shift}px)`,clipPath:`inset(0 ${reveal}px 0 0)`},
+    {transform:"none",clipPath:"inset(0 0 0 0)"}
+  ],timing);
+  if(showInstall)$("updates-install").animate([{opacity:0},{opacity:1}],
+    {...timing,delay:70,duration:150,fill:"backwards"});
+}
+let manualUpdateCheck=null;
+function clearUpdateConfirmation() {
+  clearTimeout(manualUpdateCheck?.timer);
+  manualUpdateCheck=null;
+}
+function receiveUpdateStatus(result) {
+  updateStatus=result;
+  if(!manualUpdateCheck||result.state==="checking")return;
+  // A failed check can return the last successful result from the on-disk cache.
+  if(result.state!=="current"||!result.current_version||result.manually_confirmed_version!==result.current_version||
+     (result.checked&&result.checked===manualUpdateCheck.previousCheck)||!$("settings-dialog").open){
+    clearUpdateConfirmation();return;
+  }
+  manualUpdateCheck.timer??=setTimeout(()=>{manualUpdateCheck=null;renderUpdates();},3000);
 }
 let seenUpdateKey="";
 function updateKey(u) {return [u.repository,u.latest_version].join("@");}
@@ -3100,7 +3136,7 @@ function openUpdateNotes() {
 async function loadUpdates() {
   if(updateStatusLoading||updateBusy)return;
   const revision=updateRevision;updateStatusLoading=true;
-  try {const result=await api("/api/updates");if(revision===updateRevision&&!updateBusy)updateStatus=result;}
+  try {const result=await api("/api/updates");if(revision===updateRevision&&!updateBusy)receiveUpdateStatus(result);}
   catch(error){
     if(revision===updateRevision&&!updateBusy&&["downloading","upgrading"].includes(updateStatus?.state))
       updateStatus={...updateStatus,state:"error",error:error.message};
@@ -3111,11 +3147,16 @@ async function performUpdate(which) {
   if(updateStatus?.supported===false||state.status?.updates_supported===false)return;
   if(settingsSaving||updateBusy||["checking","downloading","upgrading"].includes(updateStatus?.state))return;
   if(which==="install"&&updateStatus?.state!=="available")return;
+  clearUpdateConfirmation();
+  if(which==="check")manualUpdateCheck={previousCheck:updateStatus?.checked};
   updateRevision++;updateBusy=true;updateAction=which;renderUpdates();
   try {
-    updateStatus=await api("/api/updates",{action:which});
+    receiveUpdateStatus(await api("/api/updates",{action:which}));
   }
-  catch(error){if(which==="install")updateStatus={...updateStatus,state:"error",error:error.message};}
+  catch(error){
+    clearUpdateConfirmation();
+    if(which==="install")updateStatus={...updateStatus,state:"error",error:error.message};
+  }
   finally {updateBusy=false;updateAction="";renderUpdates();}
 }
 async function loadSettingsTargets(signal,refresh=false) {
@@ -4424,6 +4465,7 @@ function restoreSettings() {
 }
 function closeSettings() {
   if(settingsSaving)return;
+  clearUpdateConfirmation();
   cancelSettingsLoad();
   closeZstdLevelPicker(false);
   $("settings-dialog").close();return discardSettingsDraft();
@@ -4440,6 +4482,7 @@ action("server-detect",()=>detectServers());
 $("settings-dialog").addEventListener("cancel",event=>{event.preventDefault();closeSettings();});
 $("settings-dialog").addEventListener("close",()=>{
   if(!$("settings-dialog").open){
+    clearUpdateConfirmation();
     serverList?.request?.abort();serverList=null;
     cancelSettingsLoad();closeZstdLevelPicker(false);discardSettingsDraft();
   }

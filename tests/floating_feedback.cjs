@@ -115,6 +115,7 @@ async function run(){
   for(const {id,offset} of offsets)assert(Math.abs(offset)<1,id+' centers on the full software version caption');
  };
  assert.equal(await updates.locator('button').count(),3);
+ await page.evaluate(()=>{document.documentElement.dataset.clientAnimations='false';});
  for(const width of [320,480,500,740,1120,1600]){await page.setViewportSize({width,height:900});
  for(const language of ['zh','en']){
   await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});updateStatus={state:'idle',current_version:'1.0.0'};renderUpdates();},language);
@@ -154,8 +155,12 @@ async function run(){
   assert.deepEqual([logo.width,logo.height],[16,16]);
   for(const status of ['checking','current','available','downloading','upgrading','complete','error']){
    await page.evaluate(status=>{
-    updateStatus={state:status,current_version:'1.0.0',latest_version:'1.1.0',error:'Synthetic update error '.repeat(30)};
-    if(status==='current')Object.assign(updateStatus,{latest_version:'1.0.0',manually_confirmed_version:'1.0.0'});
+    const result={state:status,current_version:'1.0.0',latest_version:'1.1.0',error:'Synthetic update error '.repeat(30)};
+    if(status==='current'){
+     manualUpdateCheck={};
+     Object.assign(result,{latest_version:'1.0.0',manually_confirmed_version:'1.0.0'});
+    }
+    receiveUpdateStatus(result);
     renderUpdates();
    },status);
    const checking=status==='checking',installing=['downloading','upgrading'].includes(status);
@@ -229,6 +234,42 @@ async function run(){
   }
   cases++;
  }}
+ const slides=await page.evaluate(()=>{
+  const version=$('updates-versions'),group=version.parentElement,check=$('updates-check');
+  const position=()=>[version.getBoundingClientRect().left,check.getBoundingClientRect().left];
+  const show=state=>{
+   const result={state,current_version:'1.0.0',latest_version:'1.1.0'};
+   if(state==='current'){
+    manualUpdateCheck={};
+    Object.assign(result,{latest_version:'1.0.0',manually_confirmed_version:'1.0.0'});
+   }
+   receiveUpdateStatus(result);renderUpdates();
+  };
+  show('idle');
+  const reduced=group.getAnimations().length;
+  document.documentElement.dataset.clientAnimations='true';
+  const moves=['checking','current','idle','available','idle'].map(state=>{
+   const prior=position();
+   show(state);
+   const animation=group.getAnimations().find(a=>a.id==='update-version');
+   if(!animation)throw Error('Missing version slide for '+state);
+   animation.pause();animation.currentTime=0;
+   const start=position();
+   animation.currentTime=animation.effect.getTiming().duration/2;
+   const mid=position();
+   animation.finish();
+   return {state,prior,start,mid,end:position()};
+  });
+  delete document.documentElement.dataset.clientAnimations;
+  return {reduced,moves};
+ });
+ assert.equal(slides.reduced,0,'Reduced motion changes the update row immediately');
+ for(const {state,prior,start,mid,end} of slides.moves){
+  assert(Math.abs(prior[0]-start[0])<1,'No jump at the start of '+state);
+  assert((mid[0]-start[0])*(end[0]-mid[0])>0,'The installed version slides continuously during '+state);
+  assert([start,mid,end].every(point=>point[1]===prior[1]),'Refresh stays fixed during '+state);
+  cases++;
+ }
  await page.evaluate(()=>closeSettings());
  for(const language of ['zh','en']){
   await page.evaluate(async language=>{
@@ -383,13 +424,38 @@ async function run(){
   await checkButton.click();
   await page.waitForFunction(()=>updateStatus?.state==='checking'&&!updateBusy);
   await page.evaluate(async()=>{
-   cachedUpdate={...cachedUpdate,state:'current',manually_confirmed_version:'1.1.0'};
+   cachedUpdate={...cachedUpdate,state:'current',manually_confirmed_version:'1.1.0',checked:1};
    await loadUpdates();
   });
   assert(await feedback.isVisible(),'a manual up-to-date result is visible after polling');
   assert.equal((await feedback.textContent()).trim(),language==='zh'?'已是最新版本。':'You are up to date.');
   assert.equal(await checkButton.isDisabled(),false);
   assert.equal(await installButton.isVisible(),false);cases++;
+  const confirmationTimer=await page.evaluate(()=>manualUpdateCheck.timer);
+  await page.evaluate(async()=>{renderUpdates();await loadUpdates();});
+  assert.equal(await page.evaluate(()=>manualUpdateCheck.timer),confirmationTimer,'Polling does not extend a confirmation');
+  await feedback.waitFor({state:'hidden',timeout:5000});
+  await page.evaluate(()=>loadUpdates());
+  assert(await feedback.isHidden(),'The cached manual result stays hidden after the timeout');cases++;
+  const finishCheck=()=>page.evaluate(async()=>{
+   cachedUpdate={...cachedUpdate,state:'current',checked:cachedUpdate.checked+1};
+   await loadUpdates();
+  });
+  await checkButton.click();
+  await finishCheck();
+  assert(await feedback.isVisible(),'Another manual check shows a fresh confirmation');
+  await page.evaluate(async()=>{closeSettings();await openSettings();});
+  assert(await feedback.isHidden(),'Closing settings dismisses the confirmation immediately');cases++;
+  await checkButton.click();
+  await page.evaluate(async()=>{closeSettings();await openSettings();});
+  await finishCheck();
+  assert(await feedback.isHidden(),'A check finishing after the dialog closed cannot revive the confirmation');cases++;
+  await checkButton.click();
+  await page.evaluate(async()=>{cachedUpdate.state='current';await loadUpdates();});
+  assert(await feedback.isHidden(),'A failed check returning stale cached data does not confirm the version');cases++;
+  await checkButton.click();
+  await finishCheck();
+  assert(await feedback.isVisible());
   await page.evaluate(async()=>{
    delete cachedUpdate.manually_confirmed_version;
    await loadUpdates();
