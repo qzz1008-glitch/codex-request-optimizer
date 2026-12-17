@@ -1461,8 +1461,9 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog .updates-status{max-inline-size:clamp(9.75em,100% - 8.5em,28em)}
 #settings-dialog #updates-settings .settings-caption{display:flex;align-items:center;gap:4px}
-#settings-dialog #updates-message:has(>#updates-notes-open:not([hidden])){
-  display:inline-flex;align-items:center;flex:none;max-inline-size:none;overflow:visible
+#settings-dialog #updates-message:has(>#updates-notes-open:not([hidden])),
+#settings-dialog #updates-settings:has(.settings-icon-button[aria-busy=true]) #updates-message{
+  display:inline-flex;align-items:center;flex:none;max-inline-size:none;overflow:visible;text-overflow:clip
 }
 #settings-dialog .repository-link{
   display:inline-grid;place-items:center;flex:none;color:var(--muted);border-radius:6px;
@@ -1530,7 +1531,12 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   }
 }
 @media(pointer:coarse){#updates-notes-navigation a{min-block-size:44px}}
-@media(pointer:coarse){#settings-dialog #updates-settings{--settings-control-height:44px}}
+@media(pointer:coarse){
+  #settings-dialog #updates-settings{--settings-control-height:44px}
+  @container settings-dialog (max-width:420px){
+    #settings-dialog #updates-settings .settings-controls{gap:2px}
+  }
+}
 #settings-dialog>.settings-footer{
   grid-area:footer;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;
   grid-template-areas:"feedback restore save";
