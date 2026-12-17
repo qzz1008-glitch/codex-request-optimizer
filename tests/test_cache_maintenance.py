@@ -16,7 +16,7 @@ from packet_inspector.analyzer import encode
 from packet_inspector.maintenance import SQLiteReclaimer
 from packet_inspector.overflow import OverflowCompactor, rebuild_prefix
 from packet_inspector.server import InspectorServer
-from tests.test_overflow_compaction import complete, make_body, message
+from tests.test_overflow_compaction import checkpoint_item, compact_complete, complete, make_body, message
 
 
 class CacheMaintenanceTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class CacheMaintenanceTests(unittest.TestCase):
         self.history = [message(1), message(2)]
 
     def save(self, key, text="summary", cache=None):
-        (cache or self.cache)._save(key, "scope", 1, self.history, rebuild_prefix([], text), fits=True, overflow_count=1)
+        (cache or self.cache)._save(key, "scope", 1, self.history, rebuild_prefix([], checkpoint_item(text)), fits=True, overflow_count=1)
 
     def keys(self, cache=None):
         with closing(sqlite3.connect((cache or self.cache).path)) as db:
@@ -56,7 +56,7 @@ class CacheMaintenanceTests(unittest.TestCase):
             with self.cache._connect() as db:
                 db.execute("UPDATE mappings SET updated=?", (2_000_000_000 - 6 * 86400,))
             value, _ = self.cache._read("used", "scope", self.history)
-            self.assertEqual(value[2], "summary")
+            self.assertEqual(value[1], [checkpoint_item("summary")])
         with closing(sqlite3.connect(self.cache.path)) as db:
             self.assertEqual(db.execute("SELECT updated FROM mappings").fetchone()[0], 2_000_000_000)
 
@@ -80,8 +80,8 @@ class CacheMaintenanceTests(unittest.TestCase):
 
     def test_byte_cap_prunes_old_entries(self):
         cache = OverflowCompactor(self.root, max_cache_bytes=900)
-        self.save("one", "a" * 400, cache)
-        self.save("two", "b" * 400, cache)
+        self.save("one", "a" * 550, cache)
+        self.save("two", "b" * 550, cache)
         self.assertEqual(self.keys(cache), {"two"})
         self.assertLessEqual(cache.cache_status()["bytes"], 900)
 
@@ -223,7 +223,7 @@ class GatedModel(BaseHTTPRequestHandler):
     def do_POST(self):
         value = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         compact = "compaction" in value.get("client_metadata", {}).get("x-codex-turn-metadata", "")
-        body = complete()
+        body = compact_complete() if compact else complete()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", str(len(body)))
@@ -342,7 +342,7 @@ class CleanupRelayTests(unittest.TestCase):
             server = InspectorServer(("127.0.0.1", 0), root / "data", config, "http://127.0.0.1:1")
             try:
                 server.save_settings({**server.settings, "packet_size_protection_enabled": False})
-                server.overflow._save("expired", "scope", 1, [message(1)], rebuild_prefix([], "old"),
+                server.overflow._save("expired", "scope", 1, [message(1)], rebuild_prefix([], checkpoint_item("old")),
                                       fits=True, overflow_count=1)
                 with server.overflow._connect() as db:
                     db.execute("UPDATE mappings SET updated=?", (time.time() - 8 * 86400,))
