@@ -121,6 +121,10 @@ class OverflowTests(unittest.TestCase):
         self.assertEqual(diagnostic["stage"], "time_budget")
         self.assertEqual(diagnostic["elapsed_ms"], COMPACTION_TIMEOUT_SECONDS * 1000)
         self.assertEqual(len(diagnostic["rounds"]), rounds)
+        # A deadline reached between rounds must not invent a pending round.
+        self.assertEqual(progress.packet_fields()["overflow_round_sizes"],
+                         [diagnostic["rounds"][0]["wire_bytes_before"]] +
+                         [attempt["wire_bytes_after"] for attempt in diagnostic["rounds"]])
         self.assertEqual(diagnostic["resumable_covered_items"], self.checkpoints()[-1][0])
         return diagnostic
 
@@ -967,12 +971,19 @@ class OverflowRelayTests(unittest.TestCase):
         finally:
             client.close()
 
-        summary_seen, original_seen = threading.Event(), threading.Event()
-        release_summary, release_original = threading.Event(), threading.Event()
+        summary_seen, second_seen, original_seen = threading.Event(), threading.Event(), threading.Event()
+        release_summary, release_second, release_original = threading.Event(), threading.Event(), threading.Event()
 
         def pause(compact):
-            (summary_seen if compact else original_seen).set()
-            (release_summary if compact else release_original).wait(10)
+            if not compact:
+                original_seen.set()
+                release_original.wait(10)
+            elif not summary_seen.is_set():
+                summary_seen.set()
+                release_summary.wait(10)
+            elif not second_seen.is_set():
+                second_seen.set()
+                release_second.wait(10)
 
         self.up.before_headers = pause
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -984,8 +995,17 @@ class OverflowRelayTests(unittest.TestCase):
                 self.assertEqual(pending["overflow_round"], 1)
                 self.assertEqual(pending["overflow_budget_bytes"], 100_000)
                 self.assertGreater(pending["overflow_original_wire_bytes"], 100_000)
+                first = pending["overflow_original_wire_bytes"]
+                self.assertEqual(pending["overflow_round_sizes"], [first, None])
                 self.assertNotIn("relay_wire_bytes", pending)
                 release_summary.set()
+                self.assertTrue(second_seen.wait(6))
+                second, _ = self.server.store.get(pending["id"])
+                self.assertEqual(second["overflow_round_sizes"], [first, second["overflow_current_wire_bytes"], None])
+                self.assertLess(second["overflow_current_wire_bytes"], first)
+                self.assertGreater(second["overflow_current_wire_bytes"], 100_000)
+                self.assertEqual(second["request_stage"], "compacting")
+                release_second.set()
                 self.assertTrue(original_seen.wait(6))
                 end = time.monotonic() + 2
                 while True:
@@ -997,10 +1017,16 @@ class OverflowRelayTests(unittest.TestCase):
                 self.assertEqual((sent["state"], sent["request_stage"]), ("captured", "sent"))
                 self.assertGreater(sent["overflow_round"], 1)
                 self.assertEqual(sent["overflow_round"], sent["overflow_compaction_calls"])
+                self.assertEqual(len(sent["overflow_round_sizes"]), sent["overflow_round"] + 1)
+                self.assertEqual(sent["overflow_round_sizes"][:2], second["overflow_round_sizes"][:2])
+                self.assertEqual(sent["overflow_round_sizes"][-1], sent["relay_wire_bytes"])
+                self.assertNotIn(None, sent["overflow_round_sizes"])
+                self.assertNotIn("overflow_round_sizes", self.server.store.list(limit=1, trend=True)[0])
                 self.assertEqual(sent["relay_wire_bytes"], self.up.requests[-1][0])
                 self.assertTrue(all(size <= 100_000 for size, _, _ in self.up.requests))
             finally:
                 release_summary.set()
+                release_second.set()
                 release_original.set()
             self.assertEqual(result.result(), (200, complete()))
 
@@ -1103,6 +1129,8 @@ class OverflowRelayTests(unittest.TestCase):
         self.assertGreater(progress["initial_wire_bytes"], budget)
         self.assertEqual(progress["resumed_covered_items"], 0)
         rounds = progress["rounds"]
+        self.assertEqual(failed["overflow_round_sizes"],
+                         [attempt["wire_bytes_before"] for attempt in rounds] + [None])
         self.assertFalse(rounds[0]["includes_prior_summary"])
         self.assertEqual([attempt["summary_request_bytes"] for attempt in rounds],
                          [size for size, _, _ in first_attempt])
@@ -1140,9 +1168,15 @@ class OverflowRelayTests(unittest.TestCase):
 
         self.up.requests.clear()
         self.up.fail_after = None
+        self.server.settings["capture_enabled"] = True
         self.assertEqual(self.post(items), (200, complete()))
         self.assertEqual(self.diagnostics(), records)
         summaries, final = self.up.requests[:-1], self.up.requests[-1]
+        recovered = self.server.store.list(limit=1)[0]
+        self.assertTrue(recovered["overflow_cache_hit"])
+        self.assertEqual(recovered["overflow_round_sizes"][0], failed["overflow_round_sizes"][-2])
+        self.assertEqual(recovered["overflow_round_sizes"][-1], final[0])
+        self.assertEqual(len(recovered["overflow_round_sizes"]), len(summaries) + 1)
         self.assertGreater(len(summaries), 8)
         self.assertEqual(summaries[0][2]["input"], first_attempt[-1][2]["input"])
         self.assertIn(CHECKPOINT_PREFIX, checkpoint_text(summaries[0][2]["input"]))

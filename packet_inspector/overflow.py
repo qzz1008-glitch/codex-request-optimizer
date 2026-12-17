@@ -57,7 +57,7 @@ class OverflowFailure(Exception):
 
 
 class OverflowProgress:
-    """Bounded, metadata-only progress for the request's failure diagnostic."""
+    """Request size history and a bounded, metadata-only failure diagnostic."""
 
     def __init__(self, wire_bytes, encoding, budget):
         self.started = time.monotonic()
@@ -68,6 +68,9 @@ class OverflowProgress:
                        "cache_candidates": [], "expired_checkpoints": 0, "resumed_covered_items": 0,
                        "resumable_covered_items": 0}
         self.rounds = deque(maxlen=MAX_DIAGNOSTIC_ROUNDS)
+        # One initial size after cache reuse, then one size per summary.
+        # None means that the current round has no accepted result yet.
+        self.round_sizes: list[int | None] = []
 
     def snapshot(self):
         total_rounds = self.rounds[-1]["round"] if self.rounds else 0
@@ -75,15 +78,17 @@ class OverflowProgress:
                 "rounds": list(self.rounds), "omitted_rounds": total_rounds - len(self.rounds)}
 
     def packet_fields(self):
-        """Small, current progress counters for the packet list and detail view."""
+        """Publish only measurements, never the diagnostic trace or request content."""
         fields = self.fields
-        latest = self.rounds[-1] if self.rounds else {}
+        sizes = self.round_sizes
+        current_size = next((n for n in reversed(sizes) if n is not None), None)
         return {"overflow_budget_bytes": fields["budget_bytes"],
                 "overflow_original_wire_bytes": fields["initial_wire_bytes"],
-                "overflow_round": latest.get("round", 0),
+                "overflow_round": max(0, len(sizes) - 1),
+                "overflow_round_sizes": sizes.copy(),
                 "overflow_input_items": fields.get("input_items"),
                 "overflow_covered_items": fields["resumable_covered_items"],
-                "overflow_current_wire_bytes": latest.get("wire_bytes_after", latest.get("wire_bytes_before"))}
+                "overflow_current_wire_bytes": current_size}
 
 
 def remaining_compaction_time(deadline):
@@ -695,6 +700,9 @@ class OverflowCompactor:
                 detail["stage"] = "time_budget"
                 attempt["remaining_ms_before_summary"] = round(remaining_compaction_time(deadline) * 1000, 1)
                 detail["stage"] = "request_summary"
+                if not progress.round_sizes:
+                    progress.round_sizes.append(len(result))
+                progress.round_sizes.append(None)
                 summary_started = time.monotonic()
                 try:
                     summary = compact(request_wire, request_encoding, deadline)
@@ -726,6 +734,7 @@ class OverflowCompactor:
                     attempt["saved_as"] = "fitting" if fits else "progress"
                     detail["resumable_covered_items"] = covered
                     smallest_wire_bytes = len(result)
+                progress.round_sizes[-1] = len(result)
                 calls += 1
                 metrics["overflow_compaction_calls"] = calls
                 metrics["overflow_compaction_max_wire_bytes"] = max(metrics.get("overflow_compaction_max_wire_bytes", 0), len(request_wire))

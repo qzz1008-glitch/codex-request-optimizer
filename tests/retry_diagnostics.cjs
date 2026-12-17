@@ -43,7 +43,7 @@ function descendants(root){return root.children.flatMap(child=>[child,...descend
 let rendered;
 const opened=[];
 Object.assign(context, {
-  URL,requestBodyView:null,sessionSummaries:[],uiI18n:{labels:values=>values},
+  URL,requestBodyView:null,sessionSummaries:[],uiI18n:{labels:values=>values,get language(){return english?'en':'zh';}},
   state:{status:{packet_size_protection_enabled:true,capacity_retry_enabled:true,image_analysis_mode:'optimized',
     open_directory_supported:true,open_image_supported:true,reveal_image_supported:true}},
   document:{createDocumentFragment:()=>node('fragment'),createElementNS:(_,tag)=>node(tag)},
@@ -53,7 +53,7 @@ Object.assign(context, {
   reconcileContent:(_,root)=>{rendered=root;},api:async(route,data)=>{opened.push([route,data.path]);return {opened:true};},
   fail:error=>{throw error;}
 });
-vm.runInContext(source.split(/\r?\n/).filter(line=>/^function (originalBytes|compressedBytes|auxiliarySessionKind|sessionTitle)\(|^const (states|auxiliaryLabels)\b/.test(line)).join('\n'),context);
+vm.runInContext(source.split(/\r?\n/).filter(line=>/^function (originalBytes|compressedBytes|auxiliarySessionKind|sessionTitle|compact)\(|^const (states|auxiliaryLabels)\b/.test(line)).join('\n'),context);
 vm.runInContext(source.slice(source.indexOf('function panel('),source.indexOf('function table(')),context);
 vm.runInContext(source.slice(source.indexOf('function fact('),source.indexOf('function showTab(')),context);
 vm.runInContext(source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('const dateFormat =')),context);
@@ -88,7 +88,7 @@ assert.deepEqual(uniqueImageRows(repeatedImages),['first','new-image'],'Loading 
 const waitingPacket={id:'pending',state:'captured',status:null};
 for(const fields of [{image_isolation_applied:true},{image_paths:['C:\\image.png']},
   {upstream_usage:{input_tokens:123},reported_usage:{input_tokens:500000}},
-  {configured_retry_delay_ms:30000},{upstream_retry_delay_ms:355000},
+  {configured_retry_delay_ms:30000},{upstream_retry_delay_ms:355000},{overflow_round_sizes:[300000,200000,null]},
   {inline_image_bytes:123},{transport_input_bytes:1000},{transport_wire_bytes:500},
   {overflow_cache_hit:true,relay_wire_bytes:1000},{image_upload_before_bytes:1200000},{image_upload_images:[{width:1600,height:900}]}])
   assert.notEqual(context.packetDetailVersion({...waitingPacket,...fields}),context.packetDetailVersion(waitingPacket),
@@ -106,6 +106,10 @@ function headings(){return rows().map(row=>{
   return {label:heading.children[0].text,value:status.text};
 });}
 function details(key){return rows().find(row=>row.dataset.renderKey==='protection:'+key)?.children[1];}
+function roundFacts(){return details('overflow').children.map(row=>{
+  const [name,value]=row.children;
+  return [name.text,name.lastChild.dataset.state,value.text+value.lastChild.text];
+});}
 function fields(root){return Object.fromEntries(descendants(root).filter(child=>child.className==='fact-row').map(row=>[row.children[0].text,row.children[1].text]));}
 function overviewTitles(){return rendered.children.map(section=>{
   assert.equal(section.children[0].tag,'h2');
@@ -193,7 +197,7 @@ context.renderHeaders(interrupted);
 assert.equal(forwardedFacts()['请求压缩'],'-');
 assert.equal(protectionFacts()['大小预测'],'—');
 assert.equal(protectionFacts()['超限压缩'],'✓');
-assert.deepEqual(fields(details('overflow')),{'处理前大小':'1004951','处理后大小':'—'});
+assert.deepEqual(roundFacts(),[],'A missing original result cannot prove that a round completed');
 context.renderHeaders({...interrupted,transport_content_encoding:'zstd',transport_zstd_level:17});
 assert.equal(forwardedFacts()['请求压缩'],'zstd · 17 级');
 context.renderHeaders({...interrupted,transport_content_encoding:'zstd',transport_zstd_level:22});
@@ -210,7 +214,10 @@ assert.equal(descendants(rendered.children[1]).find(row=>row.children[0]?.text==
 assert.equal(basicFacts()['上游实际输入 Token'],undefined);
 assert.equal(protectionFacts()['大小预测'],'✓');
 assert.deepEqual(fields(details('predictive')),{'上下文占用':'19,643 Token'});
-assert.deepEqual(fields(details('overflow')),{'处理前大小':'1004951','处理后大小':'95000'});
+assert.deepEqual(roundFacts(),[['第一轮','complete','1.00 MB → 95.0 KB']]);
+assert.equal(details('overflow').children[0].lastChild.dataset.hint,'1004951 → 95000');
+context.renderHeaders({...interrupted,overflow_compaction_calls:4,overflow_final_wire_bytes:95000});
+assert.deepEqual(roundFacts(),[['共 4 轮','complete','1.00 MB → 95.0 KB']],'Do not invent individual rounds for historical totals');
 context.renderHeaders({...interrupted,usage_override_applied:true});
 assert.deepEqual(fields(details('predictive')),{'上下文占用':'—'});
 context.renderHeaders({...interrupted,state:'complete',usage_override_applied:false,reported_usage:{input_tokens:500000}});
@@ -265,13 +272,22 @@ context.renderHeaders({...interrupted,overflow_compaction_calls:0,overflow_cache
 assert.equal(forwardedFacts()['请求压缩'],'-');
 context.renderHeaders({source:'live',relay_error:'overflow_invalid_json',overflow_original_wire_bytes:1234567});
 assert.equal(protectionFacts()['超限压缩'],'✓');
-assert.deepEqual(fields(details('overflow')),{'处理前大小':'1234567','处理后大小':'—'});
+assert.deepEqual(roundFacts(),[]);
+context.renderHeaders(resizedAndCompacted);
+assert.deepEqual(roundFacts(),[['复用摘要','complete','600.0 KB → 100.0 KB']]);
 context.renderHeaders({source:'live',state:'relay_error',status:413,relay_error:'overflow_compaction_limit',
   request_stage:'compacting',overflow_original_wire_bytes:952705,overflow_budget_bytes:100000,
-  overflow_covered_items:281,overflow_input_items:372,overflow_current_wire_bytes:302323,overflow_round:3});
-assert.equal(basicFacts()['错误原因'],'超限压缩超时，原请求未发送');
-assert.deepEqual(fields(details('overflow')),{'处理前大小':'952705','大小上限':'100000','当前大小':'302323',
-  '已保存进度':'281 / 372 条','原请求':'未发送'});
+  overflow_covered_items:281,overflow_input_items:372,overflow_current_wire_bytes:302323,overflow_round:3,
+  overflow_round_sizes:[952705,738192,302323,null]});
+assert.equal(basicFacts()['结果'],'未发送 · 压缩超时');
+assert.equal(basicFacts()['错误原因'],undefined);
+assert.equal(protectionFacts()['超限压缩'],'✓');
+assert.deepEqual(roundFacts(),[['第一轮','complete','952.7 KB → 738.2 KB'],['第二轮','complete','738.2 KB → 302.3 KB'],['第三轮','failed','302.3 KB → —']]);
+assert.equal(details('overflow').children[2].children[0].lastChild.attributes['aria-label'],'压缩超时');
+assert.deepEqual([1,10,11,20,32].map(context.overflowRoundLabel),['第一轮','第十轮','第十一轮','第二十轮','第三十二轮']);
+context.renderHeaders({state:'complete',overflow_cache_hit:true,overflow_compaction_calls:1,overflow_original_wire_bytes:952705,
+  overflow_round_sizes:[302323,96248]});
+assert.deepEqual(roundFacts(),[['第一轮','complete','302.3 KB → 96.2 KB']],'First round starts with the measured cache replacement');
 // A normal generation request must expose its retained images inside protection.
 const folder='C:\\retained-images\\',image=folder+'example.png';
 context.renderHeaders({source:'live',request_kind:'turn',image_isolation_applied:true,image_paths:[image,image]});
@@ -303,6 +319,9 @@ const remoteImage='/tmp/synthetic-image-request/target-preview.png';
 const previewPacketId='a'.repeat(32);
 context.state.status.image_preview_supported=true;
 english=true;
+context.renderHeaders({source:'live',state:'captured',request_stage:'compacting',overflow_round_sizes:[302323,null]});
+assert.equal(basicFacts().Result,'Not sent · Compacting');
+assert.deepEqual(roundFacts(),[['Round 1','working','302.3 KB → —']]);
 context.renderHeaders({id:previewPacketId,source:'live',request_kind:'image_analysis',ssh_connection_key:'server',image_paths:[remoteImage]});
 const remoteField=imagePathField('Image paths');
 assert.deepEqual(descendants(remoteField).filter(child=>child.tag==='code').map(child=>child.text),[remoteImage]);

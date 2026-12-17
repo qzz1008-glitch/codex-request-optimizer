@@ -8,6 +8,8 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
 const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',name),'utf8');
 async function checkPacketProgress(page) {
   const row=page.locator('#packet-rows .selected'),details=page.locator('#headers-content');
+  const overflow=details.locator('[data-mechanism="overflow"]');
+  const rounds=overflow.locator('.protection-details .fact-row');
   const color=()=>row.evaluate(n=>getComputedStyle(n).getPropertyValue('--row-bg').trim());
   const height=()=>row.evaluate(n=>n.offsetHeight);
   const original=await page.evaluate(()=>data.rows.find(p=>p.thread_id==='s24'));
@@ -25,27 +27,53 @@ async function checkPacketProgress(page) {
   assert.match(await details.textContent(),/传输压缩中/);
   const purple=await color();
   await refresh(Object.assign(p,{request_stage:'compacting',overflow_original_wire_bytes:953650,overflow_budget_bytes:100000,
-    overflow_round:1,overflow_input_items:381,overflow_covered_items:0,overflow_current_wire_bytes:953650}));
+    overflow_round:1,overflow_input_items:381,overflow_covered_items:0,overflow_current_wire_bytes:953650,
+    overflow_round_sizes:[953650,null]}));
   assert.match(await row.getAttribute('class'),/request-compressing/);
   assert.equal(await color(),purple);
-  assert.match(await details.textContent(),/超限压缩中 · 第 1 轮/);
-  assert.match(await details.textContent(),/未发送/);
-  await refresh(Object.assign(p,{overflow_round:2,overflow_current_wire_bytes:738453,overflow_covered_items:114}));
-  assert.match(await details.textContent(),/超限压缩中 · 第 2 轮/);
+  assert.match(await details.textContent(),/未发送 · 压缩中/);
+  assert.equal(await overflow.locator('.protection-status').textContent(),'✓');
+  assert.equal(await rounds.count(),1);
+  const icon=rounds.first().locator('.overflow-round-icon');
+  assert.equal(await icon.evaluate(n=>getComputedStyle(n).animationName),'update-spin');
+  assert.equal(await icon.getAttribute('aria-label'),'压缩中');
+  await refresh(Object.assign(p,{overflow_round:2,overflow_current_wire_bytes:738453,overflow_covered_items:114,
+    overflow_round_sizes:[953650,738453,null]}));
+  assert.equal(await icon.evaluate(n=>getComputedStyle(n).animationName),'none');
+  assert.deepEqual(await rounds.locator(':scope > span:first-child').allTextContents(),['第一轮✓','第二轮']);
+  assert.deepEqual(await rounds.locator(':scope > span:last-child').allTextContents(),['953.6 KB → 738.5 KB','738.5 KB → —']);
+  assert.doesNotMatch(await overflow.textContent(),/已保存进度|原请求|大小上限|当前大小|处理前大小/);
   const hint=await row.locator('.packet-compressed').getAttribute('data-hint');
   assert.match(hint,/114 \/ 381 条/);
   assert.match(hint,/100,000 B/);
   assert.equal(await height(),baseline);
-  await refresh(Object.assign(p,{request_stage:'sending',overflow_compaction_calls:2,relay_wire_bytes:90000,outbound_wire_bytes:90000}));
+  await refresh({...p,state:'relay_error',status:413,relay_error:'overflow_compaction_limit'});
+  assert.match(await details.textContent(),/未发送 · 压缩超时/);
+  assert.equal(await overflow.locator('.protection-status').textContent(),'✓');
+  assert.deepEqual(await rounds.locator('.overflow-round-icon').allTextContents(),['✓','×']);
+  assert.equal(await rounds.last().locator('.overflow-round-icon').getAttribute('aria-label'),'压缩超时');
+  await refresh(Object.assign(p,{request_stage:'sending',overflow_compaction_calls:2,relay_wire_bytes:90000,outbound_wire_bytes:90000,
+    overflow_round_sizes:[953650,738453,90000]}));
   assert.match(await details.textContent(),/发送中/);
   assert.doesNotMatch(await details.textContent(),/已发送/);
   const preparing=await color();
   await refresh(Object.assign(p,{request_stage:'sent'}));
   assert.match(await row.getAttribute('class'),/request-waiting/);
-  assert.match(await details.textContent(),/已发送，等待响应/);
+  assert.match(await details.textContent(),/已发送 · 等待响应/);
+  assert.deepEqual(await rounds.locator('.overflow-round-icon').allTextContents(),['✓','✓']);
+  assert.match(await rounds.last().textContent(),/738.5 KB → 90.0 KB/);
   assert.doesNotMatch(await details.textContent(),/未发送/);
   assert.equal(new Set([purple,preparing,await color()]).size,3);
   assert.equal(await height(),baseline);
+  await refresh({...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
+    usage_override_applied:true,upstream_usage:{input_tokens:9456}});
+  const alignment=await details.evaluate(root=>[...root.querySelectorAll('.protection-details .fact-row')].map(r=>{
+    const left=r.firstElementChild.getBoundingClientRect(),right=r.lastElementChild.getBoundingClientRect();
+    return [left.x,right.right,r.getBoundingClientRect().height,getComputedStyle(r.lastElementChild).fontSize,
+      left.right<right.left&&right.width>0&&right.height<=r.getBoundingClientRect().height];
+  }));
+  assert.equal(alignment.length,4);
+  assert.ok(alignment.every(a=>a.at(-1)&&a.every((n,i)=>n===alignment[0][i])),JSON.stringify(alignment));
   await refresh(original);
 }
 async function checkPacketMotion(page) {

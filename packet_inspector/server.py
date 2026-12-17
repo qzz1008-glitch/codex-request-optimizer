@@ -1931,6 +1931,8 @@ class Handler(BaseHTTPRequestHandler):
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
                     auto_zstd_level=auto_zstd_level, progress=overflow_progress)
+                if overflow_progress:
+                    overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
                 applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)
         except ImageIsolationFailure as exc:
             self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, exc.status, packet_id)
