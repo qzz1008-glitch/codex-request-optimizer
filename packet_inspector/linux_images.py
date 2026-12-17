@@ -15,7 +15,7 @@ import tomlkit
 
 from .analyzer import JsonBytes, decode_body, encode
 from .image_config import TOOL_SERVER, remove_legacy_image_setting
-from .image_isolation import ImageIsolationFailure, decode_inline_image
+from .image_isolation import ImageIsolationFailure, decode_inline_image, image_path_metadata
 from .image_names import MAX_STORAGE_DIRECTORY_BYTES, check_image_path_length
 from .linux_image_control import LINUX_IMAGE_DATA_DIR, LINUX_IMAGE_MAX, LINUX_IMAGE_NAME, LINUX_IMAGE_PATTERN
 from .providers import _get, _put
@@ -237,7 +237,7 @@ class LinuxImageTransfer:
             cursor = end
         changed = b"".join((*pieces, decoded[cursor:]))
         return changed, {"image_isolation_applied": True, "image_isolation_removed": len(attachments),
-                         "image_paths": sorted(paths.values()),
+                         **image_path_metadata({path: len(payloads[key]) for key, path in paths.items()}),
                          "image_isolation_decoded_before": len(decoded), "image_isolation_decoded_after": len(changed)}
 
 

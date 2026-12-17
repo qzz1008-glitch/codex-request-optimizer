@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 import threading
 import time
@@ -59,6 +60,12 @@ def check_image_directory(directory):
             pass
     except OSError:
         raise ValueError("图片保存路径必须是可写的文件夹。") from None
+
+
+def image_path_metadata(sizes):
+    # Keep sizes in path order without duplicating full paths in every packet.
+    paths = sorted(sizes)
+    return {"image_paths": paths, "image_path_bytes": [sizes[path] for path in paths]}
 
 
 class ImageIsolationFailure(Exception):
@@ -192,9 +199,24 @@ class ImageIsolation:
                 raise
             return None
 
-    def _store(self, image_url, protected):
+    def retained_file_size(self, value):
+        if not isinstance(value, str):
+            return None
+        path = Path(value)
+        if path.parent not in (self.directory, self.previous_directory) or not ATTACHMENT_NAME.fullmatch(path.name):
+            return None
+        try:
+            info = path.lstat()
+        except (OSError, ValueError):
+            return None
+        return info.st_size if stat.S_ISREG(info.st_mode) else None
+
+    def _store(self, image_url, protected, *, sizes=None):
         payload, extension = decode_inline_image(image_url)
-        return self._store_payload(payload, extension, protected)
+        path = self._store_payload(payload, extension, protected)
+        if sizes is not None:
+            sizes[str(path)] = len(payload)
+        return path
 
     def _store_payload(self, payload, extension, protected):
         digest = hashlib.sha256(payload).hexdigest()
@@ -270,7 +292,7 @@ class ImageIsolation:
         if body.get("previous_response_id") or body.get("conversation"):
             raise ImageIsolationFailure("image_server_context_unsupported", "服务器续接上下文可能已含图片；请使用完整上下文的新请求。")
         inputs = body.get("input", [])
-        replacements, image_paths = [], set()
+        replacements, image_sizes = [], {}
         image_references, bindings, texts = request_image_paths(body), {}, []
         with self.lock:
             protected.update(self.refresh_references(image_references))
@@ -350,8 +372,7 @@ class ImageIsolation:
                         continue
                     if part.get("file_id"):
                         raise ImageIsolationFailure("image_reference_unsupported", "图片文件 ID 无法转换成本地路径，原图未转发。")
-                    image_path = self._store(part.get("image_url"), protected)
-                    image_paths.add(image_path)
+                    image_path = self._store(part.get("image_url"), protected, sizes=image_sizes)
                     if field == "content" and j and isinstance(parts[j - 1], dict):
                         preceding = parts[j - 1].get("text")
                         tags = list(IMAGE_PATH_ATTRIBUTE.finditer(preceding)) if isinstance(preceding, str) else []
@@ -373,7 +394,10 @@ class ImageIsolation:
         if has_image(inputs):
             raise ImageIsolationFailure("image_location_unsupported", "当前图片位置不能安全替换，原图未转发。")
         copied = self.clipboard.prepare(image_references, protected=protected, bindings=bindings)
-        image_paths.update(Path(target) for target in copied.values())
+        for target in set(copied.values()):
+            path = str(Path(target).resolve())
+            if path not in image_sizes:
+                image_sizes[path] = self.retained_file_size(path)
         for text, pointer in texts:
             rewrite_text(text, pointer)
         if not replacements:
@@ -383,7 +407,7 @@ class ImageIsolation:
             changed = changed[:start] + replacement + changed[end:]
         return changed, {"image_isolation_applied": True, "image_isolation_removed": images_removed,
                          "native_image_tools_hidden": hidden_tools,
-                         "image_paths": sorted(str(path.resolve()) for path in image_paths),
+                         **image_path_metadata(image_sizes),
                          "image_path_rewrites": {source: target for source, target in copied.items() if source != target},
                          "image_isolation_decoded_before": len(decoded),
                           "image_isolation_decoded_after": len(changed)}

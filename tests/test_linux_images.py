@@ -63,6 +63,7 @@ class ImageTransferTests(unittest.TestCase):
         self.assertEqual(parts[1], {"type": "input_text", "text": path})
         self.assertEqual(json.loads(changed)["extra"], self.request["extra"])
         self.assertEqual(metadata["image_paths"], [path])
+        self.assertEqual(metadata["image_path_bytes"], [len(TEST_ATTACHMENT)])
         self.rewrite()
         self.assertEqual(self.calls, [{IDENTITY: True}, {IDENTITY: False}])
         self.stored.clear()

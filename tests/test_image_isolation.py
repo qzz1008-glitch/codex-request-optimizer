@@ -831,6 +831,7 @@ class ImageRelayTests(unittest.TestCase):
                     self.assertEqual(parts[1]["text"], tag.replace(str(source), str(target)))
                     meta, inbound = self.latest()
                     self.assertEqual(meta["image_paths"], [str(target)])
+                    self.assertEqual(meta["image_path_bytes"], [target.stat().st_size])
                     self.assertEqual(inbound["body"]["input"][-1]["content"][1]["text"], tag)
                 self.assertEqual(requests[0], requests[1])
                 self.assertFalse((root / "CodexRequestOptimizer").exists())

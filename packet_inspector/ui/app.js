@@ -3573,9 +3573,10 @@ function requestProtectionPanel(m) {
   if(retry)renderRetryTime(retry,m);
   const optimization=item("optimization","optimization");
   if(optimization) {
-    const body=requestBodyView&&requestBodyView.id===m.id?requestBodyView.body:null,paths=requestImagePaths(m,body);
+    const body=requestBodyView&&requestBodyView.id===m.id?requestBodyView.body:null;
+    const fileSizes=new Map(),paths=requestImagePaths(m,body,fileSizes);
     if(paths.length)optimization.append(renderImagePaths(paths,{
-      showDirectoryRow:false,remote:!!(m.ssh_connection_key||m.wsl_connection_key),packetId:m.id
+      showDirectoryRow:false,fileSizes,remote:!!(m.ssh_connection_key||m.wsl_connection_key),packetId:m.id
     }));
     else fact(optimization,t("图片路径"),"—");
   }
@@ -4335,7 +4336,7 @@ function localImagePath(value) {
   }
   return !/[\r\n]/.test(value)&&/\.(png|jpe?g|webp|gif|bmp|tiff?|heic|heif|avif)$/i.test(value)&&(/^(?:[A-Za-z]:[/\\]|\/|\\\\)/.test(value))?value:null;
 }
-function requestImagePaths(meta,body) {
+function requestImagePaths(meta,body,fileSizes=null) {
   const rewrites=new Map();
   if(meta.image_path_rewrites&&typeof meta.image_path_rewrites==="object"&&!Array.isArray(meta.image_path_rewrites))
     for(const [from,to] of Object.entries(meta.image_path_rewrites).slice(0,32)) {
@@ -4355,6 +4356,13 @@ function requestImagePaths(meta,body) {
     for(const candidate of candidates)if(candidate.codex_inspector_request_kind==="image_analysis") {
       const path=localImagePath(candidate.codex_inspector_image_source_path);if(path)sources.add(path);
     }
+  }
+  if(fileSizes&&Array.isArray(meta.image_paths)&&Array.isArray(meta.image_path_bytes)) {
+    // Match before filtering, deduplicating and grouping files by directory.
+    meta.image_paths.forEach((value,index)=>{
+      const path=contextPath(value),size=meta.image_path_bytes[index];
+      if(path&&Number.isSafeInteger(size)&&size>=0)fileSizes.set(path,size);
+    });
   }
   if(sources.size===1)return [...sources].map(contextPath).filter(Boolean);
   if(meta.image_isolation_applied===true||meta.image_isolation_removed>0) {
@@ -4542,7 +4550,7 @@ function imagePathAction(kind,path,{packetId,remote}={}) {
   };
   return button;
 }
-function renderImagePaths(paths,{showDirectoryRow=true,remote=false,packetId}={}) {
+function renderImagePaths(paths,{showDirectoryRow=true,remote=false,packetId,fileSizes=null}={}) {
   const images=el("div","image-paths");
   const singlePath=showDirectoryRow&&paths.length===1;
   for(const group of imagePathGroups(paths)) {
@@ -4561,6 +4569,13 @@ function renderImagePaths(paths,{showDirectoryRow=true,remote=false,packetId}={}
       item.dataset.renderKey="image:"+path;
       filename.dataset.hintOverflow=path;
       item.append(filename);
+      if(fileSizes) {
+        const size=fileSizes.get(path),label=compact(size);
+        const column=el("span","image-path-size",label);
+        column.setAttribute("aria-label",t("图片大小")+" "+label);
+        if(size>=1000)column.dataset.hint=bytes(size);
+        item.append(column);
+      }
       if(!remote&&singlePath)item.append(imagePathAction("directory",group.directory));
       if(!remote||packetId)item.append(imagePathAction("image",path,{packetId,remote}));
       if(!remote)item.append(imagePathAction("reveal",path));

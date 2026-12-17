@@ -1827,7 +1827,8 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   .overflow-round-spinner{forced-color-adjust:none;background:conic-gradient(Canvas 0 22%,CanvasText 22% 100%)}
 }
 .protection-details .image-path-item{align-items:center;gap:4px;padding-block:0}
-.protection-details .image-path-name{flex:0 1 auto;min-inline-size:0}
+.protection-details .image-path-name{flex:1 1 0;min-inline-size:0}
+.protection-details .image-path-size{flex:none;margin-inline:6px 4px;white-space:nowrap;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;text-align:end}
 .image-compression-details{min-width:0;white-space:pre-line;text-align:right;line-height:1.5;overflow-wrap:anywhere}
 
 .json-focused{background:var(--soft);box-shadow:inset 3px 0 var(--accent);border-radius:3px}

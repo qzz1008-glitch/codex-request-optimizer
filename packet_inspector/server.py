@@ -1519,6 +1519,12 @@ class Handler(BaseHTTPRequestHandler):
                 if one("view") == "trend":
                     self._json(200, trend_packet_metadata(meta))
                     return
+                if ((meta.get("image_isolation_applied") or meta.get("image_isolation_removed"))
+                        and "image_path_bytes" not in meta and isinstance(meta.get("image_paths"), list)
+                        and not (meta.get("ssh_connection_key") or meta.get("wsl_connection_key"))):
+                    # Older packets only carry paths. Inspect local cache entries on detail views only.
+                    size = self.server.image_isolation.retained_file_size
+                    meta["image_path_bytes"] = [size(path) for path in meta["image_paths"]]
                 diagnostic = meta.get("capacity_retry_diagnostic")
                 if isinstance(diagnostic, dict):
                     diagnostic["journal_available"] = self.server.retry_journal.available(diagnostic.get("id", ""))

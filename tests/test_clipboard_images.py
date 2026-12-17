@@ -56,6 +56,7 @@ class ClipboardImageTests(unittest.TestCase):
             target = Path(parts[1]["text"])
             self.assertEqual(parts[0]["text"], tag.replace(str(source), str(target)))
             self.assertEqual(meta["image_paths"], [str(target)])
+            self.assertEqual(meta["image_path_bytes"], [len(payload)])
             self.assertEqual(meta["image_path_rewrites"], {str(source): str(target)})
             self.assertEqual(meta["image_isolation_removed"], 1)
             self.assertEqual(list(self.isolation.directory.glob("*.png")), [target])
@@ -142,6 +143,8 @@ class ClipboardImageTests(unittest.TestCase):
         self.assertEqual(len(set(targets)), 2)
         self.assertEqual(len(list(self.isolation.directory.glob("*.png"))), 2)
         self.assertEqual(meta["image_paths"], sorted(map(str, targets)))
+        self.assertEqual(dict(zip(meta["image_paths"], meta["image_path_bytes"])),
+                         dict(zip(map(str, targets), map(len, payloads))))
         self.assertEqual([path.read_bytes() for path in targets], payloads)
 
     def test_old_cache_reference_stays_on_its_original_path(self):
@@ -228,6 +231,7 @@ class ClipboardImageTests(unittest.TestCase):
         result = json.loads(decode_body(wire, coding))
         target = Path(metrics["image_paths"][0])
         self.assertEqual(target.parent, self.isolation.directory)
+        self.assertEqual(metrics["image_path_bytes"], [target.stat().st_size])
         self.assertFalse((self.temp / "CodexRequestOptimizer").exists())
         self.assertRegex(target.stem, r"^[a-z0-9]{4}$")
         self.assertEqual(target.read_bytes(), source.read_bytes())

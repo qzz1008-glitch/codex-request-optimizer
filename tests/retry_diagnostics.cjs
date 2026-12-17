@@ -304,8 +304,17 @@ const codes=descendants(details('optimization')).filter(child=>child.tag==='code
 assert.deepEqual(codes.map(child=>child.text),['example.png']);
 assert.deepEqual(descendants(details('optimization')).filter(child=>child.tag==='button')
   .map(button=>button.attributes['aria-label']),['查看图片','在文件夹中显示']);
+const imageRows=()=>descendants(details('optimization')).filter(child=>child.className==='image-path-item');
+assert.equal(imageRows()[0].children[1].text,'—');
+const alternate='D:\\other\\example.png',alias=folder+'original.png';
+context.renderHeaders({source:'live',image_isolation_applied:true,image_path_rewrites:{[alias]:folder+'su92.png'},
+  image_paths:[image,alternate,alias,image,folder+'unknown.png'],image_path_bytes:[483,1234567,92500,483,null]});
+assert.deepEqual(imageRows().map(row=>row.children.slice(0,2).map(child=>child.text)),[
+  ['example.png','483 B'],['su92.png','92.5 KB'],['unknown.png','—'],['example.png','1.23 MB']]);
+assert.equal(imageRows()[1].children[1].dataset.hint,context.bytes(92500));
 context.sessionSummaries=[{thread_id:'image-session',title:'示例会话',title_source:'native'}];
 context.renderHeaders({source:'live',request_kind:'image_analysis',thread_id:'image-session',image_paths:[image]});
+assert.equal(descendants(rendered).some(child=>child.className==='image-path-size'),false);
 assert.deepEqual(overviewTitles(),['基本信息','转发处理','请求保护']);
 assert.equal(basicFacts()['独立会话名称'],'示例会话');
 assert.equal(basicFacts()['独立会话 ID'],'image-session');
@@ -409,7 +418,9 @@ assert.deepEqual(fields(details('retry')),{});
   const actions=descendants(details('optimization')).filter(child=>child.tag==='button');
   for(const action of actions)await action.onclick({currentTarget:action});
   assert.deepEqual(opened,[['/api/open-image',image],['/api/reveal-image',image]]);
-  context.renderHeaders({id:previewPacketId,source:'live',image_isolation_applied:true,ssh_connection_key:'server',image_paths:[remoteImage]});
+  context.renderHeaders({id:previewPacketId,source:'live',image_isolation_applied:true,ssh_connection_key:'server',
+    image_paths:[remoteImage],image_path_bytes:[35000]});
+  assert.equal(imageRows()[0].children[1].text,'35.0 KB');
   const [preview,...extra]=descendants(details('optimization')).filter(child=>child.tag==='button');
   assert.equal(preview.dataset.hint,'快速预览');assert.equal(extra.length,0);
   const previews=[];context.openImagePreview=(id,path)=>previews.push([id,path]);

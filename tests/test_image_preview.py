@@ -3,6 +3,7 @@ from contextlib import closing
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from io import BytesIO
+import json
 from pathlib import Path
 import base64
 import tempfile
@@ -15,6 +16,7 @@ from urllib.parse import urlencode
 from PIL import Image
 
 from packet_inspector.desktop_ui import DesktopUI
+from packet_inspector.image_isolation import ImageIsolation
 from packet_inspector.linux_images import LinuxImageTarget
 from packet_inspector.server import Handler
 from packet_inspector.storage import Store
@@ -50,6 +52,30 @@ class ImagePreviewTests(unittest.TestCase):
                                headers=headers or {})
             response = connection.getresponse()
             return response.status, response.read(), response.headers
+
+    def test_detail_preserves_recorded_sizes_and_only_backfills_local_cache_files(self):
+        cache = self.backend.image_isolation = ImageIsolation(self.root)
+        cache.directory.mkdir(exist_ok=True)
+        source = cache.directory / "su92.png"
+        source.write_text("fixture")
+        outside = self.root / source.name
+        outside.write_text("unrelated")
+        paths = [str(source), str(outside), str(cache.directory / "gone.png")]
+
+        def detail(**metadata):
+            packet = self.store.add({"image_isolation_applied": True, "image_paths": paths, **metadata})
+            with closing(HTTPConnection("127.0.0.1", self.ui.port, timeout=4)) as connection:
+                connection.request("GET", f"/api/packets/{packet}")
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                return json.load(response)
+
+        self.assertEqual(detail()["image_path_bytes"], [7, None, None])
+        for key in ("ssh_connection_key", "wsl_connection_key"):
+            self.assertNotIn("image_path_bytes", detail(**{key: "remote"}))
+        source.unlink()
+        self.assertEqual(detail(image_path_bytes=[123, None, None])["image_path_bytes"], [123, None, None])
+        self.assertEqual(detail()["image_path_bytes"], [None, None, None])
 
     def test_streams_recorded_local_image_and_rejects_unrelated_and_cross_site_reads(self):
         source = self.root / "clipboard.jpg"
