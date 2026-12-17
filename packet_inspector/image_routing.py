@@ -1,6 +1,7 @@
 """Direct inline images for Responses, including native view_image tool output."""
 import base64
 from collections import OrderedDict
+from contextlib import suppress
 import hashlib
 import json
 import threading
@@ -65,7 +66,7 @@ class DirectImages:
                     self.cache[key] = (now, value, info)
                     return value, {**info, "cached": True}
             try:
-                item = read_image(uri, "")
+                item = read_image(uri, "", allow_generic=True)
             except UnsupportedImage as exc:
                 raise ImageIsolationFailure(str(exc), "无法安全压缩该图片，请使用静态 PNG、JPEG 或 WebP。") from None
             try:
@@ -97,7 +98,9 @@ class DirectImages:
         if not isinstance(body, dict):
             return None
         if history:
-            history.refresh_references(request_image_paths(body))
+            # Housekeeping on legacy files must not block a native image request.
+            with suppress(OSError, ValueError):
+                history.refresh_references(request_image_paths(body))
         started = time.monotonic()
         parts = []
         replacements = {}

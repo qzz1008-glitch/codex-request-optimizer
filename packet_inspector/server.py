@@ -63,7 +63,7 @@ from .size_thresholds import DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES, compression
 from .usage_trigger import raw_chunks, request_size as usage_trigger_size
 from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
                        remaining_compaction_time)
-from .image_config import LEGACY_IMAGE_WORKER_HEADER, cleanup_retired_tool, retire_image_tool
+from .image_config import LEGACY_IMAGE_WORKER_HEADER, cleanup_retired_tool, retire_image_tool, retirement_pending
 from .image_isolation import (ImageIsolation, ImageIsolationFailure, MAX_IMAGE_BYTES, check_image_directory,
                               resolve_image_directory)
 from .image_routing import DirectImages
@@ -444,6 +444,9 @@ class InspectorServer(ThreadingHTTPServer):
                         self.settings = {**self.settings, **protection_settings(saved)}
                         self.settings["upstream"] = self._default_upstream()
                     self.image_isolation = ImageIsolation(self.data_dir, self.settings["image_save_dir"])
+                    self.image_migration_error = (
+                        "旧版图片工具配置尚未恢复。请检查 Codex 配置和读写权限后重启中转服务。"
+                        if retirement_pending(self.data_dir) else "")
                     self.configuration_prepared = True
             elif action == "activate":
                 # Normal cold starts still refresh a changed native runtime.

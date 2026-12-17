@@ -164,6 +164,13 @@ class JsonBytes:
     def _string(self):
         start = self.pos
         self.pos += 1
+        # Inline image data can account for megabytes of every history replay.
+        # Scan unescaped data URIs in native code, retaining the JSON escape path.
+        if self.raw.startswith(b"data:", self.pos):
+            end = self.raw.find(b'"', self.pos)
+            if end >= 0 and self.raw.find(b"\\", self.pos, end) < 0:
+                self.pos = end + 1
+                return start, self.pos
         while self.pos < len(self.raw):
             b = self.raw[self.pos]
             self.pos += 1

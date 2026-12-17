@@ -689,7 +689,7 @@ async function checkServerSettings(context,{fallback=false}={}){
     assert(await restore.isEnabled()&&await reconnect.isEnabled());
     assert.equal(await table.locator('.needs-reconnect').count(),1);
     const readHint=button=>button.evaluate(el=>el.interestForElement?.textContent||el.dataset.hint);
-    const pendingHint='待重连生效设置：\n• 容量重试次数\n• 图片解析';
+    const pendingHint='待重连生效设置：\n• 容量重试次数\n• 恢复原生图片查看';
     const homeReconnect=page.locator('.connection-device-reconnect.needs-reconnect');
     assert.equal(await readHint(reconnect),pendingHint);
     assert.equal(await readHint(homeReconnect),pendingHint);

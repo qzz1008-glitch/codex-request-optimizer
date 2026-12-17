@@ -63,6 +63,21 @@ def _replace(path, raw):
         staging.unlink(missing_ok=True)
 
 
+def _needs_retirement(state):
+    return not state.get("retired_at_ns") and (
+        state.get("enabled") or state.get("mode") in {"optimized", "disabled"})
+
+
+def retirement_pending(directory):
+    """Read the upgrader's atomic checkpoint without taking its handover lock."""
+    try:
+        return _needs_retirement(json.loads((directory / "image-tool.json").read_bytes()))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, TypeError, AttributeError):
+        return True
+
+
 @contextmanager
 def retire_image_tool(link, directory):
     """Journal the migration alongside an upgrade. Never provision or probe a tool."""
@@ -73,7 +88,7 @@ def retire_image_tool(link, directory):
     with file_lock(directory / "image-tool.lock"):
         checkpoint = path.read_bytes()
         state = json.loads(checkpoint)
-        if state.get("retired_at_ns") or not (state.get("enabled") or state.get("mode") in {"optimized", "disabled"}):
+        if not _needs_retirement(state):
             yield False
             return
         if state.get("config") != str(link.config.resolve()):

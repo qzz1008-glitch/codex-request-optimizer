@@ -13,6 +13,7 @@ from PIL import Image
 import zstandard
 
 from packet_inspector.analyzer import decode_body
+from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import optimize_image_request
 from packet_inspector.server import InspectorServer
 from packet_inspector.transport import AUTO_IMAGE_ZSTD_LEVEL, PreparedRequest, prepare_request_info
@@ -120,20 +121,21 @@ class ImageUploadTests(unittest.TestCase):
         self.assertIs(result, original)
         self.assertEqual(metrics, {})
 
-    def test_linux_analysis_resizes_worker_upload_without_changing_prompt(self):
+    def test_native_image_is_sent_directly_at_a_custom_target_without_changing_prompt(self):
         raw = json.dumps({"input": [{"role": "user", "content": [
             {"type": "input_text", "text": "Describe this image"},
             {"type": "input_image", "image_url": image_uri()},
         ]}]}).encode()
-        path = "/responses"
-        prepared = prepare_request_info(raw, HEADERS, "POST", path, "zstd", 6)
-        changed, metrics = optimize_image_request(raw, HEADERS, path, prepared,
-            budget_bytes=BUDGET, zstd_level=6, analysis=True)
+        target = 35_001
+        changed, metrics = DirectImages().rewrite(raw, HEADERS, target)
         self.assertTrue(metrics["image_upload_optimized"])
-        self.assertLessEqual(len(changed.body), BUDGET)
-        result = json.loads(decode_body(changed.body, changed.encoding))["input"][0]["content"]
+        self.assertIn(metrics["image_upload_iterations"], (1, 2))
+        self.assertLessEqual(metrics["image_direct_bytes"], target * 6 // 5)
+        result = json.loads(changed)["input"][0]["content"]
         self.assertEqual(result[0]["text"], "Describe this image")
         self.assertEqual(result[1]["type"], "input_image")
+        self.assertTrue(result[1]["image_url"].startswith("data:image/webp;base64,"))
+        self.assertEqual(len(base64.b64decode(result[1]["image_url"].split(",")[1])), metrics["image_direct_bytes"])
 
     def test_invalid_animated_and_ambiguous_mask_inputs_are_not_modified(self):
         cases = [({"images":[{"image_url":"data:image/png;base64,AAAA"}]}, "invalid_image"),

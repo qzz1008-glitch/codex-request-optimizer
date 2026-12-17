@@ -401,7 +401,7 @@ const localControls=[
         Object.assign(fixture.rows[1],{reload_required:true,pending_settings:['capacity_retry','image_analysis_mode']});
       });
       await reopenPanel();
-      const pendingHint='待重连生效设置：\n• 容量重试次数\n• 图片解析';
+      const pendingHint='待重连生效设置：\n• 容量重试次数\n• 恢复原生图片查看';
       assert.deepEqual(await reconnect.evaluate(btn=>{
         const badge=getComputedStyle(btn,'::after');
         return [badge.position,badge.top,badge.right,badge.width,badge.height,badge.outlineStyle,badge.pointerEvents];

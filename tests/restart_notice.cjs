@@ -414,13 +414,12 @@ async function run() {
       uiI18n.setLanguage(language,{persist:false});notice.render();
       document.getElementById('settings-message').textContent=t('有未保存的修改');
     },language);
-    await assertMarkedLine(page.locator('[data-settings-field="image_analysis_mode"]'));
-    assert.equal(await settingsItems.textContent(),language==='zh'?'• 解图优化':'• Image analysis optimization');
+    assert.equal(await page.locator('[data-settings-field="image_analysis_mode"]').count(),0);
+    assert.equal(await settingsItems.textContent(),language==='zh'?'• 恢复原生图片查看':'• Restore native image viewing');
     assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'?'部分配置将在重启 ChatGPT 后生效':'Settings pending a ChatGPT restart');
     assert.equal(await inlineConfirmation.textContent(),language==='zh'?'已重启':'Restarted');
     assert.equal(await inlineConfirmation.getAttribute('aria-label'),language==='zh'?'ChatGPT 已重启':'Restarted ChatGPT');
-    assert.deepEqual(await pendingPanels(),['request-protection-settings']);
-    assert.equal(await pendingTabs.getAttribute('aria-description'),language==='zh'?'有待重启生效的设置':'Settings pending restart');
+    assert.deepEqual(await pendingPanels(),[],'A one-time migration does not mark the live image target as pending');
     assert.equal(await inlineConfirmation.isEnabled(),true);
     const appearance=await inlineConfirmation.evaluate(node=>{
       const {textDecorationLine,borderTopStyle,borderTopWidth}=getComputedStyle(node);

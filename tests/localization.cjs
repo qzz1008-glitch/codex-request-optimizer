@@ -18,12 +18,12 @@ vm.createContext(context);vm.runInContext(translations,context);
 const i18n=vm.runInContext('uiI18n',context);
 const notice=node('notice'),progress=node('progress'),original=node('raw-request');
 original.textContent='保存失败：这是一段用户原文';
-i18n.text(notice,'未找到 PowerShell，无法安装独立图片工具。');
+i18n.text(notice,'图片配置已变化，已保留当前修改。');
 i18n.text(progress,()=>i18n.t('正在保存设置…')+' 2/3');
 i18n.setLanguage('en',{persist:false});
 assert.equal(label.nodeValue,' Settings ');
 assert.equal(storage.get('packet-inspector-language'),'zh','preview must not change the stored language');
-assert.equal(notice.textContent,'PowerShell was not found. The image tool could not be installed.');
+assert.equal(notice.textContent,'The image configuration changed. Your edits have been preserved.');
 assert.equal(progress.textContent,'Saving settings… 2/3');
 assert.equal(i18n.t('已接入'),'Connected');assert.equal(i18n.t('未接入'),'Disconnected');
 assert.equal(i18n.t('任务推荐'),'Task suggestions');
@@ -34,7 +34,7 @@ assert.equal(original.textContent,'保存失败：这是一段用户原文');
 i18n.setLanguage('en');
 assert.equal(storage.get('packet-inspector-language'),'en','saving an already-previewed language must persist it');
 i18n.setLanguage('zh');
-assert.equal(notice.textContent,'未找到 PowerShell，无法安装独立图片工具。');
+assert.equal(notice.textContent,'图片配置已变化，已保留当前修改。');
 assert.equal(progress.textContent,'正在保存设置… 2/3');
 
 // Static interface labels, including titles and accessible names, have entries.

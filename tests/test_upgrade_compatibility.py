@@ -67,6 +67,7 @@ class ConfigurationUpgradeTests(unittest.TestCase):
         self.assertIn("isolated_vision", self.config.read_text())
         with configuration_upgrade(self.data, self.config):
             candidate.worker_control({"action":"upgrade_prepare"})
+            self.assertFalse(candidate.image_migration_error)
             self.assertEqual(candidate.settings["image_direct_limit_bytes"],50000)
             self.assertNotIn("image_analysis_mode",candidate.settings)
             doc = tomllib.loads(self.config.read_text())
@@ -79,6 +80,14 @@ class ConfigurationUpgradeTests(unittest.TestCase):
         with configuration_upgrade(self.data,self.config) as result:
             self.assertFalse(result["image_tools"]["changed"])
         self.assertEqual(len(list(self.root.glob("config.toml.inspector-backup-*"))),1)
+
+    def test_standby_reports_a_deferred_migration_without_editing_shared_files(self):
+        self.legacy()
+        before = (self.config.read_bytes(), self.state.read_bytes())
+        candidate = self.server(worker_id="a"*32)
+        candidate.worker_control({"action":"upgrade_prepare"})
+        self.assertIn("旧版图片工具", candidate.image_migration_error)
+        self.assertEqual((self.config.read_bytes(), self.state.read_bytes()), before)
 
     def test_disabled_mode_restores_user_setting_and_external_tool(self):
         self.legacy(disabled=True)

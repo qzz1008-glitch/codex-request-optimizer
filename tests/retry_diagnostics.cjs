@@ -386,6 +386,12 @@ assert.equal(forwardedFacts()['图片压缩'],undefined,'Unmodified images must 
 const direct={image_direct_count:1,image_upload_optimized:true,image_upload_images:[{bytes:50,original_bytes:100}]};
 assert(context.packetProtection(direct).optimization);
 assert.deepEqual(uniqueImageRows([{id:'direct',...direct}]),['direct']);
+assert.deepEqual(uniqueImageRows([{id:'cached',...direct,image_upload_images:[{cached:true}]}]),[]);
+assert.deepEqual(uniqueImageRows([{id:'legacy',...direct,image_upload_images:[null]}]),[]);
+context.renderHeaders({source:'live',...direct});
+assert.match(fields(details('optimization'))['图片大小'],/100.*→.*50/);
+context.renderHeaders({source:'live',...direct,image_upload_images:[null,{}]});
+assert.equal(fields(details('optimization'))['图片大小'],'—');
 context.state.status.packet_size_protection_enabled=false;context.state.status.capacity_retry_enabled=false;
 context.renderHeaders({source:'live',image_isolation_applied:true,image_paths:[image]});
 assert.equal(rows()[3].classList.contains('protection-inactive'),false);

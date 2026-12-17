@@ -3,7 +3,7 @@
 // The home menu and SSH settings have separate buttons for the same device.
 const reconnectHints=(()=>{
   const native="popover" in HTMLElement.prototype&&"interestForElement" in HTMLButtonElement.prototype&&CSS.supports("position-area: right");
-  const labels={connection:"Codex 接入",capacity_retry:"容量重试次数",image_analysis_mode:"图片解析",unrecorded:"设置项未记录"};
+  const labels={connection:"Codex 接入",capacity_retry:"容量重试次数",image_analysis_mode:"恢复原生图片查看",unrecorded:"设置项未记录"};
   const tr=value=>uiI18n.t(value);
   let nextId=0;
   function pendingTooltip(row) {
@@ -1615,7 +1615,8 @@ function imageOptimizationRows(packets) {
   const chronological=[...packets].sort((a,b)=>a.created-b.created||String(a.id).localeCompare(String(b.id)));
   for(const packet of chronological) {
     if(!packetProtection(packet).optimization)continue;
-    if(packet.image_direct_count>0&&packet.image_upload_images?.some(image=>image.cached!==true))marked.add(packet.id);
+    if(packet.image_direct_count>0&&Array.isArray(packet.image_upload_images)&&
+      packet.image_upload_images.some(image=>image&&image.cached!==true))marked.add(packet.id);
     const session=packet.thread_id||"";
     if(!seen.has(session))seen.set(session,new Set());
     const images=seen.get(session);
@@ -2171,7 +2172,7 @@ function fillImageTarget() {
   imageLimit.disabled=settingsSaving;
   const migration=$("image-migration-message");
   migration.hidden=!s.image_migration_error;
-  migration.textContent=s.image_migration_error||"";
+  migration.textContent=t(s.image_migration_error||"");
 }
 function fillZstdLevel() {
   const s=state.status,input=$("zstd-level");
@@ -3587,9 +3588,10 @@ function requestProtectionPanel(m) {
     if(paths.length)optimization.append(renderImagePaths(paths,{
       showDirectoryRow:false,fileSizes,remote:!!(m.ssh_connection_key||m.wsl_connection_key),packetId:m.id
     }));
-    else if(m.image_direct_count>0&&m.image_upload_images?.length) {
-      const sizes=m.image_upload_images.map(image=>compact(image.original_bytes)+" → "+compact(image.bytes));
-      fact(optimization,t("图片大小"),sizes.join("\n")).lastChild.classList.add("image-compression-details");
+    else if(m.image_direct_count>0&&Array.isArray(m.image_upload_images)) {
+      const sizes=m.image_upload_images.filter(image=>image&&Number.isSafeInteger(image.original_bytes)&&Number.isSafeInteger(image.bytes))
+        .map(image=>compact(image.original_bytes)+" → "+compact(image.bytes));
+      fact(optimization,t("图片大小"),sizes.join("\n")||"—").lastChild.classList.add("image-compression-details");
     } else fact(optimization,t("图片路径"),"—");
   }
   return steps;

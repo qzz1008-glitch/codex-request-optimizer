@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 import zstandard
@@ -137,6 +137,25 @@ class DirectImagesTests(unittest.TestCase):
             images.MAX_BYTES = 1
             images.rewrite(body, {}, 20000)
             self.assertFalse(images.cache)
+
+    def test_generic_tool_mime_escaped_uris_and_unavailable_legacy_storage(self):
+        images = DirectImages()
+        value = tool_image_body()
+        part = value["input"][-1]["output"][-1]
+        part["image_url"] = part["image_url"].replace("image/png", "application/octet-stream")
+        value["input"][-1]["output"][0]["text"] = 'data:quoted "tool result"'
+        raw = encode(value).replace(b"application/", b"application\\/")
+        history = Mock()
+        history.refresh_references.side_effect = PermissionError()
+        changed, metrics = images.rewrite(raw, {}, 100_000, history=history)
+        history.refresh_references.assert_called_once()
+        output = json.loads(changed)["input"][-1]["output"]
+        self.assertTrue(output[-1]["image_url"].startswith("data:image/webp;base64,"))
+        self.assertEqual(output[0]["text"], 'data:quoted "tool result"')
+        self.assertEqual(metrics["image_direct_count"], 2)
+        part["image_url"] = "data:application/octet-stream;base64,AAAA"
+        with self.assertRaises(ImageIsolationFailure):
+            images.rewrite(encode(value), {}, 100_000)
 
     def test_exact_limit_and_bounded_correction(self):
         item = read_image(image_part()["image_url"], "")

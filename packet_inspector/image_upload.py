@@ -41,13 +41,20 @@ def reference(value, path):
     return None, None
 
 
-def read_image(uri, path, *, is_mask=False):
+def read_image(uri, path, *, is_mask=False, allow_generic=False):
     from PIL import Image, ImageOps, UnidentifiedImageError
     match = INLINE_IMAGE.fullmatch(uri)
-    if not match:
+    generic = "data:application/octet-stream;base64,"
+    if match:
+        encoded = match[2]
+    elif allow_generic and uri[:len(generic)].lower() == generic:
+        # Some native tool outputs omit the image MIME type. Validate the
+        # actual format below, subject to the same pixel and animation limits.
+        encoded = uri[len(generic):]
+    else:
         raise UnsupportedImage("unsupported_image_reference")
     try:
-        payload = base64.b64decode(match[2].replace("\r", "").replace("\n", ""), validate=True)
+        payload = base64.b64decode(encoded.replace("\r", "").replace("\n", ""), validate=True)
         with Image.open(BytesIO(payload)) as source:
             if source.width*source.height > MAX_PIXELS:
                 raise UnsupportedImage("image_pixel_limit")
@@ -75,11 +82,14 @@ def read_image(uri, path, *, is_mask=False):
 
 
 def replace_strings(raw, index, replacements):
-    result = raw
-    for path, value in sorted(replacements.items(), key=lambda item:index.spans[item[0]][0], reverse=True):
+    chunks = []
+    offset = 0
+    for path, value in sorted(replacements.items(), key=lambda item:index.spans[item[0]][0]):
         start, end = index.spans[path]
-        result = result[:start]+encode(value)+result[end:]
-    return result
+        chunks.extend((raw[offset:start], encode(value)))
+        offset = end
+    chunks.append(raw[offset:])
+    return b"".join(chunks)
 
 
 def resized_uri(item, size):
@@ -101,32 +111,22 @@ def resized_uri(item, size):
         resized.close()
 
 
-def image_references(value, analysis):
+def image_references(value):
     if not isinstance(value, dict):
         return
-    if not analysis:
-        items = value.get("images")
-        if isinstance(items, list):
-            for position, item in enumerate(items):
-                yield reference(item, "/images/" + str(position))
-        return
-    inputs = value.get("input")
-    if isinstance(inputs, list):
-        for position, item in enumerate(inputs):
-            if not isinstance(item, dict) or item.get("role") != "user" or not isinstance(item.get("content"), list):
-                continue
-            for index, part in enumerate(item["content"]):
-                if isinstance(part, dict) and part.get("type") == "input_image":
-                    yield reference(part.get("image_url"), f"/input/{position}/content/{index}/image_url")
+    items = value.get("images")
+    if isinstance(items, list):
+        for position, item in enumerate(items):
+            yield reference(item, "/images/" + str(position))
 
 
-def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_level, analysis=False):
+def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_level):
     """Estimate once, correct at most once; every pass starts from originals.
 
     No image files or caches are created. The caller has already selected the
     single zstd level used throughout this request, including resized bodies.
     """
-    if not (analysis or is_json_image_request(path, headers)) or len(prepared.body) <= budget_bytes:
+    if not is_json_image_request(path, headers) or len(prepared.body) <= budget_bytes:
         return prepared, {}
     encoding = next((value for key, value in headers.items() if key.lower() == "content-encoding"), "identity")
     if encoding.strip().lower() not in {"", "identity", "zstd"}:
@@ -138,14 +138,14 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
     try:
         decoded = decode_body(raw, encoding)
         value = json.loads(decoded)
-        for uri, pointer in image_references(value, analysis):
+        for uri, pointer in image_references(value):
             if isinstance(uri, str) and uri.lower().startswith("data:"):
                 images.append(read_image(uri, pointer))
                 if sum(image.image.width*image.image.height for image in images) > MAX_PIXELS:
                     raise UnsupportedImage("image_pixel_limit")
         if not images:
             raise UnsupportedImage("no_inline_images")
-        if not analysis and value.get("mask") is not None:
+        if value.get("mask") is not None:
             uri, pointer = reference(value["mask"], "/mask")
             if not uri or not (images[0].path == "/images/0" or images[0].path.startswith("/images/0/")):
                 raise UnsupportedImage("unsupported_mask_reference")
