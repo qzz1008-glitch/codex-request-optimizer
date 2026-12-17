@@ -1786,7 +1786,19 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   border-inline-start:1px solid var(--detail-divider);
 }
 .detail-content .protection-details .fact-row{padding-block:2px;font-size:11px}
-.overflow-round-after{display:inline-block;min-inline-size:4.45em;text-align:end}
+.overflow-rounds{display:grid;grid-template-columns:max-content max-content minmax(0,1fr)}
+.detail-content .overflow-rounds .fact-row{
+  display:grid;grid-column:1/-1;grid-template-columns:subgrid;column-gap:0;
+}
+.overflow-rounds .fact-row>:first-child{
+  display:flex;align-items:center;justify-content:space-between;min-inline-size:5em;
+  margin-inline-end:14px;font-variant-numeric:tabular-nums;
+}
+.overflow-rounds:lang(en) .fact-row>:first-child{min-inline-size:6em}
+.detail-content .overflow-rounds .fact-row>:last-child{
+  display:grid;grid-column:2/-1;grid-template-columns:subgrid;text-align:start;
+}
+.overflow-round-after{white-space:pre-wrap}
 .overflow-round-icon{
   display:inline-grid;place-items:center;vertical-align:middle;margin-inline-start:5px;
   inline-size:12px;block-size:12px;font:600 12px/1 "Segoe UI Symbol","Segoe UI",sans-serif;

@@ -214,7 +214,7 @@ assert.equal(descendants(rendered.children[1]).find(row=>row.children[0]?.text==
 assert.equal(basicFacts()['上游实际输入 Token'],undefined);
 assert.equal(protectionFacts()['大小预测'],'✓');
 assert.deepEqual(fields(details('predictive')),{'上下文占用':'19,643 Token'});
-assert.deepEqual(roundFacts(),[['第一轮','complete','1.00 MB → 95.0 KB']]);
+assert.deepEqual(roundFacts(),[['第1轮','complete','1.00 MB → 95.0 KB']]);
 assert.equal(details('overflow').children[0].lastChild.dataset.hint,'1004951 → 95000');
 context.renderHeaders({...interrupted,overflow_compaction_calls:4,overflow_final_wire_bytes:95000});
 assert.deepEqual(roundFacts(),[['共 4 轮','complete','1.00 MB → 95.0 KB']],'Do not invent individual rounds for historical totals');
@@ -282,12 +282,12 @@ context.renderHeaders({source:'live',state:'relay_error',status:413,relay_error:
 assert.equal(basicFacts()['结果'],'未发送 · 压缩超时');
 assert.equal(basicFacts()['错误原因'],undefined);
 assert.equal(protectionFacts()['超限压缩'],'✓');
-assert.deepEqual(roundFacts(),[['第一轮','complete','952.7 KB → 738.2 KB'],['第二轮','complete','738.2 KB → 302.3 KB'],['第三轮','failed','302.3 KB → —']]);
+assert.deepEqual(roundFacts(),[['第1轮','complete','952.7 KB → 738.2 KB'],['第2轮','complete','738.2 KB → 302.3 KB'],['第3轮','failed','302.3 KB → —']]);
 assert.equal(details('overflow').children[2].children[0].lastChild.attributes['aria-label'],'压缩超时');
-assert.deepEqual([1,10,11,20,32].map(context.overflowRoundLabel),['第一轮','第十轮','第十一轮','第二十轮','第三十二轮']);
+assert.deepEqual([1,10,11,20,32].map(context.overflowRoundLabel),['第1轮','第10轮','第11轮','第20轮','第32轮']);
 context.renderHeaders({state:'complete',overflow_cache_hit:true,overflow_compaction_calls:1,overflow_original_wire_bytes:952705,
   overflow_round_sizes:[302323,96248]});
-assert.deepEqual(roundFacts(),[['第一轮','complete','302.3 KB → 96.2 KB']],'First round starts with the measured cache replacement');
+assert.deepEqual(roundFacts(),[['第1轮','complete','302.3 KB → 96.2 KB']],'First round starts with the measured cache replacement');
 // A normal generation request must expose its retained images inside protection.
 const folder='C:\\retained-images\\',image=folder+'example.png';
 context.renderHeaders({source:'live',request_kind:'turn',image_isolation_applied:true,image_paths:[image,image]});

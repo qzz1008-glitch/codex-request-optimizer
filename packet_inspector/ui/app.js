@@ -3457,21 +3457,16 @@ function renderRetryTime(details,m) {
   value.dataset.hint=hint.join("\n");
 }
 function overflowRoundLabel(number) {
-  const digits="零一二三四五六七八九";
-  let label=String(number);
-  if(uiI18n.language!=="en"&&number<100){
-    const tens=Math.floor(number/10),ones=number%10;
-    label=(tens>1?digits[tens]:"")+(tens?"十":"")+(ones?digits[ones]:"");
-  }
-  return t("第{round}轮").replace("{round}",label);
+  return t("第{round}轮").replace("{round}",number);
 }
 function renderOverflowRounds(details,m) {
+  details.classList.add("overflow-rounds");
   const valid=n=>Number.isSafeInteger(n)&&n>=0;
   const active=m.state==="captured"&&m.request_stage==="compacting";
   const add=(label,before,after)=>{
     const done=valid(after);
-    const row=fact(details,label,compact(before)+" → ");
-    row.lastChild.append(el("span","overflow-round-after",done?compact(after):"—"));
+    const row=fact(details,label,compact(before));
+    row.lastChild.append(el("span","overflow-round-after"," → "+(done?compact(after):"—")));
     row.lastChild.dataset.hint=bytes(before)+" → "+(done?bytes(after):"—");
     const icon=el("span","overflow-round-icon",done?"✓":active?"":"×");
     icon.dataset.state=done?"complete":active?"working":"failed";

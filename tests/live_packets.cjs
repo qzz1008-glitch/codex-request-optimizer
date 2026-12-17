@@ -40,7 +40,7 @@ async function checkPacketProgress(page) {
   await refresh(Object.assign(p,{overflow_round:2,overflow_current_wire_bytes:738453,overflow_covered_items:114,
     overflow_round_sizes:[953650,738453,null]}));
   assert.equal(await icon.evaluate(n=>getComputedStyle(n).animationName),'none');
-  assert.deepEqual(await rounds.locator(':scope > span:first-child').allTextContents(),['第一轮✓','第二轮']);
+  assert.deepEqual(await rounds.locator(':scope > span:first-child').allTextContents(),['第1轮✓','第2轮']);
   assert.deepEqual(await rounds.locator(':scope > span:last-child').allTextContents(),['953.6 KB → 738.5 KB','738.5 KB → —']);
   assert.doesNotMatch(await overflow.textContent(),/已保存进度|原请求|大小上限|当前大小|处理前大小/);
   const hint=await row.locator('.packet-compressed').getAttribute('data-hint');
@@ -74,6 +74,24 @@ async function checkPacketProgress(page) {
   }));
   assert.equal(alignment.length,4);
   assert.ok(alignment.every(a=>a.at(-1)&&a.every((n,i)=>n===alignment[0][i])),JSON.stringify(alignment));
+  const sizePositions=()=>rounds.evaluateAll(rows=>rows.map(r=>{
+    const key=r.firstElementChild,value=r.lastElementChild,origin=r.getBoundingClientRect().left;
+    const range=document.createRange();
+    range.selectNodeContents(value.firstChild);
+    const start=range.getBoundingClientRect().left;
+    // The spinner's transformed bounding box changes as it rotates. Measure its fixed column.
+    return [start-origin,start-key.getBoundingClientRect().right,
+      value.lastElementChild.getBoundingClientRect().left-origin,r.getBoundingClientRect().height];
+  }));
+  const [first]=await sizePositions();
+  await refresh({...p,request_stage:'compacting',overflow_round:11,overflow_original_wire_bytes:1053650,
+    overflow_round_sizes:[1053650,953650,738453,601523,542150,416701,323000,270000,180000,152000,112358,null]});
+  assert.equal(await rounds.count(),11);
+  assert.equal(await rounds.last().locator(':scope > span:first-child').textContent(),'第11轮');
+  const positions=await sizePositions();
+  assert.equal(positions[0][0],first[0],'Reaching double digits must not shift the size column');
+  assert.equal(positions[0][1],14,'Sizes start next to the round status');
+  assert.ok(positions.every(pos=>pos.every((n,i)=>n===positions[0][i])),JSON.stringify(positions));
   await refresh(original);
 }
 async function checkPacketMotion(page) {
