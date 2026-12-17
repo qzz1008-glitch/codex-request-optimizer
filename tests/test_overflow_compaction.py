@@ -374,12 +374,15 @@ class OverflowTests(unittest.TestCase):
         self.assertNotIn(b"test-never-cache", self.compactor.path.read_bytes())
 
     def test_cache_reuses_prefix_and_retains_new_tail_without_recompacting(self):
-        self.run_prepare()
+        _, _, first = self.run_prepare()
+        self.assertGreater(first["overflow_compaction_calls"], 1)
+        self.assertEqual(first["overflow_pending_count"], 1)
         self.calls.clear()
         added = message("new", 80)
         wire, _, meta = self.run_prepare(make_body(self.items + [added]))
         self.assertTrue(meta["overflow_cache_hit"])
         self.assertEqual(meta["overflow_compaction_calls"], 0)
+        self.assertEqual(meta["overflow_pending_count"], 1)
         self.assertFalse(self.calls)
         self.assertEqual(json.loads(wire)["input"][-1], added)
         self.assertEqual(len(self.rows()), 1)
@@ -392,10 +395,33 @@ class OverflowTests(unittest.TestCase):
         self.assertTrue(meta["overflow_cache_hit"])
         self.assertGreater(meta["overflow_compaction_calls"], 0)
         self.assertGreater(self.rows()[0][2], original_covered)
+        self.assertEqual(meta["overflow_pending_count"], 2)
         new_instance = OverflowCompactor(self.root)
         _, _, again = self.run_prepare(bigger, compactor=new_instance)
         self.assertTrue(again["overflow_cache_hit"])
         self.assertEqual(again["overflow_compaction_calls"], 0)
+        self.assertEqual(again["overflow_pending_count"], 2)
+
+    def test_native_attempt_or_auxiliary_does_not_reset_pending_history(self):
+        self.run_prepare()
+        for body in (native_body([message("native", 50)]),
+                     make_body([message("warm", 50)], client_metadata={"request_kind": "prewarm"})):
+            wire, _, meta = self.run_prepare(body)
+            self.assertIs(wire, body)
+            self.assertFalse(meta["overflow_cache_reset"])
+        _, _, hit = self.run_prepare()
+        self.assertTrue(hit["overflow_cache_hit"])
+        self.assertEqual(hit["overflow_pending_count"], 1)
+        self.assertEqual(hit["overflow_compaction_calls"], 0)
+
+    def test_existing_fitting_checkpoint_works_without_a_saved_counter(self):
+        self.run_prepare()
+        with self.compactor._connect() as db:
+            db.execute("DELETE FROM overflow_counts")
+        _, _, hit = self.run_prepare(compactor=OverflowCompactor(self.root))
+        self.assertTrue(hit["overflow_cache_hit"])
+        self.assertEqual(hit["overflow_pending_count"], 1)
+        self.assertEqual(hit["overflow_compaction_calls"], 0)
 
     def test_generation_resumes_shrinking_rounds_after_deadline_and_restart(self):
         history = [message(i) for i in range(36)]
@@ -484,6 +510,9 @@ class OverflowTests(unittest.TestCase):
         self.assertTrue(meta["overflow_cache_reset"])
         self.assertEqual(self.rows(), [])
         self.assertEqual(self.checkpoints(), [])
+        with self.compactor._connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM overflow_counts").fetchone()[0], 0)
+        self.assertEqual(self.run_prepare()[2]["overflow_pending_count"], 1)
 
     def test_changed_history_with_no_valid_prefix_starts_from_original(self):
         self.run_prepare()
@@ -492,6 +521,7 @@ class OverflowTests(unittest.TestCase):
         self.assertFalse(meta["overflow_cache_hit"])
         self.assertTrue(meta["overflow_cache_reset"])
         self.assertGreater(meta["overflow_compaction_calls"], 0)
+        self.assertEqual(meta["overflow_pending_count"], 1)
 
     def test_chat_account_model_and_upstream_are_isolated(self):
         self.run_prepare()
@@ -501,6 +531,7 @@ class OverflowTests(unittest.TestCase):
                        dict(upstream="https://another.invalid/v1")]:
             _, _, meta = self.run_prepare(**kwargs)
             self.assertFalse(meta["overflow_cache_hit"])
+            self.assertEqual(meta["overflow_pending_count"], 1)
             self.assertGreater(meta["overflow_compaction_calls"], 0)
 
     def test_catalog_and_developer_instructions_are_preserved(self):
@@ -717,6 +748,8 @@ class OverflowTests(unittest.TestCase):
         stats = self.compactor.maintenance(force=True)
         self.assertGreater(stats["expired"], 0)
         self.assertEqual(self.checkpoints(), [])
+        with self.compactor._connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM overflow_counts").fetchone()[0], 0)
 
     def test_existing_gzip_and_zstd_encodings_are_rebuilt_correctly(self):
         for encoding in ("gzip", "zstd"):
@@ -959,7 +992,7 @@ class OverflowRelayTests(unittest.TestCase):
         self.assertFalse(self.server.active_requests, "Relay diagnostics did not finish")
         return self.server.network_diagnostics.export()["records"]
 
-    def test_auto_levels_skip_small_rebuilt_summaries_and_keep_uploads_bounded(self):
+    def test_small_cap_uses_high_level_even_on_rebuilt_summaries_and_keeps_uploads_bounded(self):
         self.server.settings.update(auto_detect_providers=True, auto_zstd_level_enabled=True, zstd_level=9)
         items = [message(i) for i in range(14)]
         for current in (items, items + [message("tail", 30)]):
@@ -970,10 +1003,10 @@ class OverflowRelayTests(unittest.TestCase):
                 if meta.get("state") == "complete":
                     break
                 time.sleep(.005)
-            self.assertIsNone(meta["relay_zstd_level"])
-            self.assertEqual(meta["relay_content_encoding"], "identity")
+            self.assertEqual(meta["relay_zstd_level"], 16)
+            self.assertEqual(meta["relay_content_encoding"], "zstd")
             self.assertEqual(meta["transport_content_encoding"], "zstd")
-            self.assertIn(meta["transport_zstd_level"], (1, 16))
+            self.assertEqual(meta["transport_zstd_level"], 16)
             self.assertLess(meta["relay_wire_bytes"], 3600)
         self.assertTrue(any(compact for _, compact, _ in self.up.requests))
         self.assertTrue(all(size <= 4000 for size, _, _ in self.up.requests))

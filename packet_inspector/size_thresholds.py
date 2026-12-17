@@ -4,6 +4,9 @@ SMALL_BUDGET_BYTES = 100_000
 DEFAULT_BUDGET_BYTES = 1_000_000
 TOKEN_HEADROOM_BYTES = 50_000
 MIN_BUDGET_BYTES = TOKEN_HEADROOM_BYTES + 1
+# Ordinary Responses only. Image requests have their own automatic level.
+HIGH_ONLY_MAX_BYTES = 150_000
+SKIP_FAST_MAX_BYTES = 500_000
 
 
 def _small_budget_threshold(budget_bytes, small_percent, default_percent):
@@ -17,13 +20,27 @@ def _small_budget_threshold(budget_bytes, small_percent, default_percent):
     return budget_bytes - min(headroom, max_headroom)
 
 
-def auto_zstd_threshold(budget_bytes):
+def _prediction_reserve(budget_bytes):
     if budget_bytes >= DEFAULT_BUDGET_BYTES:
-        return budget_bytes - budget_bytes // 10
-    return _small_budget_threshold(budget_bytes, 70, 90)
+        return TOKEN_HEADROOM_BYTES
+    return budget_bytes - _small_budget_threshold(budget_bytes, 80, 95)
 
 
-def trigger_threshold(budget_bytes):
-    if budget_bytes >= DEFAULT_BUDGET_BYTES:
-        return budget_bytes - TOKEN_HEADROOM_BYTES
-    return _small_budget_threshold(budget_bytes, 80, 95)
+def _extra_reserve(reserve, overflow_count):
+    # Each unsynchronized overflow adds half the initial margin, up to double.
+    return reserve * min(2, overflow_count) // 2
+
+
+def auto_zstd_threshold(budget_bytes, overflow_count=0, *, image_request=False):
+    if not image_request and budget_bytes <= HIGH_ONLY_MAX_BYTES:
+        return 0
+    start = (budget_bytes - budget_bytes // 10 if budget_bytes >= DEFAULT_BUDGET_BYTES
+             else _small_budget_threshold(budget_bytes, 70, 90))
+    if image_request or not overflow_count:
+        return start
+    return start - _extra_reserve(_prediction_reserve(budget_bytes), overflow_count)
+
+
+def trigger_threshold(budget_bytes, overflow_count=0):
+    reserve = _prediction_reserve(budget_bytes)
+    return budget_bytes - reserve - _extra_reserve(reserve, overflow_count)

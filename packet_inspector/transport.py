@@ -2,7 +2,7 @@
 from urllib.parse import urlsplit
 from typing import NamedTuple
 from .request_types import is_json_image_request
-from .size_thresholds import auto_zstd_threshold
+from .size_thresholds import SKIP_FAST_MAX_BYTES, auto_zstd_threshold
 
 DEFAULT_ZSTD_LEVEL = 3
 MIN_ZSTD_LEVEL = 1
@@ -39,7 +39,8 @@ def select_zstd_level(encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
     if type(budget_bytes) is not int or budget_bytes <= 0:
         raise ValueError("automatic compression requires a positive byte budget")
     # Accept the previous high-level selection from older callers as well.
-    level = AUTO_ZSTD_HIGH_LEVEL if validate_zstd_level(zstd_level) >= AUTO_ZSTD_HIGH_LEVEL else MIN_ZSTD_LEVEL
+    high = validate_zstd_level(zstd_level) >= AUTO_ZSTD_HIGH_LEVEL or budget_bytes <= SKIP_FAST_MAX_BYTES
+    level = AUTO_ZSTD_HIGH_LEVEL if high else MIN_ZSTD_LEVEL
     if encoding.strip().lower() == "zstd":
         if level == MIN_ZSTD_LEVEL:
             return None
@@ -51,7 +52,7 @@ def below_auto_zstd_threshold(body_bytes, budget_bytes):
 
 
 def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
-                 auto_zstd_level=False, budget_bytes=None, image_request=False, on_compress=None):
+                 auto_zstd_level=False, budget_bytes=None, image_request=False, on_compress=None, overflow_count=0):
     level = select_zstd_level(encoding, zstd_level,
                               auto_zstd_level=auto_zstd_level, budget_bytes=budget_bytes)
     if image_request and auto_zstd_level:
@@ -68,7 +69,8 @@ def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
             return PreparedRequest(body, encoding)
     # The uncompressed body entering transport takes priority over the previous session mode.
     # Native zstd stays byte-for-byte intact when no extra compression is needed.
-    if auto_zstd_level and below_auto_zstd_threshold(len(decoded), budget_bytes):
+    if auto_zstd_level and len(decoded) < auto_zstd_threshold(
+            budget_bytes, overflow_count, image_request=image_request):
         return PreparedRequest(body, encoding or "identity")
     if on_compress:
         on_compress()
@@ -79,7 +81,7 @@ def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
 
 
 def prepare_request_info(body, headers, method, path, mode, zstd_level=DEFAULT_ZSTD_LEVEL, *,
-                         auto_zstd_level=False, budget_bytes=None, on_compress=None):
+                         auto_zstd_level=False, budget_bytes=None, on_compress=None, overflow_count=0):
     encoding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
     # The Responses and JSON Images endpoints accept zstd request bodies.
     # Keep multipart image uploads and other endpoints byte-for-byte intact.
@@ -90,7 +92,8 @@ def prepare_request_info(body, headers, method, path, mode, zstd_level=DEFAULT_Z
     if eligible:
         return prepare_zstd(body, encoding, zstd_level,
                             auto_zstd_level=auto_zstd_level, budget_bytes=budget_bytes,
-                            image_request=is_json_image_request(path, headers), on_compress=on_compress)
+                            image_request=is_json_image_request(path, headers), on_compress=on_compress,
+                            overflow_count=overflow_count)
     return PreparedRequest(body, encoding or "identity")
 
 

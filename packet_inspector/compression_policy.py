@@ -5,26 +5,30 @@ from typing import NamedTuple
 
 from .request_context import temporary_kind_from_metadata
 from .request_types import image_request_kind
+from .size_thresholds import SKIP_FAST_MAX_BYTES, auto_zstd_threshold
 from .transport import AUTO_ZSTD_HIGH_LEVEL, below_auto_zstd_threshold
 
 INITIAL_HIGH_BYTES = 1_500_000
-ORIGINAL, FAST, HIGH = 0, 1, 17
 # Phase IDs are durable state, not encoder levels. Retain the existing HIGH ID
 # so upgraded and draining workers can share the database without migration.
+ORIGINAL, FAST, HIGH = 0, 1, 17
+
+
+def initial_high_threshold(budget_bytes):
+    return auto_zstd_threshold(budget_bytes) if budget_bytes <= SKIP_FAST_MAX_BYTES else INITIAL_HIGH_BYTES
 
 
 def select_phase(previous, uncompressed_bytes, budget_bytes):
     """Initial phase selection for main requests and read-only auxiliaries.
 
-    Small plaintext -> original; unknown large plaintext -> initial size split;
-    known high -> high; known original/fast -> fast. finish() uses the first
-    wire size to determine the next request's phase.
+    Smaller budgets never use FAST. Only the three-phase policy needs an
+    initial size split and promotion based on the first wire size.
     """
     if below_auto_zstd_threshold(uncompressed_bytes, budget_bytes):
         return ORIGINAL
     if previous is None:
-        return HIGH if uncompressed_bytes >= INITIAL_HIGH_BYTES else FAST
-    return HIGH if previous == HIGH else FAST
+        return HIGH if uncompressed_bytes >= initial_high_threshold(budget_bytes) else FAST
+    return HIGH if previous == HIGH or budget_bytes <= SKIP_FAST_MAX_BYTES else FAST
 
 
 def phase_level(phase):

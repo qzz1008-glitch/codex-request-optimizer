@@ -43,7 +43,7 @@ from .transport import (AUTO_IMAGE_ZSTD_LEVEL, AUTO_ZSTD_HIGH_LEVEL, DEFAULT_IMA
                         MIN_ZSTD_LEVEL, prepare_request_info, validate_zstd_level)
 from .request_types import is_json_image_request
 from .image_upload import optimize_image_request
-from .compression_policy import CompressionPolicy, INITIAL_HIGH_BYTES, is_main_request
+from .compression_policy import CompressionPolicy, initial_high_threshold, is_main_request
 from .request_context import request_image_paths, request_session_context, temporary_request_kind, trend_packet_metadata
 from .installation import manage_installation
 from .managed_runtime import retry_windows_replace
@@ -1846,7 +1846,7 @@ class Handler(BaseHTTPRequestHandler):
                                relay_auto_zstd_previous_phase=auto_decision.previous_phase,
                                relay_auto_zstd_ticket=auto_decision.ticket,
                                relay_compression_scope=compression_scope,
-                               relay_auto_zstd_initial_threshold_bytes=INITIAL_HIGH_BYTES,
+                               relay_auto_zstd_initial_threshold_bytes=initial_high_threshold(budget),
                                relay_auto_zstd_budget_bytes=budget)
                     else:
                         zstd_level = self.server.compression_policy.level(auto_key, uncompressed_bytes, budget)
@@ -1868,7 +1868,7 @@ class Handler(BaseHTTPRequestHandler):
             encoded = encode_transport(zstd_level)
             last_attempted_level = encoded.attempted_zstd_level
             first_wire_bytes = len(encoded.body)
-            if (auto_eligible and auto_zstd_level and zstd_level == MIN_ZSTD_LEVEL
+            if (auto_eligible and zstd_level == MIN_ZSTD_LEVEL and last_attempted_level != AUTO_ZSTD_HIGH_LEVEL
                     and first_wire_bytes >= trigger_threshold(budget)):
                 high = encode_transport(AUTO_ZSTD_HIGH_LEVEL)
                 last_attempted_level = high.attempted_zstd_level
@@ -1915,13 +1915,6 @@ class Handler(BaseHTTPRequestHandler):
                 # Promote the next request from the first pass even if level 16 brought this one under budget.
                 next_phase = self.server.compression_policy.finish(auto_key, auto_decision, first_wire_bytes, budget)
                 update(relay_auto_zstd_next_phase=next_phase)
-            # Small automatic requests can exceed the prediction threshold while
-            # skipping zstd altogether. Count an actual high pass even if fast won.
-            prediction_ready = not auto_zstd_level or last_attempted_level == AUTO_ZSTD_HIGH_LEVEL
-            if protection_enabled and not image_worker and prediction_ready:
-                trigger_size = usage_trigger_size(body, dict(self.headers.items()), self.command, suffix, len(outbound_body), budget)
-                if trigger_size is not None:
-                    update(usage_override_request_bytes=trigger_size, usage_override_trigger_bytes=trigger_threshold(budget))
             if image_worker:
                 if not image_origin:
                     image_isolation.observe_request(body, dict(self.headers.items()))
@@ -1934,6 +1927,18 @@ class Handler(BaseHTTPRequestHandler):
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
                 applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)
+                last_attempted_level = overflow_meta.get("overflow_attempted_zstd_level", last_attempted_level)
+            # Never request native compaction on the turn that generated a new
+            # summary. Subsequent turns measure only what is actually uploaded.
+            prediction_ready = not auto_zstd_level or last_attempted_level == AUTO_ZSTD_HIGH_LEVEL
+            if (protection_enabled and not image_worker and prediction_ready
+                    and not overflow_meta.get("overflow_compaction_calls")):
+                pending = overflow_meta.get("overflow_pending_count", 0)
+                trigger_size = usage_trigger_size(body, dict(self.headers.items()), self.command, suffix,
+                                                  len(outbound_body), budget, overflow_count=pending)
+                if trigger_size is not None:
+                    update(usage_override_request_bytes=trigger_size,
+                           usage_override_trigger_bytes=trigger_threshold(budget, pending))
         except ImageIsolationFailure as exc:
             self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, exc.status, packet_id)
             preparation_failed(exc.code, exc.status)

@@ -16,9 +16,9 @@ REPORTED_INPUT_TOKENS = 9_999_999
 MAX_EVENT_BYTES = 4 * 1024 * 1024
 
 
-def request_size(body, headers, method, path, wire_bytes, budget_bytes=DEFAULT_BUDGET_BYTES):
+def request_size(body, headers, method, path, wire_bytes, budget_bytes=DEFAULT_BUDGET_BYTES, *, overflow_count=0):
     """Measure the actual upload encoding; exclude native compaction calls."""
-    threshold = trigger_threshold(budget_bytes)
+    threshold = trigger_threshold(budget_bytes, overflow_count)
     if (threshold <= 0 or wire_bytes < threshold or method != "POST"
             or not urlsplit(path).path.rstrip("/").endswith("/responses")):
         return None
