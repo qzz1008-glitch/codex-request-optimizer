@@ -165,8 +165,8 @@ async function run(){
    assert.equal(await checkButton.getAttribute('aria-busy'),String(checking));
    assert.equal(await checkButton.locator('.update-spinner').isVisible(),checking);
    assert.equal(await installButton.isVisible(),hasInstall);
-   assert.deepEqual(await geometry(page,[hasInstall?'updates-install':'updates-check',...updateLayout]),before,
-    'The last update action stays aligned to the right edge');
+   assert.deepEqual(await geometry(page,['updates-check',...updateLayout]),before,
+    'Check stays fixed at the right edge across all update states');
    assert.equal(await notesLink.isVisible(),status==='available');
    assert.equal(await notesLink.textContent(),status==='available'?'1.1.0':'');
    assert(await repositoryLink.isVisible());
@@ -190,10 +190,10 @@ async function run(){
    assert(Math.abs(textGap-6)<=1,'Update feedback follows the version');
    assert(Math.abs(result[1]+result[3]/2-version[1]-version[3]/2)<=1);
    if(hasInstall){
-    const [check,install]=await geometry(page,['updates-check','updates-install']);
-    assert(Math.abs(install[0]-check[0]-check[2]-6)<=1,'Install sits immediately to the right of Check');
+    const [install,check]=await geometry(page,['updates-install','updates-check']);
+    assert(Math.abs(check[0]-install[0]-install[2]-6)<=1,'Install sits immediately to the left of Check');
     assert.deepEqual(install.slice(1),check.slice(1),'Both update buttons have the same size and vertical position');
-    assert(await checkButton.evaluate(node=>node.nextElementSibling?.id==='updates-install'),
+    assert(await installButton.evaluate(node=>node.nextElementSibling?.id==='updates-check'),
       'The tab order follows the visible update actions');
    }
    if(status==='available'){
