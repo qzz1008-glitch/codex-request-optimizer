@@ -108,6 +108,7 @@ class Updates:
         self.opener = opener or github_opener()
         self.guard, self.task = threading.Lock(), None
         self.action = ""
+        self._download_percent = None
         self.periodic_checks = periodic_checks
         self.next_poll = 0
 
@@ -143,6 +144,11 @@ class Updates:
             # A queued thread may not have written its first state yet. Report
             # it as busy so the UI cannot drop feedback or submit it twice.
             cached = {**cached, "state": "checking" if self.action == "check" else "downloading", "error": ""}
+        # Live progress belongs to this worker. Don't rewrite the release
+        # cache (including the release notes) for every chunk.
+        percent = self._download_percent
+        if cached.get("state") == "downloading" and percent is not None:
+            cached["download_percent"] = percent
         return {**self.settings(), **{key: value for key, value in cached.items() if key != "asset"},
                 "current_version": self.current_version, "supported": self.supported}
 
@@ -274,6 +280,7 @@ class Updates:
         if asset_name not in {ASSET, LEGACY_ASSET}:
             raise ValueError("更新文件名无效。")
         executable = folder / asset_name
+        self._download_percent = 0
         atomic_json(self.state_path, {**cached, "state": "downloading"})
         if not executable.exists() or self._hash(executable) != asset["sha256"]:
             temporary = executable.with_suffix(".download")
@@ -282,12 +289,13 @@ class Updates:
                 url = "https://api.github.com/repos/" + cached["repository"] + "/releases/assets/" + str(asset["id"])
                 digest, received = hashlib.sha256(), 0
                 with self._request(url, token, binary=True) as response, temporary.open("wb") as stream:
-                    while chunk := response.read(1024 * 1024):
+                    while chunk := response.read(64 * 1024):
                         received += len(chunk)
                         if received > asset["size"]:
                             raise ValueError("正式版文件大小与版本信息不符。")
                         stream.write(chunk)
                         digest.update(chunk)
+                        self._download_percent = received * 100 // asset["size"]
                 if received != asset["size"] or digest.hexdigest() != asset["sha256"]:
                     raise ValueError("正式版文件 SHA-256 校验失败。")
                 temporary.replace(executable)
@@ -332,6 +340,7 @@ class Updates:
             if self.task and self.task.is_alive():
                 return self.status()
             self.action = action
+            self._download_percent = 0 if action == "install" else None
             def run():
                 try:
                     with file_lock(self.directory / "update-check.lock", blocking=False):
