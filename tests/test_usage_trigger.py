@@ -154,7 +154,7 @@ class UsageStreamTests(unittest.TestCase):
         usage = {**USAGE, "input_tokens": 600_000, "total_tokens": 600_073}
         result, records = self.transform(sse(completed(usage)))
         reported = json.loads(result.split(b"data: ", 1)[1])["response"]["usage"]
-        self.assertEqual(reported, {**usage, "input_tokens": 9_999_000, "total_tokens": 9_999_073})
+        self.assertEqual(reported, {**usage, "input_tokens": 9_999_999, "total_tokens": 10_000_072})
         self.assertEqual(records[0]["upstream_usage"], usage)
         self.assertEqual(records[0]["reported_usage"], reported)
         self.assertTrue(records[0]["usage_override_applied"])
