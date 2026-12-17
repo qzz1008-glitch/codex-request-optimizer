@@ -1465,6 +1465,9 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog #updates-settings:has(.settings-icon-button[aria-busy=true]) #updates-message{
   display:inline-flex;align-items:center;flex:none;max-inline-size:none;overflow:visible;text-overflow:clip
 }
+#settings-dialog #updates-settings:has(#updates-install[aria-busy=true]) #updates-message{
+  flex-shrink:1;min-inline-size:max-content
+}
 #settings-dialog #updates-status-text[data-progress-labels]{font-variant-numeric:tabular-nums}
 /* Size the progress text to its widest localized line without adding height or live-region text. */
 #settings-dialog #updates-status-text[data-progress-labels]::after{

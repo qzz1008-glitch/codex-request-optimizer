@@ -3018,7 +3018,13 @@ function renderUpdates() {
   installButton.hidden=!supported||!(available||installing);
   installButton.disabled=disabled;
   installButton.setAttribute("aria-busy",String(supported&&installing));
-  const notesLink=$("updates-notes-open");
+  const notesLink=$("updates-notes-open"),message=$("updates-message");
+  // Keep the space used by the localized label and the clickable release number.
+  if(!supported||!installing)message.style.removeProperty("inline-size");
+  else if(!notesLink.hidden){
+    const width=message.getBoundingClientRect().width;
+    if(width)message.style.inlineSize=`${width}px`;
+  }
   notesLink.hidden=!latestVersion;
   notesLink.disabled=settingsSaving;
   setText(notesLink,latestVersion);
@@ -3026,7 +3032,6 @@ function renderUpdates() {
   else notesLink.removeAttribute("aria-label");
   const labels={idle:"可检查 GitHub 上的最新版本。",checking:"正在检查更新",current:"已是最新版本。",
     available:"发现新版本，可以升级。",downloading:"正在下载并校验",upgrading:"升级中"};
-  const message=$("updates-message");
   const showCurrent=!!manualUpdateCheck?.timer&&u?.manually_confirmed_version===currentVersion;
   const percent=updateBusy?0:u?.download_percent;
   const downloadLabel=value=>t("正在下载 {percent}%").replace("{percent}",value);

@@ -206,6 +206,7 @@ async function run(){
   assert.equal(await repositoryLink.getAttribute('aria-label'),language==='zh'?'GitHub 仓库':'GitHub repository');
   const logo=await repositoryLink.locator('svg').boundingBox();
   assert.deepEqual([logo.width,logo.height],[16,16]);
+  let offeredLeft;
   for(const status of ['checking','current','available','downloading','upgrading','complete','error']){
    await page.evaluate(status=>{
     const result={state:status,current_version:'1.0.0',latest_version:'1.1.0',download_percent:100,error:'Synthetic update error '.repeat(30)};
@@ -239,6 +240,8 @@ async function run(){
    assert.equal(await feedback.getAttribute('title'),null);
    assert.equal(await feedback.getAttribute('data-hint-overflow'),'','Only clipped feedback needs a hint');
    const [version,result]=await geometry(page,hasFeedback?['updates-versions','updates-message']:['updates-versions']);
+   if(status==='available')offeredLeft=version[0];
+   if(installing)assert.equal(version[0],offeredLeft,`No version movement on ${status} in ${language} at ${width}px`);
    assert.deepEqual(version.slice(1),current.slice(1),'The version stays on the same line when feedback appears');
    if(!hasFeedback){
     assert.equal(feedbackText,'','Completion clears the status text and tooltip');
@@ -289,16 +292,17 @@ async function run(){
    if(width>=1120)assert(await controls.evaluate(node=>node.scrollWidth===node.clientWidth),'The desktop update row fits without scrolling');
   }
   const positions=await page.evaluate(()=>{
-   const show=(state,download_percent)=>{
-    updateStatus={state,current_version:'1.0.0',download_percent};
+   const show=(state,download_percent,latest_version)=>{
+    updateStatus={state,current_version:'1.0.0',download_percent,latest_version};
     renderUpdates();
     return $('updates-versions').getBoundingClientRect().left;
    };
+   const offered=show('available',undefined,'1.12.103');
    const active=[0,1,9,10,37,99,100,undefined].map(percent=>show('downloading',percent));
    active.push(show('upgrading'));
-   return {active,complete:show('complete')};
+   return {offered,active,complete:show('complete')};
   });
-  assert.equal(new Set(positions.active).size,1,`The version stays fixed through download and installation in ${language} at ${width}px`);
+  assert(positions.active.every(x=>x===positions.offered),`The version stays at the available-update position through installation in ${language} at ${width}px`);
   assert.equal(positions.complete,current[0],'Completion releases the progress space');
   if(width===320){
    await page.evaluate(()=>{updateStatus={state:'idle',current_version:'1.0.0-'+'prerelease'.repeat(10)};renderUpdates();});
@@ -312,6 +316,9 @@ async function run(){
  for(const language of ['zh','en'])for(const status of ['downloading','upgrading']){
   await page.evaluate(({language,status})=>{
    uiI18n.setLanguage(language,{persist:false});
+   if(status==='downloading'){
+    updateStatus={state:'available',current_version:'1.10.100',latest_version:'1.10.101'};renderUpdates();
+   }
    updateStatus={state:status,current_version:'1.10.100',download_percent:100};renderUpdates();
   },{language,status});
   assert.equal((await installButton.boundingBox()).width,44);
