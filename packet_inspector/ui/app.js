@@ -3176,6 +3176,18 @@ function openUpdateNotes() {
   navigation.scrollTo(0,0);
   content.scrollTop=0;
 }
+let updatePollTimer=null,updatePollDelay=0;
+function syncUpdatePolling() {
+  const phase=updateStatus?.state;
+  const active=!document.hidden&&["checking","downloading","upgrading"].includes(phase);
+  const delay=!active?0:phase==="downloading"&&$("settings-dialog").open?200:1000;
+  if(delay===updatePollDelay)return;
+  clearInterval(updatePollTimer);
+  updatePollDelay=delay;
+  updatePollTimer=delay?setInterval(()=>{
+    if(!document.hidden&&!settingsSaving)void loadUpdates();
+  },delay):null;
+}
 async function loadUpdates() {
   if(updateStatusLoading||updateBusy)return;
   const revision=updateRevision;updateStatusLoading=true;
@@ -3184,7 +3196,7 @@ async function loadUpdates() {
     if(revision===updateRevision&&!updateBusy&&["downloading","upgrading"].includes(updateStatus?.state))
       updateStatus={...updateStatus,state:"error",error:error.message};
   }
-  finally {updateStatusLoading=false;renderUpdates();}
+  finally {updateStatusLoading=false;syncUpdatePolling();renderUpdates();}
 }
 async function performUpdate(which) {
   if(updateStatus?.supported===false||state.status?.updates_supported===false)return;
@@ -3200,7 +3212,7 @@ async function performUpdate(which) {
     clearUpdateConfirmation();
     if(which==="install")updateStatus={...updateStatus,state:"error",error:error.message};
   }
-  finally {updateBusy=false;updateAction="";renderUpdates();}
+  finally {updateBusy=false;updateAction="";syncUpdatePolling();renderUpdates();}
 }
 async function loadSettingsTargets(signal,refresh=false) {
   const list=serverList;
@@ -4629,6 +4641,7 @@ action("server-detect",()=>detectServers());
 $("settings-dialog").addEventListener("cancel",event=>{event.preventDefault();closeSettings();});
 $("settings-dialog").addEventListener("close",()=>{
   if(!$("settings-dialog").open){
+    syncUpdatePolling();
     clearUpdateConfirmation();
     serverList?.request?.abort();serverList=null;
     cancelSettingsLoad();closeZstdLevelPicker(false);discardSettingsDraft();
@@ -4675,13 +4688,12 @@ action("settings-save",saveSettings);
 action("updates-check",()=>performUpdate("check"));
 action("updates-install",()=>performUpdate("install"));
 action("updates-notes-open",openUpdateNotes);
-setInterval(()=>{if(!document.hidden&&!settingsSaving&&!updateBusy&&["checking","downloading","upgrading"].includes(updateStatus?.state))loadUpdates();},1000);
 // GET reads the local release cache. The service owns the GitHub check schedule.
 function refreshUpdateNotice() {
   if(!document.hidden&&!settingsSaving&&state.status&&state.status.updates_supported!==false)void loadUpdates();
 }
-setInterval(refreshUpdateNotice,30000);
-document.addEventListener("visibilitychange",refreshUpdateNotice);
+setInterval(()=>{if(!updatePollTimer)refreshUpdateNotice();},30000);
+document.addEventListener("visibilitychange",()=>{syncUpdatePolling();refreshUpdateNotice();});
 action("compression-connect",()=>requestCompressionChange("connected"));
 action("compression-disconnect",()=>requestCompressionChange("disconnected"));
 action("compression-confirm-cancel",cancelCompressionChange);action("compression-confirm-apply",confirmCompressionChange);

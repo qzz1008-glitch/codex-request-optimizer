@@ -27,6 +27,59 @@ async function load(tray=false){
 const settle=page=>page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));
 const geometry=(page,ids)=>page.evaluate(ids=>ids.map(id=>{const r=document.getElementById(id).getBoundingClientRect();return [r.x,r.y,r.width,r.height];}),ids);
 async function noPopup(page){await settle(page);assert.equal(await page.locator('.floating-feedback').evaluate(node=>node.hidden),true,'reviewed feedback must not open a floating notification');}
+async function checkDownloadPolling(page){
+ const start=Date.now();
+ await page.clock.install({time:start});
+ await page.clock.pauseAt(start+1000);
+ await page.addScriptTag({content:[
+  extract('$("settings-dialog").addEventListener("close",','$("ui-theme").addEventListener("click",'),
+  extract('function refreshUpdateNotice()', 'action("compression-connect"')
+ ].join('\n')});
+ await page.evaluate(async()=>{
+  window.pollCount=0;
+  window.cachedUpdate={state:'downloading',current_version:'1.0.0',download_percent:0};
+  window.api=async(path,data)=>{
+   if(path!=='/api/updates'||(data&&data.action!=='install'))throw Error('Unexpected update request');
+   if(!data){
+    pollCount++;
+    if(window.holdPoll)await new Promise(resolve=>{window.releasePoll=resolve;});
+   }
+   return {...cachedUpdate};
+  };
+  $('settings-dialog').showModal();
+  updateStatus={state:'available',current_version:'1.0.0',latest_version:'1.0.1'};
+  await performUpdate('install');
+ });
+ const polls=async ms=>{
+  await page.clock.runFor(ms);
+  return page.evaluate(()=>{const count=pollCount;pollCount=0;return count;});
+ };
+ assert.equal(await polls(199),0);
+ assert.equal(await polls(801),5,'A visible download polls local status every 200 ms');
+ await page.evaluate(()=>{window.holdPoll=true;});
+ assert.equal(await polls(800),1,'A pending request skips subsequent ticks');
+ await page.evaluate(()=>{window.holdPoll=false;cachedUpdate.download_percent=37;releasePoll();});
+ assert.match(await page.locator('#updates-status-text').textContent(),/37%/);
+ // Native dialog events run outside the simulated JavaScript clock.
+ await page.evaluate(()=>new Promise(resolve=>{
+  $('settings-dialog').addEventListener('close',()=>resolve(),{once:true});
+  closeSettings();
+ }));
+ assert.equal(await polls(900),0,'Closing settings stops fast polling');
+ assert.equal(await polls(200),1,'Background downloads return to one-second polling');
+ await page.evaluate(async()=>{await openSettings();});
+ assert.equal(await polls(400),3,'Reopening refreshes immediately and then twice in 400 ms');
+ await page.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'));});
+ assert.equal(await polls(1500),0,'A hidden document suspends polling');
+ await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+ assert.equal(await polls(400),3,'Restoring the window resumes a single fast timer');
+ await page.evaluate(()=>{cachedUpdate.state='upgrading';});
+ assert.equal(await polls(1199),1,'Finishing the download immediately ends fast polling');
+ assert.equal(await polls(1),1,'Installing polls once per second');
+ await page.evaluate(()=>{cachedUpdate.state='complete';});
+ assert.equal(await polls(3000),1,'A terminal status stops active polling');
+ cases++;
+}
 async function run(){
  browser=await chromium.launch({executablePath,headless:true});
  const hints=await load();
@@ -588,6 +641,7 @@ async function run(){
  assert((await page.locator('#settings-inline-feedback').textContent()).includes('Must be at least'));
  await page.locator('#entry-port').fill('47844');assert.equal(await page.locator('#entry-port').getAttribute('aria-invalid'),'false');cases++;
  await page.evaluate(()=>document.getElementById('settings-dialog').close());
+ await checkDownloadPolling(page);
  const recovery=await load();
  await recovery.addScriptTag({content:"window.$=id=>document.getElementById(id);\n"+extract('function message(','uiI18n.floatingFeedback();')});
  await recovery.evaluate(async()=>{
