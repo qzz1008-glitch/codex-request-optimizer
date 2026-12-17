@@ -168,10 +168,12 @@ class StoragePathTests(unittest.TestCase):
         settings.write_text(json.dumps({"image_analysis_mode": "native"}), encoding="utf8")
         with InspectorServer(("127.0.0.1", 0), self.data, config, "http://127.0.0.1:1",
                              worker_id="a" * 32) as server:
-            updated = json.dumps({"image_analysis_mode": "disabled", "capacity_retry_enabled": True}).encode()
+            updated = json.dumps({"image_analysis_mode": "disabled", "image_direct_limit_bytes": 200_000,
+                                  "capacity_retry_enabled": True}).encode()
             settings.write_bytes(updated)
             server.worker_control({"action": "upgrade_prepare"})
-            self.assertEqual(server.settings["image_analysis_mode"], "disabled")
+            self.assertNotIn("image_analysis_mode", server.settings)
+            self.assertEqual(server.settings["image_direct_limit_bytes"], 200_000)
             self.assertTrue(server.settings["capacity_retry_enabled"])
             self.assertEqual(server.worker_state, "standby")
             self.assertEqual(server.log_dir, self.data)
