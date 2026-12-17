@@ -8,8 +8,8 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'No brows
 const root=path.join(__dirname,'../packet_inspector/ui'),read=name=>fs.readFileSync(path.join(root,name),'utf8'),app=read('app.js');
 const extract=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));
 const updateLabels={
- zh:{check:'检查更新',install:'立即升级'},
- en:{check:'Check for updates',install:'Install update'},
+ zh:{check:'检查更新',install:'立即升级',checking:'正在检查更新',downloading:'正在下载并校验',upgrading:'升级中，仍可使用'},
+ en:{check:'Check for updates',install:'Install update',checking:'Checking for updates',downloading:'Downloading',upgrading:'Updating · Online'},
 };
 let browser,cases=0;
 async function load(tray=false){
@@ -194,6 +194,13 @@ async function run(){
    const textGap=result[0]-(version[0]+version[2]);
    assert(Math.abs(textGap-6)<=1,'Update feedback follows the version');
    assert(Math.abs(result[1]+result[3]/2-version[1]-version[3]/2)<=1);
+   if(busy){
+    const context=language+' '+status+' at '+width+'px';
+    assert.equal(feedbackText,updateLabels[language][status],context);
+    assert(await feedback.evaluate(node=>node.scrollWidth<=node.clientWidth&&
+      node.parentElement.scrollWidth<=node.parentElement.clientWidth&&getComputedStyle(node).textOverflow!=='ellipsis'),
+      context+' shows all progress text without truncation or horizontal scrolling');
+   }
    if(hasInstall){
     const [install,check]=await geometry(page,['updates-install','updates-check']);
     assert(Math.abs(check[0]-install[0]-install[2]-6)<=1,'Install sits immediately to the left of Check');
@@ -234,6 +241,20 @@ async function run(){
   }
   cases++;
  }}
+ const touch=await page.context().newCDPSession(page);
+ await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+ await page.setViewportSize({width:320,height:900});
+ for(const language of ['zh','en']){
+  await page.evaluate(language=>{
+   uiI18n.setLanguage(language,{persist:false});
+   updateStatus={state:'upgrading',current_version:'1.10.100'};renderUpdates();
+  },language);
+  assert.equal((await installButton.boundingBox()).width,44);
+  assert(await controls.evaluate(node=>node.scrollWidth===node.clientWidth),'Touch buttons leave room for the full upgrade status');
+ }
+ await touch.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+ await touch.detach();
+ await page.setViewportSize({width:1600,height:900});cases++;
  const slides=await page.evaluate(()=>{
   const version=$('updates-versions'),group=version.parentElement,check=$('updates-check');
   const position=()=>[version.getBoundingClientRect().left,check.getBoundingClientRect().left];
