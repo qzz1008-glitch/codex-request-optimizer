@@ -638,16 +638,23 @@
       <div class="settings-row" id="image-compression-row" role="group" aria-labelledby="image-compression-label">
         <div class="settings-caption">
           <span id="image-compression-label" class="settings-key">图片压缩</span>
-          <p id="image-lossy-hint" class="settings-note">关闭有损压缩时，固定使用 WebP 无损压缩。开启后以大小阈值为参考压缩每张图片，可能损失细节。</p>
+          <p id="image-compression-hint" class="settings-note">使用 <button id="webp-details-open" type="button" aria-haspopup="dialog" aria-controls="webp-details-dialog" data-hint="查看 WebP 压缩效果">WebP</button> 压缩对话图片。关闭后按原格式发送。</p>
         </div>
         <div class="settings-controls">
-          <button id="webp-details-open" type="button" aria-haspopup="dialog" aria-controls="webp-details-dialog" data-hint="查看 WebP 压缩效果">
-            <span>WebP 压缩</span>
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 12V8m5 4V3m5 9V6"/></svg>
-          </button>
+          <div class="settings-switch" data-settings-field="image_compression_enabled"><input id="image-compression-enabled" type="checkbox" checked switch role="switch" aria-labelledby="image-compression-label" aria-describedby="image-compression-hint" aria-controls="webp-level-open image-lossy-compression image-direct-limit" disabled></div>
+          <input id="webp-level" type="hidden" value="4" disabled>
         </div>
         <div class="settings-subrow">
-          <span id="image-lossy-label" class="settings-subkey">有损压缩</span>
+          <span id="webp-level-key" class="settings-subkey">压缩等级</span>
+          <div class="settings-controls">
+            <button id="webp-level-open" class="zstd-level-trigger" type="button" data-settings-field="webp_level" aria-labelledby="image-compression-label webp-level-key webp-level-value" aria-haspopup="dialog" aria-controls="webp-level-dialog" aria-expanded="false" disabled><span id="webp-level-value">4级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          </div>
+        </div>
+        <div class="settings-subrow">
+          <div class="settings-caption">
+            <span id="image-lossy-label" class="settings-subkey">有损压缩</span>
+            <p id="image-lossy-hint" class="settings-note">按单张图片的大小阈值调整画质和分辨率，可能损失细节。关闭后仅使用无损压缩。</p>
+          </div>
           <div class="settings-controls">
             <div class="settings-switch" data-settings-field="image_lossy_compression_enabled"><input id="image-lossy-compression" type="checkbox" checked switch role="switch" aria-labelledby="image-lossy-label" aria-controls="image-direct-limit" aria-describedby="image-lossy-hint"></div>
           </div>
@@ -945,11 +952,26 @@
       <h2 id="webp-details-title">WebP 压缩效果</h2>
       <form method="dialog"><button type="submit" aria-label="关闭压缩效果" autofocus>✕</button></form>
     </div>
-    <div id="webp-details-scroll" role="region" aria-labelledby="webp-details-title" tabindex="0">
+    <div id="webp-details-mode" class="help muted"></div>
+    <div id="webp-details-scroll" role="region" aria-labelledby="webp-details-title webp-details-mode" tabindex="0">
       <table>
         <caption class="sr-only">各类图片经 WebP 无损压缩后的平均压缩率</caption>
         <thead><tr><th scope="col">图片类型</th><th scope="col">平均压缩率</th></tr></thead>
         <tbody id="webp-details-rows"></tbody>
+      </table>
+    </div>
+  </dialog>
+  <dialog id="webp-level-dialog" aria-labelledby="webp-level-title" aria-describedby="webp-level-note">
+    <div class="dialog-heading"><h2 id="webp-level-title">选择 WebP 压缩等级</h2><button id="webp-level-close" type="button" aria-label="关闭等级选择">✕</button></div>
+    <p id="webp-level-note" class="help muted">基于 60 张模拟 PNG 图片。压缩率为相对原图的平均体积降幅，负值表示体积增大。耗时取单张压缩的中位数。</p>
+    <div class="zstd-level-scroll">
+      <table class="zstd-level-table">
+        <colgroup><col class="zstd-level-col"><col><col><col><col></colgroup>
+        <thead>
+          <tr><th scope="col" rowspan="2">等级</th><th scope="colgroup" colspan="2" class="zstd-size-heading">无损压缩</th><th scope="colgroup" colspan="2" class="zstd-size-heading">有损压缩（50 KB）</th></tr>
+          <tr><th scope="col" class="num">平均压缩率</th><th scope="col" class="num">压缩耗时</th><th scope="col" class="num">平均压缩率</th><th scope="col" class="num">压缩耗时</th></tr>
+        </thead>
+        <tbody id="webp-level-options"></tbody>
       </table>
     </div>
   </dialog>

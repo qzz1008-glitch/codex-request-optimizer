@@ -20,7 +20,7 @@ from packet_inspector.image_config import LEGACY_IMAGE_WORKER_HEADER
 from packet_inspector.image_cache import ImagePreparationError
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import InputImage, read_image
-from packet_inspector.image_webp import DEFAULT_DIRECT_BYTES, _Plan, compress
+from packet_inspector.image_webp import DEFAULT_DIRECT_BYTES, DEFAULT_WEBP_LEVEL, WEBP_LEVELS, _Plan, compress
 from tests import test_packet_inspector as fixtures
 
 
@@ -163,7 +163,19 @@ class DirectImagesTests(unittest.TestCase):
                 self.assertEqual(info["lossless"], not expected)
                 self.assertEqual({k: info[k] for k in ("palette_colors", "bilevel", "quality") if k in info}, expected)
 
-    def test_repeated_original_uses_cache_until_limit_or_ttl_changes(self):
+    def test_webp_method_is_applied_to_every_attempt_in_both_modes(self):
+        item = read_image(image_part()["image_url"], "")
+        self.addCleanup(item.image.close)
+        save = Image.Image.save
+        for target in (None, 1):
+            for level in WEBP_LEVELS:
+                with self.subTest(level=level, target=target), patch.object(
+                        Image.Image, "save", autospec=True, side_effect=save) as encoder:
+                    _, _, attempts = compress(item, target, level=level)
+                    self.assertIn(attempts, (1, 2))
+                    self.assertEqual([call.kwargs["method"] for call in encoder.call_args_list], [level] * attempts)
+
+    def test_repeated_original_uses_cache_until_limit_level_or_ttl_changes(self):
         images = DirectImages()
         body = encode(request_body())
         with patch("packet_inspector.image_routing.compress", wraps=compress) as fn:
@@ -171,6 +183,12 @@ class DirectImagesTests(unittest.TestCase):
             images.rewrite(body, {}, 20000)
             images.rewrite(body, {}, 50000)
             self.assertEqual(fn.call_count, 2)
+            for level, cached in ((0, False), (6, False), (0, True), (DEFAULT_WEBP_LEVEL, True)):
+                _, fields = images.rewrite(body, {}, 20000, level=level)
+                info = fields["image_upload_images"][0]
+                self.assertEqual(info["webp_level"], level)
+                self.assertIs(info.get("cached", False), cached)
+            self.assertEqual(fn.call_count, 4)
             with patch("packet_inspector.image_routing.time.monotonic", return_value=time.monotonic()+3601):
                 images.maintenance()
             self.assertFalse(images.cache)
@@ -322,6 +340,10 @@ class ImageRelayTests(unittest.TestCase):
     def tearDown(self):
         self.server.settings["packet_size_protection_enabled"] = False
         restore = {}
+        if not self.server.settings["image_compression_enabled"]:
+            restore["image_compression_enabled"] = True
+        if self.server.settings["webp_level"] != DEFAULT_WEBP_LEVEL:
+            restore["webp_level"] = DEFAULT_WEBP_LEVEL
         if not self.server.settings["image_lossy_compression_enabled"]:
             restore["image_lossy_compression_enabled"] = True
         if self.server.settings["image_direct_limit_bytes"] != DEFAULT_DIRECT_BYTES:
@@ -330,6 +352,32 @@ class ImageRelayTests(unittest.TestCase):
             restore["image_save_dir"] = ""
         if restore:
             self.assertEqual(self.api("/api/settings", restore)[0], 200)
+
+    def test_webp_switch_preserves_originals_and_is_independent_of_zstd(self):
+        for invalid in (-1, 7, 1.5, "4", True, None):
+            self.assertEqual(self.api("/api/settings", {"webp_level": invalid})[0], 400)
+        for invalid in (0, 1, "true", None):
+            self.assertEqual(self.api("/api/settings", {"image_compression_enabled": invalid})[0], 400)
+        code, status = self.api("/api/settings", {"image_compression_enabled": False, "webp_level": 0,
+                                                 "image_direct_limit_bytes": 35000})
+        self.assertEqual(code, 200)
+        self.assertFalse(status["image_compression_enabled"])
+        self.assertEqual(status["webp_level"], 0)
+        raw = encode(tool_image_body())
+        with patch.dict(self.server.settings, {"auto_detect_providers": True}):
+            for path, expected in (("/responses", "zstd"), ("/responses/compact", "identity")):
+                with patch.object(self.server.direct_images, "rewrite", side_effect=AssertionError("WebP disabled")):
+                    self.assertEqual(self.relay(raw, path)[0], 200)
+                req = self.up.requests[-1]
+                self.assertEqual(req["headers"].get("Content-Encoding", "identity"), expected)
+                self.assertTrue(decode_body(req["body"], expected) == raw)
+                self.assertNotIn("image_upload_images", self.latest()[0])
+        code, status = self.api("/api/settings", {"image_compression_enabled": True})
+        self.assertEqual(code, 200)
+        self.assertTrue(status["image_lossy_compression_enabled"])
+        self.assertEqual(status["image_direct_limit_bytes"], 35000)
+        self.assertEqual(self.relay(raw)[0], 200)
+        self.assertEqual([item["webp_level"] for item in self.latest()[0]["image_upload_images"]], [0, 0])
 
     def test_limit_setting_is_live_and_never_changes_native_configuration(self):
         before = self.config.read_bytes()

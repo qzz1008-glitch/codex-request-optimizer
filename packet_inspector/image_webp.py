@@ -9,6 +9,8 @@ from PIL import Image, ImageChops
 from .image_cache import ImagePreparationError
 
 DEFAULT_DIRECT_BYTES = 50_000
+DEFAULT_WEBP_LEVEL = 4
+WEBP_LEVELS = range(7)
 WEBP_MAX_SIDE = 16_383
 _CONTAINER_ALLOWANCE = 200
 
@@ -19,6 +21,7 @@ class _Plan:
     palette: Image.Image | None = None
     quality: int | None = None
     dark_text: bool | None = None
+    level: int = DEFAULT_WEBP_LEVEL
 
 
 def _tiles(image, length, count=8):
@@ -148,14 +151,15 @@ def _encode(im, plan):
         if alpha is not None:
             out.putalpha(alpha)
     buf = io.BytesIO()
-    method = 0 if plan.quality else 2 if plan.palette is not None else 4
     out.save(buf, format="WEBP", lossless=plan.quality is None, exact=plan.palette is None,
-             quality=plan.quality or 75, method=method)
+             quality=plan.quality or 75, method=plan.level)
     return buf.getvalue(), size
 
 
-def compress(item, limit=None, *, details=None):
+def compress(item, limit=None, *, level=DEFAULT_WEBP_LEVEL, details=None):
     """Encode from the original pixels each time. The byte target is advisory."""
+    if type(level) is not int or level not in WEBP_LEVELS:
+        raise ValueError("invalid WebP level")
     im = item.image
     if limit is None:
         if max(im.size) > WEBP_MAX_SIDE:
@@ -164,7 +168,7 @@ def compress(item, limit=None, *, details=None):
     elif type(limit) is not int or limit <= 0:
         raise ValueError("invalid image size limit")
 
-    plan = _Plan() if limit is None else _plan(item, limit)
+    plan = _Plan(level=level) if limit is None else replace(_plan(item, limit), level=level)
     # Both attempts share these parameters. Only the dimensions vary, so use
     # the selected payload's size (not the proposed scale) in the viewer.
     if details is not None:

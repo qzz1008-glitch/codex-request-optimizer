@@ -68,7 +68,7 @@ from .image_cache import (ImageCache, ImagePreparationError, MAX_IMAGE_BYTES, ch
                               resolve_image_directory)
 from .image_routing import DirectImages
 from .compact_images import CompactImages, ImageWindows
-from .image_webp import DEFAULT_DIRECT_BYTES
+from .image_webp import DEFAULT_DIRECT_BYTES, DEFAULT_WEBP_LEVEL, WEBP_LEVELS
 from .image_preview import ImageComparisons, image_content_type, read_local_image, recorded_image_path
 from .image_names import MAX_STORAGE_DIRECTORY_BYTES
 from .linux_images import SETTINGS_BYTES, linux_data_directories
@@ -157,6 +157,9 @@ def protection_settings(saved, *, default_enabled=False):
     values.pop("image_isolation_enabled", None)
     values.pop("image_zstd_level", None)
     values.pop("auto_image_zstd_level_enabled", None)
+    values["image_compression_enabled"] = values.get("image_compression_enabled", True) is True
+    level = values.get("webp_level")
+    values["webp_level"] = level if type(level) is int and level in WEBP_LEVELS else DEFAULT_WEBP_LEVEL
     values["image_lossy_compression_enabled"] = values.get("image_lossy_compression_enabled", True) is True
     direct = values.get("image_direct_limit_bytes")
     values["image_direct_limit_bytes"] = (direct if type(direct) is int and 0 < direct <= MAX_IMAGE_BYTES
@@ -831,6 +834,8 @@ class InspectorServer(ThreadingHTTPServer):
                                           or resolve_directory(self.data_dir, self.settings["cache_dir"]) != self.cache_dir
                                           or resolve_image_directory(self.data_dir, self.settings["image_save_dir"])
                                           != self.image_cache.directory),
+                "image_compression_enabled": self.settings["image_compression_enabled"],
+                "webp_level": self.settings["webp_level"],
                 "image_lossy_compression_enabled": self.settings["image_lossy_compression_enabled"],
                 "image_direct_limit_bytes": self.settings["image_direct_limit_bytes"],
                 "linux_data_directories": self.settings["linux_data_directories"],
@@ -1362,7 +1367,7 @@ class Handler(BaseHTTPRequestHandler):
                 if protection_values:
                     candidate["packet_size_protection_enabled"] = protection_values[0]
                 for key in ("capture_enabled", "start_on_login", "sharing_tab_enabled",
-                            "zstd_enabled", "image_lossy_compression_enabled",
+                            "zstd_enabled", "image_compression_enabled", "image_lossy_compression_enabled",
                             "capacity_retry_enabled", "bad_request_retry_enabled"):
                     if key in data:
                         if not isinstance(data[key], bool):
@@ -1371,6 +1376,7 @@ class Handler(BaseHTTPRequestHandler):
                 if {"image_analysis_mode", "image_isolation_enabled"} & data.keys():
                     raise ValueError("图片工具设置已移除，请刷新界面后重试。")
                 for key, low, high in (("budget_bytes", MIN_BUDGET_BYTES, MAX_BODY),
+                                       ("webp_level", WEBP_LEVELS.start, WEBP_LEVELS.stop - 1),
                                        ("image_direct_limit_bytes", 1, MAX_IMAGE_BYTES),
                                        ("max_storage_mb", MIN_LEGACY_STORAGE_MB, MAX_LEGACY_STORAGE_MB),
                                        ("max_storage_bytes", MIN_LEGACY_STORAGE_BYTES, MAX_STORAGE_BYTES),
@@ -1711,6 +1717,8 @@ class Handler(BaseHTTPRequestHandler):
             zstd_level = self.server.settings["zstd_level"]
             protection_enabled = self.server.settings["packet_size_protection_enabled"]
             budget = self.server.settings["budget_bytes"]
+            image_compression = self.server.settings["image_compression_enabled"]
+            webp_level = self.server.settings["webp_level"]
             direct_limit = (self.server.settings["image_direct_limit_bytes"]
                             if self.server.settings["image_lossy_compression_enabled"] else None)
         packet_id = None
@@ -1788,7 +1796,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             rewritten = None
-            if writes_responses:
+            if writes_responses and image_compression:
                 try:
                     def image_target():
                         if ssh_origin:
@@ -1799,8 +1807,8 @@ class Handler(BaseHTTPRequestHandler):
                         image_history = CompactImages(self.server.image_windows, upstream, ssh_origin or "local",
                                                       suffix, budget, image_target)
                     rewritten = self.server.direct_images.rewrite(
-                        body, headers, direct_limit, comparisons=self.server.image_comparisons if packet_id else None,
-                        history=image_history)
+                        body, headers, direct_limit, level=webp_level,
+                        comparisons=self.server.image_comparisons if packet_id else None, history=image_history)
                     if rewritten is not None:
                         encoded = encode_changed_info(rewritten[0], headers, suffix, compression, zstd_level,
                                                       on_compress=mark_compressing)

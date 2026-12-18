@@ -1241,12 +1241,13 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   padding-inline:var(--settings-control-inset)
 }
 #settings-dialog .zstd-level-trigger:disabled{background:var(--bg);color:var(--muted);opacity:.65}
-#zstd-level-dialog{width:min(640px,calc(100vw - 32px));max-height:min(640px,calc(100vh - 40px));padding:20px;overflow:hidden}
-#zstd-level-dialog[open]{display:flex;flex-direction:column}
-#zstd-level-dialog .dialog-heading{flex:none;align-items:center;gap:16px;margin-bottom:6px}
-#zstd-level-title{font-size:18px;line-height:1.4;margin:0}
-#zstd-level-close{border:0;padding:4px 7px}
-#zstd-level-note{flex:none;margin:0 0 14px}
+:is(#zstd-level-dialog,#webp-level-dialog){width:min(640px,calc(100vw - 32px));max-height:min(640px,calc(100vh - 40px));padding:20px;overflow:hidden}
+:is(#zstd-level-dialog,#webp-level-dialog)[open]{display:flex;flex-direction:column}
+:is(#zstd-level-dialog,#webp-level-dialog) .dialog-heading{flex:none;align-items:center;gap:16px;margin-bottom:6px}
+:is(#zstd-level-title,#webp-level-title){font-size:18px;line-height:1.4;margin:0}
+:is(#zstd-level-close,#webp-level-close){border:0;padding:4px 7px}
+:is(#zstd-level-note,#webp-level-note){flex:none;margin:0 0 14px}
+#webp-level-dialog .zstd-level-table :is(th,td){padding-inline:8px;text-align:center}
 .zstd-level-scroll{min-height:0;max-height:500px;overflow:auto;scrollbar-gutter:stable;border:1px solid var(--line);border-radius:8px}
 .zstd-level-table{table-layout:fixed;min-width:520px;font-size:13px}
 .zstd-level-table .zstd-level-col{width:18%}
@@ -1476,10 +1477,10 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 :is(#context-defaults-scroll,#webp-details-scroll) tbody th{font-weight:500}
 #context-defaults-scroll .num{text-align:end;font-variant-numeric:tabular-nums}
 #settings-dialog #webp-details-open{
-  min-inline-size:var(--settings-number-width);gap:6px;padding-inline:var(--settings-control-inset);
-  justify-content:space-between;line-height:1.25;overflow-wrap:anywhere
+  display:inline;min-inline-size:0;min-block-size:0;padding:0;border:0;border-radius:2px;
+  background:transparent;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:2px
 }
-#webp-details-open svg{flex:none;color:var(--accent)}
+#settings-dialog #image-lossy-hint{margin-inline-start:var(--settings-subrow-indent)}
 #webp-details-dialog{inline-size:min(344px,calc(100vw - 24px))}
 @media(max-width:360px){
   #webp-details-title:lang(en){font-size:calc(15rem / 14)}

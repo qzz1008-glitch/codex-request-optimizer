@@ -183,7 +183,7 @@ async function run(){
   "window.statusPollInterval=2000;window.fillSettings=()=>{};window.settingsEditing=false;",
   "window.renderLanguageSelection=()=>{};window.renderThemeSelection=()=>{};",
   "window.renderConnectionActions=()=>{};window.updateSettingsSaveState=()=>{};",
-  "window.closeZstdLevelPicker=()=>{};window.discardSettingsDraft=()=>{};",
+  "window.closeLevelPicker=()=>{};window.discardSettingsDraft=()=>{};",
   "window.fail=error=>{throw error;};",
   "function el(tag,cls,value){const node=document.createElement(tag);node.className=cls;node.textContent=value;return node;}",
   extract('function showLoading(','function setText('),

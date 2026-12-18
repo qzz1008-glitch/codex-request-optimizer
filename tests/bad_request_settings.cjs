@@ -9,7 +9,7 @@ const root=path.join(__dirname,'../packet_inspector/ui'),read=name=>fs.readFileS
 const html=read('index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,'');
 const controls=source.slice(source.indexOf('function contextMessage('),source.indexOf('let updateStatus=null'));
 const protection=source.slice(source.indexOf('function fillPacketProtection()'),source.indexOf('async function applyLinkAction('));
-const compressionLevels=source.slice(source.indexOf('function fillImageTarget()'),source.indexOf('function renderZstdLevelRows()'));
+const compressionLevels=source.slice(source.indexOf('function fillImageTarget()'),source.indexOf('function renderLanguageSelection()'));
 const draft=source.slice(source.indexOf('function readSettingsDraft()'),source.indexOf('function setSettingsMessage('));
 const formats=source.slice(source.indexOf('const nf = '),source.indexOf('let workspaceView='));
 const storage=source.slice(source.indexOf('function renderStorageInfo()'),source.indexOf('function signed('));
@@ -38,6 +38,7 @@ async function run(){
   });
   await page.addScriptTag({content:[controls,protection,compressionLevels,draft,formats,storage].join('\n')});
   await page.evaluate(()=>{
+    bindLevelPicker('webp',fillImageTarget);
     fillBadRequestRetry();fillCapacityRetry();fillPacketProtection();fillZstdLevel();fillImageTarget();
     fillContextSettings({context_tokens:null,compact_tokens:220000,max_context_tokens:500000,model_defaults:[
       {model:'fixture',context_tokens:475000,compact_tokens:450000},
@@ -106,7 +107,7 @@ async function run(){
   }
   await page.evaluate(()=>{settingsEditing=false;fillPacketProtection();fillCapacityRetry();settingsEditing=true;});
   const settings=page.locator('#settings-dialog .settings-content');
-  assert.equal(await settings.getByRole('switch',{includeHidden:true}).count(),9);
+  assert.equal(await settings.getByRole('switch',{includeHidden:true}).count(),10);
   assert.equal(await settings.getByRole('checkbox',{includeHidden:true}).count(),0);
   await go('compression');
   const zstd=settings.getByRole('switch',{name:'请求压缩'});
@@ -121,9 +122,39 @@ async function run(){
   assert.equal(await settings.locator('#zstd-level-mode').count(),0);
   assert.equal(await lossy.isChecked(),false);
   assert.equal(await imageLimit.isDisabled(),true);
-  const webp=settings.getByRole('button',{name:'WebP 压缩'}),details=page.locator('#webp-details-dialog');
+  const webp=settings.getByRole('button',{name:'WebP',exact:true}),details=page.locator('#webp-details-dialog');
+  const images=settings.getByRole('switch',{name:'图片压缩',exact:true});
+  const webpLevel=settings.locator('#webp-level-open'),picker=page.locator('#webp-level-dialog');
   assert.equal(await settings.getByRole('group',{name:'图片压缩'}).getByRole('radio').count(),0);
-  assert.match(await settings.locator('#image-lossy-hint').innerText(),/固定使用 WebP 无损压缩.*大小阈值为参考/);
+  assert.match(await settings.locator('#image-compression-hint').innerText(),/使用 WebP 压缩对话图片/);
+  assert.match(await settings.locator('#image-lossy-hint').innerText(),/大小阈值.*可能损失细节/);
+  assert(await images.isChecked());
+  assert.equal(await webpLevel.innerText(),'4级');
+  await webpLevel.click();
+  assert(await picker.isVisible());
+  assert.deepEqual(await picker.locator('tbody tr').evaluateAll(rows=>rows.map(row=>row.dataset.level)),['0','1','2','3','4','5','6']);
+  assert.equal(await picker.locator('tbody td.zstd-quality').count(),28);
+  assert.equal(await picker.locator('tr.selected').getAttribute('data-level'),'4');
+  assert(await picker.locator('tbody tr').evaluateAll(rows=>rows.every(row=>{
+    const cells=[...row.querySelectorAll('td.zstd-quality')];
+    return cells.length===4&&cells.every((cell,i)=>(i%2?/^\d+\.\d ms$/ : /^-?\d+\.\d{2}%$/).test(cell.textContent));
+  })));
+  await page.keyboard.press('Home');await page.keyboard.press('Enter');
+  assert(await picker.isHidden());
+  assert.equal(await webpLevel.innerText(),'0级');
+  assert.equal(await page.evaluate(()=>readSettingsDraft().webp_level),'0');
+  assert(await webpLevel.evaluate(el=>el===document.activeElement));
+  await images.uncheck();
+  assert(await webpLevel.isDisabled()&&await lossy.isDisabled()&&await imageLimit.isDisabled());
+  assert(await dialogLevel.isEnabled());
+  await webp.click();
+  assert.equal(await details.locator('strong').first().innerText(),'39.7%');
+  await page.keyboard.press('Escape');
+  await images.check();
+  assert.equal(await webpLevel.innerText(),'0级');
+  assert(await lossy.isEnabled()&&await imageLimit.isDisabled());
+  await webpLevel.click();await picker.locator('tr[data-level="4"] td').last().click();
+  assert.equal(await webpLevel.innerText(),'4级');
   await webp.press('Enter');
   assert(await details.isVisible());
   assert.equal(await details.locator('button').count(),1);
@@ -156,7 +187,8 @@ async function run(){
   assert.equal(await hint.textContent(),'使用所选等级对请求进行 zstd 无损压缩。');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
   assert.equal(await hint.textContent(),'Compress requests losslessly with zstd at the selected level.');
-  assert.match(await settings.locator('#image-lossy-hint').textContent(),/lossless WebP.*as a target for each image/);
+  assert.match(await settings.locator('#image-compression-hint').textContent(),/Use WebP to compress chat images/);
+  assert.match(await settings.locator('#image-lossy-hint').textContent(),/size threshold for each image/);
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
   assert.equal(await page.evaluate(()=>readSettingsDraft().zstd_enabled),true);
   await go('request-protection');
@@ -173,8 +205,8 @@ async function run(){
   cases++;
   const interactive='input:not([type=hidden]),select,button,a[href],[tabindex]';
   assert.deepEqual(await settings.locator('.settings-row').locator(interactive).evaluateAll(nodes=>
-    nodes.filter(node=>!node.closest('.settings-controls')).map(node=>node.id)),['updates-repository','context-defaults-open'],
-    'Only the GitHub and model defaults links belong in settings descriptions');
+    nodes.filter(node=>!node.closest('.settings-controls')).map(node=>node.id)),['updates-repository','webp-details-open','context-defaults-open'],
+    'Settings descriptions only contain the GitHub, WebP and model defaults links');
   assert.deepEqual(await settings.locator('input[type="number"]').evaluateAll(inputs=>
     inputs.filter(input=>getComputedStyle(input).appearance!=='textfield').map(input=>input.id)),[],
   'Numeric settings use an appearance without spinner controls');
@@ -210,8 +242,8 @@ async function run(){
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});renderContextPlaceholders();settingsLanguage=language;settingsBaseline=readSettingsDraft();},language);
     const names=await settings.locator('.settings-key').allTextContents();
     assert.deepEqual(await settings.locator('.settings-subkey').allTextContents(),language==='zh'
-      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','有损压缩','大小阈值','窗口大小','触发用量','代理地址']
-      :['Size limit','Retry count','Wait time','Retry count','Compression level','Lossy compression','Size threshold','Window size','Token threshold','Proxy address']);
+      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','有损压缩','大小阈值','窗口大小','触发用量','代理地址']
+      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Lossy compression','Size threshold','Window size','Token threshold','Proxy address']);
     if(language==='zh'){
       assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),[],'Settings keep four-character titles');
     }else{
@@ -251,14 +283,26 @@ async function run(){
       await go('compression');
       assert(await settings.locator('#compression-settings .settings-row').evaluateAll(groups=>groups.length===2&&groups.every(group=>{
         const [primary,...items]=[...group.querySelectorAll('.settings-controls')].map(node=>node.getBoundingClientRect());
-        return items.length===(group.id==='image-compression-row'?2:1)&&items.every((item,i)=>
+        return items.length===(group.id==='image-compression-row'?3:1)&&items.every((item,i)=>
           (i?items[i-1]:primary).bottom<item.top&&Math.abs(primary.right-item.right)<1);
       })),`Compression controls align with their dependent fields at ${width}px in ${language}`);
       const dark=width===540||width===1120;
       const scheme=page.locator('meta[name="color-scheme"]');
       await scheme.evaluate((meta,dark)=>{meta.content=dark?'dark':'light';},dark);
+      await webpLevel.click();
+      assert.equal(await picker.locator('h2').innerText(),language==='zh'?'选择 WebP 压缩等级':'Choose WebP compression level');
+      assert.deepEqual(await picker.locator('th[scope="colgroup"]').allTextContents(),
+        language==='zh'?['无损压缩','有损压缩（50 KB）']:['Lossless','Lossy (50 KB)']);
+      assert(await picker.evaluate(node=>{
+        const colors=new Set([...node.querySelectorAll('td.zstd-quality')].map(c=>getComputedStyle(c).backgroundColor));
+        return colors.size>=7&&node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().width<=window.innerWidth&&
+          [...node.querySelectorAll('th,td')].every(part=>part.scrollWidth<=part.clientWidth+1);
+      }),language+' WebP estimates fit inside the scroll area at '+width);
+      await page.keyboard.press('Escape');
+      assert(await picker.isHidden());
       await settings.locator('#webp-details-open').click();
       assert.equal(await details.locator('h2').innerText(),language==='zh'?'WebP 压缩效果':'WebP compression results');
+      assert.equal(await details.locator('#webp-details-mode').innerText(),language==='zh'?'无损压缩 · 4级':'Lossless · Level 4');
       assert(await details.locator('h2').evaluate(title=>title.offsetHeight<=parseFloat(getComputedStyle(title).lineHeight)+1),
         language+' WebP title fits on one line at '+width);
       assert.deepEqual(await details.locator('thead th[scope="col"]').allTextContents(),
@@ -309,7 +353,8 @@ async function run(){
           const end=siblings[i+1]?siblings[i+1].getBoundingClientRect().top:
             next?next.getBoundingClientRect().top+parseFloat(getComputedStyle(next,'::before').top):
             row.closest('section').getBoundingClientRect().bottom;
-          return {indent:text.left-label.left,right:field.right-values.right,centered:centered(text,field),
+          const caption=sub.querySelector('.settings-caption')?.getBoundingClientRect()||text;
+          return {indent:text.left-label.left,right:field.right-values.right,centered:centered(caption,field),
             below:text.top>=Math.max(names.bottom,values.bottom),divider:rule.content!=='none',
             above,after:end-box.bottom,
             insetDash:rule.borderBlockStartStyle==='dashed'&&rule.borderBlockStartWidth==='1px'&&

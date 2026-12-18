@@ -10,7 +10,7 @@ import time
 from .analyzer import JsonBytes, decode_body, pointer
 from .image_cache import ImagePreparationError, MAX_IMAGE_BYTES
 from .image_upload import UnsupportedImage, read_image, replace_strings
-from .image_webp import compress
+from .image_webp import DEFAULT_WEBP_LEVEL, compress
 
 
 def _inline_parts(value, path):
@@ -52,10 +52,10 @@ class DirectImages:
         with self.lock:
             self._prune(time.monotonic())
 
-    def _encode(self, uri, target):
+    def _encode(self, uri, target, level):
         if len(uri) > (MAX_IMAGE_BYTES + 2) // 3 * 4 + 4096:
             raise ImagePreparationError("image_too_large", "图片过大，原请求未发送。", 413)
-        key = (hashlib.sha256(uri.encode()).digest(), target)
+        key = (hashlib.sha256(uri.encode()).digest(), target, level)
         with self.slots:
             with self.lock:
                 now = time.monotonic()
@@ -70,10 +70,10 @@ class DirectImages:
                 raise ImagePreparationError(str(exc), "无法安全压缩该图片，请使用静态 PNG、JPEG 或 WebP。") from None
             try:
                 params = {}
-                payload, (width, height), passes = compress(item, target, details=params)
+                payload, (width, height), passes = compress(item, target, level=level, details=params)
                 info = {"original_width": item.image.width, "original_height": item.image.height,
                         "width": width, "height": height, "original_bytes": item.original_bytes,
-                        "bytes": len(payload), "format": "WEBP", "iterations": passes,
+                        "bytes": len(payload), "format": "WEBP", "webp_level": level, "iterations": passes,
                         "original_format": item.original_format, "lossless": not params and (width, height) == item.image.size,
                         **params}
             finally:
@@ -88,7 +88,7 @@ class DirectImages:
                     self._prune(now)
             return value, info, reference, key[0]
 
-    def rewrite(self, raw, headers, target=None, *, comparisons=None, history=None):
+    def rewrite(self, raw, headers, target=None, *, level=DEFAULT_WEBP_LEVEL, comparisons=None, history=None):
         coding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
         try:
             decoded = decode_body(raw, coding)
@@ -104,7 +104,7 @@ class DirectImages:
         replacements = {}
         fingerprints = {}
         for path, uri in _inline_parts(body.get("input"), "/input"):
-            encoded, info, reference, fingerprint = self._encode(uri, target)
+            encoded, info, reference, fingerprint = self._encode(uri, target, level)
             if history is not None:
                 fingerprints[path] = fingerprint
             replacements[path] = encoded

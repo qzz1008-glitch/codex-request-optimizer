@@ -2156,27 +2156,50 @@ async function testProxySettings() {
   if($("settings-dialog").open)setProxyTestStatus(draft===proxySettingsDraft()?status:"stale",elapsedMs);
 }
 function fillImageTarget() {
-  const s=state.status;
+  const s=state.status,toggle=$("image-compression-enabled"),input=$("webp-level");
   const lossy=$("image-lossy-compression"),imageLimit=$("image-direct-limit");
-  if(!settingsEditing)lossy.checked=s.image_lossy_compression_enabled!==false;
-  if(!settingsEditing||!lossy.checked)imageLimit.value=s.image_direct_limit_bytes>0?s.image_direct_limit_bytes/1000:imageLimit.defaultValue;
-  lossy.disabled=settingsSaving;
-  imageLimit.disabled=settingsSaving||!lossy.checked;
+  if(!settingsEditing){
+    toggle.checked=s.image_compression_enabled!==false;
+    input.value=String(s.webp_level??4);
+    lossy.checked=s.image_lossy_compression_enabled!==false;
+  }
+  if(!settingsEditing||!toggle.checked||!lossy.checked)imageLimit.value=s.image_direct_limit_bytes>0?s.image_direct_limit_bytes/1000:imageLimit.defaultValue;
+  toggle.disabled=settingsSaving;
+  $("webp-level-open").disabled=input.disabled=lossy.disabled=settingsSaving||!toggle.checked;
+  imageLimit.disabled=lossy.disabled||!lossy.checked;
+  $("webp-level-value").textContent=t("{level}级").replace("{level}",input.value);
+  if($("webp-level-dialog").open){
+    if(input.disabled)closeLevelPicker("webp");else renderLevelRows("webp");
+  }
   const migration=$("image-migration-message");
   migration.hidden=!s.image_migration_error;
   migration.textContent=t(s.image_migration_error||"");
 }
+$("image-compression-enabled").addEventListener("change",fillImageTarget);
 $("image-lossy-compression").addEventListener("change",fillImageTarget);
+// python -m scripts.benchmark_webp: level, lossless (% saved, ms), lossy at
+// 50 KB (% saved, ms), and lossless savings per image type in display order.
+const webpLevelEstimates=[
+  [0, -8.01, 43.4, 74.43, 22.0, [39.7, -89.3, 34.7, -17.1]],
+  [1, 62.37, 89.9, 79.82, 45.0, [83.2, 72.2, 51.6, 42.5]],
+  [2, 62.91, 96.3, 80.04, 45.9, [83.2, 72.5, 52.7, 43.3]],
+  [3, 63.14, 94.6, 80.29, 63.3, [83.2, 72.5, 53.6, 43.3]],
+  [4, 62.69, 100.6, 79.81, 65.2, [83.2, 72.5, 51.5, 43.6]],
+  [5, 63.66, 222.3, 80.3, 320.8, [83.2, 72.5, 53.9, 45.1]],
+  [6, 63.07, 94.2, 79.82, 68.0, [83.2, 72.5, 51.5, 45.1]],
+];
 function openWebpDetails() {
   const dialog=$("webp-details-dialog"),rows=$("webp-details-rows"),scroll=$("webp-details-scroll");
   if(!$("settings-dialog").open||dialog.open)return;
-  // Mean per-image savings (%) from python -m scripts.benchmark_webp.
-  const samples=[["代码截图",83.2],["数据表格",72.5],["折线图",51.5],["渐变纹理",43.6]];
-  rows.replaceChildren(...samples.map(([name,saved])=>{
+  const level=Number($("webp-level").value),rates=webpLevelEstimates[level][5];
+  $("webp-details-mode").textContent=t("无损压缩")+" · "+t("{level}级").replace("{level}",level);
+  const samples=["代码截图","数据表格","折线图","渐变纹理"];
+  rows.replaceChildren(...samples.map((name,i)=>{
+    const saved=rates[i];
     const row=el("tr"),label=el("th","",t(name)),cell=el("td");
     const saving=el("div","webp-saving"),bar=el("meter");
     label.scope="row";
-    bar.max=100;bar.value=saved;bar.setAttribute("aria-hidden","true");
+    bar.max=100;bar.value=Math.max(0,saved);bar.setAttribute("aria-hidden","true");
     saving.append(bar,el("strong","",saved.toFixed(1)+"%"));
     cell.append(saving);
     row.append(label,cell);
@@ -2195,58 +2218,78 @@ function fillZstdLevel() {
   $("zstd-level-open").disabled=input.disabled=settingsSaving||!toggle.checked;
   $("zstd-level-value").textContent=t("{level}级").replace("{level}",input.value);
   if($("zstd-level-dialog").open) {
-    if(input.disabled)closeZstdLevelPicker();else renderZstdLevelRows();
+    if(input.disabled)closeLevelPicker("zstd");else renderLevelRows("zstd");
   }
 }
-function renderZstdLevelRows() {
-  const estimates=zstdLevelEstimates,selected=Number($("zstd-level").value);
-  const rankedValues=[1,2,3].map(column=>
-    [...new Set(estimates.map(row=>Number(row[column].toFixed(column===3?3:2))))].sort((a,b)=>a-b));
-  const estimateCell=(column,value,text)=>{
-    const values=rankedValues[column],rank=values.indexOf(Number(value.toFixed(column===2?3:2)));
+function renderLevelRows(codec) {
+  const webp=codec==="webp",estimates=webp?webpLevelEstimates:zstdLevelEstimates;
+  const selected=Number($(codec+"-level").value),digits=webp?[2,1,2,1]:[2,2,3];
+  const rankedValues=digits.map((precision,column)=>
+    [...new Set(estimates.map(row=>Number(row[column+1].toFixed(precision))))].sort((a,b)=>a-b));
+  const estimateCell=(column,value)=>{
+    const time=webp?column%2===1:column===2,formatted=value.toFixed(digits[column]);
+    const values=rankedValues[column],rank=values.indexOf(Number(formatted));
     // Spread displayed ranks across the palette; equal displayed values share a color.
     const ratio=values.length===1?0.5:rank/(values.length-1);
-    const quality=column===2?1-ratio:ratio;
-    const cell=el("td",`num zstd-quality zstd-quality-${Math.round(quality*21)}`,text);
-    return cell;
+    const quality=time?1-ratio:ratio;
+    const text=time?formatted+" ms":(webp?"":"-")+formatted+"%";
+    return el("td",`num zstd-quality zstd-quality-${Math.round(quality*21)}`,text);
   };
-  $("zstd-level-options").replaceChildren(...estimates.map(([level,smallSize,largeSize,time])=>{
+  $(codec+"-level-options").replaceChildren(...estimates.map(([level,...values])=>{
     const current=level===selected,row=el("tr",current?"selected":"");row.dataset.level=String(level);
     const cell=el("td"),button=el("button","zstd-level-option");button.type="button";
     button.setAttribute("aria-pressed",String(current));button.tabIndex=current?0:-1;
     const mark=el("span","zstd-level-check",current?"✓":"");mark.setAttribute("aria-hidden","true");
     button.append(mark,el("span","",t("{level}级").replace("{level}",level)));
-    cell.append(button);row.append(cell,estimateCell(0,smallSize,"-"+smallSize.toFixed(2)+"%"),estimateCell(1,largeSize,"-"+largeSize.toFixed(2)+"%"),estimateCell(2,time,time.toFixed(3)+" ms"));
+    cell.append(button);row.append(cell,...digits.map((_,column)=>estimateCell(column,values[column])));
     return row;
   }));
 }
-function openZstdLevelPicker() {
-  const dialog=$("zstd-level-dialog"),trigger=$("zstd-level-open");
+function openLevelPicker(codec) {
+  const dialog=$(codec+"-level-dialog"),trigger=$(codec+"-level-open");
   if(!$("settings-dialog").open||dialog.open||trigger.disabled)return;
-  renderZstdLevelRows();dialog.showModal();trigger.setAttribute("aria-expanded","true");
+  renderLevelRows(codec);dialog.showModal();trigger.setAttribute("aria-expanded","true");
   const selected=dialog.querySelector(".zstd-level-option[aria-pressed='true']");
   selected?.focus({preventScroll:true});selected?.scrollIntoView({block:"center"});
 }
-function closeZstdLevelPicker(restoreFocus=true) {
-  if($("zstd-level-dialog").open)$("zstd-level-dialog").close();
-  const trigger=$("zstd-level-open");trigger.setAttribute("aria-expanded","false");
+function closeLevelPicker(codec,restoreFocus=true) {
+  const dialog=$(codec+"-level-dialog"),trigger=$(codec+"-level-open");
+  if(dialog.open)dialog.close();
+  trigger.setAttribute("aria-expanded","false");
   if(restoreFocus&&$("settings-dialog").open&&!trigger.disabled)trigger.focus({preventScroll:true});
 }
-function selectZstdLevel(value) {
-  const input=$("zstd-level"),level=Number(value);
-  fillZstdLevel();
-  if(input.disabled||!Number.isInteger(level)||level<1||level>22)return;
+function selectLevel(codec,value) {
+  const input=$(codec+"-level"),level=Number(value);
+  const estimates=codec==="webp"?webpLevelEstimates:zstdLevelEstimates;
+  if(codec==="webp")fillImageTarget();else fillZstdLevel();
+  if(input.disabled||!estimates.some(row=>row[0]===level))return;
   input.value=String(level);input.dispatchEvent(new Event("change",{bubbles:true}));
-  closeZstdLevelPicker();
+  closeLevelPicker(codec);
 }
-function navigateZstdLevels(event) {
+function navigateLevels(codec,event) {
   if(!["ArrowUp","ArrowDown","Home","End"].includes(event.key))return;
-  const options=[...$("zstd-level-options").querySelectorAll(".zstd-level-option")],index=options.indexOf(document.activeElement);
+  const options=[...$(codec+"-level-options").querySelectorAll(".zstd-level-option")],index=options.indexOf(document.activeElement);
   if(index<0)return;
   event.preventDefault();
   const next=event.key==="Home"?0:event.key==="End"?options.length-1:Math.max(0,Math.min(options.length-1,index+(event.key==="ArrowDown"?1:-1)));
   options.forEach((option,i)=>option.tabIndex=i===next?0:-1);
   options[next].focus({preventScroll:true});options[next].scrollIntoView({block:"nearest"});
+}
+function bindLevelPicker(codec,refresh) {
+  const dialog=$(codec+"-level-dialog"),trigger=$(codec+"-level-open");
+  $(codec+"-level").addEventListener("change",refresh);
+  trigger.addEventListener("click",()=>openLevelPicker(codec));
+  $(codec+"-level-close").addEventListener("click",()=>closeLevelPicker(codec));
+  $(codec+"-level-options").addEventListener("click",event=>{
+    const row=event.target.closest("tr[data-level]");if(row)selectLevel(codec,row.dataset.level);
+  });
+  dialog.addEventListener("keydown",event=>navigateLevels(codec,event));
+  dialog.addEventListener("cancel",event=>{event.preventDefault();closeLevelPicker(codec);});
+  dialog.addEventListener("close",()=>trigger.setAttribute("aria-expanded","false"));
+  dialog.addEventListener("click",event=>{
+    const rect=dialog.getBoundingClientRect();
+    if(event.target===dialog&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom))closeLevelPicker(codec);
+  });
 }
 function renderLanguageSelection() {
   for(const button of document.querySelectorAll("#language-toggle button")) {
@@ -2811,6 +2854,8 @@ function readSettingsDraft() {
     capacity_retry_delay_seconds:$("capacity-retry-delay").value,
     bad_request_retry_enabled:$("bad-request-retry").checked,
     bad_request_retry_max_retries:$("bad-request-retry").checked?$("bad-request-retry-count").value:String(state.status.bad_request_retry_max_retries??3),
+    image_compression_enabled:$("image-compression-enabled").checked,
+    webp_level:$("webp-level").value,
     image_lossy_compression_enabled:$("image-lossy-compression").checked,
     image_direct_limit_bytes:$("image-direct-limit").value,
     storage_dir:$("storage-dir").value,
@@ -2820,7 +2865,7 @@ function readSettingsDraft() {
     language:settingsLanguage??uiI18n.language,
     theme:uiAppearance.activeTheme
   };
-  if(settingsBaseline&&!draft.image_lossy_compression_enabled)draft.image_direct_limit_bytes=settingsBaseline.image_direct_limit_bytes;
+  if(settingsBaseline&&(!draft.image_compression_enabled||!draft.image_lossy_compression_enabled))draft.image_direct_limit_bytes=settingsBaseline.image_direct_limit_bytes;
   if(settingsBaseline&&!draft.packet_size_protection_enabled)draft.budget=settingsBaseline.budget;
   if(settingsBaseline&&!draft.capacity_retry_enabled) {
     draft.capacity_retry_max_retries=settingsBaseline.capacity_retry_max_retries;
@@ -2862,6 +2907,10 @@ async function saveSettings() {
   if(!settingsEditing||settingsSaving||linkSaving||!settingsBaseline||serverList?.request)return;
   const draft=readSettingsDraft(),changed=new Set(changedSettings(draft)),s=state.status;
   if(!changed.size)return;
+  if(["image_compression_enabled","webp_level"].some(key=>changed.has(key)&&!(key in s))){
+    setSettingsMessage("请先升级优化器后台，再保存图片压缩开关或 WebP 等级。",true);
+    return;
+  }
   for(const input of $("settings-dialog").querySelectorAll(".settings-content input:not(:disabled)")) {
     const target=input.dataset.linuxStorageTarget;
     if(input.id==="storage-dir"&&changed.has("storage_dir"))
@@ -2889,6 +2938,8 @@ async function saveSettings() {
     ["capacity_retry_delay_seconds","capacity_retry_delay_seconds",Number(draft.capacity_retry_delay_seconds)],
     ["bad_request_retry_enabled","bad_request_retry_enabled",draft.bad_request_retry_enabled],
     ["bad_request_retry_max_retries","bad_request_retry_max_retries",Number(draft.bad_request_retry_max_retries)],
+    ["image_compression_enabled","image_compression_enabled",draft.image_compression_enabled],
+    ["webp_level","webp_level",Number(draft.webp_level)],
     ["image_lossy_compression_enabled","image_lossy_compression_enabled",draft.image_lossy_compression_enabled],
     ["image_direct_limit_bytes","image_direct_limit_bytes",Math.round(Number(draft.image_direct_limit_bytes)*1000)],
     ["storage_dir","storage_dir",draft.storage_dir===s.data_dir?"":draft.storage_dir],
@@ -4737,7 +4788,7 @@ function closeSettings() {
   if(settingsSaving)return;
   clearUpdateConfirmation();
   cancelSettingsLoad();
-  closeZstdLevelPicker(false);
+  closeLevelPicker("zstd",false);closeLevelPicker("webp",false);
   $("settings-dialog").close();return discardSettingsDraft();
 }
 const openImagePreview=bindImagePreview($("image-preview-dialog"));
@@ -4756,7 +4807,7 @@ $("settings-dialog").addEventListener("close",()=>{
     syncUpdatePolling();
     clearUpdateConfirmation();
     serverList?.request?.abort();serverList=null;
-    cancelSettingsLoad();closeZstdLevelPicker(false);discardSettingsDraft();
+    cancelSettingsLoad();closeLevelPicker("zstd",false);closeLevelPicker("webp",false);discardSettingsDraft();
   }
 });
 $("ui-theme").addEventListener("click",({target})=>{
@@ -4782,18 +4833,8 @@ $("settings-dialog").querySelector(".settings-content").addEventListener("input"
   updateSettingsSaveState();
 });
 $("settings-dialog").querySelector(".settings-content").addEventListener("change",()=>updateSettingsSaveState());
-$("zstd-level").addEventListener("change",fillZstdLevel);
-action("zstd-level-open",openZstdLevelPicker);action("zstd-level-close",()=>closeZstdLevelPicker());
-$("zstd-level-options").addEventListener("click",event=>{
-  const row=event.target.closest("tr[data-level]");if(row)selectZstdLevel(row.dataset.level);
-});
-$("zstd-level-dialog").addEventListener("keydown",navigateZstdLevels);
-$("zstd-level-dialog").addEventListener("cancel",event=>{event.preventDefault();closeZstdLevelPicker();});
-$("zstd-level-dialog").addEventListener("close",()=>{$("zstd-level-open").setAttribute("aria-expanded","false");});
-$("zstd-level-dialog").addEventListener("click",event=>{
-  const dialog=$("zstd-level-dialog"),rect=dialog.getBoundingClientRect();
-  if(event.target===dialog&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom))closeZstdLevelPicker();
-});
+bindLevelPicker("zstd",fillZstdLevel);
+bindLevelPicker("webp",fillImageTarget);
 action("settings-save",saveSettings);
 action("updates-check",()=>performUpdate("check"));
 action("updates-install",()=>performUpdate($("updates-install").hasAttribute("data-stop")?"cancel":"install"));

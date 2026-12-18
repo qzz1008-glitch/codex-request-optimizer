@@ -225,6 +225,9 @@ class ImageUploadTests(unittest.TestCase):
                                 ({"image_zstd_level":22,"zstd_level":11,"packet_size_protection_enabled":True,
                                   "auto_image_zstd_level_enabled":True},True),
                                 ({"image_lossy_compression_enabled":False,"image_direct_limit_bytes":100_000},False),
+                                ({"image_compression_enabled":False, "webp_level":0},True),
+                                ({"webp_level":6, "image_lossy_compression_enabled":False},False),
+                                ({"webp_level":True},True), ({"webp_level":22},True),
                                 ({"image_lossy_compression_enabled":"true"},False),
                                 ({"image_lossy_compression_enabled":True},True)):
             with self.subTest(saved=saved), tempfile.TemporaryDirectory() as directory:
@@ -241,6 +244,9 @@ class ImageUploadTests(unittest.TestCase):
                         for name in ("auto_image_zstd_level", "image_zstd_level", "auto_image_zstd_level_enabled",
                                      "image_upload_optimization_enabled"):
                             self.assertNotIn(name, record)
+                        self.assertIs(record["image_compression_enabled"], saved.get("image_compression_enabled", True))
+                        level = saved.get("webp_level")
+                        self.assertEqual(record["webp_level"], level if type(level) is int and level in (0, 6) else 4)
                         self.assertIs(record["image_lossy_compression_enabled"], expected)
                         self.assertEqual(record["image_direct_limit_bytes"], saved.get("image_direct_limit_bytes",50_000))
                         self.assertEqual(record["zstd_level"],saved.get("zstd_level",16))
