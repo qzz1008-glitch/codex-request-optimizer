@@ -622,20 +622,16 @@
       <div class="settings-row">
         <div class="settings-caption">
           <span id="zstd-level-label" class="settings-key">请求压缩</span>
-          <span id="auto-zstd-level-hint" class="settings-note">手动选择 zstd 压缩等级。开启大小保护后可切换为自动</span>
+          <span id="zstd-hint" class="settings-note">使用所选等级对请求进行 zstd 无损压缩。</span>
         </div>
         <div class="settings-controls">
-          <fieldset id="zstd-level-mode" class="image-mode-pills" data-settings-field="auto_zstd_level_enabled" aria-describedby="auto-zstd-level-hint">
-            <legend class="sr-only">请求压缩</legend>
-            <label for="auto-zstd-level"><input id="auto-zstd-level" type="radio" name="zstd-level-mode" value="auto" aria-controls="zstd-level-open" disabled><span>自动</span></label>
-            <label for="manual-zstd-level"><input id="manual-zstd-level" type="radio" name="zstd-level-mode" value="manual" checked disabled><span>手动</span></label>
-          </fieldset>
-          <input id="zstd-level" type="hidden" value="3" disabled>
+          <div class="settings-switch" data-settings-field="zstd_enabled"><input id="zstd-enabled" type="checkbox" checked switch role="switch" aria-labelledby="zstd-level-label" aria-controls="zstd-level-open" aria-describedby="zstd-hint" disabled></div>
+          <input id="zstd-level" type="hidden" value="16" disabled>
         </div>
         <div class="settings-subrow">
           <span id="zstd-level-key" class="settings-subkey">压缩等级</span>
           <div class="settings-controls">
-            <button id="zstd-level-open" class="zstd-level-trigger" type="button" data-settings-field="zstd_level" aria-labelledby="zstd-level-label zstd-level-key zstd-level-value" aria-haspopup="dialog" aria-controls="zstd-level-dialog" aria-expanded="false" disabled><span id="zstd-level-value">3级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button id="zstd-level-open" class="zstd-level-trigger" type="button" data-settings-field="zstd_level" aria-labelledby="zstd-level-label zstd-level-key zstd-level-value" aria-haspopup="dialog" aria-controls="zstd-level-dialog" aria-expanded="false" disabled><span id="zstd-level-value">16级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
         </div>
       </div>

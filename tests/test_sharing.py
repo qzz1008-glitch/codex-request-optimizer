@@ -1244,12 +1244,23 @@ class LANSharingTests(unittest.TestCase):
                   "User-Agent": "codex_app_windows/native-test", "Originator": "codex_app_windows",
                   "OpenAI-Beta": "native-test", "Session_id": "native-session",
                   "X-Codex-Turn-State": "opaque-turn-state", "X-Codex-Future-Protocol": "opaque-future"}
-        for suffix in ("/responses?future=1&hint=a%2Fb&hint=c", "/responses/compact?future=next"):
-            with self.subTest(suffix=suffix):
+        # The guest owns transport encoding. Match the direct upload after that
+        # one step, including an unchanged incoming frame when zstd is off.
+        fixed = zstandard.ZstdCompressor(level=16).compress(original)
+        self.assertEqual(self.guest.settings["zstd_level"], 16)
+        for suffix, enabled in (
+            ("/responses?future=1&hint=a%2Fb&hint=c", False),
+            ("/responses?future=1&hint=a%2Fb&hint=c", True),
+            ("/responses/compact?future=next", True),
+        ):
+            with self.subTest(suffix=suffix, enabled=enabled):
+                self.guest.settings["zstd_enabled"] = enabled
+                expected = (min((wire, fixed), key=len)
+                            if enabled and suffix.startswith("/responses?") else wire)
                 direct = http.client.HTTPConnection("127.0.0.1", self.upstream.server_port, timeout=HTTP_TIMEOUT)
                 try:
-                    direct.request("POST", suffix, wire, {**native, "Authorization": "Bearer dummy-owner-secret",
-                                                         "ChatGPT-Account-Id": "dummy-owner-id"})
+                    direct.request("POST", suffix, expected, {**native, "Authorization": "Bearer dummy-owner-secret",
+                                                             "ChatGPT-Account-Id": "dummy-owner-id"})
                     direct.getresponse().read()
                 finally:
                     direct.close()
@@ -1324,7 +1335,7 @@ class LANSharingTests(unittest.TestCase):
         self.completion = self.completion.replace(b'"status":"completed"', b'"status":"completed","model":"gpt-6.1-sol"')
         self.guest.sharing.connect(self.start())
         self.guest.settings.update(packet_size_protection_enabled=True, budget_bytes=50001,
-                                   auto_zstd_level_enabled=False, zstd_level=3)
+                                   zstd_enabled=True, zstd_level=3)
         # Keep the actual zstd upload above the 45,001-byte prediction threshold
         # and below the 50,001-byte limit, without triggering overflow compression.
         content = base64.b64encode(random.Random(42).randbytes(47000)).decode("ascii")

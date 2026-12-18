@@ -17,7 +17,7 @@ from packet_inspector.image_preview import ImageComparisons
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import optimize_image_request
 from packet_inspector.server import InspectorServer
-from packet_inspector.transport import AUTO_ZSTD_HIGH_LEVEL, PreparedRequest, prepare_request_info
+from packet_inspector.transport import DEFAULT_ZSTD_LEVEL, PreparedRequest, prepare_request_info
 from tests import test_packet_inspector as fixtures
 
 HEADERS = {"Content-Type":"application/json"}
@@ -81,11 +81,10 @@ class ImageUploadTests(unittest.TestCase):
     def test_reference_resize_reuses_the_selected_transport_level(self):
         raw = body()
         with patch("zstandard.ZstdCompressor", wraps=zstandard.ZstdCompressor) as compressor:
-            prepared = prepare_request_info(raw, HEADERS, "POST", PATH, "zstd", AUTO_ZSTD_HIGH_LEVEL,
-                                            auto_zstd_level=True, budget_bytes=BUDGET)
+            prepared = prepare_request_info(raw, HEADERS, "POST", PATH, "zstd", DEFAULT_ZSTD_LEVEL)
             result, metrics = self.resize(raw, prepared.zstd_level, prepared=prepared)
-        self.assertEqual({call.kwargs["level"] for call in compressor.call_args_list}, {AUTO_ZSTD_HIGH_LEVEL})
-        self.assertEqual(result.zstd_level, AUTO_ZSTD_HIGH_LEVEL)
+        self.assertEqual({call.kwargs["level"] for call in compressor.call_args_list}, {DEFAULT_ZSTD_LEVEL})
+        self.assertEqual(result.zstd_level, DEFAULT_ZSTD_LEVEL)
         self.assertTrue(metrics["image_upload_optimized"])
 
     def test_transparency_and_mask_dimensions_are_preserved(self):
@@ -244,7 +243,7 @@ class ImageUploadTests(unittest.TestCase):
                             self.assertNotIn(name, record)
                         self.assertIs(record["image_lossy_compression_enabled"], expected)
                         self.assertEqual(record["image_direct_limit_bytes"], saved.get("image_direct_limit_bytes",50_000))
-                        self.assertEqual(record["zstd_level"],saved.get("zstd_level",3))
+                        self.assertEqual(record["zstd_level"],saved.get("zstd_level",16))
                         self.assertEqual(record["packet_size_protection_enabled"],saved.get("packet_size_protection_enabled",False))
 
 
@@ -268,7 +267,7 @@ class ImageUploadRelayTests(unittest.TestCase):
             self.assertEqual(self.api("/api/settings",{"zstd_level":invalid,"image_lossy_compression_enabled":True})[0],400)
             self.assertEqual(self.server.settings_path.read_bytes(),original_settings)
         with patch.dict(self.server.settings, {"auto_detect_providers":True,"packet_size_protection_enabled":False,
-                        "auto_zstd_level_enabled":False,"zstd_level":3}):
+                        "zstd_enabled":True,"zstd_level":3}):
             raw = body(alpha=True)
             before = len(self.up.requests)
             self.assertEqual(self.relay(raw,path=PATH)[0],200)
@@ -292,19 +291,27 @@ class ImageUploadRelayTests(unittest.TestCase):
             self.assertEqual(meta["transport_wire_bytes"],len(sent["body"]))
             self.assertNotIn("usage_override_applied",meta)
             self.assertNotIn("overflow_compaction_calls",meta)
-            self.assertEqual(self.api("/api/settings",{"zstd_level":17,"auto_zstd_level_enabled":True})[0],200)
-            fast, high = [len(zstandard.ZstdCompressor(level=n).compress(raw)) for n in (1, AUTO_ZSTD_HIGH_LEVEL)]
-            self.assertGreater(min(fast, high), BUDGET)
+            self.assertEqual(self.api("/api/settings",{"zstd_level":17})[0],200)
+            original_wire = len(zstandard.ZstdCompressor(level=17).compress(raw))
+            self.assertGreater(original_wire, BUDGET)
             self.assertEqual(self.relay(raw,path=PATH)[0],200)
             meta,_ = self.latest()
-            self.assertEqual(meta["relay_auto_zstd_fast_wire_bytes"], fast)
-            self.assertEqual(meta["image_upload_before_bytes"], min(fast, high))
-            self.assertEqual(meta["transport_zstd_level"], AUTO_ZSTD_HIGH_LEVEL if high < fast else 1)
+            self.assertEqual(meta["image_upload_before_bytes"], original_wire)
+            self.assertEqual(meta["transport_zstd_level"], 17)
             self.assertLessEqual(meta["transport_wire_bytes"], BUDGET)
             self.assertTrue(meta["image_upload_optimized"])
             self.assertEqual(self.server.settings["zstd_level"],17)
             self.assertEqual(self.api("/api/settings",{"packet_size_protection_enabled":False})[0],200)
-            self.assertFalse(self.server.settings["auto_zstd_level_enabled"])
+            self.assertEqual(self.api("/api/settings",{"zstd_enabled":False,"packet_size_protection_enabled":True})[0],200)
+            with patch("zstandard.ZstdCompressor", side_effect=AssertionError("zstd is disabled")) as compressor:
+                self.assertEqual(self.relay(raw,path=PATH)[0],200)
+                compressor.assert_not_called()
+            meta,_ = self.latest()
+            self.assertIsNone(meta["transport_zstd_level"])
+            self.assertTrue(meta["image_upload_optimized"])
+            self.assertEqual(meta["image_upload_before_bytes"], len(raw))
+            self.assertEqual(meta["transport_content_encoding"], "identity")
+            self.assertEqual(self.api("/api/settings",{"zstd_enabled":True,"packet_size_protection_enabled":False})[0],200)
             self.assertEqual(self.relay(raw,path=PATH)[0],200)
             sent = self.up.requests[-1]
             self.assertEqual(decode_body(sent["body"],sent["headers"].get("Content-Encoding","identity")),raw)
@@ -313,7 +320,7 @@ class ImageUploadRelayTests(unittest.TestCase):
             ordinary = json.dumps({"input":[{"role":"user","content":"ordinary request "*300}]}).encode()
             self.assertEqual(self.relay(ordinary,path="/responses")[0],200)
             self.assertEqual(self.latest()[0]["transport_zstd_level"],17)
-            self.assertEqual(len(self.up.requests),before+5)
+            self.assertEqual(len(self.up.requests),before+6)
 
 
 if __name__ == "__main__":

@@ -2082,7 +2082,7 @@ function fillSettings() {
   fillImageTarget();
   $("startup-hint").textContent=t(s.start_on_login_supported?(s.startup_state_known===false?"无法读取开机启动状态，请重新保存设置":"登录 Windows 后自动启动"):"开机启动仅支持已安装的 Windows 版本");
   renderConnectionActions();
-  renderCompressionMode();renderLanguageSelection();fillStorageDirectories();fillPacketProtection();syncContextControls();
+  renderCompressionMode();renderLanguageSelection();fillStorageDirectories();fillPacketProtection();fillZstdLevel();syncContextControls();
   updateSettingsSaveState(false);
 }
 function renderSharingTabHint() {
@@ -2183,17 +2183,14 @@ function openWebpDetails() {
 }
 $("webp-details-open").addEventListener("click",openWebpDetails);
 function fillZstdLevel() {
-  const s=state.status,input=$("zstd-level");
-  const selected=settingsEditing?Number(input.value):(s.zstd_level??3);
-  const automatic=$("packet-size-protection").checked&&$("auto-zstd-level").checked;
-  input.value=String(selected);
-  input.disabled=settingsSaving||automatic;
-  $("zstd-level-open").disabled=input.disabled;
-  $("zstd-level-value").textContent=t("{level}级").replace("{level}",selected);
-  let description="手动选择 zstd 压缩等级";
-  if(automatic)description="按大小保护上限动态调整 zstd 压缩策略";
-  else if(!$("packet-size-protection").checked)description="手动选择 zstd 压缩等级。开启大小保护后可切换为自动";
-  uiI18n.text($("auto-zstd-level-hint"),description);
+  const toggle=$("zstd-enabled"),input=$("zstd-level");
+  if(!settingsEditing){
+    toggle.checked=state.status.zstd_enabled!==false;
+    input.value=String(state.status.zstd_level??16);
+  }
+  toggle.disabled=settingsSaving;
+  $("zstd-level-open").disabled=input.disabled=settingsSaving||!toggle.checked;
+  $("zstd-level-value").textContent=t("{level}级").replace("{level}",input.value);
   if($("zstd-level-dialog").open) {
     if(input.disabled)closeZstdLevelPicker();else renderZstdLevelRows();
   }
@@ -2802,7 +2799,7 @@ function readSettingsDraft() {
     egress_port:$("exit-port").value,
     zstd_level:$("zstd-level").value,
     packet_size_protection_enabled:sizeProtection,
-    auto_zstd_level_enabled:sizeProtection&&$("auto-zstd-level").checked,
+    zstd_enabled:$("zstd-enabled").checked,
     budget:$("budget").value,
     start_on_login:$("start-on-login").checked,
     sharing_tab_enabled:$("sharing-tab-enabled").checked,
@@ -2880,7 +2877,7 @@ async function saveSettings() {
     ["sharing_port","sharing_port",Number(draft.sharing_port)],
     ["egress_port","egress_port",Number(draft.egress_port)],
     ["packet_size_protection_enabled","packet_size_protection_enabled",draft.packet_size_protection_enabled],
-    ["auto_zstd_level_enabled","auto_zstd_level_enabled",draft.auto_zstd_level_enabled],
+    ["zstd_enabled","zstd_enabled",draft.zstd_enabled],
     ["budget","budget_bytes",Math.round(Number(draft.budget)*1000)],
     ["start_on_login","start_on_login",draft.start_on_login,s.start_on_login_supported],
     ["sharing_tab_enabled","sharing_tab_enabled",draft.sharing_tab_enabled],
@@ -4794,22 +4791,16 @@ $("connect-confirm-dialog").addEventListener("cancel",event=>{event.preventDefau
 function fillPacketProtection() {
   const s=state.status;
   const protection=$("packet-size-protection"),budget=$("budget");
-  const automatic=$("auto-zstd-level");
   if(!settingsEditing){
     protection.checked=!!s.packet_size_protection_enabled;
     budget.value=s.budget_bytes/1000;
-    automatic.checked=s.auto_zstd_level_enabled===true;
   }
-  if(!protection.checked)automatic.checked=false;
-  $("manual-zstd-level").checked=!automatic.checked;
-  $("manual-zstd-level").disabled=settingsSaving;
   budget.min=(s.packet_size_min_bytes||50001)/1000;budget.max=(s.packet_size_max_bytes||134217728)/1000;
   protection.disabled=settingsSaving;
-  budget.disabled=automatic.disabled=settingsSaving||!protection.checked;
-  fillZstdLevel();
+  budget.disabled=settingsSaving||!protection.checked;
 }
 $("packet-size-protection").addEventListener("change",fillPacketProtection);
-$("zstd-level-mode").addEventListener("change",fillPacketProtection);
+$("zstd-enabled").addEventListener("change",fillZstdLevel);
 async function applyLinkAction(which) {
   linkRevision++;
   try {

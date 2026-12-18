@@ -14,7 +14,7 @@ import time
 
 from .analyzer import JsonBytes, MAX_BODY, classify_request, decode_body, encode, thread_identity
 from .compression_policy import is_main_request
-from .transport import AUTO_ZSTD_HIGH_LEVEL, DEFAULT_ZSTD_LEVEL, PreparedRequest, prepare_request_info, prepare_zstd
+from .transport import DEFAULT_ZSTD_LEVEL, PreparedRequest, prepare_request_info
 from .maintenance import SQLiteReclaimer
 from .size_thresholds import thresholds_for
 from .locking import file_lock
@@ -361,28 +361,22 @@ def _plan_prefix(items, reused, budget, tail_budget, checkpoint, wire, attempt):
 
 
 def encode_changed_info(decoded, headers, path, compression, zstd_level=DEFAULT_ZSTD_LEVEL, *,
-                        auto_zstd_level=False, budget_bytes=None, on_compress=None):
+                        on_compress=None):
     original_encoding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity").strip().lower()
     if original_encoding == "gzip":
         if on_compress:
             on_compress()
         return PreparedRequest(gzip.compress(decoded, mtime=0), "gzip")
-    if original_encoding == "zstd":
-        if auto_zstd_level and compression == "zstd":
-            return prepare_zstd(decoded, "identity", zstd_level, auto_zstd_level=True, budget_bytes=budget_bytes,
-                                on_compress=on_compress)
+    if original_encoding == "zstd" and compression == "zstd":
         import zstandard
         if on_compress:
             on_compress()
         return PreparedRequest(zstandard.ZstdCompressor(level=zstd_level).compress(decoded), "zstd", zstd_level)
-    return prepare_request_info(decoded, {}, "POST", path, compression, zstd_level,
-                                auto_zstd_level=auto_zstd_level, budget_bytes=budget_bytes, on_compress=on_compress)
+    return prepare_request_info(decoded, {}, "POST", path, compression, zstd_level, on_compress=on_compress)
 
 
-def encode_changed(decoded, headers, path, compression, zstd_level=DEFAULT_ZSTD_LEVEL, *,
-                   auto_zstd_level=False, budget_bytes=None):
-    prepared = encode_changed_info(decoded, headers, path, compression, zstd_level,
-                                   auto_zstd_level=auto_zstd_level, budget_bytes=budget_bytes)
+def encode_changed(decoded, headers, path, compression, zstd_level=DEFAULT_ZSTD_LEVEL):
+    prepared = encode_changed_info(decoded, headers, path, compression, zstd_level)
     return prepared.body, prepared.encoding
 
 
@@ -674,18 +668,18 @@ class OverflowCompactor:
 
     def prepare(self, original, original_encoding, body, headers, path, upstream,
                 compression, budget, compact, *, request_scope=None, zstd_level=DEFAULT_ZSTD_LEVEL,
-                auto_zstd_level=False, progress=None, image_history=None):
+                progress=None, image_history=None):
         if request_scope is None:
             with self.request_scope() as scope:
                 return self._prepare(original, original_encoding, body, headers, path, upstream,
-                                      compression, budget, compact, scope, zstd_level, auto_zstd_level, progress,
+                                      compression, budget, compact, scope, zstd_level, progress,
                                       image_history)
         return self._prepare(original, original_encoding, body, headers, path, upstream,
-                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level, progress,
+                             compression, budget, compact, request_scope, zstd_level, progress,
                              image_history)
 
     def _prepare(self, original, original_encoding, body, headers, path, upstream,
-                 compression, budget, compact, scope, zstd_level, auto_zstd_level, progress, image_history):
+                 compression, budget, compact, scope, zstd_level, progress, image_history):
         """Return wire bytes/encoding/metrics; compact accepts the shared deadline.
 
         The original turn has NOT been sent. No inference retries occur here.
@@ -763,22 +757,16 @@ class OverflowCompactor:
             detail.update(resumed_covered_items=covered, resumable_covered_items=covered, stage="reassemble")
             current = replacement + items[covered:]
             span = JsonBytes(decoded).spans["/input"]
-            # The full request already reached the hard limit. On the rebuilt
-            # window use the high level above the usual compression threshold.
-            if auto_zstd_level:
-                zstd_level = AUTO_ZSTD_HIGH_LEVEL
 
             def wire(candidate):
                 changed = decoded[:span[0]] + encode(candidate) + decoded[span[1]:]
                 if len(changed) > MAX_BODY:
                     raise OverflowFailure("overflow_body_limit", "替换后的上下文超过本地解析限制。")
-                return encode_changed_info(changed, headers, path, compression, zstd_level,
-                                           auto_zstd_level=auto_zstd_level, budget_bytes=budget)
+                return encode_changed_info(changed, headers, path, compression, zstd_level)
 
             def checkpoint(prefix):
                 request = self._checkpoint_request(value, prefix, lower.get("x-codex-turn-metadata"))
-                return encode_changed(encode(request), headers, path, compression, zstd_level,
-                                      auto_zstd_level=auto_zstd_level, budget_bytes=budget)
+                return encode_changed(encode(request), headers, path, compression, zstd_level)
 
             # The upstream ciphertext size is unknown until it arrives. Use its
             # actual wire cost for any additional rounds of this request only.

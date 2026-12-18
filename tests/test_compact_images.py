@@ -267,11 +267,11 @@ class CompactImageRelayTests(unittest.TestCase):
         self.assertEqual(self.post(self.images + [checkpoint_item()])[0], 200)
         self.assertEqual(self.count_paths(), 0)
 
-    def test_near_limit_request_keeps_images_with_manual_and_automatic_zstd(self):
-        for automatic in (False, True):
-            self.server.settings.update(auto_zstd_level_enabled=automatic)
+    def test_near_limit_request_keeps_images_across_fixed_zstd_levels(self):
+        for level in (3, 16):
+            self.server.settings.update(zstd_level=level)
             items = [turn(0), checkpoint_item(), overflow.message(1, 147000)]
-            self.assertEqual(self.post(items, session=str(automatic))[0], 200)
+            self.assertEqual(self.post(items, session=str(level))[0], 200)
             size, compact, data = self.up.requests[-1]
             self.assertFalse(compact)
             self.assertGreater(size, 85000)
@@ -282,7 +282,7 @@ class CompactImageRelayTests(unittest.TestCase):
     def test_real_webp_and_transport_keep_as_many_images_as_fit(self):
         self.encoder.stop()
         self.server.settings.update(image_lossy_compression_enabled=False, budget_bytes=1_000_000,
-                                    auto_zstd_level_enabled=True)
+                                    zstd_enabled=True)
         items = []
         for n in range(20):
             buf = BytesIO()

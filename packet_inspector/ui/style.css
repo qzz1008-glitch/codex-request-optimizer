@@ -1227,7 +1227,6 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
     --theme-choice-accent:HighlightText;forced-color-adjust:none;border-color:Highlight;box-shadow:none
   }
   #settings-dialog #ui-theme input:focus-visible+span{outline-color:Highlight}
-  #settings-dialog #zstd-level-mode input:checked+span{text-decoration:underline}
 }
 #settings-dialog .entry-port-row input{inline-size:var(--settings-number-width);max-inline-size:100%}
 #settings-dialog .entry-port-status{min-inline-size:0;overflow-wrap:anywhere;text-align:end}
@@ -1385,8 +1384,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #settings-dialog #storage-dir-message{margin:0}
 #settings-dialog #packet-size-protection-row{margin-inline-start:-8px;padding-inline-start:8px}
-#settings-dialog:has(#context-defaults-open:is(:hover,:focus-visible)) [data-panel="request-protection-settings"],
-#settings-dialog:has(#packet-size-protection:not(:checked)):has(#compression-settings label:hover > input[value=auto]:disabled) [data-panel="request-protection-settings"]{
+#settings-dialog:has(#context-defaults-open:is(:hover,:focus-visible)) [data-panel="request-protection-settings"]{
   border-radius:8px;background:var(--soft);outline:1px solid var(--line-control,#b9c9ed);outline-offset:-1px
 }
 #settings-dialog #context-defaults-open{

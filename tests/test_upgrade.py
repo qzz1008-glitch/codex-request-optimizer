@@ -305,7 +305,7 @@ class UpgradeTests(unittest.TestCase):
         pending = self.data / FIRST_RUN_PENDING
         settings_file = self.data / "settings.json"
         codex_config = self.config.read_bytes()
-        protection = {"packet_size_protection_enabled": True, "auto_zstd_level_enabled": True,
+        protection = {"packet_size_protection_enabled": True, "zstd_enabled": True,
                       "capacity_retry_enabled": True,
                       "bad_request_retry_enabled": True}
         writes = []
@@ -354,7 +354,7 @@ class UpgradeTests(unittest.TestCase):
             result = self.engine.run()
         self.assertEqual(result["state"], "complete")
         self.assertTrue((self.data / FIRST_RUN_PENDING).exists())
-        self.assertEqual(writes, [{"packet_size_protection_enabled": True, "auto_zstd_level_enabled": True,
+        self.assertEqual(writes, [{"packet_size_protection_enabled": True, "zstd_enabled": True,
                                   "capacity_retry_enabled": True,
                                   "bad_request_retry_enabled": True}])
         journal = json.loads((self.data / "upgrade-result.json").read_text(encoding="utf8"))

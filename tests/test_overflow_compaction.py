@@ -904,8 +904,8 @@ class OverflowTests(unittest.TestCase):
         for encoding in ("gzip", "zstd"):
             with self.subTest(encoding=encoding):
                 headers = {**self.headers, "Content-Encoding": encoding, "session_id": encoding}
-                raw, _ = encode_changed(make_body(self.items), headers, "/responses", "off")
-                wire, final_encoding, meta = self.run_prepare(raw, headers=headers, budget=2400)
+                raw, _ = encode_changed(make_body(self.items), headers, "/responses", "zstd")
+                wire, final_encoding, meta = self.run_prepare(raw, headers=headers, budget=2400, mode="zstd")
                 self.assertEqual(final_encoding, encoding)
                 self.assertLessEqual(len(wire), 2400)
                 self.assertEqual(json.loads(decode_body(wire, encoding))["input"][-1], self.items[-1])
@@ -1165,27 +1165,27 @@ class OverflowRelayTests(unittest.TestCase):
         self.assertFalse(self.server.active_requests, "Relay diagnostics did not finish")
         return self.server.network_diagnostics.export()["records"]
 
-    def test_small_cap_uses_high_level_even_on_rebuilt_summaries_and_keeps_uploads_bounded(self):
-        self.server.settings.update(auto_detect_providers=True, auto_zstd_level_enabled=True, zstd_level=9)
+    def test_small_cap_keeps_selected_level_on_rebuilt_summaries_and_bounds_uploads(self):
+        self.server.settings.update(auto_detect_providers=True, zstd_enabled=True, zstd_level=9)
         items = [message(i) for i in range(14)]
         for current in (items, items + [message("tail", 30)]):
-            status, body = self.post(current, session="auto-overflow")
+            status, body = self.post(current, session="fixed-overflow")
             self.assertEqual((status, body), (200, complete()))
             for _ in range(100):
                 meta = self.server.store.list(limit=1)[0]
                 if meta.get("state") == "complete":
                     break
                 time.sleep(.005)
-            self.assertEqual(meta["relay_zstd_level"], 16)
+            self.assertEqual(meta["relay_zstd_level"], 9)
             self.assertEqual(meta["relay_content_encoding"], "zstd")
             self.assertEqual(meta["transport_content_encoding"], "zstd")
-            self.assertEqual(meta["transport_zstd_level"], 16)
+            self.assertEqual(meta["transport_zstd_level"], 9)
             self.assertLess(meta["relay_wire_bytes"], 3600)
         self.assertTrue(any(compact for _, compact, _ in self.up.requests))
         self.assertTrue(all(size <= 4000 for size, _, _ in self.up.requests))
 
     def test_live_budget_change_and_progress_until_the_original_request_is_written(self):
-        self.server.settings.update(auto_detect_providers=True, auto_zstd_level_enabled=True, budget_bytes=1_000_000)
+        self.server.settings.update(auto_detect_providers=True, zstd_enabled=True, budget_bytes=1_000_000)
         history = [message(i, 13_000) for i in range(38)]
         self.assertEqual(self.post(history)[0], 200)
         self.assertGreater(self.up.requests[0][0], 100_000)

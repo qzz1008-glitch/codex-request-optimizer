@@ -122,10 +122,11 @@ def image_references(value):
             yield reference(item, "/images/" + str(position))
 
 
-def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_level, comparisons=None):
+def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_level, compression="zstd",
+                           comparisons=None):
     """Estimate once, correct at most once; every pass starts from originals.
 
-    The caller has already selected the single zstd level for this request.
+    Measure resize candidates with the same encoding and level as the final upload.
     Only the selected output is eligible for in-memory comparison.
     """
     if not is_json_image_request(path, headers) or len(prepared.body) <= budget_bytes:
@@ -162,7 +163,7 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
             raise UnsupportedImage("image_pixel_limit")
         index = JsonBytes(decoded)
         empty = replace_strings(decoded, index, {item.path:"" for item in images})
-        fixed_bytes = len(prepare_request_info(empty, {"Content-Type":"application/json"}, "POST", path, "zstd", zstd_level).body)
+        fixed_bytes = len(prepare_request_info(empty, {"Content-Type":"application/json"}, "POST", path, compression, zstd_level).body)
         target = metrics["image_upload_target_bytes"]
         if fixed_bytes >= target:
             raise UnsupportedImage("non_image_body_exceeds_target")
@@ -190,7 +191,7 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
                     info["quality"] = RESIZE_QUALITY
                 current_details.append(info)
             changed = replace_strings(decoded, index, replacements)
-            candidate = prepare_request_info(changed, {"Content-Type":"application/json"}, "POST", path, "zstd", zstd_level)
+            candidate = prepare_request_info(changed, {"Content-Type":"application/json"}, "POST", path, compression, zstd_level)
             metrics["image_upload_iterations"] = attempt
             if len(candidate.body) < len(best.body):
                 best, details, selected = candidate, current_details, replacements

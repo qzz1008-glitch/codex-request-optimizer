@@ -44,11 +44,11 @@ class ImageTransportTests(unittest.TestCase):
                                               method, path, mode)
                 self.assertEqual((result.body, result.encoding, result.zstd_level), (raw, encoding, None))
 
-    def test_small_automatic_image_requests_stay_original_and_existing_zstd_is_not_double_encoded(self):
+    def test_small_json_image_requests_use_fixed_level_and_existing_zstd_is_not_double_encoded(self):
         raw = b'{"prompt":"' + b'synthetic '*1000 + b'"}'
-        result = prepare_request_info(raw, {"content-type":"application/json"}, "POST", "/images/edits", "zstd", 16,
-                                      auto_zstd_level=True, budget_bytes=1_000_000)
-        self.assertEqual((result.body, result.encoding, result.zstd_level), (raw, "identity", None))
+        result = prepare_request_info(raw, {"content-type":"application/json"}, "POST", "/images/edits", "zstd", 16)
+        self.assertEqual((result.encoding, result.zstd_level), ("zstd", 16))
+        self.assertEqual(zstandard.ZstdDecompressor().decompress(result.body), raw)
         original = zstandard.ZstdCompressor(level=1).compress(raw*200)
         result = prepare_request_info(original, {"content-type":"application/json", "content-encoding":"zstd"},
                                       "POST", "/images/edits", "zstd", 16)

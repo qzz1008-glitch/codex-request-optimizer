@@ -27,8 +27,8 @@ async function run(){
     window.state={status:{
       bad_request_retry_enabled:false,bad_request_retry_supported:true,
       capacity_retry_supported:true,capacity_retry_mode:'native',capacity_retry_max_retries:15,capacity_retry_delay_seconds:30,
-      packet_size_protection_enabled:false,budget_bytes:1000000,auto_zstd_level_enabled:false,
-      zstd_level:3,image_lossy_compression_enabled:false,image_direct_limit_bytes:35000,
+      packet_size_protection_enabled:false,budget_bytes:1000000,zstd_enabled:true,
+      zstd_level:16,image_lossy_compression_enabled:false,image_direct_limit_bytes:35000,
     }};
     window.contextSettings=null;window.contextCustomValues=new Map();
     window.renderRecordScope=()=>{};
@@ -38,7 +38,7 @@ async function run(){
   });
   await page.addScriptTag({content:[controls,protection,compressionLevels,draft,formats,storage].join('\n')});
   await page.evaluate(()=>{
-    fillBadRequestRetry();fillCapacityRetry();fillPacketProtection();fillImageTarget();
+    fillBadRequestRetry();fillCapacityRetry();fillPacketProtection();fillZstdLevel();fillImageTarget();
     fillContextSettings({context_tokens:null,compact_tokens:220000,max_context_tokens:500000,model_defaults:[
       {model:'fixture',context_tokens:475000,compact_tokens:450000},
       {model:'partial',context_tokens:null,compact_tokens:12345},
@@ -106,23 +106,19 @@ async function run(){
   }
   await page.evaluate(()=>{settingsEditing=false;fillPacketProtection();fillCapacityRetry();settingsEditing=true;});
   const settings=page.locator('#settings-dialog .settings-content');
-  assert.equal(await settings.getByRole('switch',{includeHidden:true}).count(),8);
+  assert.equal(await settings.getByRole('switch',{includeHidden:true}).count(),9);
   assert.equal(await settings.getByRole('checkbox',{includeHidden:true}).count(),0);
   await go('compression');
-  const compressionMode=settings.getByRole('group',{name:'请求压缩'});
-  const manual=compressionMode.getByRole('radio',{name:'手动'});
-  const automatic=compressionMode.getByRole('radio',{name:'自动'});
+  const zstd=settings.getByRole('switch',{name:'请求压缩'});
   const lossy=settings.getByRole('switch',{name:'有损压缩'});
   const imageLimit=settings.getByRole('spinbutton',{name:'大小阈值'});
   const sizeProtection=settings.locator('#packet-size-protection');
-  const protectionRow=page.locator('.settings-nav [data-panel="request-protection-settings"]');
-  const protectionBackground=()=>protectionRow.evaluate(row=>getComputedStyle(row).backgroundColor);
-  const sizeRowDimensions=()=>protectionRow.evaluate(row=>[row.offsetWidth,row.offsetHeight]);
   const dialogLevel=settings.locator('#zstd-level-open');
-  const hint=settings.locator('#auto-zstd-level-hint');
-  assert.deepEqual(await compressionMode.locator('label').allTextContents(),['自动','手动']);
-  assert.equal(await manual.isChecked(),true);
-  assert.equal(await automatic.isDisabled(),true);
+  const hint=settings.locator('#zstd-hint');
+  assert.equal(await zstd.isChecked(),true);
+  assert.equal(await dialogLevel.isEnabled(),true);
+  assert.equal(await dialogLevel.innerText(),'16级');
+  assert.equal(await settings.locator('#zstd-level-mode').count(),0);
   assert.equal(await lossy.isChecked(),false);
   assert.equal(await imageLimit.isDisabled(),true);
   const webp=settings.getByRole('button',{name:'WebP 压缩'}),details=page.locator('#webp-details-dialog');
@@ -140,45 +136,36 @@ async function run(){
   assert(await imageLimit.isEnabled(),'Lossy compression works independently of size protection');
   await imageLimit.fill('75');
   assert.equal(await page.evaluate(()=>readSettingsDraft().image_lossy_compression_enabled),true);
-  const normalBackground=await protectionBackground(),normalSize=await sizeRowDimensions();
-  const autoLabel=settings.locator('label[for="auto-zstd-level"]');
-  await autoLabel.hover();
-  assert.notEqual(await protectionBackground(),normalBackground,'Hovering unavailable Auto highlights its prerequisite');
-  assert.deepEqual(await sizeRowDimensions(),normalSize,'The highlight preserves layout');
-  await page.mouse.move(1,1);
-  assert.equal(await protectionBackground(),normalBackground);
+  await zstd.press('Space');
+  assert.equal(await dialogLevel.isDisabled(),true);
+  assert.equal(await page.evaluate(()=>readSettingsDraft().zstd_enabled),false);
+  assert.equal(await page.evaluate(()=>readSettingsDraft().zstd_level),'16');
   await go('request-protection');
   await sizeProtection.check();
   await go('compression');
-  await autoLabel.hover();
-  assert.equal(await protectionBackground(),normalBackground,'Enabled Auto does not highlight size protection');
-  await manual.press('ArrowLeft');
-  assert.equal(await automatic.isChecked(),true);
+  assert.equal(await zstd.isChecked(),false);
   assert.equal(await dialogLevel.isDisabled(),true);
-  assert.equal(await page.evaluate(()=>readSettingsDraft().auto_zstd_level_enabled),true);
-  assert.equal(await hint.textContent(),'按大小保护上限动态调整 zstd 压缩策略');
   assert.equal(await imageLimit.inputValue(),'75');
   const unsaved=await page.evaluate(()=>readSettingsDraft());
   await webp.click();
   await details.getByRole('button',{name:'关闭压缩效果'}).click();
   assert.deepEqual(await page.evaluate(()=>readSettingsDraft()),unsaved,'Inspecting WebP savings preserves edits');
-  await automatic.press('ArrowRight');
-  assert.equal(await manual.isChecked(),true);
-  assert.equal(await dialogLevel.isDisabled(),false);
-  assert.equal(await hint.textContent(),'手动选择 zstd 压缩等级');
+  await zstd.check();
+  assert.equal(await dialogLevel.isEnabled(),true);
+  assert.equal(await dialogLevel.innerText(),'16级');
+  assert.equal(await hint.textContent(),'使用所选等级对请求进行 zstd 无损压缩。');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
-  assert.equal(await hint.textContent(),'Manually select a zstd compression level');
+  assert.equal(await hint.textContent(),'Compress requests losslessly with zstd at the selected level.');
   assert.match(await settings.locator('#image-lossy-hint').textContent(),/lossless WebP.*as a target for each image/);
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
-  assert.equal(await page.evaluate(()=>readSettingsDraft().auto_zstd_level_enabled),false);
-  await manual.press('ArrowLeft');
+  assert.equal(await page.evaluate(()=>readSettingsDraft().zstd_enabled),true);
   await go('request-protection');
   await sizeProtection.uncheck();
   await go('compression');
-  assert.equal(await manual.isChecked(),true);
+  assert.equal(await zstd.isChecked(),true);
   assert.equal(await lossy.isChecked(),true);
   assert.equal(await imageLimit.inputValue(),'75');
-  assert.equal(await hint.textContent(),'手动选择 zstd 压缩等级。开启大小保护后可切换为自动');
+  assert.equal(await dialogLevel.isEnabled(),true);
   await lossy.uncheck();
   assert(await imageLimit.isDisabled());
   assert.equal(await imageLimit.inputValue(),'35');
@@ -198,7 +185,6 @@ async function run(){
         if(target.closest(selector))settingInteractions.push([event,target.id]);
       });
     }
-    for(const id of ['auto-zstd-level','zstd-level-open'])$(id).disabled=false;
   },interactive);
   const panels=await settings.locator(':scope > section').evaluateAll(nodes=>nodes.map(node=>node.id.replace(/-settings$/,'')));
   for(const panel of panels){
@@ -446,6 +432,8 @@ async function run(){
     assert.equal(await compactHelp.textContent(),compactText);
     assert((await defaultsTrigger.boundingBox()).height>=24,'Model defaults retains its click target');
     await page.mouse.move(0,0);
+    const protectionBackground=()=>page.locator('.settings-nav [data-panel="request-protection-settings"]')
+      .evaluate(row=>getComputedStyle(row).backgroundColor);
     const idle=await protectionBackground();
     if(language==='zh'){
       await defaultsTrigger.hover();

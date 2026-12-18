@@ -430,7 +430,7 @@ class UsageRelayTests(unittest.TestCase):
             self.assertNotIn("native_compact_trigger_enabled", saved)
 
     def test_custom_budget_takes_effect_on_next_request_and_disable_stops_both(self):
-        body = request_body(text_bytes=1_324_000)
+        body = request_body(text_bytes=1_360_000)  # ~682 KB at the default level
         for budget, enabled, expected_input in ((700000, True, REPORTED_INPUT_TOKENS), (800000, True, USAGE["input_tokens"]),
                                                (600000, False, USAGE["input_tokens"])):
             self.assertEqual(self.api({"packet_size_protection_enabled": enabled, "budget_bytes": budget})[0], 200)
@@ -443,7 +443,7 @@ class UsageRelayTests(unittest.TestCase):
                 client.close()
             self.assertEqual(self.up.requests[-1][0], body)
 
-    def test_small_budget_prediction_respects_automatic_and_fixed_modes(self):
+    def test_small_budget_prediction_respects_selected_level(self):
         import zstandard
         self.server.settings["auto_detect_providers"] = True
         small = request_body(text_bytes=69_000).ljust(69_999)
@@ -451,14 +451,12 @@ class UsageRelayTests(unittest.TestCase):
         # These compress to about 85 KB and 93 KB, on opposite sides of prediction.
         medium = request_body(text_bytes=168_000)
         large = request_body(text_bytes=182_000)
-        samples = ((True, small, [16], False), (True, original_80k, [16], False),
-                   (True, medium, [16], False), (True, large, [16], True),
-                   (True, small, [16], False), (True, large, [16], True),
-                   (False, large, [1], True), (False, medium, [1], False))
-        for auto, raw, attempts, predicted in samples:
-            with self.subTest(auto=auto, size=len(raw)), patch(
+        samples = ((16, small, False), (16, original_80k, False), (16, medium, False), (16, large, True),
+                   (1, large, True), (1, medium, False))
+        for level, raw, predicted in samples:
+            with self.subTest(level=level, size=len(raw)), patch(
                     "zstandard.ZstdCompressor", wraps=zstandard.ZstdCompressor) as compressor:
-                status, settings = self.api({"auto_zstd_level_enabled": auto, "budget_bytes": 100_000, "zstd_level": 1})
+                status, settings = self.api({"budget_bytes": 100_000, "zstd_level": level})
                 self.assertEqual(status, 200)
                 self.assertEqual(settings["native_compact_trigger_bytes"], 90_000)
                 client, response = self.post(raw)
@@ -467,12 +465,10 @@ class UsageRelayTests(unittest.TestCase):
                     result = json.loads(response.read()[len(DELTA):].split(b"data: ", 1)[1].strip())
                 finally:
                     client.close()
-                self.assertEqual([call.kwargs["level"] for call in compressor.call_args_list], attempts)
+                compressor.assert_called_once_with(level=level)
                 self.assertEqual(self.up.requests[-1][0], raw)
                 meta = self.server.store.list(limit=1)[0]
-                if auto:
-                    self.assertEqual(meta["transport_zstd_level"], 16)
-                    self.assertIsNone(meta.get("relay_auto_zstd_fast_wire_bytes"))
+                self.assertEqual(meta["transport_zstd_level"], level)
                 if not predicted:
                     self.assertIsNone(meta.get("usage_override_request_bytes"))
                 self.assertEqual(meta.get("usage_override_applied", False), predicted)
@@ -480,68 +476,15 @@ class UsageRelayTests(unittest.TestCase):
                 expected = REPORTED_INPUT_TOKENS if predicted else USAGE["input_tokens"]
                 self.assertEqual(result["response"]["usage"]["input_tokens"], expected)
 
-    def test_prediction_uses_smaller_same_request_encoding_and_preserves_high_phase(self):
-        import base64
-        import random
-        import zstandard
-        rng = random.Random(19)
-        a, b = (base64.b64encode(rng.randbytes(300000)).decode() for _ in range(2))
-        body = json.dumps({'input': a + b + a}).encode()
-        fast_size = len(zstandard.ZstdCompressor(level=1).compress(body))
-        high_size = len(zstandard.ZstdCompressor(level=16).compress(body))
-        budget = fast_size + 50000  # The fast pass is at the high-level retry threshold.
-        self.assertLess(high_size, fast_size)
-        self.assertEqual(self.api({'auto_zstd_level_enabled': True, 'budget_bytes': budget})[0], 200)
-        self.server.settings['auto_detect_providers'] = True
-        below_prediction = json.dumps({'input': base64.b64encode(rng.randbytes(880000)).decode()}).encode()
-        still_large = json.dumps({'input': base64.b64encode(rng.randbytes(940000)).decode()}).encode()
-        large_sizes = {level: len(zstandard.ZstdCompressor(level=level).compress(still_large)) for level in (1, 16)}
-        self.assertGreaterEqual(min(large_sizes.values()), fast_size)
-        self.assertLessEqual(max(large_sizes.values()), budget)
-        selected_level = min(large_sizes, key=large_sizes.__getitem__)
-        real_tokens = USAGE['input_tokens']
-        samples = ((b'{"input":"initial small context"}', 0, [], None, real_tokens),
-                   (body, 1, [1, 16], 16, real_tokens),
-                   (body, 17, [16], 16, real_tokens),
-                   (below_prediction, 17, [16], 16, real_tokens),
-                   (still_large, 17, [16], 16, REPORTED_INPUT_TOKENS),
-                   (b'{"input":"native compacted context"}', 0, [], None, real_tokens),
-                   (still_large, 1, [1, 16], selected_level,
-                    REPORTED_INPUT_TOKENS if selected_level == 16 else real_tokens))
-        for raw, phase, attempts, level, tokens in samples:
-            with self.subTest(phase=phase, tokens=tokens), patch('zstandard.ZstdCompressor', wraps=zstandard.ZstdCompressor) as compressor:
-                client, response = self.post(raw)
-                try:
-                    self.assertEqual(response.status, 200)
-                    value = json.loads(response.read()[len(DELTA):].split(b'data: ', 1)[1].strip())
-                    self.assertEqual(value['response']['usage']['input_tokens'], tokens)
-                finally:
-                    client.close()
-                self.assertEqual([call.kwargs['level'] for call in compressor.call_args_list], attempts)
-                meta = self.server.store.list(limit=1)[0]
-                self.assertEqual(meta['relay_auto_zstd_phase'], phase)
-                self.assertEqual(meta['relay_auto_zstd_next_phase'], 17 if phase else 0)
-                self.assertEqual(meta['transport_zstd_level'], level)
-                self.assertEqual(meta['relay_zstd_level'], level)
-                if tokens != real_tokens:
-                    self.assertTrue(meta['usage_override_applied'])
-                    self.assertEqual(meta['upstream_usage'], USAGE)
-                    self.assertEqual(meta['usage_override_request_bytes'], large_sizes[level])
-                else:
-                    self.assertNotIn('usage_override_request_bytes', meta)
-                self.assertFalse(meta.get('overflow_compaction_calls'))
-                self.assertEqual(self.up.requests[-1][0], raw)
-
-    def test_predicts_with_actual_output_compressibility_in_manual_and_auto_high_modes(self):
+    def test_predicts_with_actual_output_compressibility_at_all_selected_levels(self):
         import zstandard
         raw = request_body(text_bytes=100_000)
         dense = hashlib.shake_256(b"test-output").hexdigest(50_000)
-        for auto, setting in ((False, 1), (False, 7), (False, 22), (True, 3)):
-            level = 16 if auto else setting
+        for level in (1, 7, 16, 22):
             for output, expected in ((dense, True), ("x" * len(dense), False)):
-                with self.subTest(auto=auto, level=level, should_signal=expected):
+                with self.subTest(level=level, should_signal=expected):
                     self.server.settings.update(auto_detect_providers=True, budget_bytes=100_000,
-                                                auto_zstd_level_enabled=auto, zstd_level=setting)
+                                                zstd_level=level)
                     self.up.output_items = [{"type": "reasoning", "encrypted_content": output}]
                     client, reply = self.post(raw)
                     try:
@@ -563,12 +506,12 @@ class UsageRelayTests(unittest.TestCase):
     def test_small_request_large_output_uses_request_level_even_if_settings_change(self):
         import zstandard
         self.server.settings.update(auto_detect_providers=True, budget_bytes=100_000,
-                                    auto_zstd_level_enabled=True, zstd_level=3)
+                                    zstd_enabled=True, zstd_level=16)
         item = {"type": "reasoning", "encrypted_content": hashlib.shake_256(b"long-output").hexdigest(90_000)}
         self.up.output_items = [item]
         client, reply = self.post(request_body(text_bytes=8_000), {"X-Test-Hold": "1"})
         try:
-            self.server.settings.update(auto_zstd_level_enabled=False, zstd_level=1)
+            self.server.settings.update(zstd_enabled=False, zstd_level=1)
             self.up.release.set()
             response = json.loads(reply.read()[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]
         finally:
@@ -584,7 +527,7 @@ class UsageRelayTests(unittest.TestCase):
     def test_manual_prediction_for_preserved_native_zstd_uses_configured_level(self):
         import zstandard
         self.server.settings.update(auto_detect_providers=True, budget_bytes=100_000,
-                                    auto_zstd_level_enabled=False, zstd_level=8)
+                                    zstd_level=8)
         compressor = zstandard.ZstdCompressor(level=8)
         body = compressor.compress(request_body(text_bytes=100_000))
         item = {"type": "reasoning", "encrypted_content": hashlib.shake_256(b"native").hexdigest(50_000)}
@@ -599,23 +542,25 @@ class UsageRelayTests(unittest.TestCase):
         self.assertIsNone(packet["transport_zstd_level"])
         self.assertEqual(packet["predicted_wire_bytes"], len(body) + 1 + len(compressor.compress(encode(item))))
 
-    def test_auto_uncompressed_and_fast_pass_ignore_large_outputs(self):
-        self.server.settings.update(auto_detect_providers=True, auto_zstd_level_enabled=True)
-        self.up.output_items = [{"type": "reasoning",
-                                 "encrypted_content": hashlib.shake_256(b"large").hexdigest(950_000)}]
-        for length, level in ((100_000, None), (1_200_000, 1)):
-            client, reply = self.post(request_body(text_bytes=length))
+    def test_compression_off_predicts_using_original_bytes_without_zstd(self):
+        self.server.settings.update(auto_detect_providers=True, zstd_enabled=False, budget_bytes=100_000)
+        self.up.output_items = [{"type": "reasoning", "encrypted_content": "x" * 50_000}]
+        raw = request_body(text_bytes=60_000)
+        with patch("zstandard.ZstdCompressor", side_effect=AssertionError("zstd is disabled")) as compressor:
+            client, reply = self.post(raw)
             try:
                 response = json.loads(reply.read()[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]
             finally:
                 client.close()
-            packet = self.server.store.list(limit=1)[0]
-            self.assertEqual(packet["transport_zstd_level"], level)
-            self.assertEqual(response["usage"], USAGE)
-            self.assertNotIn("predicted_wire_bytes", packet)
+            compressor.assert_not_called()
+        packet = self.server.store.list(limit=1)[0]
+        self.assertIsNone(packet["transport_zstd_level"])
+        self.assertEqual(packet["transport_wire_bytes"], len(raw))
+        self.assertEqual(packet["predicted_wire_bytes"], len(raw) + 1 + len(encode(self.up.output_items[0])))
+        self.assertEqual(response["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
 
     def test_relay_uses_recent_wire_sizes_with_or_without_request_details(self):
-        self.server.settings.update(auto_detect_providers=True, auto_zstd_level_enabled=False,
+        self.server.settings.update(auto_detect_providers=True, zstd_enabled=True,
                                     zstd_level=1, budget_bytes=1_000_000)
         self.up.output_items = []
         for thread, details, lengths, signal in (
@@ -665,10 +610,10 @@ class UsageRelayTests(unittest.TestCase):
             self.assertEqual(packet["upstream_usage"], USAGE)
             items.append(message("next", 100))
 
-    def test_auto_overflow_signals_immediately_then_native_compacts_the_whole_rebuilt_input(self):
+    def test_default_level_overflow_signals_immediately_then_native_compacts_the_whole_rebuilt_input(self):
         from tests.test_overflow_compaction import make_body, message, native_body
         self.server.settings["auto_detect_providers"] = True
-        self.assertEqual(self.api({"auto_zstd_level_enabled": True, "budget_bytes": 100_000})[0], 200)
+        self.assertEqual(self.api({"zstd_enabled": True, "budget_bytes": 100_000})[0], 200)
         history = [message(i, 30_000) for i in range(8)]
         answer = message("answer", 200)
         for native, body in ((False, make_body(history)), (True, native_body([*history, answer]))):
@@ -746,7 +691,7 @@ class UsageRelayTests(unittest.TestCase):
         self.assertNotIn("native_compact_trigger_enabled", saved)
 
     def test_live_stream_keeps_delta_and_right_panel_uses_original_usage(self):
-        body = request_body(text_bytes=1_910_000)
+        body = request_body(text_bytes=1_962_000)  # ~984 KB at the default level
         client, response = self.post(body, {"X-Test-Hold": "1", "X-Test-Missing-Type": "1"})
         try:
             self.assertEqual(response.read(len(DELTA)), DELTA)

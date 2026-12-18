@@ -182,12 +182,15 @@ class NetworkRelayTests(unittest.TestCase):
 
     def test_connect_button_is_the_only_probe_trigger(self):
         ready = threading.Event()
+        self.server.settings.update(zstd_enabled=False, zstd_level=12)
         with patch.object(NetworkDiagnostics, "_probe", side_effect=lambda record, proxies: ready.set()) as probe:
             self.server.set_connection(True)
             self.assertTrue(ready.wait(1))
             records = self.records()
             self.assertEqual(len(records), 1)
             self.assertEqual(records[0]["trigger"], "user_connect")
+            self.assertIs(records[0]["settings"]["zstd_enabled"], False)
+            self.assertEqual(records[0]["settings"]["zstd_level"], 12)
             self.server.set_connection(False)
             self.server.auto_sync_providers()
             self.assertEqual(probe.call_count, 1)

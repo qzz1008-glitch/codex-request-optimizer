@@ -485,12 +485,10 @@ class Upgrade:
 
     def _apply_first_install_defaults(self):
         self._report("正在应用首次安装的请求保护设置…")
-        # Automatic compression requires size protection. Apply them together,
-        # independently of relay-side image compression.
         defaults = {
             "request_protection": {
                 "packet_size_protection_enabled": True,
-                "auto_zstd_level_enabled": True,
+                "zstd_enabled": True,
                 "capacity_retry_enabled": True,
                 "bad_request_retry_enabled": True,
             },

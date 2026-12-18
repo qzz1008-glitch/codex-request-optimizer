@@ -92,8 +92,8 @@ class ZstdLevelTests(unittest.TestCase):
                                         "POST", "/responses", "zstd", 16), (invalid, "zstd"))
 
     def test_settings_reload_preserves_valid_level_and_defaults_legacy_config(self):
-        for saved, expected in (({}, 3), ({"zstd_level": 17, "request_compression": "off"}, 17),
-                                ({"zstd_level": 22}, 22), ({"zstd_level": 23}, 3), ({"zstd_level": True}, 3)):
+        for saved, expected in (({}, 16), ({"zstd_level": 17, "request_compression": "off"}, 17),
+                                ({"zstd_level": 22}, 22), ({"zstd_level": 23}, 16), ({"zstd_level": True}, 16)):
             with self.subTest(saved=saved), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 config = root / "config.toml"
@@ -948,18 +948,14 @@ class RelayTests(unittest.TestCase):
         finally:
             self.api("/api/link",{"action":"activate" if previous else "restore"})
 
-    def test_json_image_relay_uses_stateless_auto_levels_without_conversation_protection(self):
+    def test_json_image_relay_uses_fixed_level_without_conversation_protection(self):
         settings = {"auto_detect_providers":True, "packet_size_protection_enabled":True,
-                    "auto_zstd_level_enabled":True,
+                    "zstd_enabled":True,
                     "zstd_level":1, "budget_bytes":1_000_000}
-        policy = self.server.compression_policy
         with patch.dict(self.server.settings, settings), \
-                patch.object(policy, "reserve", wraps=policy.reserve) as reserve, \
-                patch.object(policy, "begin", wraps=policy.begin) as begin, \
-                patch.object(policy, "finish", wraps=policy.finish) as finish, \
                 patch.object(self.server.overflow, "prepare", side_effect=AssertionError("Images cannot be summarized")):
             for path in ("/images/edits", "/images/generations"):
-                for size, level in ((800_000,None), (1_000_000,1), (1_600_000,1)):
+                for size in (800_000, 1_000_000, 1_600_000):
                     with self.subTest(path=path, size=size):
                         raw=b' {"model":"gpt-image-2","prompt":"'+b'x'*size+b'","images":[]}\n'
                         self.assertEqual(self.relay(raw,path=path)[0],200)
@@ -967,20 +963,14 @@ class RelayTests(unittest.TestCase):
                         encoding=forwarded["headers"].get("Content-Encoding","identity")
                         decoded=zstandard.ZstdDecompressor().decompress(forwarded["body"]) if encoding=="zstd" else forwarded["body"]
                         self.assertEqual(decoded,raw)
-                        if level:
-                            self.assertEqual(forwarded["body"],zstandard.ZstdCompressor(level=level).compress(raw))
-                        else:
-                            self.assertEqual(encoding,"identity")
+                        self.assertEqual(forwarded["body"],zstandard.ZstdCompressor(level=1).compress(raw))
                         meta,_=self.latest()
-                        self.assertEqual(meta["transport_zstd_level"],level)
+                        self.assertEqual(meta["transport_zstd_level"],1)
                         self.assertNotIn("relay_auto_zstd_fast_wire_bytes",meta)
                         self.assertEqual(meta["relay_wire_bytes"],len(forwarded["body"]))
                         self.assertEqual(meta["request_kind"],"image_edit" if path.endswith("edits") else "image_generation")
                         self.assertNotIn("relay_auto_zstd_phase",meta)
                         self.assertNotIn("usage_override_request_bytes",meta)
-            reserve.assert_not_called()
-            begin.assert_not_called()
-            finish.assert_not_called()
 
     def test_obsolete_compression_modes_cannot_create_a_third_backend_state(self):
         before = self.config.read_bytes()

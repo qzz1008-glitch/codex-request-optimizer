@@ -21,7 +21,7 @@ import webbrowser
 from . import VERSION
 from .build_info import build_info
 from .analyzer import (MAX_BODY, clean_text, describe_node, encode, inspect_request,
-                       classify_request, decode_body, thread_identity, resolve, safe_path, search_body)
+                       thread_identity, resolve, safe_path, search_body)
 from .config_link import ConfigLink, validate_upstream
 from .providers import ProviderManager, config_paths, connection_digest
 from .connection_resume import ConnectionResume
@@ -40,12 +40,11 @@ from .ssh_session_labels import SshSessionLabels
 from .storage import DEFAULT_STORAGE_BYTES, Store
 from .storage_paths import resolve_directory, path_settings, grouped_paths
 from .storage_migration import migrate_legacy_storage
-from .transport import (AUTO_ZSTD_HIGH_LEVEL, DEFAULT_ZSTD_LEVEL, MIN_ZSTD_LEVEL,
-                        encode_selected_zstd, prepare_request_info, validate_zstd_level)
+from .transport import DEFAULT_ZSTD_LEVEL, prepare_request_info, validate_zstd_level
 from .request_types import is_json_image_request
 from .image_upload import optimize_image_request
-from .compression_policy import CompressionPolicy, is_main_request
-from .request_context import request_image_paths, request_session_context, temporary_request_kind, trend_packet_metadata
+from .compression_policy import recent_upload_steps
+from .request_context import request_image_paths, trend_packet_metadata
 from .installation import manage_installation
 from .managed_runtime import retry_windows_replace
 from .startup import configure_startup, startup_supported
@@ -162,8 +161,16 @@ def protection_settings(saved, *, default_enabled=False):
     direct = values.get("image_direct_limit_bytes")
     values["image_direct_limit_bytes"] = (direct if type(direct) is int and 0 < direct <= MAX_IMAGE_BYTES
                                           else DEFAULT_DIRECT_BYTES)
-    size_protection = values["packet_size_protection_enabled"] is True
-    values["auto_zstd_level_enabled"] = values.get("auto_zstd_level_enabled") is True and size_protection
+    # Automatic mode stored an inactive manual level. Migrate only that mode,
+    # preserving explicit fixed levels and the switch on later starts.
+    was_auto = values.pop("auto_zstd_level_enabled", False) is True
+    if was_auto and "zstd_enabled" not in values:
+        values["zstd_level"] = DEFAULT_ZSTD_LEVEL
+    values["zstd_enabled"] = values.get("zstd_enabled", True) is True
+    try:
+        values["zstd_level"] = validate_zstd_level(values.get("zstd_level", DEFAULT_ZSTD_LEVEL))
+    except ValueError:
+        values["zstd_level"] = DEFAULT_ZSTD_LEVEL
     for key, default in (("sharing_port", 47846), ("egress_port", 47847)):
         value = values.get(key)
         values[key] = value if type(value) is int and 1 <= value <= 65535 else default
@@ -197,7 +204,6 @@ class InspectorServer(ThreadingHTTPServer):
         self.settings = {"relay_token": secrets.token_urlsafe(32),
                          "capture_enabled": True, "budget_bytes": DEFAULT_BUDGET_BYTES,
                          "max_packets": 2000,
-                         "zstd_level": DEFAULT_ZSTD_LEVEL,
                          "packet_size_protection_enabled": False,
                          "ui_language": "zh",
                          "start_on_login": False, "capacity_retry_enabled": False,
@@ -216,10 +222,6 @@ class InspectorServer(ThreadingHTTPServer):
         self.settings["linux_data_directories"] = linux_data_directories(
             saved_linux_directories, previous=saved_linux_directories
         )
-        try:
-            self.settings["zstd_level"] = validate_zstd_level(self.settings["zstd_level"])
-        except ValueError:
-            self.settings["zstd_level"] = DEFAULT_ZSTD_LEVEL
         limit = self.settings["capacity_retry_max_retries"]
         self.settings["capacity_retry_max_retries"] = (
             min(limit, MAX_RETRIES) if isinstance(limit, int) and not isinstance(limit, bool) and limit >= 1
@@ -291,7 +293,6 @@ class InspectorServer(ThreadingHTTPServer):
             DiagnosticHTTPHandler(), DiagnosticHTTPSHandler(context=self.transport_context), NoRedirect()))
         self.local_opener = build_opener(ProxyHandler({}), DiagnosticHTTPHandler(), DiagnosticHTTPSHandler(), NoRedirect())
         self.overflow = OverflowCompactor(self.cache_dir)
-        self.compression_policy = CompressionPolicy(self.store)
         self._startup_step("images.initialize")
         self.image_migration_error = ""
         self.next_image_cleanup = 0
@@ -785,7 +786,7 @@ class InspectorServer(ThreadingHTTPServer):
                 "trend_packets_supported": True,
                 "packet_updates_supported": True,
                 "zstd_level": self.settings["zstd_level"],
-                "auto_zstd_level_enabled": self.settings["auto_zstd_level_enabled"],
+                "zstd_enabled": self.settings["zstd_enabled"],
                 "ui_language": self.settings["ui_language"],
                 "packet_size_protection_enabled": self.settings["packet_size_protection_enabled"],
                 "overflow_compaction_enabled": self.settings["packet_size_protection_enabled"],
@@ -1360,12 +1361,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请求大小保护开关值冲突")
                 if protection_values:
                     candidate["packet_size_protection_enabled"] = protection_values[0]
-                if not candidate["packet_size_protection_enabled"]:
-                    if data.get("auto_zstd_level_enabled") is True:
-                        raise ValueError("请先开启请求大小保护")
-                    candidate["auto_zstd_level_enabled"] = False
                 for key in ("capture_enabled", "start_on_login", "sharing_tab_enabled",
-                            "auto_zstd_level_enabled", "image_lossy_compression_enabled",
+                            "zstd_enabled", "image_lossy_compression_enabled",
                             "capacity_retry_enabled", "bad_request_retry_enabled"):
                     if key in data:
                         if not isinstance(data[key], bool):
@@ -1430,8 +1427,6 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.connection_resume.schedule()
                 self.server.store.configure_limits(self.server.settings["max_storage_bytes"],
                                                    self.server.settings["max_packets"])
-                if candidate["auto_zstd_level_enabled"] != previous["auto_zstd_level_enabled"]:
-                    self.server.compression_policy.clear()
             self.server.refresh_remote_settings(previous, candidate)
             self._json(200, self.server.status())
         elif path == "/api/link" and self.command == "POST":
@@ -1710,21 +1705,14 @@ class Handler(BaseHTTPRequestHandler):
             # Old direct WSL route IDs are passive only. Never open local files
             # or run a distribution on behalf of a stale remote request.
             connected = not wsl_origin and self.server.settings["auto_detect_providers"]
-            compression = "zstd" if connected or shared_client or ssh_upstream else "off"
+            active_relay = connected or shared_client or ssh_upstream
+            compression = "zstd" if active_relay and self.server.settings["zstd_enabled"] else "off"
             json_image = is_json_image_request(suffix, self.headers)
             zstd_level = self.server.settings["zstd_level"]
             protection_enabled = self.server.settings["packet_size_protection_enabled"]
             budget = self.server.settings["budget_bytes"]
-            limits = thresholds_for(budget)
             direct_limit = (self.server.settings["image_direct_limit_bytes"]
                             if self.server.settings["image_lossy_compression_enabled"] else None)
-            auto_zstd_level = (protection_enabled and self.server.settings["auto_zstd_level_enabled"]
-                               and compression == "zstd")
-            auto_eligible = (auto_zstd_level and self.command == "POST"
-                             and (response_path.endswith("/responses") or json_image)
-                             and self.headers.get("Content-Encoding", "identity").strip().lower() in {"", "identity", "zstd"})
-            # Only conversation requests can advance or reset a session's compression level.
-            auto_ticket = self.server.compression_policy.reserve() if auto_eligible and writes_responses else None
         packet_id = None
         capture_meta = {}
         if self.server.settings["capture_enabled"]:
@@ -1796,8 +1784,8 @@ class Handler(BaseHTTPRequestHandler):
                    duration_ms=round((time.monotonic() - started) * 1000, 1), **fields)
 
         compression_scope = hashlib.sha256(upstream.encode()).hexdigest()
-        auto_key, auto_decision = None, None
         image_history = None
+
         try:
             rewritten = None
             if writes_responses:
@@ -1813,74 +1801,17 @@ class Handler(BaseHTTPRequestHandler):
                     rewritten = self.server.direct_images.rewrite(
                         body, headers, direct_limit, comparisons=self.server.image_comparisons if packet_id else None,
                         history=image_history)
+                    if rewritten is not None:
+                        encoded = encode_changed_info(rewritten[0], headers, suffix, compression, zstd_level,
+                                                      on_compress=mark_compressing)
                 except (ImagePreparationError, ImportError):
                     raise
                 except Exception as exc:
                     raise ImagePreparationError("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from exc
-            selected_input = None
-            if auto_eligible:
-                if capture_meta.get("inspection") != "json":
-                    try:
-                        source_encoding = self.headers.get("Content-Encoding", "identity")
-                        decoded = decode_body(body, source_encoding)
-                        value = json.loads(decoded)
-                        capture_meta = {**classify_request(value, headers, suffix),
-                                        **request_session_context(value, headers),
-                                        "thread_id": thread_identity(headers, value), "decoded_bytes": len(decoded)}
-                        kind = temporary_request_kind(value)
-                        if kind:
-                            capture_meta["request_kind"] = kind
-                    except (ValueError, TypeError):
-                        capture_meta = {}
-                zstd_level = MIN_ZSTD_LEVEL
-                thread = capture_meta.get("thread_id")
-                uncompressed_bytes = len(rewritten[0]) if rewritten is not None else capture_meta.get("decoded_bytes")
-                if type(uncompressed_bytes) is int:
-                    selected_input = ((rewritten[0], "identity") if rewritten is not None else
-                                      (body, self.headers.get("Content-Encoding", "identity")))
-                    auto_key = (compression_scope, thread) if thread and auto_ticket is not None else None
-                    if auto_key and is_main_request(capture_meta):
-                        auto_decision = self.server.compression_policy.begin(
-                            auto_key, auto_ticket, uncompressed_bytes, budget)
-                        zstd_level = auto_decision.level
-                        update(relay_auto_zstd_phase=auto_decision.phase,
-                               relay_auto_zstd_previous_phase=auto_decision.previous_phase,
-                               relay_auto_zstd_ticket=auto_decision.ticket,
-                               relay_compression_scope=compression_scope,
-                               relay_auto_zstd_start_bytes=limits.zstd_start,
-                               relay_auto_zstd_budget_bytes=budget)
-                    else:
-                        zstd_level = self.server.compression_policy.level(auto_key, uncompressed_bytes, budget)
-
-            def encode_transport(level):
-                try:
-                    if selected_input is not None:
-                        return encode_selected_zstd(*selected_input, level, on_compress=mark_compressing)
-                    if rewritten is None:
-                        return prepare_request_info(body, headers, self.command, suffix, compression, level,
-                                                    auto_zstd_level=auto_zstd_level, budget_bytes=budget,
-                                                    on_compress=mark_compressing)
-                    return encode_changed_info(
-                        rewritten[0], headers, suffix, compression, level,
-                        auto_zstd_level=auto_zstd_level, budget_bytes=budget, on_compress=mark_compressing)
-                except (ImagePreparationError, ImportError):
-                    raise
-                except Exception:
-                    if rewritten is None:
-                        raise
-                    raise ImagePreparationError("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from None
-
-            encoded = encode_transport(zstd_level)
-            first_wire_bytes = len(encoded.body)
-            if (auto_eligible and zstd_level == MIN_ZSTD_LEVEL and limits.retry_high_at is not None
-                    and first_wire_bytes >= limits.retry_high_at):
-                high = encode_transport(AUTO_ZSTD_HIGH_LEVEL)
-                if len(high.body) < first_wire_bytes:
-                    encoded = high
-                    zstd_level = AUTO_ZSTD_HIGH_LEVEL
-                if high.attempted_zstd_level is not None:
-                    update(relay_auto_zstd_fast_wire_bytes=first_wire_bytes)
-            outbound_body, outbound_encoding, applied_zstd_level, _ = encoded
+            if rewritten is None:
+                encoded = prepare_request_info(body, headers, self.command, suffix, compression, zstd_level,
+                                               on_compress=mark_compressing)
+            outbound_body, outbound_encoding, applied_zstd_level = encoded
 
             source_body = body
             if rewritten is not None:
@@ -1894,11 +1825,11 @@ class Handler(BaseHTTPRequestHandler):
                 input_encoding = self.headers.get("Content-Encoding", "identity").strip().lower()
                 transport_input_bytes = (len(body) if input_encoding in {"", "identity"}
                                          else capture_meta.get("decoded_bytes"))
-            if protection_enabled and json_image and self.command == "POST" and compression == "zstd":
+            if protection_enabled and json_image and self.command == "POST" and active_relay:
                 prepared_image, upload_meta = optimize_image_request(
-                    body, headers, suffix, encoded, budget_bytes=budget,
+                    body, headers, suffix, encoded, budget_bytes=budget, compression=compression,
                     zstd_level=zstd_level, comparisons=self.server.image_comparisons if packet_id else None)
-                outbound_body, outbound_encoding, applied_zstd_level, _ = prepared_image
+                outbound_body, outbound_encoding, applied_zstd_level = prepared_image
                 transport_input_bytes = upload_meta.pop("transport_input_bytes", transport_input_bytes)
                 update(**upload_meta)
                 if upload_meta.get("image_upload_optimized"):
@@ -1913,27 +1844,21 @@ class Handler(BaseHTTPRequestHandler):
                    transport_input_bytes=transport_input_bytes, transport_wire_bytes=len(outbound_body),
                    request_stage="compacting" if overflow_progress else "preparing",
                    **(overflow_progress.packet_fields() if overflow_progress else {}))
-            if auto_decision is not None:
-                # Promote the next request from the first pass even if level 16 brought this one under budget.
-                next_phase = self.server.compression_policy.finish(auto_key, auto_decision, first_wire_bytes, budget)
-                update(relay_auto_zstd_next_phase=next_phase)
             if check_overflow:
-                # Use the selected wire encoding, not a discarded compression trial.
-                # Actual overflow independently requires a native compaction signal.
-                if overflow_progress or not auto_zstd_level or applied_zstd_level == AUTO_ZSTD_HIGH_LEVEL:
-                    trial_level = applied_zstd_level
-                    if trial_level is None and outbound_encoding.strip().lower() == "zstd":
-                        # A preserved native zstd frame has no known level. Use the manual setting.
-                        trial_level = zstd_level
-                    recent_steps = (partial(self.server.compression_policy.recent_upload_steps, packet_id, budget)
-                                    if packet_id and capture_meta.get("thread_id") else None)
-                    prediction = request_prediction(
-                        body, self.headers, self.command, suffix, len(outbound_body), budget,
-                        zstd_level=trial_level, meta=capture_meta, recent_steps=recent_steps)
+                trial_level = applied_zstd_level
+                if trial_level is None and compression == "zstd" and outbound_encoding.strip().lower() == "zstd":
+                    # A preserved native zstd frame has no known level.
+                    trial_level = zstd_level
+                recent_steps = (partial(recent_upload_steps, self.server.store, packet_id, budget)
+                                if packet_id and capture_meta.get("thread_id") else None)
+                prediction = request_prediction(
+                    body, self.headers, self.command, suffix, len(outbound_body), budget,
+                    zstd_level=trial_level, meta=capture_meta, recent_steps=recent_steps)
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
-                    auto_zstd_level=auto_zstd_level, progress=overflow_progress, image_history=image_history)
+                    progress=overflow_progress, image_history=image_history)
+                overflow_meta["overflow_budget_bytes"] = budget
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
                     if image_history and rewritten is not None:
@@ -1973,7 +1898,7 @@ class Handler(BaseHTTPRequestHandler):
             headers["Content-Encoding"] = outbound_encoding
         update(request_stage="sending", relay_wire_bytes=len(outbound_body), relay_content_encoding=outbound_encoding,
                compression_applied=outbound_body is not body,
-               relay_zstd_level=applied_zstd_level, relay_auto_zstd_level=auto_zstd_level,
+               relay_zstd_level=applied_zstd_level,
                relay_compression_scope=compression_scope, native_retry_mode="native", **overflow_meta)
         retry_settings = self.server.settings
         capacity_retry = (retry_settings["capacity_retry_enabled"] and self.command == "POST"

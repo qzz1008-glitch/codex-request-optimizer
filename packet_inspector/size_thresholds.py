@@ -1,19 +1,15 @@
-"""Byte thresholds for automatic transport compression and size protection."""
+"""Byte thresholds for request size protection."""
 from functools import lru_cache
 from typing import NamedTuple
 
 SMALL_BUDGET_BYTES = 100_000
 DEFAULT_BUDGET_BYTES = 1_000_000
 MIN_BUDGET_BYTES = 50_001
-HIGH_ONLY_MAX_BYTES = 150_000
-SKIP_FAST_MAX_BYTES = 500_000
 EARLY_RESERVE = 40_000
 LATE_RESERVE = 20_000
 
 
 class SizeThresholds(NamedTuple):
-    zstd_start: int
-    retry_high_at: int | None  # None when automatic compression has no fast phase.
     image_target: int
     compact_image_limit: int
     overflow_target: int
@@ -47,11 +43,9 @@ def _small_budget_threshold(budget_bytes, small_percent, default_percent):
 def thresholds_for(budget_bytes):
     """Share immutable byte limits across requests with the same configured budget."""
     if budget_bytes >= DEFAULT_BUDGET_BYTES:
-        start = budget_bytes - budget_bytes // 10
         image = budget_bytes - 50_000
         overflow = budget_bytes * 95 // 100
     else:
-        start = 0 if budget_bytes <= HIGH_ONLY_MAX_BYTES else _small_budget_threshold(budget_bytes, 70, 90)
         image = _small_budget_threshold(budget_bytes, 80, 95)
         overflow = _small_budget_threshold(budget_bytes, 90, 95)
 
@@ -60,8 +54,6 @@ def thresholds_for(budget_bytes):
         return budget_bytes - min(budget_bytes // 10, reserve)
 
     return SizeThresholds(
-        zstd_start=start,
-        retry_high_at=budget_bytes - 50_000 if budget_bytes > SKIP_FAST_MAX_BYTES else None,
         image_target=image,
         compact_image_limit=budget_bytes // 2,
         overflow_target=overflow,

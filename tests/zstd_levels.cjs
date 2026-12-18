@@ -34,10 +34,8 @@ const context={document,Event:class {constructor(type){this.type=type;}},
   $:id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},
   el:(...args)=>new Element(...args),t:key=>key,
   uiI18n:{text:(node,value)=>{node.textContent=value;}},
-  state:{status:{zstd_level:16,auto_zstd_level_enabled:false}},settingsEditing:true,settingsSaving:false};
-const manualHint='手动选择 zstd 压缩等级';
-const protectionHint='手动选择 zstd 压缩等级。开启大小保护后可切换为自动';
-const autoHint='按大小保护上限动态调整 zstd 压缩策略';
+  state:{status:{zstd_level:16,zstd_enabled:true}},settingsEditing:true,settingsSaving:false};
+const hint='使用所选等级对请求进行 zstd 无损压缩。';
 vm.createContext(context);
 const start=source.indexOf('const zstdLevelEstimates = [');
 vm.runInContext(source.slice(start,source.indexOf('\n];',start)+3),context);
@@ -49,6 +47,7 @@ for(const [,small,large,time] of estimates) {
   assert(Number.isFinite(time)&&time>=0);
 }
 assert(estimates.some(([,small,large])=>small!==large));
+context.$('zstd-enabled').checked=true;
 context.$('zstd-level').value='16';
 context.$('settings-dialog').open=true;
 context.renderZstdLevelRows();
@@ -80,21 +79,19 @@ assert.equal(context.$('zstd-level-dialog').open,false);
 context.selectZstdLevel(23);
 assert.equal(context.$('zstd-level').value,'22');
 assert.deepEqual(context.$('zstd-level').events,['change']);
-context.$('packet-size-protection').checked=true;
-context.$('auto-zstd-level').checked=true;
+context.$('zstd-enabled').checked=false;
 context.selectZstdLevel(18);
 assert.equal(context.$('zstd-level').value,'22');
 assert.equal(context.$('zstd-level-open').disabled,true);
 assert.deepEqual(context.$('zstd-level').events,['change']);
 context.settingsEditing=false;
-context.state.status.zstd_level=22;
+Object.assign(context.state.status,{zstd_enabled:false,zstd_level:22});
 context.fillZstdLevel();
 assert.equal(context.$('zstd-level-value').textContent,'22级');
-assert.equal(context.$('auto-zstd-level-hint').textContent,autoHint);
+assert.equal(context.$('zstd-enabled').checked,false);
 context.settingsEditing=true;
-context.$('auto-zstd-level').checked=false;
+context.$('zstd-enabled').checked=true;
 context.fillZstdLevel();
-assert.equal(context.$('auto-zstd-level-hint').textContent,manualHint);
 context.openZstdLevelPicker();
 assert.equal(context.$('zstd-level-open').attributes['aria-expanded'],'true');
 assert.equal(context.$('zstd-level-options').children[0].children[3].textContent,'2.827 ms');
@@ -102,7 +99,7 @@ context.selectZstdLevel(7);
 assert.equal(context.$('zstd-level').value,'7');
 assert.equal(document.activeElement,context.$('zstd-level-open'));
 context.openZstdLevelPicker();
-context.$('auto-zstd-level').checked=true;
+context.$('zstd-enabled').checked=false;
 context.fillZstdLevel();
 assert.equal(context.$('zstd-level-dialog').open,false);
 context.selectZstdLevel(18);
@@ -112,16 +109,19 @@ vm.runInContext(source.slice(source.indexOf('function fillPacketProtection()'),
   source.indexOf('$("packet-size-protection").addEventListener')),context);
 context.$('packet-size-protection').checked=false;
 context.fillPacketProtection();
-assert.equal(context.$('manual-zstd-level').checked,true);
-assert.equal(context.$('auto-zstd-level').disabled,true);
-assert.equal(context.$('auto-zstd-level-hint').textContent,protectionHint);
-assert.equal(context.$('zstd-level-open').disabled,false);
-context.settingsEditing=false;
-Object.assign(context.state.status,{packet_size_protection_enabled:true,auto_zstd_level_enabled:true});
-context.fillPacketProtection();
-assert.equal(context.$('auto-zstd-level').checked,true);
+assert.equal(context.$('zstd-enabled').checked,false);
 assert.equal(context.$('zstd-level-open').disabled,true);
-assert.equal(context.$('auto-zstd-level-hint').textContent,autoHint);
+context.settingsEditing=false;
+Object.assign(context.state.status,{packet_size_protection_enabled:false,zstd_enabled:true,zstd_level:1});
+context.fillPacketProtection();
+context.fillZstdLevel();
+assert.equal(context.$('zstd-enabled').checked,true);
+assert.equal(context.$('zstd-level-open').disabled,false);
+assert.equal(context.$('zstd-level-value').textContent,'1级');
+context.settingsSaving=true;
+context.fillZstdLevel();
+assert.equal(context.$('zstd-enabled').disabled,true);
+assert.equal(context.$('zstd-level-open').disabled,true);
 
 const html=fs.readFileSync('packet_inspector/ui/index.html','utf8');
 assert(html.includes('scope="colgroup" colspan="2"'));
@@ -132,13 +132,14 @@ assert(!html.includes('image-upload-optimization'));
 const translations=fs.readFileSync('packet_inspector/ui/i18n.js','utf8');
 const englishStart=translations.indexOf('const english = {');
 const dictionary=vm.runInNewContext(translations.slice(englishStart,translations.indexOf('\n  };',englishStart)+5)+'\nenglish;');
-for(const label of ['原始请求＜1.5 MB','原始请求≥1.5 MB','手动','自动',protectionHint,'压缩耗时']) {
+for(const label of ['原始请求＜1.5 MB','原始请求≥1.5 MB',hint,'压缩耗时']) {
   assert(html.includes(label));
   assert(dictionary[label]);
 }
-assert(dictionary[autoHint]&&dictionary[manualHint]);
+assert(!html.includes('auto-zstd-level'));
+assert(html.includes('data-settings-field="zstd_enabled"'));
 for(const label of ['请求压缩','图片压缩']) {
   assert(html.includes(`class="settings-key">${label}</span>`));
   assert(dictionary[label]);
 }
-console.log('Unified request compression: levels 1–22, keyboard, settings and automatic mode passed');
+console.log('Unified request compression: levels 1–22, keyboard, settings and on/off switch passed');
