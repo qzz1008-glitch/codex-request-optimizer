@@ -88,7 +88,7 @@ class DirectImages:
                     self._prune(now)
             return value, info, reference
 
-    def rewrite(self, raw, headers, target=None, *, comparisons=None):
+    def rewrite(self, raw, headers, target=None, *, comparisons=None, history=None, measure=len):
         coding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
         try:
             decoded = decode_body(raw, coding)
@@ -111,8 +111,15 @@ class DirectImages:
             parts.append(part)
         if not parts:
             return None
-        changed = replace_strings(decoded, JsonBytes(decoded), replacements)
+        index = JsonBytes(decoded)
+        def render():
+            return replace_strings(decoded, index, replacements)
+        if history is not None:
+            history.begin(body, headers, parts)
+            history.apply(replacements, render, measure)
+        changed = render()
         return changed, {"image_direct_count": len(parts), "image_direct_bytes": sum(p["bytes"] for p in parts),
                          "image_upload_optimized": True, "image_upload_images": parts,
+                         **(history.fields(parts) if history is not None else {}),
                          "image_upload_iterations": max(p["iterations"] for p in parts),
                          "image_upload_duration_ms": round((time.monotonic() - started) * 1000, 1)}

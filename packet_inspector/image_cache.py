@@ -1,4 +1,4 @@
-"""Expire attachments from previous installations without touching current requests."""
+"""Retain compacted user attachments and expire unused image files."""
 import os
 import re
 from pathlib import Path
@@ -7,7 +7,7 @@ import threading
 import time
 
 from .image_names import (MAX_IMAGE_DIRECTORY_BYTES, SHORT_IMAGE_NAME, SHORT_IMAGE_STEM,
-                          check_image_path_length, registered_image_names)
+                          check_image_path_length, registered_image_names, retain_image_file)
 from .locking import file_lock
 
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
@@ -56,8 +56,14 @@ class ImageCache:
         self.previous_directory = (Path(directory) / "image-attachments").resolve()
         self.lock_path = Path(directory) / "image-attachments.lock"
         self.lock = threading.RLock()
+        self.verified = {}
         self.next_cleanup = 0.0
         self.last_cleanup = {"state": "not_run", "expired": 0, "reclaimed_bytes": 0}
+
+    def retain(self, files):
+        with self.lock, file_lock(self.lock_path):
+            for name, data in files.items():
+                retain_image_file(self.directory, name, data, self.verified)
 
     def _prune(self, *, stop=None):
         """Caller holds the storage locks; only owned files in the two cache roots qualify."""

@@ -10,7 +10,7 @@ import stat
 import time
 
 if __package__:
-    from .image_names import SHORT_IMAGE_NAME, SHORT_IMAGE_STEM, registered_image_names
+    from .image_names import SHORT_IMAGE_NAME, SHORT_IMAGE_STEM, registered_image_names, retain_image_file
 
 
 LINUX_IMAGE_DATA_DIR = "~/.cache/codex-request-optimizer"
@@ -89,6 +89,17 @@ def linux_image_control(home, options):
     action = options["action"].removeprefix("tunnel_")
     if action == "image_preview":
         return linux_read_image(options.get("path"))
+    if action == "image_retain":
+        directory = Path(options["directory"])
+        files = options["files"]
+        if (not directory.is_absolute() or directory.name != "images" or ".." in directory.parts
+                or not isinstance(files, dict) or not files):
+            raise ValueError("旧图缓存目录或内容无效。")
+        for name, value in files.items():
+            if not isinstance(value, str) or len(value) > (LINUX_IMAGE_MAX + 2) // 3 * 4:
+                raise ValueError("旧图过大。")
+            retain_image_file(directory, name, base64.b64decode(value, validate=True))
+        return {"retained": list(files)}
     if action == "image_uninstall":
         tool, manifest, _ = linux_tool_files(home)
         tool.unlink(missing_ok=True)

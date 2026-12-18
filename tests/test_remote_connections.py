@@ -1095,7 +1095,7 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         connected = self.relays(self.host, "activate")
         self.assertEqual(image_calls, ["tunnel_image_probe"])
         key = connected["account_key"]
-        self.assertIsNone(self.relays.image_target(key))
+        self.assertEqual(self.relays.image_target(key).directory, "/home/test/custom-data/images")
         self.assertIsNotNone(self.relays.image_target(key, preview=True))
         record = dict(self.relays.records())[key]
         token, provider = record["token"], next(iter(record["routes"]))
@@ -1111,7 +1111,7 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         self.assertTrue(result["reload_required"])
         self.assertNotIn("image_analysis_mode", result["pending_settings"])
         self.assertIn("capacity_retry", result["pending_settings"])
-        self.assertIsNone(self.relays.image_target(key))
+        self.assertEqual(self.relays.image_target(key).directory, "/home/test/custom-data/images")
         current = tomllib.loads(self.config.read_text(encoding="utf8"))
         self.assertEqual(current["model_providers"][PROVIDER]["stream_max_retries"], 25)
         self.assertNotIn("isolated_vision", current.get("mcp_servers",{}))

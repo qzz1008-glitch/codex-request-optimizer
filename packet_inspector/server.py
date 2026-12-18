@@ -68,6 +68,7 @@ from .image_config import LEGACY_IMAGE_WORKER_HEADER, cleanup_retired_tool, reti
 from .image_cache import (ImageCache, ImagePreparationError, MAX_IMAGE_BYTES, check_image_directory,
                               resolve_image_directory)
 from .image_routing import DirectImages
+from .compact_images import CompactImages, ImageWindows
 from .image_webp import DEFAULT_DIRECT_BYTES
 from .image_preview import ImageComparisons, image_content_type, read_local_image, recorded_image_path
 from .image_names import MAX_STORAGE_DIRECTORY_BYTES
@@ -269,6 +270,7 @@ class InspectorServer(ThreadingHTTPServer):
         self._startup_step("records.open")
         self.store = Store(self.cache_dir, self.settings["max_storage_bytes"],
                            self.settings["max_packets"], capture_owner="relay:" + worker_id if worker_id else "relay")
+        self.image_windows = ImageWindows(self.store)
         self.retry_journal = RetryJournal(self.log_dir)
         if not worker_id:
             self.save_settings()
@@ -1793,12 +1795,29 @@ class Handler(BaseHTTPRequestHandler):
 
         compression_scope = hashlib.sha256(upstream.encode()).hexdigest()
         auto_key, auto_decision = None, None
+        image_history = None
         try:
             rewritten = None
             if writes_responses:
                 try:
+                    def image_target():
+                        if ssh_origin:
+                            return self.server.remote_relays.image_target(ssh_origin)
+                        return self.server.image_cache
+
+                    def image_wire_size(data):
+                        if len(data) <= budget * 85 // 100:
+                            return len(data)
+                        level = MIN_ZSTD_LEVEL if auto_zstd_level else zstd_level
+                        return len(encode_changed_info(data, headers, suffix, compression, level,
+                                   auto_zstd_level=auto_zstd_level, budget_bytes=budget).body)
+
+                    if protection_enabled and not wsl_origin and (connected or ssh_origin or shared_client):
+                        image_history = CompactImages(self.server.image_windows, upstream, ssh_origin or "local",
+                                                      suffix, budget, image_target)
                     rewritten = self.server.direct_images.rewrite(
-                        body, headers, direct_limit, comparisons=self.server.image_comparisons if packet_id else None)
+                        body, headers, direct_limit, comparisons=self.server.image_comparisons if packet_id else None,
+                        history=image_history, measure=image_wire_size)
                 except (ImagePreparationError, ImportError):
                     raise
                 except Exception as exc:
@@ -1914,9 +1933,11 @@ class Handler(BaseHTTPRequestHandler):
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
-                    auto_zstd_level=auto_zstd_level, progress=overflow_progress)
+                    auto_zstd_level=auto_zstd_level, progress=overflow_progress, image_history=image_history)
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
+                    if image_history and rewritten is not None:
+                        overflow_meta.update(image_history.fields(image_meta["image_upload_images"]))
                 applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)
                 if prediction and prediction.direct:
                     update(usage_override_request_bytes=prediction.current,
@@ -2043,9 +2064,10 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception as exc:
                         self.server.retry_journal._error(exc)
                 observe_usage = self.command == "POST" and urlsplit(suffix).path.rstrip("/").endswith("/responses")
-                if packet_id:
+                watch_images = status == 200 and image_history and image_history.observe()
+                if packet_id or watch_images:
                     # None follows the packet retention limit. Only zero disables details.
-                    response_summary = ResponseSummary(response, keep_detail=self.server.store.max_detail_count != 0)
+                    response_summary = ResponseSummary(response, keep_detail=bool(packet_id and self.server.store.max_detail_count != 0))
                 usage_stream = NativeRetryStream(response, update, prediction=prediction,
                                                 policy=native_policy, on_event=diagnostic.record if diagnostic else None) if observe_usage else None
                 rewrite_response = bool(getattr(response, "changed", False) or (
@@ -2096,10 +2118,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(error_status, error_payload)
         finally:
             fields = {"relay_error": relay_error} if relay_error else {}
-            if response_summary:
-                fields["response_summary"] = response_summary.finish(relay_state)
-                if response_summary.detail:
-                    fields["response_detail"] = response_summary.detail
+            try:
+                if response_summary:
+                    fields["response_summary"] = response_summary.finish(relay_state)
+                    if response_summary.detail:
+                        fields["response_detail"] = response_summary.detail
+            finally:
+                if image_history:
+                    image_history.finish(relay_state == "complete" and
+                                         fields.get("response_summary", {}).get("status") == "completed")
             try:
                 if observation:
                     observation.finish()

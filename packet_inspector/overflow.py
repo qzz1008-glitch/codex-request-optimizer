@@ -674,16 +674,18 @@ class OverflowCompactor:
 
     def prepare(self, original, original_encoding, body, headers, path, upstream,
                 compression, budget, compact, *, request_scope=None, zstd_level=DEFAULT_ZSTD_LEVEL,
-                auto_zstd_level=False, progress=None):
+                auto_zstd_level=False, progress=None, image_history=None):
         if request_scope is None:
             with self.request_scope() as scope:
                 return self._prepare(original, original_encoding, body, headers, path, upstream,
-                                      compression, budget, compact, scope, zstd_level, auto_zstd_level, progress)
+                                      compression, budget, compact, scope, zstd_level, auto_zstd_level, progress,
+                                      image_history)
         return self._prepare(original, original_encoding, body, headers, path, upstream,
-                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level, progress)
+                             compression, budget, compact, request_scope, zstd_level, auto_zstd_level, progress,
+                             image_history)
 
     def _prepare(self, original, original_encoding, body, headers, path, upstream,
-                 compression, budget, compact, scope, zstd_level, auto_zstd_level, progress):
+                 compression, budget, compact, scope, zstd_level, auto_zstd_level, progress, image_history):
         """Return wire bytes/encoding/metrics; compact accepts the shared deadline.
 
         The original turn has NOT been sent. No inference retries occur here.
@@ -716,7 +718,8 @@ class OverflowCompactor:
         self._protect(key, scope)
         lock = self.locks[int(key[:8], 16) % len(self.locks)]
         with lock, file_lock(self.path.parent / "overflow-locks" / (str(int(key[:8], 16) % len(self.locks)) + ".lock")):
-            if len(original) <= budget:
+            fits_before_lookup = len(original) <= budget
+            if fits_before_lookup and not (main and image_history and image_history.reuse_checkpoint):
                 # A native compact request can fail. Only a subsequent short main
                 # history should release the temporary prefix.
                 if main:
@@ -740,6 +743,11 @@ class OverflowCompactor:
             started = time.monotonic()
             deadline = started + COMPACTION_TIMEOUT_SECONDS
             mapping, has_mapping = self._read(key, scope, items, progress)
+            # Path substitutions alone can bring the next request below budget.
+            # Reuse the compacted prefix only if its full fingerprint still matches.
+            if fits_before_lookup and not mapping:
+                metrics["overflow_cache_reset"] = self._clear(key)
+                return original, original_encoding, metrics
             covered, replacement = 0, []
             if mapping:
                 covered, replacement = mapping
@@ -772,6 +780,9 @@ class OverflowCompactor:
             result, encoding = original, original_encoding
             if mapping:
                 prepared = wire(current)
+                if fits_before_lookup and len(prepared.body) > budget:
+                    metrics["overflow_cache_hit"] = False
+                    return original, original_encoding, metrics
                 result, encoding = prepared.body, prepared.encoding
                 metrics["relay_zstd_level"] = prepared.zstd_level
             detail["wire_bytes_after_cache_lookup"] = len(result)
@@ -801,6 +812,8 @@ class OverflowCompactor:
                     next_replacement = rebuild_prefix(current[:cut], compaction)
                     candidate = next_replacement + current[cut:]
                     prepared = wire(candidate)
+                    if image_history is not None:
+                        prepared = image_history.after_checkpoint(items, next_replacement, candidate, wire, prepared)
                     size = len(prepared.body)
                     estimate = max(0, size - remaining_size)
                     attempt.update(wire_bytes_after=size, rebuilt_input_items=len(candidate), saved_as=None)

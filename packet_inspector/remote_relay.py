@@ -410,7 +410,7 @@ class RemoteRelays:
             status["error"] = safe_text(str(exc), limit=240)
         with self.guard:
             if active:
-                self.image_targets[key] = (data_dir, status, LinuxImageTarget("", send), time.monotonic())
+                self.image_targets[key] = (data_dir, status, LinuxImageTarget(status["directory"], send), time.monotonic())
             else:
                 self.image_targets.pop(key, None)
         return status

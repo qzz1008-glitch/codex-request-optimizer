@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+import threading
+import time
 
 import tomlkit
 
@@ -43,6 +45,24 @@ def linux_data_directories(values, *, previous=None):
 class LinuxImageTarget:
     directory: str
     send: object
+    confirmed: dict = field(default_factory=dict, compare=False)
+    lock: object = field(default_factory=threading.Lock, compare=False)
+
+    def retain(self, files):
+        # The native Linux process must be able to open the file before the
+        # request leaves this host. Batch new files over the existing SSH channel.
+        with self.lock:
+            now = time.monotonic()
+            for name, stamp in list(self.confirmed.items()):
+                if now - stamp >= 3600:
+                    del self.confirmed[name]
+            uploads = {name: base64.b64encode(data).decode("ascii") for name, data in files.items()
+                       if name not in self.confirmed}
+            if uploads:
+                result = self.send("image_retain", directory=self.directory, files=uploads)
+                if result.get("retained") != list(uploads):
+                    raise ValueError("未确认远端旧图缓存。")
+                self.confirmed.update(dict.fromkeys(uploads, now))
 
     def preview(self, path):
         data = self.send("image_preview", path=path).get("data")
