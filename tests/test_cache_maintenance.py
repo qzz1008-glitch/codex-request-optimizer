@@ -28,7 +28,7 @@ class CacheMaintenanceTests(unittest.TestCase):
         self.history = [message(1), message(2)]
 
     def save(self, key, text="summary", cache=None):
-        (cache or self.cache)._save(key, "scope", 1, self.history, rebuild_prefix([], checkpoint_item(text)), fits=True, overflow_count=1)
+        (cache or self.cache)._save(key, "scope", 1, self.history, rebuild_prefix([], checkpoint_item(text)), fits=True)
 
     def keys(self, cache=None):
         with closing(sqlite3.connect((cache or self.cache).path)) as db:
@@ -343,7 +343,7 @@ class CleanupRelayTests(unittest.TestCase):
             try:
                 server.save_settings({**server.settings, "packet_size_protection_enabled": False})
                 server.overflow._save("expired", "scope", 1, [message(1)], rebuild_prefix([], checkpoint_item("old")),
-                                      fits=True, overflow_count=1)
+                                      fits=True)
                 with server.overflow._connect() as db:
                     db.execute("UPDATE mappings SET updated=?", (time.time() - 8 * 86400,))
                 server.overflow.next_cleanup = 0.0

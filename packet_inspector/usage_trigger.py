@@ -6,6 +6,8 @@ import json
 from urllib.parse import urlsplit
 
 from .analyzer import classify_request, decode_body
+from .compression_policy import is_main_request
+from .request_context import request_session_context
 from .response_usage import compact_usage, token_values
 from .response_events import SSEBuffer, response_media_type, sse_fields, sse_payload
 from .size_thresholds import DEFAULT_BUDGET_BYTES, trigger_threshold
@@ -16,9 +18,9 @@ REPORTED_INPUT_TOKENS = 9_999_999
 MAX_EVENT_BYTES = 4 * 1024 * 1024
 
 
-def request_size(body, headers, method, path, wire_bytes, budget_bytes=DEFAULT_BUDGET_BYTES, *, overflow_count=0):
+def request_size(body, headers, method, path, wire_bytes, budget_bytes=DEFAULT_BUDGET_BYTES):
     """Measure the actual upload encoding; exclude native compaction calls."""
-    threshold = trigger_threshold(budget_bytes, overflow_count)
+    threshold = trigger_threshold(budget_bytes)
     if (threshold <= 0 or wire_bytes < threshold or method != "POST"
             or not urlsplit(path).path.rstrip("/").endswith("/responses")):
         return None
@@ -29,7 +31,7 @@ def request_size(body, headers, method, path, wire_bytes, budget_bytes=DEFAULT_B
         if not isinstance(value, dict) or "input" not in value:
             return None
         classification = classify_request(value, headers, path)
-        if classification["is_compaction"] or classification.get("request_kind") in {"prewarm", "memory"}:
+        if not is_main_request({**classification, **request_session_context(value, headers)}):
             return None
         return wire_bytes
     except Exception:
