@@ -16,7 +16,6 @@ class SizeThresholds(NamedTuple):
     retry_high_at: int | None  # None when automatic compression has no fast phase.
     image_target: int
     compact_image_limit: int
-    compact_request_target: int
     overflow_target: int
     prediction_bounds: tuple[int, int]
     prediction_default: int
@@ -65,7 +64,6 @@ def thresholds_for(budget_bytes):
         retry_high_at=budget_bytes - 50_000 if budget_bytes > SKIP_FAST_MAX_BYTES else None,
         image_target=image,
         compact_image_limit=budget_bytes // 2,
-        compact_request_target=budget_bytes * 85 // 100,
         overflow_target=overflow,
         prediction_bounds=(line(EARLY_RESERVE), line(LATE_RESERVE)),
         prediction_default=line((EARLY_RESERVE + LATE_RESERVE) // 2),

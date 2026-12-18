@@ -816,10 +816,10 @@ class OverflowCompactor:
                         attempt["summary_wait_ms"] = round((time.monotonic() - summary_started) * 1000, 1)
                     detail["stage"] = "reassemble"
                     next_replacement = rebuild_prefix(current[:cut], compaction)
+                    if image_history is not None:
+                        image_history.after_checkpoint(items, next_replacement)
                     candidate = next_replacement + current[cut:]
                     prepared = wire(candidate)
-                    if image_history is not None:
-                        prepared = image_history.after_checkpoint(items, next_replacement, candidate, wire, prepared)
                     size = len(prepared.body)
                     estimate = max(0, size - remaining_size)
                     attempt.update(wire_bytes_after=size, rebuilt_input_items=len(candidate), saved_as=None)

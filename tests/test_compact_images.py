@@ -54,11 +54,9 @@ class CompactImageTests(unittest.TestCase):
         encoder.start()
         self.addCleanup(encoder.stop)
 
-    def run_turn(self, items, *, budget=1_000_000, session="s", origin="local", path="/responses",
-                 measure=len, **kwargs):
+    def run_turn(self, items, *, budget=1_000_000, session="s", origin="local", path="/responses", **kwargs):
         plan = CompactImages(self.windows, "test", origin, path, budget, lambda: self.target)
-        raw, meta = self.direct.rewrite(make_body(items, **kwargs), {"session_id": session},
-                                        history=plan, measure=measure)
+        raw, meta = self.direct.rewrite(make_body(items, **kwargs), {"session_id": session}, history=plan)
         return json.loads(raw)["input"], meta, plan
 
     def test_twenty_images_retain_latest_twelve_and_protect_live_tail_and_text(self):
@@ -86,7 +84,8 @@ class CompactImageTests(unittest.TestCase):
         # Later turns and process restarts must not shrink the same prefix again.
         self.windows = ImageWindows(self.store)
         next_items = items + [turn(i) for i in range(21, 30)]
-        following, again, _ = self.run_turn(next_items, measure=lambda _: self.fail("duplicate window"))
+        with patch.object(CompactImages, "_oldest_over_limit", side_effect=AssertionError("duplicate window")):
+            following, again, _ = self.run_turn(next_items)
         self.assertEqual(again["image_paths"], meta["image_paths"])
         self.assertTrue(following[:len(items)] == sent)
         _, next_meta, _ = self.run_turn(next_items + [checkpoint_item("next")])
@@ -96,22 +95,25 @@ class CompactImageTests(unittest.TestCase):
         self.assertNotIn("image_url", stored)
         self.assertNotIn(str(self.cache.directory), stored)
 
-    def test_budget_and_wire_headroom_are_independent(self):
+    def test_only_history_webp_bytes_count_and_exact_limit_is_inclusive(self):
         for limit, count in ((1_000_000, 12), (500_000, 6), (100_000, 1)):
             _, meta, _ = self.run_turn([turn(i) for i in range(13)] + [checkpoint_item()],
                                        budget=limit, session=str(limit))
             self.assertEqual(meta["image_direct_count"], count)
         items = [turn(i) for i in range(4)] + [checkpoint_item()]
-        def measure(body):
-            return 760_000 + body.count(b'"input_image"') * 40_000
-        _, meta, _ = self.run_turn(items, measure=measure)
-        self.assertEqual(meta["image_history_count"], 2)
-        self.assertEqual(meta["image_direct_bytes"], 80_000)
+        _, exact, _ = self.run_turn(items, budget=320_000)
+        self.assertNotIn("image_paths", exact)
+        self.assertEqual(exact["image_direct_bytes"], 160_000)
+        _, above, _ = self.run_turn(items, budget=319_998)
+        self.assertEqual(above["image_history_count"], 1)
+        self.assertEqual(above["image_direct_bytes"], 120_000)
+        _, raised, _ = self.run_turn(items, budget=320_000)
+        self.assertNotIn("image_paths", raised)
 
     def test_historical_tool_image_and_repeated_new_image_do_not_share_fate(self):
         old = {"type": "function_call_output", "call_id": "first", "output": [photo(1)]}
         new = {**old, "call_id": "second"}
-        sent, _, _ = self.run_turn([old, turn(2), checkpoint_item(), new], budget=100000, measure=lambda _: 50000)
+        sent, _, _ = self.run_turn([old, turn(2), checkpoint_item(), new], budget=100000)
         self.assertEqual(sent[0]["output"][0]["type"], "input_text")
         self.assertEqual(sent[3]["output"][0]["type"], "input_image")
         # Even if the client discards the old tool result, its new copy stays inline.
@@ -139,7 +141,7 @@ class CompactImageTests(unittest.TestCase):
             self.assertNotIn("image_paths", meta)
             _, meta, _ = self.run_turn(items, budget=100000, origin="remote")
             self.assertNotIn("image_paths", meta)
-            _, meta, _ = self.run_turn(items + [turn(4)], budget=100000, measure=lambda _: 20000)
+            _, meta, _ = self.run_turn(items + [turn(4)], budget=100000)
             self.assertEqual(meta.get("image_history_count", 0), 2 if success else 0)
             self.assertEqual(meta["image_direct_count"], 2 if success else 4)
 
@@ -207,10 +209,16 @@ class CompactImageTests(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[1], calls[2])
 
-    def test_wire_target_accounts_for_base64_with_uncompressed_transport(self):
+    def test_large_text_and_base64_do_not_displace_images_even_with_an_old_cached_decision(self):
         items = [turn(i) for i in range(3)] + [checkpoint_item(), overflow.message(15, 733000)]
-        _, meta, _ = self.run_turn(items)
-        self.assertEqual(meta["image_history_count"], 1)
+        _, meta, plan = self.run_turn(items)
+        self.assertEqual(meta["image_direct_count"], 3)
+        self.windows.save(plan.key, {"marker": plan.marker, "limit": 500_000,
+                                     "paths": [plan.photos[0].key], "checkpoint": False})
+        _, current, _ = self.run_turn(items)
+        self.assertEqual(current["image_direct_count"], 3)
+        self.assertNotIn("image_paths", current)
+        self.assertFalse(self.cache.directory.exists())
 
     def test_active_files_refresh_then_expire_and_recreate_on_demand(self):
         items = [turn(1), turn(2), checkpoint_item()]
@@ -259,15 +267,16 @@ class CompactImageRelayTests(unittest.TestCase):
         self.assertEqual(self.post(self.images + [checkpoint_item()])[0], 200)
         self.assertEqual(self.count_paths(), 0)
 
-    def test_wire_pressure_removes_last_old_image_and_forwards_final_encoding(self):
+    def test_near_limit_request_keeps_images_with_manual_and_automatic_zstd(self):
         for automatic in (False, True):
             self.server.settings.update(auto_zstd_level_enabled=automatic)
             items = [turn(0), checkpoint_item(), overflow.message(1, 147000)]
             self.assertEqual(self.post(items, session=str(automatic))[0], 200)
             size, compact, data = self.up.requests[-1]
             self.assertFalse(compact)
-            self.assertLessEqual(size, 85000)
-            self.assertEqual(data["input"][0]["content"][1]["type"], "input_text")
+            self.assertGreater(size, 85000)
+            self.assertLessEqual(size, 100000)
+            self.assertEqual(data["input"][0]["content"][1]["type"], "input_image")
             self.assertTrue(data["input"][-1] == items[-1])
 
     def test_real_webp_and_transport_keep_as_many_images_as_fit(self):
@@ -287,7 +296,7 @@ class CompactImageRelayTests(unittest.TestCase):
         size, _, data = self.up.requests[-1]
         paths = self.count_paths()
         self.assertTrue(0 < paths < 10)
-        self.assertLessEqual(size, 850_000)
+        self.assertLessEqual(size, 1_000_000)
         inline = [p["content"][1] for p in data["input"][paths:-1]]
         lengths = [len(base64.b64decode(p["image_url"].split(",")[1])) for p in inline]
         self.assertLessEqual(sum(lengths), 500_000)
@@ -297,7 +306,7 @@ class CompactImageRelayTests(unittest.TestCase):
         items = self.images + [overflow.message(i, 9000) for i in range(16)] + [turn(11)]
         self.assertEqual(self.post(items)[0], 200)
         self.assertTrue(self.up.requests[0][1])
-        self.assertGreaterEqual(self.count_paths(), 3)
+        self.assertEqual(self.count_paths(), 3)
         self.assertLessEqual(self.up.requests[-1][0], 100_000)
         self.assertEqual(self.up.requests[-1][2]["input"][-1]["content"][1]["type"], "input_image")
         sent = self.up.requests[-1][2]["input"]

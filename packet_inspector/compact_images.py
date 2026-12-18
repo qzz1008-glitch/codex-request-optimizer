@@ -1,6 +1,6 @@
 """Keep a stable, bounded set of inline user attachments after compaction."""
 import base64
-from collections import Counter, deque
+from collections import Counter
 from dataclasses import dataclass
 import hashlib
 import json
@@ -79,9 +79,7 @@ class CompactImages:
     def __init__(self, windows, upstream, origin, path, budget, target):
         self.windows, self.scope, self.path = windows, (upstream, origin), path
         self.target = target
-        limits = thresholds_for(budget)
-        self.image_limit = limits.compact_image_limit
-        self.wire_target = limits.compact_request_target
+        self.image_limit = thresholds_for(budget).compact_image_limit
         self.photos = []
         self.native = self.watching = False
         self.key = None
@@ -117,22 +115,24 @@ class CompactImages:
                          and isinstance(items[i].get("encrypted_content"), str)
                          and items[i]["encrypted_content"].strip()), None)
         marker = _digest(items[boundary]["encrypted_content"]) if boundary is not None else None
-        self.thread = thread_identity(headers, body)
-        if not self.thread and not marker:
+        thread = thread_identity(headers, body)
+        if not thread and not marker:
             return
         account = next((v for k, v in headers.items() if k.lower() == "chatgpt-account-id"), "")
-        self.key = _digest([*self.scope, account, self.thread or marker])
+        self.key = _digest([*self.scope, account, thread or marker])
         self.state, self.touched = self.windows.load(self.key)
-        self.forced = set(self.state.get("paths", []))
+        # Earlier decisions also depended on text and transport sizes.
+        same_limit = self.state.get("image_limit") == self.image_limit
+        self.forced = set(self.state.get("paths", [])) if same_limit else set()
         previous = set(self.state.get("pending", []))
         self.marker = marker
         # The V2 checkpoint is the exact boundary. Older clients may send a
         # rebuilt history without one, so intersect it with a successful compact.
         self.retained = [p for p in self.photos if (p.index < boundary if boundary is not None
                                                    else p.key in previous)]
-        changed = self.state.get("marker") != marker or self.state.get("limit") != self.image_limit
+        changed = self.state.get("marker") != marker or not same_limit
         self.fresh = not self.native and (bool(previous) or (marker is not None and changed))
-        if self.fresh or (marker and not self.state.get("checkpoint")):
+        if marker and not self.state.get("checkpoint"):
             self.forced.intersection_update(p.key for p in self.retained)
         elif self.state.get("marker") and not marker:
             self.forced.clear()
@@ -166,7 +166,7 @@ class CompactImages:
     def _save(self):
         if self.native:
             return
-        state = {"marker": self.marker, "limit": self.image_limit, "checkpoint": self.reuse_checkpoint,
+        state = {"marker": self.marker, "image_limit": self.image_limit, "checkpoint": self.reuse_checkpoint,
                  "paths": [p.key for p in self.photos if p.path]}
         if state != self.state or time.time() - self.touched >= 3600:
             self.windows.save(self.key, state)
@@ -195,70 +195,45 @@ class CompactImages:
             photo.path = path
         return True
 
-    def _trim(self, eligible, render, measure):
-        remaining = sum(p.info["bytes"] for p in eligible if not p.path)
-        inline = deque(p for p in eligible if not p.path)
-        # Work in batches. WebP bytes and the final HTTP body have different
-        # units of account (base64, JSON and transport compression).
-        excess = remaining - self.image_limit
-        while inline:
-            if excess <= 0:
-                wire_excess = measure() - self.wire_target
-                if wire_excess <= 0:
-                    break
-                # With identity transport the base64 alone costs four bytes
-                # per three source bytes. Verify the actual saving after each batch.
-                excess = (wire_excess * 3 + 3) // 4
-            batch = []
-            while inline and excess > 0:
-                photo = inline.popleft()
-                excess -= photo.info["bytes"]
-                batch.append(photo)
-            if not self._retain(batch):
-                break
-            render(batch)
+    def _oldest_over_limit(self, photos):
+        """Keep the largest recent suffix that fits the WebP byte allowance."""
+        remaining = self.image_limit
+        for index in range(len(photos) - 1, -1, -1):
+            remaining -= photos[index].info["bytes"]
+            if remaining < 0:
+                return photos[:index + 1]
+        return []
 
-    def apply(self, replacements, render, measure):
+    def apply(self, replacements):
         if not self.key:
             return
-        def replace(photos):
-            for photo in photos:
-                field = photo.info["field"]
-                replacements.pop(field)
-                replacements[field.rsplit("/", 1)[0]] = photo.replacement()
-        reused = [p for p in self.photos if p.key in self.forced]
-        if not self._retain(reused):
+        selected = (self._oldest_over_limit(self.retained) if self.fresh
+                    else [p for p in self.photos if p.key in self.forced])
+        if not self._retain(selected):
             return
-        replace(reused)
-        self.reuse_checkpoint = bool(reused and not self.fresh and self.state.get("checkpoint")
-                                     and self.state.get("limit") == self.image_limit)
-        if self.fresh:
-            self._trim(self.retained, replace, lambda: measure(render()))
-        if not self.failed and (self.fresh or self.state):
+        for photo in selected:
+            field = photo.info["field"]
+            replacements.pop(field)
+            replacements[field.rsplit("/", 1)[0]] = photo.replacement()
+        self.reuse_checkpoint = bool(selected and not self.fresh and self.state.get("checkpoint"))
+        if self.fresh or self.state:
             self._save()
 
-    def after_checkpoint(self, items, retained, candidate, wire, prepared):
+    def after_checkpoint(self, items, retained):
         """Only charge items carried into a completed relay checkpoint, never the live tail."""
         if not self.key or self.failed:
-            return prepared
+            return
         kept = {id(item) for item in retained}
         eligible = [p for p in self.photos if not p.path and id(items[p.index]) in kept]
-        if not eligible:
-            return prepared
-
-        def render(batch):
-            nonlocal prepared
-            for photo in batch:
-                # The checkpoint and verified input share these message objects.
-                # Keep the saved prefix fingerprint consistent with the next turn.
-                items[photo.index][photo.field][photo.position] = photo.replacement()
-            prepared = wire(candidate)
-
-        self._trim(eligible, render, lambda: len(prepared.body))
-        if any(p.path for p in eligible):
-            self.reuse_checkpoint = True
-            self._save()
-        return prepared
+        selected = self._oldest_over_limit(eligible)
+        if not selected or not self._retain(selected):
+            return
+        for photo in selected:
+            # The checkpoint and verified input share these message objects.
+            # Keep the saved prefix fingerprint consistent with the next turn.
+            items[photo.index][photo.field][photo.position] = photo.replacement()
+        self.reuse_checkpoint = True
+        self._save()
 
     def fields(self, parts):
         moved = [p for p in self.photos if p.path]
