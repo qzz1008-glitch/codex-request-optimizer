@@ -46,6 +46,47 @@ class RetryDiagnosticsTests(unittest.TestCase):
         return bytes(output), opener, self.journal.get(trace.document["id"])
 
 
+    def test_normal_progress_is_buffered_including_packet_updates(self):
+        snapshots = []
+        with patch.object(self.journal, "save", wraps=self.journal.save) as save:
+            trace = self.trace(on_summary=snapshots.append)
+            trace.record("attempt_started", attempt=1)
+            trace.record("response_headers", status=200)
+            trace.record("downstream_headers_sent", status=200)
+            trace.record("downstream_first_bytes_sent")
+            trace.record("first_output", event_type="response.output_text.delta")
+            trace.record("terminal", event_type="response.completed")
+            self.assertEqual((save.call_count, len(snapshots)), (1, 1))
+            self.assertEqual(self.journal.get(trace.document["id"])["state"], "active")
+            trace.finish("complete", sent_headers=True)
+            self.assertEqual((save.call_count, len(snapshots)), (2, 2))
+        record = self.journal.get(trace.document["id"])
+        self.assertEqual(len(record["events"]), 8)
+        self.assertEqual(record["outcome"], "success")
+        self.assertEqual(snapshots[-1]["terminal_event"], "response.completed")
+
+    def test_error_and_retry_evidence_is_persisted_before_finish(self):
+        for event, fields in (
+            ("response_headers", {"status": 502}),
+            ("terminal", {"event_type": "response.failed", "capacity": True}),
+            ("terminal", {"event_type": "response.incomplete"}),
+            ("attempt_started", {"attempt": 2, "reason": "bad_request"}),
+            ("native_retry_advised", {"delay_ms": 15000}),
+            ("bad_request_retry_scheduled", {"retry": 1}),
+            ("observation_stopped", {"reason": "observer_error"}),
+            ("cancelled", {"phase": "wait"}),
+        ):
+            with self.subTest(event=event, fields=fields):
+                snapshots = []
+                trace = self.trace(on_summary=snapshots.append)
+                trace.record("attempt_started", attempt=1)
+                trace.record(event, **fields)
+                record = self.journal.get(trace.document["id"])
+                self.assertEqual(record["events"][-1]["event"], event)
+                self.assertEqual(record["events"][-2]["event"], "attempt_started")
+                self.assertEqual(len(snapshots), 2)
+                self.assertEqual(record["state"], "active")
+
     def test_snapshot_of_disabled_setting_is_kept_with_detected_error(self):
         body, opener, record = self.run_response(Response(CREATED + FAILED), enabled=False)
         self.assertEqual(body, CREATED + FAILED)

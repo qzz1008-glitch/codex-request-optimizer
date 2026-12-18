@@ -14,8 +14,6 @@ from packet_inspector.overflow import encode_changed_info
 from packet_inspector.server import InspectorServer
 from packet_inspector.size_thresholds import thresholds_for
 from packet_inspector.transport import prepare_request_info
-from packet_inspector.compression_policy import recent_upload_steps
-from packet_inspector.storage import Store
 from tests import test_packet_inspector as fixtures
 
 
@@ -32,82 +30,13 @@ class ProtectionThresholdTests(unittest.TestCase):
             with self.subTest(budget=budget):
                 limits = thresholds_for(budget)
                 self.assertEqual(limits.image_target, image)
-                self.assertEqual(limits.prediction_default, trigger)
+                self.assertEqual(limits.prediction_threshold, trigger)
                 self.assertEqual(limits.overflow_target, target)
 
-    def test_forecast_bounds_preserve_small_budgets(self):
-        for budget, floor, ceiling in (
-            (50_001, 45_001, 45_001), (100_000, 90_000, 90_000),
-            (200_000, 180_000, 180_000), (300_000, 270_000, 280_000),
-            (500_000, 460_000, 480_000), (1_000_000, 960_000, 980_000),
-            (2_000_000, 1_960_000, 1_980_000),
-        ):
-            with self.subTest(budget=budget):
-                limits = thresholds_for(budget)
-                self.assertEqual(limits.prediction_bounds, (floor, ceiling))
-                self.assertEqual(limits.trigger(0), ceiling)
-                self.assertEqual(limits.trigger(budget), floor)
-                self.assertTrue(floor <= limits.prediction_default <= ceiling)
-
-    def test_default_reserve_is_capped_after_taking_the_midpoint(self):
-        for budget, expected in ((250_000, 225_000), (300_000, 270_000), (350_000, 320_000),
-                                 (400_000, 370_000), (1_000_000, 970_000)):
-            self.assertEqual(thresholds_for(budget).trigger(), expected)
-
-    def test_only_the_two_turn_target_reserves_an_extra_percent(self):
-        self.assertEqual(thresholds_for(500_000).prediction_target, 495_000)
-        self.assertEqual(thresholds_for(1_000_000).prediction_target, 990_000)
-        self.assertEqual(thresholds_for(2_000_000).prediction_target, 1_990_000)
-        self.assertEqual(thresholds_for(500_000).trigger(25_000), 470_000)
-        self.assertEqual(thresholds_for(1_000_000).trigger(20_000), 970_000)
-        self.assertEqual(thresholds_for(1_000_000).prediction_default, 970_000)
-
-
-class UploadHistoryTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.store = Store(Path(self.temp.name))
-        self.key = ('upstream', 'session')
-
-    def record(self, key, **fields):
-        meta = {'method': 'POST', 'path': '/responses', 'thread_id': key[1],
-                'relay_compression_scope': key[0], 'decoded_bytes': 1_200_000,
-                'outbound_wire_bytes': 750_000, **fields}
-        return self.store.add(meta, {'input': 'retained request details'})
-
-    def upload(self, size, *, key=None, state='complete', **overrides):
-        meta = dict(transport_wire_bytes=size, transport_content_encoding='zstd', transport_zstd_level=16)
-        packet = self.record(key or self.key, **{**meta, **overrides})
-        self.store.update(packet, state=state, status=200)
-        return packet
-
-    def test_growth_uses_only_successful_main_turns_before_the_current_packet(self):
-        self.upload(890_000)
-        self.upload(900_000)
-        self.upload(940_000)
-        self.upload(11, request_kind="prewarm")
-        self.upload(12, request_kind="tool_search")
-        self.upload(13, state="relay_error")
-        self.upload(14, key=("elsewhere", self.key[1]))
-        self.upload(15, key=(self.key[0], "unrelated"))
-        current = self.upload(965_000, state="streaming")
-        self.upload(987_000)
-        self.assertEqual(recent_upload_steps(self.store, current, 1_000_000), (25_000, 40_000, 10_000))
-        self.assertEqual(recent_upload_steps(self.store, "pruned", 1_000_000), ())
-
-    def test_growth_restarts_at_changes_to_packet_history_or_transport(self):
-        for marker in (dict(is_compaction=True), dict(overflow_compaction_calls=1),
-                       dict(overflow_cache_hit=True), dict(transport_zstd_level=1),
-                       dict(transport_content_encoding="identity"), dict(transport_wire_bytes=970_000),
-                       dict(overflow_budget_bytes=800_000), dict(relay_auto_zstd_budget_bytes=800_000)):
-            with self.subTest(marker=marker):
-                self.upload(820_000)
-                self.upload(885_000)
-                self.upload(920_000, **marker)
-                self.upload(947_000)
-                current = self.upload(966_000)
-                self.assertEqual(recent_upload_steps(self.store, current, 1_000_000), ())
+    def test_prediction_reserve_caps_at_30kb(self):
+        for budget, expected in ((50_001, 45_001), (299_999, 270_000), (300_000, 270_000),
+                                 (300_001, 270_001), (2_000_000, 1_970_000)):
+            self.assertEqual(thresholds_for(budget).prediction_threshold, expected)
 
 
 class FixedTransportTests(unittest.TestCase):

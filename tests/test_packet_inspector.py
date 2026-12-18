@@ -22,7 +22,7 @@ from urllib.request import Request
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".local" / "builddeps"))
 import zstandard
 
-from packet_inspector.analyzer import (CLASSIFICATION_VERSION, JsonBytes, compare_packets, compressed_packet_size, describe_node,
+from packet_inspector.analyzer import (CLASSIFICATION_VERSION, JsonBytes, RequestJson, compare_packets, compressed_packet_size, describe_node,
                                       decode_body, encode, inspect_request, resolve, search_body)
 from packet_inspector.config_link import ConfigLink, PROVIDER
 from packet_inspector.server import InspectorServer, outbound_proxies
@@ -215,6 +215,38 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(m["inspection"], "json")
         self.assertEqual(sum(r["bytes"] for r in m["top_fields"])+m["json_envelope_bytes"], len(raw))
         self.assertEqual(view["source_sizes"]["/input/0/content"], len('"中文\\n\\u4e00"'.encode()))
+
+    def test_index_handles_even_and_odd_backslashes_before_quotes(self):
+        strings = ["", "中文", "\n", "a" * 150000]
+        strings += ["\\" * n + end for n in range(9) for end in ('"', '""', '', '"尾\\')]
+        value = {'a/"~\\': strings, "input": [{"content": s} for s in strings]}
+        for ascii_only in (True, False):
+            raw = json.dumps(value, ensure_ascii=ascii_only, indent=2).encode()
+            index = JsonBytes(raw)
+            for path, (start, end) in index.spans.items():
+                self.assertEqual(json.loads(raw[start:end]), resolve(value, path))
+                self.assertEqual(index.sizes[path], end - start)
+        with self.assertRaisesRegex(ValueError, "unterminated_json_string"):
+            JsonBytes(b'"unfinished\\"')
+
+    def test_parsing_is_local_to_one_body_and_encoding(self):
+        original = {"input": [{"role": "user", "content": "hello"}]}
+        first = encode(original)
+        wire = gzip.compress(first)
+        headers = {"Content-Encoding": "gzip"}
+        parsed = RequestJson.for_body(wire, headers)
+        meta, view = inspect_request(wire, headers, "/responses", parsed=parsed)
+        self.assertEqual(meta["inspection"], "json")
+        self.assertIs(view["source_sizes"], parsed.index.sizes)
+        same = RequestJson.for_body(wire, {"content-encoding": " GZIP "}, parsed)
+        self.assertIs(same.value, parsed.value)
+        self.assertIsNot(view["body"], parsed.value)
+        self.assertIsNot(RequestJson.for_body(wire, {}, parsed), parsed)
+        changed = gzip.compress(encode({"input": []}))
+        _, second = inspect_request(changed, headers, "/responses", parsed=parsed)
+        self.assertEqual(second["body"]["input"], [])
+        self.assertEqual(second["source_sizes"]["/input"], 2)
+        self.assertEqual(parsed.value, original)
 
     def test_redaction_is_separate_from_size_accounting(self):
         payload = {"metadata":{"access_token":"never-store-this-token"},

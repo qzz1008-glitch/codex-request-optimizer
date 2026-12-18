@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import hashlib
 from contextlib import suppress
-from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -20,7 +18,7 @@ import webbrowser
 
 from . import VERSION
 from .build_info import build_info
-from .analyzer import (MAX_BODY, clean_text, describe_node, encode, inspect_request,
+from .analyzer import (MAX_BODY, RequestJson, clean_text, describe_node, encode, inspect_request,
                        thread_identity, resolve, safe_path, search_body)
 from .config_link import ConfigLink, validate_upstream
 from .providers import ProviderManager, config_paths, connection_digest
@@ -43,7 +41,6 @@ from .storage_migration import migrate_legacy_storage
 from .transport import DEFAULT_ZSTD_LEVEL, prepare_request_info, validate_zstd_level
 from .request_types import is_json_image_request
 from .image_upload import optimize_image_request
-from .compression_policy import recent_upload_steps
 from .request_context import request_image_paths, trend_packet_metadata
 from .installation import manage_installation
 from .managed_runtime import retry_windows_replace
@@ -794,8 +791,8 @@ class InspectorServer(ThreadingHTTPServer):
                 "packet_size_protection_enabled": self.settings["packet_size_protection_enabled"],
                 "overflow_compaction_enabled": self.settings["packet_size_protection_enabled"],
                 "native_compact_trigger_enabled": self.settings["packet_size_protection_enabled"],
-                "native_compact_trigger_bytes": limits.prediction_default,
-                "native_compact_trigger_bounds": limits.prediction_bounds,
+                "native_compact_trigger_bytes": limits.prediction_threshold,
+                "native_compact_trigger_bounds": (limits.prediction_threshold, limits.prediction_threshold),
                 "packet_size_min_bytes": MIN_BUDGET_BYTES, "packet_size_max_bytes": MAX_BODY,
                 "start_on_login": self.settings["start_on_login"],
                 "start_on_login_supported": startup_supported(self.data_dir),
@@ -1723,9 +1720,11 @@ class Handler(BaseHTTPRequestHandler):
                             if self.server.settings["image_lossy_compression_enabled"] else None)
         packet_id = None
         capture_meta = {}
+        content = None
+        parsed = RequestJson.for_body(body, self.headers)
         if self.server.settings["capture_enabled"]:
             try:
-                meta, content = inspect_request(body, dict(self.headers.items()), suffix)
+                meta, content = inspect_request(body, dict(self.headers.items()), suffix, parsed=parsed)
                 capture_meta = meta
                 meta.update(method=self.command, path=safe_path(suffix), source="live", request_stage="preparing",
                             capture_point="app_exit_before_downstream")
@@ -1791,7 +1790,6 @@ class Handler(BaseHTTPRequestHandler):
             update(state="relay_error", relay_error=code, status=status,
                    duration_ms=round((time.monotonic() - started) * 1000, 1), **fields)
 
-        compression_scope = hashlib.sha256(upstream.encode()).hexdigest()
         image_history = None
 
         try:
@@ -1808,7 +1806,8 @@ class Handler(BaseHTTPRequestHandler):
                                                       suffix, budget, image_target)
                     rewritten = self.server.direct_images.rewrite(
                         body, headers, direct_limit, level=webp_level,
-                        comparisons=self.server.image_comparisons if packet_id else None, history=image_history)
+                        comparisons=self.server.image_comparisons if packet_id else None,
+                        history=image_history, parsed=parsed)
                     if rewritten is not None:
                         encoded = encode_changed_info(rewritten[0], headers, suffix, compression, zstd_level,
                                                       on_compress=mark_compressing)
@@ -1836,7 +1835,8 @@ class Handler(BaseHTTPRequestHandler):
             if protection_enabled and json_image and self.command == "POST" and active_relay:
                 prepared_image, upload_meta = optimize_image_request(
                     body, headers, suffix, encoded, budget_bytes=budget, compression=compression,
-                    zstd_level=zstd_level, comparisons=self.server.image_comparisons if packet_id else None)
+                    zstd_level=zstd_level, comparisons=self.server.image_comparisons if packet_id else None,
+                    parsed=parsed)
                 outbound_body, outbound_encoding, applied_zstd_level = prepared_image
                 transport_input_bytes = upload_meta.pop("transport_input_bytes", transport_input_bytes)
                 update(**upload_meta)
@@ -1857,15 +1857,13 @@ class Handler(BaseHTTPRequestHandler):
                 if trial_level is None and compression == "zstd" and outbound_encoding.strip().lower() == "zstd":
                     # A preserved native zstd frame has no known level.
                     trial_level = zstd_level
-                recent_steps = (partial(recent_upload_steps, self.server.store, packet_id, budget)
-                                if packet_id and capture_meta.get("thread_id") else None)
                 prediction = request_prediction(
                     body, self.headers, self.command, suffix, len(outbound_body), budget,
-                    zstd_level=trial_level, meta=capture_meta, recent_steps=recent_steps)
+                    zstd_level=trial_level, meta=capture_meta, parsed=parsed)
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
-                    progress=overflow_progress, image_history=image_history)
+                    progress=overflow_progress, image_history=image_history, parsed=parsed)
                 overflow_meta["overflow_budget_bytes"] = budget
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
@@ -1901,13 +1899,16 @@ class Handler(BaseHTTPRequestHandler):
                 error_code="overflow_preparation_failed", overflow_progress=overflow_progress)
             self._json(503, {"error": {"code": "overflow_preparation_failed", "message": "本地上传包准备失败；原请求未发送。"}})
             return
+        del parsed  # Do not hold the original JSON tree and spans while the response streams.
         if outbound_body is not body:
             headers = {k: v for k, v in headers.items() if k.lower() != "content-encoding"}
             headers["Content-Encoding"] = outbound_encoding
         update(request_stage="sending", relay_wire_bytes=len(outbound_body), relay_content_encoding=outbound_encoding,
                compression_applied=outbound_body is not body,
                relay_zstd_level=applied_zstd_level,
-               relay_compression_scope=compression_scope, native_retry_mode="native", **overflow_meta)
+               native_retry_mode="native", estimate_body=content.get("body") if content else None,
+               **overflow_meta)
+        del content
         retry_settings = self.server.settings
         capacity_retry = (retry_settings["capacity_retry_enabled"] and self.command == "POST"
                           and urlsplit(suffix).path.rstrip("/").endswith("/responses"))

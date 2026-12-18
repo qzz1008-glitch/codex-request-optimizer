@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from functools import cached_property
 import gzip
 import hashlib
 import json
@@ -162,22 +163,18 @@ class JsonBytes:
             self.pos += 1
 
     def _string(self):
-        start = self.pos
-        self.pos += 1
-        # Inline image data can account for megabytes of every history replay.
-        # Scan unescaped data URIs in native code, retaining the JSON escape path.
-        if self.raw.startswith(b"data:", self.pos):
-            end = self.raw.find(b'"', self.pos)
-            if end >= 0 and self.raw.find(b"\\", self.pos, end) < 0:
+        # JSON has already been validated. Search in native code and only
+        # inspect the run of backslashes immediately before each quote.
+        raw, start = self.raw, self.pos
+        end = raw.find(b'"', start + 1)
+        while end >= 0:
+            pos = end
+            while raw[pos - 1] == 92:
+                pos -= 1
+            if (end - pos) % 2 == 0:
                 self.pos = end + 1
                 return start, self.pos
-        while self.pos < len(self.raw):
-            b = self.raw[self.pos]
-            self.pos += 1
-            if b == 92:
-                self.pos += 1
-            elif b == 34:
-                return start, self.pos
+            end = raw.find(b'"', end + 1)
         raise ValueError("unterminated_json_string")
 
     def _value(self, path, depth):
@@ -215,6 +212,34 @@ class JsonBytes:
                 self.pos += 1
         self.sizes[path] = self.pos - start
         self.spans[path] = (start, self.pos)
+
+
+class RequestJson:
+    """Lazy, read-only parsing shared within one upload. Never persist this object."""
+
+    def __init__(self, raw, encoding):
+        self.raw = raw
+        self.encoding = encoding
+
+    @classmethod
+    def for_body(cls, raw, headers, previous=None):
+        encoding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "")
+        coding = encoding.strip().lower() or "identity"
+        if previous is not None and raw is previous.raw and coding == previous.encoding:
+            return previous
+        return cls(raw, coding)
+
+    @cached_property
+    def decoded(self):
+        return decode_body(self.raw, self.encoding)
+
+    @cached_property
+    def value(self):
+        return json.loads(self.decoded)
+
+    @cached_property
+    def index(self):
+        return JsonBytes(self.decoded)
 
 
 def item_kind(item):
@@ -320,7 +345,7 @@ def thread_identity(headers, value):
     return ""
 
 
-def inspect_request(raw, headers, path=""):
+def inspect_request(raw, headers, path="", *, parsed=None):
     lowered = {k.lower(): v for k, v in headers.items()}
     meta = {"wire_bytes": len(raw), "content_encoding": lowered.get("content-encoding", "identity"),
             "headers": safe_headers(headers), "sha256": hashlib.sha256(raw).hexdigest(),
@@ -328,9 +353,8 @@ def inspect_request(raw, headers, path=""):
     if not raw:
         return {**meta, "decoded_bytes": 0, "thread_id": "", "inspection": "empty"}, None
     try:
-        decoded = decode_body(raw, lowered.get("content-encoding", ""))
-        value = json.loads(decoded)
-        index = JsonBytes(decoded)
+        parsed = RequestJson.for_body(raw, headers, parsed)
+        decoded, value, index = parsed.decoded, parsed.value, parsed.index
         stats = summarize(decoded, value, index)
         meta.update(classify_request(value, headers, path))
         counts = Counter()

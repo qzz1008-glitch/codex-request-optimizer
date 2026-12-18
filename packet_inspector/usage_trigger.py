@@ -5,14 +5,14 @@ from itertools import chain
 import json
 from urllib.parse import urlsplit
 
-from .analyzer import classify_request, decode_body, encode
+from .analyzer import RequestJson, classify_request, encode
 from .compression_policy import is_main_request
 from .request_context import request_session_context
 from .response_usage import compact_usage, token_values
 from .response_events import SSEBuffer, response_media_type, sse_fields, sse_payload
 from .size_thresholds import DEFAULT_BUDGET_BYTES, thresholds_for
 
-TRIGGER_BYTES = thresholds_for(DEFAULT_BUDGET_BYTES).prediction_default
+TRIGGER_BYTES = thresholds_for(DEFAULT_BUDGET_BYTES).prediction_threshold
 # Client-only compaction signal, independent of the upload budget and real usage.
 REPORTED_INPUT_TOKENS = 9_999_999
 MAX_EVENT_BYTES = 4 * 1024 * 1024
@@ -21,16 +21,11 @@ MAX_EVENT_BYTES = 4 * 1024 * 1024
 class UploadPrediction:
     """One response's byte counters. Never retain model output or re-encode the history."""
 
-    def __init__(self, wire_bytes, budget, zstd_level=None, recent_steps=None):
+    def __init__(self, wire_bytes, budget, zstd_level=None):
         self.current = wire_bytes
         self.limits = thresholds_for(budget)
-        self.threshold = self.limits.prediction_default
-        self.recent_steps = recent_steps
-        self.lower, self.upper = (self.limits.prediction_bounds if recent_steps is not None
-                                  else (self.threshold, self.threshold))
-        self.direct = wire_bytes >= self.upper
-        if self.direct:
-            self.threshold = self.upper
+        self.threshold = self.limits.prediction_threshold
+        self.direct = wire_bytes >= self.threshold
         self.zstd_level = zstd_level
         self.items = self.output_bytes = self.calls = 0
 
@@ -43,7 +38,7 @@ class UploadPrediction:
             size = int(headers.get("Content-Length"))
         except (TypeError, ValueError):
             return True
-        return size < 0 or self.current + size + self.limits.tool_reserve_limit >= self.lower
+        return size < 0 or self.current + size + self.limits.tool_reserve_limit >= self.threshold
 
     def observe(self, item):
         if self.direct or not isinstance(item, dict):
@@ -67,20 +62,6 @@ class UploadPrediction:
                 pass
         self.output_bytes += size + 1
 
-    def _forecast_growth(self, projected, fields):
-        """Read history only in the interval where a second forecast can change the decision."""
-        steps = self.recent_steps() if self.recent_steps is not None else ()
-        if len(steps) != 3:
-            return "current" if self.current >= self.threshold else "next"
-        # Compare the three-turn average with a two-turn average including the current estimate.
-        average = (sum(steps) + 2) // 3
-        recent = (steps[0] + projected - self.current + 1) // 2
-        growth = max(average, recent)
-        self.threshold = self.limits.trigger(growth)
-        fields.update(predicted_growth_bytes=growth, predicted_following_wire_bytes=projected + growth,
-                      prediction_target_bytes=self.limits.prediction_target)
-        return "trend"
-
     def finish(self, response):
         fields = {}
         reason = "current"
@@ -95,23 +76,16 @@ class UploadPrediction:
             reserve = self.limits.tool_reserve(self.calls)
             projected = self.current + self.output_bytes + reserve
             fields.update(predicted_wire_bytes=projected, predicted_tool_reserve_bytes=reserve)
-            if projected < self.lower:
+            if projected < self.threshold:
                 return False, fields
-            if projected >= self.upper:
-                reason = "next"
-                self.threshold = self.upper
-            else:
-                reason = self._forecast_growth(projected, fields)
-                fields["prediction_threshold_bytes"] = self.threshold
-                if projected < self.threshold:
-                    return False, fields
+            reason = "next"
         fields.update(usage_override_request_bytes=self.current, usage_override_trigger_bytes=self.threshold,
                       usage_override_reason=reason)
         return True, fields
 
 
 def request_prediction(body, headers, method, path, wire_bytes, budget_bytes=DEFAULT_BUDGET_BYTES,
-                       *, zstd_level=None, meta=None, recent_steps=None):
+                       *, zstd_level=None, meta=None, parsed=None):
     """Only ordinary Responses turns are eligible, including when capture is disabled."""
     if method != "POST" or not urlsplit(path).path.rstrip("/").endswith("/responses"):
         return None
@@ -120,8 +94,7 @@ def request_prediction(body, headers, method, path, wire_bytes, budget_bytes=DEF
             return None
     else:
         try:
-            source = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
-            value = json.loads(decode_body(body, source))
+            value = RequestJson.for_body(body, headers, parsed).value
             if not isinstance(value, dict) or "input" not in value:
                 return None
             meta = {**classify_request(value, headers, path), **request_session_context(value, headers)}
@@ -129,7 +102,7 @@ def request_prediction(body, headers, method, path, wire_bytes, budget_bytes=DEF
             return None
     if not is_main_request(meta):
         return None
-    return UploadPrediction(wire_bytes, budget_bytes, zstd_level, recent_steps)
+    return UploadPrediction(wire_bytes, budget_bytes, zstd_level)
 
 
 def raw_chunks(response):

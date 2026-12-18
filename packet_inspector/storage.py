@@ -196,7 +196,13 @@ class Store:
                 if title:
                     meta["title"] = title
             if meta.get("source") == "live" and is_token_request(meta, include_compaction=True):
-                meta["request_token_estimate"] = self._input_estimate(meta, body)
+                # Store only the basis needed to anchor a future overflow. Normal
+                # requests use real upstream usage and never need a history lookup.
+                try:
+                    meta["request_token_estimate"] = (self._input_estimate(meta, body)
+                                                      if overflow_applied(meta) else request_basis(body))
+                except (ValueError, TypeError, KeyError):
+                    meta["request_token_estimate"] = unavailable("estimation_failed")
         if self.max_detail_count == 0:
             meta = self._basic_metadata(meta)
             content = None
@@ -280,7 +286,20 @@ class Store:
             self.reclaimer.request()
             total -= row["size"] or 0
 
-    def update(self, packet_id, **fields):
+    def update(self, packet_id, *, estimate_body=None, **fields):
+        if overflow_applied(fields) and "request_token_estimate" not in fields:
+            # Calibrate only on the first replacement. Do the history read and
+            # prefix hashing outside the write lock. The relay still has the
+            # redacted input even when request details were never retained.
+            try:
+                current, retained = self.get(packet_id, content=estimate_body is None)
+                if estimate_body is None and retained:
+                    estimate_body = retained.get("body")
+                if not overflow_applied(current) and isinstance(estimate_body, dict):
+                    fields["request_token_estimate"] = self._input_estimate(current, estimate_body)
+            except (KeyError, ValueError, TypeError, OSError, sqlite3.Error, zlib.error):
+                # A missing or unreadable copy must not prevent the relay status update.
+                pass
         with self.lock, self.connect() as c:
             # Both the relay and the existing exit can update this record.
             # Lock before reading so neither writer overwrites the other's fields.
@@ -329,7 +348,7 @@ class Store:
         consulted only when a historical record has no basis yet.
         """
         try:
-            basis = request_basis(body)
+            basis = meta.get("request_token_estimate") or request_basis(body)
             if basis["state"] != "available" or not meta.get("thread_id"):
                 return basis
             with self.connect() as c:

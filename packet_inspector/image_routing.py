@@ -2,12 +2,11 @@
 import base64
 from collections import OrderedDict
 import hashlib
-import json
 import secrets
 import threading
 import time
 
-from .analyzer import JsonBytes, decode_body, pointer
+from .analyzer import RequestJson, pointer
 from .image_cache import ImagePreparationError, MAX_IMAGE_BYTES
 from .image_upload import UnsupportedImage, read_image, replace_strings
 from .image_webp import DEFAULT_WEBP_LEVEL, compress
@@ -88,13 +87,14 @@ class DirectImages:
                     self._prune(now)
             return value, info, reference, key[0]
 
-    def rewrite(self, raw, headers, target=None, *, level=DEFAULT_WEBP_LEVEL, comparisons=None, history=None):
-        coding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
+    def rewrite(self, raw, headers, target=None, *, level=DEFAULT_WEBP_LEVEL, comparisons=None,
+                history=None, parsed=None):
         try:
-            decoded = decode_body(raw, coding)
+            parsed = RequestJson.for_body(raw, headers, parsed)
+            decoded = parsed.decoded
             if b"input_image" not in decoded and b"\\u" not in decoded:
                 return None
-            body = json.loads(decoded)
+            body = parsed.value
         except (TypeError, ValueError, RecursionError):
             raise ImagePreparationError("image_request_invalid", "无法检查图片请求，原请求未发送。", 400) from None
         if not isinstance(body, dict):
@@ -117,7 +117,7 @@ class DirectImages:
         if history is not None:
             history.begin(body, headers, parts, fingerprints)
             history.apply(replacements)
-        changed = replace_strings(decoded, JsonBytes(decoded), replacements)
+        changed = replace_strings(decoded, parsed.index, replacements)
         return changed, {"image_direct_count": len(parts), "image_direct_bytes": sum(p["bytes"] for p in parts),
                          "image_upload_optimized": True, "image_upload_images": parts,
                          **(history.fields(parts) if history is not None else {}),

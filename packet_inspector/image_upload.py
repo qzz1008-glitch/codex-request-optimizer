@@ -1,13 +1,12 @@
 """Optional bounded image downscaling for oversized JSON Images requests."""
 import base64
 from io import BytesIO
-import json
 import math
 import re
 import time
 from dataclasses import dataclass
 
-from .analyzer import JsonBytes, decode_body, encode
+from .analyzer import RequestJson, encode
 from .request_types import is_json_image_request
 from .transport import prepare_request_info
 from .size_thresholds import thresholds_for
@@ -123,7 +122,7 @@ def image_references(value):
 
 
 def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_level, compression="zstd",
-                           comparisons=None):
+                           comparisons=None, parsed=None):
     """Estimate once, correct at most once; every pass starts from originals.
 
     Measure resize candidates with the same encoding and level as the final upload.
@@ -139,8 +138,8 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
                "image_upload_before_bytes":len(prepared.body), "image_upload_target_bytes":thresholds_for(budget_bytes).image_target}
     images, originals = [], {}
     try:
-        decoded = decode_body(raw, encoding)
-        value = json.loads(decoded)
+        parsed = RequestJson.for_body(raw, headers, parsed)
+        decoded, value = parsed.decoded, parsed.value
         for uri, pointer in image_references(value):
             if isinstance(uri, str) and uri.lower().startswith("data:"):
                 images.append(read_image(uri, pointer))
@@ -161,7 +160,7 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
             images[0].format = "PNG"
         if sum(image.image.width*image.image.height for image in images) > MAX_PIXELS:
             raise UnsupportedImage("image_pixel_limit")
-        index = JsonBytes(decoded)
+        index = parsed.index
         empty = replace_strings(decoded, index, {item.path:"" for item in images})
         fixed_bytes = len(prepare_request_info(empty, {"Content-Type":"application/json"}, "POST", path, compression, zstd_level).body)
         target = metrics["image_upload_target_bytes"]

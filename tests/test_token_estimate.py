@@ -75,6 +75,39 @@ class StoredEstimateTests(unittest.TestCase):
             usage_override_applied=True)
         return identifier
 
+    def test_ordinary_requests_keep_the_basis_without_calibrating(self):
+        with patch.object(self.store, "_input_estimate", wraps=self.store._input_estimate) as estimate:
+            self.add(self.old)
+            current = self.add(self.new)
+            meta, _ = self.store.get(current)
+            self.assertEqual(meta["request_token_estimate"], request_basis(self.new))
+            self.assertEqual(meta["upstream_usage"]["input_tokens"], 100)
+            estimate.assert_not_called()
+
+    def test_replacement_calibrates_once_without_retained_details(self):
+        self.store.max_detail_count = 0
+        old = self.add(self.old)
+        for protection in ({"overflow_compaction_calls": 1}, {"overflow_cache_hit": True}):
+            with self.subTest(protection=protection):
+                current = self.store.add(self.meta, {"body": self.new})
+                with patch("packet_inspector.storage.request_basis", side_effect=AssertionError("basis already stored")), \
+                        patch.object(self.store, "_input_estimate", wraps=self.store._input_estimate) as estimate:
+                    self.store.update(current, estimate_body=self.new, **protection)
+                    self.store.update(current, state="complete", status=200, estimate_body=self.new, **protection)
+                    meta, retained = self.store.get(current, content=True)
+                    estimate.assert_called_once()
+                self.assertIsNone(retained)
+                self.assertNotIn("estimate_body", meta)
+                self.assertNotIn('"output": "bbbb"', json.dumps(meta))
+                self.assertEqual(meta["request_token_estimate"]["input_tokens"], 101)
+                self.assertEqual(meta["request_token_estimate"]["basis_packet_id"], old)
+
+    def test_replacement_rejects_an_edited_prefix_at_calibration_time(self):
+        self.add(self.old)
+        body = {**self.new, "input": [{"role": "user", "content": "xxxx"}, self.new["input"][-1]]}
+        meta, _ = self.store.get(self.add(body, overflow=True))
+        self.assertEqual(meta["request_token_estimate"], request_basis(body))
+
     def test_summary_only_anchor_survives_detail_eviction_and_never_uses_reported_usage(self):
         old = self.add(self.old)
         with self.store.connect() as db:

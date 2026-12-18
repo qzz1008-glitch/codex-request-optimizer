@@ -70,25 +70,27 @@ def main():
         # Match the fresh-install default before enabling the test scenario.
         assert status["packet_size_protection_enabled"] is False
         assert status["native_compact_trigger_bytes"] == 970000
-        assert status["native_compact_trigger_bounds"] == [960000, 980000]
+        assert status["native_compact_trigger_bounds"] == [970000, 970000]
         assert api("/api/settings", {"packet_size_protection_enabled": False})["packet_size_protection_enabled"] is False
         assert api("/api/settings", {"packet_size_protection_enabled": True})["packet_size_protection_enabled"]
         assert post(request_body(compressible=True)) == DELTA + sse(completed())
         assert post(request_body(text_bytes=1_800_000)) == DELTA + sse(completed())
-        changed = post(request_body(text_bytes=1_900_000), {"X-Test-Missing-Type": "1"})
+        changed = post(request_body(text_bytes=1_962_000), {"X-Test-Missing-Type": "1"})
         assert changed.startswith(DELTA)
         usage = json.loads(changed[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]["usage"]
         assert usage["input_tokens"] == REPORTED_INPUT_TOKENS
         assert usage["total_tokens"] == REPORTED_INPUT_TOKENS + USAGE["output_tokens"]
         packet = api("/api/packets?limit=1")[0]
         assert packet["usage_override_applied"] and packet["upstream_usage"] == USAGE
-        assert 980000 <= packet["usage_override_request_bytes"] < 1000000
+        assert status["native_compact_trigger_bytes"] <= packet["usage_override_request_bytes"] < 1000000
         right = api("/api/packets/" + packet["id"] + "/token-window")
         assert right["input_tokens"] == USAGE["input_tokens"] and right["source"] == "upstream_response"
         assert post(request_body(kind="compaction")) == DELTA + sse(completed())
         custom = api("/api/settings", {"packet_size_protection_enabled": True, "budget_bytes": 700000})
         assert custom["native_compact_trigger_bytes"] == 670000
-        changed = post(request_body(text_bytes=1_324_000))
+        # ~682 KB at level 16, between the 700 KB and 800 KB budget triggers.
+        mid_size = request_body(text_bytes=1_360_000)
+        changed = post(mid_size)
         assert json.loads(changed[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]["usage"]["input_tokens"] == REPORTED_INPUT_TOKENS
         from tests.test_overflow_compaction import message
         items = [message(i, 140000) for i in range(18)]
@@ -102,15 +104,15 @@ def main():
             assert (packet["overflow_compaction_calls"] > 0) != cached
             assert packet["overflow_final_wire_bytes"] <= 700000
             assert packet["usage_override_request_bytes"] == packet["overflow_original_wire_bytes"] > 700000
-            assert packet["usage_override_trigger_bytes"] == 680000
+            assert packet["usage_override_trigger_bytes"] == custom["native_compact_trigger_bytes"]
             assert packet["upstream_usage"] == USAGE
             items.append(message("next", 100))
         custom = api("/api/settings", {"budget_bytes": 800000})
         assert custom["native_compact_trigger_bytes"] == 770000
-        assert post(request_body(text_bytes=1_324_000)) == DELTA + sse(completed())
+        assert post(mid_size) == DELTA + sse(completed())
         disabled = api("/api/settings", {"packet_size_protection_enabled": False, "budget_bytes": 600000})
         assert disabled["overflow_compaction_enabled"] is False and disabled["native_compact_trigger_enabled"] is False
-        assert post(request_body(text_bytes=1_324_000)) == DELTA + sse(completed())
+        assert post(mid_size) == DELTA + sse(completed())
         assert config.read_bytes() == config_before
         print(json.dumps({"packaged_usage_trigger": "ok", "version": status["version"],
                           "trigger_bytes": status["native_compact_trigger_bytes"],

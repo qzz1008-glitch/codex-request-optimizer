@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter, deque
 from copy import deepcopy
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import gzip
 import hashlib
 import json
@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 
-from .analyzer import JsonBytes, MAX_BODY, classify_request, decode_body, encode, thread_identity
+from .analyzer import MAX_BODY, RequestJson, classify_request, encode, thread_identity
 from .compression_policy import is_main_request
 from .transport import DEFAULT_ZSTD_LEVEL, PreparedRequest, prepare_request_info
 from .maintenance import SQLiteReclaimer
@@ -668,18 +668,15 @@ class OverflowCompactor:
 
     def prepare(self, original, original_encoding, body, headers, path, upstream,
                 compression, budget, compact, *, request_scope=None, zstd_level=DEFAULT_ZSTD_LEVEL,
-                progress=None, image_history=None):
-        if request_scope is None:
-            with self.request_scope() as scope:
-                return self._prepare(original, original_encoding, body, headers, path, upstream,
-                                      compression, budget, compact, scope, zstd_level, progress,
-                                      image_history)
-        return self._prepare(original, original_encoding, body, headers, path, upstream,
-                             compression, budget, compact, request_scope, zstd_level, progress,
-                             image_history)
+                progress=None, image_history=None, parsed=None):
+        context = self.request_scope() if request_scope is None else nullcontext(request_scope)
+        with context as scope:
+            return self._prepare(original, original_encoding, body, headers, path, upstream,
+                                 compression, budget, compact, scope, zstd_level, progress,
+                                 image_history, parsed)
 
     def _prepare(self, original, original_encoding, body, headers, path, upstream,
-                 compression, budget, compact, scope, zstd_level, progress, image_history):
+                 compression, budget, compact, scope, zstd_level, progress, image_history, parsed):
         """Return wire bytes/encoding/metrics; compact accepts the shared deadline.
 
         The original turn has NOT been sent. No inference retries occur here.
@@ -688,8 +685,8 @@ class OverflowCompactor:
         metrics = {"overflow_original_wire_bytes": len(original), "overflow_compaction_calls": 0,
                    "overflow_cache_hit": False, "overflow_cache_reset": False}
         try:
-            decoded = decode_body(body, next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity"))
-            value = json.loads(decoded)
+            parsed = RequestJson.for_body(body, headers, parsed)
+            decoded, value = parsed.decoded, parsed.value
             thread = thread_identity(headers, value)
         except Exception:
             if len(original) <= budget:
@@ -756,7 +753,7 @@ class OverflowCompactor:
                 metrics["overflow_cache_reset"] = True
             detail.update(resumed_covered_items=covered, resumable_covered_items=covered, stage="reassemble")
             current = replacement + items[covered:]
-            span = JsonBytes(decoded).spans["/input"]
+            span = parsed.index.spans["/input"]
 
             def wire(candidate):
                 changed = decoded[:span[0]] + encode(candidate) + decoded[span[1]:]

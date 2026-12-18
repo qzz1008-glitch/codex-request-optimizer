@@ -194,72 +194,22 @@ class UsageStreamTests(unittest.TestCase):
                 self.assertFalse(request_prediction(*args, threshold - 1, budget).direct)
                 self.assertTrue(request_prediction(*args, threshold, budget).direct)
 
-    def test_trend_reserves_one_percent_only_inside_the_window(self):
-        for projected, step, signal, threshold in (
-            (959_999, 90_000, False, None),
-            (960_000, 90_000, True, 960_000),
-            (960_000, 29_999, False, 960_001),
-            (968_999, 21_000, False, 969_000),
-            (969_000, 21_000, True, 969_000),
-            (970_000, 19_999, False, 970_001),
-            (979_999, 0, False, 980_000),
-            (980_000, 0, True, 980_000),
-        ):
-            with self.subTest(projected=projected, step=step):
-                calls = []
-                def history():
-                    calls.append(True)
-                    return (step,) * 3
-                prediction = UploadPrediction(projected - 100, 1_000_000, recent_steps=history)
-                prediction.output_bytes = 100
-                triggered, fields = prediction.finish({})
-                self.assertEqual(triggered, signal)
-                self.assertEqual(bool(calls), 960_000 <= projected < 980_000)
-                if threshold is not None:
-                    self.assertEqual(prediction.threshold, threshold)
-                if signal:
-                    self.assertEqual(fields["usage_override_trigger_bytes"], threshold)
-
-    def test_accelerating_outputs_and_insufficient_history(self):
-        # Recent growth jumped after two small turns. The three-turn average alone misses it.
-        p = UploadPrediction(949_529, 1_000_000, recent_steps=lambda: (31_932, 5_355, 9_790))
-        p.output_bytes = 26_279
-        signal, fields = p.finish({})
-        self.assertTrue(signal)
-        self.assertEqual(fields["predicted_wire_bytes"], 975_808)
-        self.assertEqual(fields["predicted_growth_bytes"], 29_106)
-        self.assertEqual(fields["predicted_following_wire_bytes"], 1_004_914)
-        self.assertEqual(fields["prediction_target_bytes"], 990_000)
-        self.assertEqual(fields["usage_override_trigger_bytes"], 960_894)
-        self.assertEqual(fields["usage_override_reason"], "trend")
-        for projected in (969_999, 970_000):
-            p = UploadPrediction(projected, 1_000_000, recent_steps=lambda: ())
-            signal, fields = p.finish({})
-            self.assertEqual(signal, projected >= 970_000)
-            self.assertNotIn("predicted_growth_bytes", fields)
-            self.assertEqual(fields["prediction_threshold_bytes"], 970_000)
-
-    def test_small_budget_and_upper_bound_never_need_a_history_lookup(self):
-        for budget, bound in ((100_000, 90_000), (200_000, 180_000), (1_000_000, 980_000)):
-            p = UploadPrediction(bound, budget, recent_steps=lambda: self.fail("unneeded history"))
-            self.assertTrue(p.direct)
-            with patch("packet_inspector.usage_trigger.encode", side_effect=AssertionError):
-                p.observe({"type": "message"})
-                signal, fields = p.finish(completed()["response"])
-            self.assertTrue(signal)
-            self.assertEqual(fields["usage_override_trigger_bytes"], bound)
-
-    def test_step_from_response_and_tool_allowance_counts_once(self):
+    def test_projection_uses_one_threshold_and_counts_tool_allowance_once(self):
         item = {"type": "function_call", "name": "probe", "arguments": "{}"}
-        current = 965_000 - len(encode(item)) - 1 - 800
-        prediction = UploadPrediction(current, 1_000_000, recent_steps=lambda: (25_000,) * 3)
-        prediction.observe(item)
-        signal, fields = prediction.finish({"output": [item]})
-        self.assertTrue(signal)
-        self.assertEqual(fields["predicted_wire_bytes"], 965_000)
-        self.assertEqual(fields["predicted_following_wire_bytes"], 990_000)
-        self.assertEqual(fields["prediction_threshold_bytes"], 965_000)
-        self.assertEqual(fields["usage_override_reason"], "trend")
+        for budget, threshold in ((100_000, 90_000), (300_000, 270_000), (1_000_000, 970_000)):
+            for projected in (threshold - 1, threshold, threshold + 1):
+                with self.subTest(budget=budget, projected=projected):
+                    current = projected - len(encode(item)) - 1 - 800
+                    prediction = UploadPrediction(current, budget)
+                    prediction.observe(item)
+                    signal, fields = prediction.finish({"output": [item]})
+                    self.assertEqual(signal, projected >= threshold)
+                    self.assertEqual(fields["predicted_wire_bytes"], projected)
+                    self.assertEqual(fields["predicted_tool_reserve_bytes"], 800)
+                    self.assertNotIn("predicted_growth_bytes", fields)
+                    if signal:
+                        self.assertEqual(fields["usage_override_trigger_bytes"], threshold)
+                        self.assertEqual(fields["usage_override_reason"], "next")
 
     def test_oversized_auxiliary_requests_never_signal_compaction(self):
         for kind in ("prewarm", "memory", "compaction"):
@@ -559,13 +509,13 @@ class UsageRelayTests(unittest.TestCase):
         self.assertEqual(packet["predicted_wire_bytes"], len(raw) + 1 + len(encode(self.up.output_items[0])))
         self.assertEqual(response["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
 
-    def test_relay_uses_recent_wire_sizes_with_or_without_request_details(self):
+    def test_history_growth_and_detail_retention_cannot_change_the_threshold(self):
         self.server.settings.update(auto_detect_providers=True, zstd_enabled=True,
                                     zstd_level=1, budget_bytes=1_000_000)
         self.up.output_items = []
         for thread, details, lengths, signal in (
-            ("fast-growth", 0, (1_640_000, 1_740_000, 1_840_000, 1_925_000), True),
-            ("slow-growth", 20, (1_910_000, 1_920_000, 1_930_000, 1_940_000), False),
+            ("fast-growth", 0, (1_640_000, 1_740_000, 1_840_000, 1_925_000), False),
+            ("slow-growth", 20, (1_910_000, 1_920_000, 1_930_000, 1_950_000), True),
         ):
             self.server.store.max_detail_count = details
             for size in lengths:
@@ -576,12 +526,42 @@ class UsageRelayTests(unittest.TestCase):
                 finally:
                     client.close()
             packet = self.server.store.list(limit=1)[0]
-            self.assertEqual(packet["prediction_threshold_bytes"], 960_000 if signal else 980_000)
-            self.assertEqual(packet["predicted_following_wire_bytes"] >= 1_000_000, signal)
-            self.assertEqual(packet["predicted_wire_bytes"] < 970_000, signal)
+            self.assertEqual(packet["transport_wire_bytes"] >= 970_000, signal)
+            self.assertNotIn("predicted_following_wire_bytes", packet)
+            if signal:
+                self.assertEqual(packet["usage_override_trigger_bytes"], 970_000)
             self.assertEqual(packet["upstream_usage"], USAGE)
             self.assertEqual(response["usage"]["input_tokens"],
                              REPORTED_INPUT_TOKENS if signal else USAGE["input_tokens"])
+
+    def test_relay_calibrates_only_after_replacement_with_summary_only_storage(self):
+        from tests.test_overflow_compaction import make_body, message
+        store = self.server.store
+        self.server.settings.update(budget_bytes=100_000, zstd_enabled=False)
+        store.max_detail_count = 0
+        items = [message(i, 30_000) for i in range(8)]
+        with patch.object(store, "_input_estimate", wraps=store._input_estimate) as estimate:
+            for count in (1, 8):
+                client, response = self.post(make_body(items[:count]))
+                try:
+                    self.assertEqual(response.status, 200)
+                    response.read()
+                finally:
+                    client.close()
+                packet = store.list(limit=1)[0]
+                self.assertTrue(packet["details_evicted"])
+                self.assertNotIn("estimate_body", packet)
+                basis = packet["request_token_estimate"]
+                if count == 1:
+                    estimate.assert_not_called()
+                    anchor = packet["id"]
+                    previous = basis["coarse_input_tokens"]
+                else:
+                    estimate.assert_called_once()
+                    self.assertGreater(packet["overflow_compaction_calls"], 0)
+                    self.assertEqual(basis["basis_packet_id"], anchor)
+                    self.assertEqual(basis["input_tokens"],
+                                     USAGE["input_tokens"] + basis["coarse_input_tokens"] - previous)
 
     def test_fixed_mode_signals_on_first_overflow_and_on_reuse(self):
         from tests.test_overflow_compaction import message
@@ -605,7 +585,7 @@ class UsageRelayTests(unittest.TestCase):
             self.assertEqual(packet["overflow_cache_hit"], cached)
             self.assertEqual(packet["overflow_compaction_calls"] > 0, not cached)
             self.assertEqual(packet["usage_override_request_bytes"], packet["overflow_original_wire_bytes"])
-            self.assertEqual(packet["usage_override_trigger_bytes"], 680000)
+            self.assertEqual(packet["usage_override_trigger_bytes"], 670000)
             self.assertTrue(packet["usage_override_applied"])
             self.assertEqual(packet["upstream_usage"], USAGE)
             items.append(message("next", 100))

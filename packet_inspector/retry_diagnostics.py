@@ -160,6 +160,20 @@ class RetryJournal:
         return [{key: value for key, value in json.loads(row[0]).items() if key != "events"} for row in rows]
 
 
+def _buffer_until_finish(event, fields):
+    """Keep normal progress in memory. Persist errors and retry decisions immediately."""
+    if fields.get("capacity") or fields.get("error_code") or fields.get("error_type"):
+        return False
+    if event == "attempt_started":
+        return fields.get("attempt") == 1
+    if event in {"response_headers", "downstream_headers_sent"}:
+        status = fields.get("status")
+        return isinstance(status, int) and 200 <= status < 300
+    if event == "terminal":
+        return fields.get("event_type") == "response.completed"
+    return event in {"downstream_first_bytes_sent", "first_output", "unclassified_event"}
+
+
 class RetryTrace:
     def __init__(self, journal, *, packet_id, session_id, endpoint, enabled, eligible, max_retries, on_summary,
                  bad_request_enabled=False, bad_request_max_retries=3):
@@ -243,6 +257,8 @@ class RetryTrace:
             d["stop_reason"] = "client_disconnected" if cancelled else "upstream_exception"
         if fields.get("capacity"):
             d["capacity_error_seen"] = d["final_capacity_error"] = True
+        if _buffer_until_finish(event, safe):
+            return
         self.saved = self.journal.save(d)
         if self.on_summary:
             try:

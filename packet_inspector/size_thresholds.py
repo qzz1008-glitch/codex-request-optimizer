@@ -5,24 +5,15 @@ from typing import NamedTuple
 SMALL_BUDGET_BYTES = 100_000
 DEFAULT_BUDGET_BYTES = 1_000_000
 MIN_BUDGET_BYTES = 50_001
-EARLY_RESERVE = 40_000
-LATE_RESERVE = 20_000
+MAX_PREDICTION_RESERVE = 30_000
 
 
 class SizeThresholds(NamedTuple):
     image_target: int
     compact_image_limit: int
     overflow_target: int
-    prediction_bounds: tuple[int, int]
-    prediction_default: int
-    prediction_target: int
+    prediction_threshold: int
     tool_reserve_limit: int
-
-    def trigger(self, growth_bytes=None):
-        if growth_bytes is None:
-            return self.prediction_default
-        lower, upper = self.prediction_bounds
-        return min(upper, max(lower, self.prediction_target - growth_bytes))
 
     def tool_reserve(self, calls):
         return min(self.tool_reserve_limit, 800 * calls)
@@ -49,16 +40,10 @@ def thresholds_for(budget_bytes):
         image = _small_budget_threshold(budget_bytes, 80, 95)
         overflow = _small_budget_threshold(budget_bytes, 90, 95)
 
-    # Use the midpoint of the reserves before applying the small-budget cap.
-    def line(reserve):
-        return budget_bytes - min(budget_bytes // 10, reserve)
-
     return SizeThresholds(
         image_target=image,
         compact_image_limit=budget_bytes // 2,
         overflow_target=overflow,
-        prediction_bounds=(line(EARLY_RESERVE), line(LATE_RESERVE)),
-        prediction_default=line((EARLY_RESERVE + LATE_RESERVE) // 2),
-        prediction_target=budget_bytes - min(budget_bytes // 100, 10_000),
+        prediction_threshold=budget_bytes - min(budget_bytes // 10, MAX_PREDICTION_RESERVE),
         tool_reserve_limit=budget_bytes // 20,
     )
