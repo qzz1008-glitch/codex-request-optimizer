@@ -60,7 +60,7 @@ from .proxy_settings import MAX_PROXY_SETTINGS_BYTES, ProxySettings, SelectedPro
 from .proxy_test import ProxyTester
 from .loopback_proxy import repair_loopback_proxy
 from .size_thresholds import DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES, compression_target, trigger_threshold
-from .usage_trigger import raw_chunks, request_size as usage_trigger_size
+from .usage_trigger import raw_chunks, request_prediction
 from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
                        remaining_compaction_time)
 from .image_config import LEGACY_IMAGE_WORKER_HEADER, cleanup_retired_tool, retire_image_tool, retirement_pending
@@ -1762,7 +1762,7 @@ class Handler(BaseHTTPRequestHandler):
                           if local_upstream else self.server.egress.outgoing(own_request=True))
         # urllib preserves content bytes, does not decompress responses, and
         # uses the selected outbound proxy. Redirects and inference retries are disabled.
-        trigger_size = None
+        prediction = None
         applied_zstd_level = None
         overflow_progress = None
         overflow_meta = {}
@@ -1896,11 +1896,11 @@ class Handler(BaseHTTPRequestHandler):
                 next_phase = self.server.compression_policy.finish(auto_key, auto_decision, first_wire_bytes, budget)
                 update(relay_auto_zstd_next_phase=next_phase)
             if check_overflow:
-                # Predict from the actual transport packet before a prefix is
-                # substituted. A shortened turn still needs native compaction.
-                if overflow_progress or not auto_zstd_level or last_attempted_level == AUTO_ZSTD_HIGH_LEVEL:
-                    trigger_size = usage_trigger_size(body, dict(self.headers.items()), self.command, suffix,
-                                                      len(outbound_body), budget)
+                # Use the selected wire encoding, not a discarded compression trial.
+                # Actual overflow independently requires a native compaction signal.
+                if overflow_progress or not auto_zstd_level or applied_zstd_level == AUTO_ZSTD_HIGH_LEVEL:
+                    prediction = request_prediction(body, self.headers, self.command, suffix,
+                        len(outbound_body), budget, encoding=outbound_encoding, meta=capture_meta)
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
@@ -1908,9 +1908,10 @@ class Handler(BaseHTTPRequestHandler):
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
                 applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)
-                if trigger_size is not None:
-                    update(usage_override_request_bytes=trigger_size,
-                           usage_override_trigger_bytes=trigger_threshold(budget))
+                if prediction and prediction.direct:
+                    update(usage_override_request_bytes=prediction.current,
+                           usage_override_trigger_bytes=prediction.threshold,
+                           usage_override_reason="current")
         except ImageIsolationFailure as exc:
             self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, exc.status, packet_id)
             preparation_failed(exc.code, exc.status)
@@ -1965,7 +1966,7 @@ class Handler(BaseHTTPRequestHandler):
                                                        capacity_retry_diagnostic=summary))
             except Exception as exc:
                 self.server.retry_journal._error(exc)
-        if capacity_retry or bad_request_retry_enabled or trigger_size is not None:
+        if capacity_retry or bad_request_retry_enabled or prediction is not None:
             headers = {key: value for key, value in headers.items() if key.lower() != "accept-encoding"}
             headers["Accept-Encoding"] = "identity"
         request = Request(upstream + suffix,
@@ -2035,7 +2036,7 @@ class Handler(BaseHTTPRequestHandler):
                 if packet_id:
                     # None follows the packet retention limit. Only zero disables details.
                     response_summary = ResponseSummary(response, keep_detail=self.server.store.max_detail_count != 0)
-                usage_stream = NativeRetryStream(response, update, rewrite_usage=trigger_size is not None,
+                usage_stream = NativeRetryStream(response, update, prediction=prediction,
                                                 policy=native_policy, on_event=diagnostic.record if diagnostic else None) if observe_usage else None
                 rewrite_response = bool(getattr(response, "changed", False) or (
                     usage_stream is not None and usage_stream.enabled and usage_stream.rewrite_response))

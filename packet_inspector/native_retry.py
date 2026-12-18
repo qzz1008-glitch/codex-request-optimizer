@@ -70,10 +70,10 @@ def advise(payload, seconds, headers, record):
 
 class NativeRetryStream(UsageStream):
     """Rewrite one bounded SSE event at a time, including errors after output."""
-    def __init__(self, response, record, *, rewrite_usage=False, policy=None, on_event=None):
-        super().__init__(response, record, rewrite=rewrite_usage)
+    def __init__(self, response, record, *, prediction=None, policy=None, on_event=None):
+        super().__init__(response, record, rewrite=prediction is not None, prediction=prediction)
         self.policy, self.on_event = policy, on_event
-        self.rewrite_response = rewrite_usage or policy is not None
+        self.rewrite_response = self.rewrite_usage or policy is not None
 
     def _rewrite(self, value, event=False):
         changed = super()._rewrite(value, event=event)
