@@ -20,7 +20,7 @@ from packet_inspector.image_config import LEGACY_IMAGE_WORKER_HEADER
 from packet_inspector.image_cache import ImagePreparationError
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import InputImage, read_image
-from packet_inspector.image_webp import _Plan, compress
+from packet_inspector.image_webp import DEFAULT_DIRECT_BYTES, _Plan, compress
 from tests import test_packet_inspector as fixtures
 
 
@@ -311,8 +311,8 @@ class ImageRelayTests(unittest.TestCase):
         restore = {}
         if not self.server.settings["image_lossy_compression_enabled"]:
             restore["image_lossy_compression_enabled"] = True
-        if self.server.settings["image_direct_limit_bytes"] != 100_000:
-            restore["image_direct_limit_bytes"] = 100_000
+        if self.server.settings["image_direct_limit_bytes"] != DEFAULT_DIRECT_BYTES:
+            restore["image_direct_limit_bytes"] = DEFAULT_DIRECT_BYTES
         if self.server.settings["image_save_dir"]:
             restore["image_save_dir"] = ""
         if restore:

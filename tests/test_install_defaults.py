@@ -40,7 +40,7 @@ class InstallationSettingsTests(unittest.TestCase):
         self.assertIsNone(server.store.max_detail_count)
         self.assertNotIn("image_isolation_enabled", status)
         self.assertIs(status["image_lossy_compression_enabled"], True)
-        self.assertEqual(status["image_direct_limit_bytes"], 100_000)
+        self.assertEqual(status["image_direct_limit_bytes"], 50_000)
         for key in ("packet_size_protection_enabled",
                     "capacity_retry_enabled", "start_on_login"):
             self.assertIs(status[key], False, key)

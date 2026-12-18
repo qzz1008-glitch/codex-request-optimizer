@@ -217,7 +217,7 @@ class ImageUploadTests(unittest.TestCase):
                                 ({"image_zstd_level":12, "image_direct_limit_bytes":20_000},True),
                                 ({"image_zstd_level":22,"zstd_level":11,"packet_size_protection_enabled":True,
                                   "auto_image_zstd_level_enabled":True},True),
-                                ({"image_lossy_compression_enabled":False,"image_direct_limit_bytes":50_000},False),
+                                ({"image_lossy_compression_enabled":False,"image_direct_limit_bytes":100_000},False),
                                 ({"image_lossy_compression_enabled":"true"},False),
                                 ({"image_lossy_compression_enabled":True},True)):
             with self.subTest(saved=saved), tempfile.TemporaryDirectory() as directory:
@@ -235,7 +235,7 @@ class ImageUploadTests(unittest.TestCase):
                                      "image_upload_optimization_enabled"):
                             self.assertNotIn(name, record)
                         self.assertIs(record["image_lossy_compression_enabled"], expected)
-                        self.assertEqual(record["image_direct_limit_bytes"], saved.get("image_direct_limit_bytes",100_000))
+                        self.assertEqual(record["image_direct_limit_bytes"], saved.get("image_direct_limit_bytes",50_000))
                         self.assertEqual(record["zstd_level"],saved.get("zstd_level",3))
                         self.assertEqual(record["packet_size_protection_enabled"],saved.get("packet_size_protection_enabled",False))
 

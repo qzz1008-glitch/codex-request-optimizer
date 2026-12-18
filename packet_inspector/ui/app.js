@@ -2148,7 +2148,7 @@ function fillImageTarget() {
   const s=state.status;
   const lossy=$("image-lossy-compression"),imageLimit=$("image-direct-limit");
   if(!settingsEditing)lossy.checked=s.image_lossy_compression_enabled!==false;
-  if(!settingsEditing||!lossy.checked)imageLimit.value=(s.image_direct_limit_bytes||100000)/1000;
+  if(!settingsEditing||!lossy.checked)imageLimit.value=s.image_direct_limit_bytes>0?s.image_direct_limit_bytes/1000:imageLimit.defaultValue;
   lossy.disabled=settingsSaving;
   imageLimit.disabled=settingsSaving||!lossy.checked;
   const migration=$("image-migration-message");

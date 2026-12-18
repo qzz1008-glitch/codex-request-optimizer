@@ -8,7 +8,7 @@ from PIL import Image, ImageChops
 
 from .image_cache import ImagePreparationError
 
-DEFAULT_DIRECT_BYTES = 100_000
+DEFAULT_DIRECT_BYTES = 50_000
 WEBP_MAX_SIDE = 16_383
 _CONTAINER_ALLOWANCE = 200
 

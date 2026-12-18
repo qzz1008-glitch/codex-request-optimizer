@@ -63,13 +63,13 @@ class ConfigurationUpgradeTests(unittest.TestCase):
         self.assertFalse(tool_directory(self.config).exists())
 
     def test_upgrade_restores_native_before_handover_and_notifies_after_commit(self):
-        self.legacy()
+        self.legacy(target=100_000)
         candidate = self.server(worker_id="a"*32)
         self.assertIn("isolated_vision", self.config.read_text())
         with configuration_upgrade(self.data, self.config):
             candidate.worker_control({"action":"upgrade_prepare"})
             self.assertFalse(candidate.image_migration_error)
-            self.assertEqual(candidate.settings["image_direct_limit_bytes"],50000)
+            self.assertEqual(candidate.settings["image_direct_limit_bytes"],100_000)
             self.assertTrue(candidate.settings["image_lossy_compression_enabled"])
             self.assertNotIn("image_analysis_mode",candidate.settings)
             doc = tomllib.loads(self.config.read_text())
@@ -107,7 +107,7 @@ class ConfigurationUpgradeTests(unittest.TestCase):
     def test_manual_upgrade_starts_native_and_replaces_zero_target(self):
         self.legacy(target=0)
         server=self.server()
-        self.assertEqual(server.settings["image_direct_limit_bytes"],100000)
+        self.assertEqual(server.settings["image_direct_limit_bytes"],50_000)
         self.assertTrue(server.settings["image_lossy_compression_enabled"])
         self.assertNotIn("isolated_vision",self.config.read_text())
         self.assertNotIn("view_image",self.config.read_text())

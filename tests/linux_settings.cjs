@@ -16,7 +16,7 @@ let browser,cases=0;
   await page.addScriptTag({content:source.slice(0,source.indexOf('globalThis.InspectorConnections ='))});
   await page.evaluate(()=>{
     window.$=id=>document.getElementById(id);window.settingsSaving=false;window.settingsEditing=false;
-    window.state={status:{image_direct_limit_bytes:100000}};
+    window.state={status:{}};
     Object.assign(window,{linkSaving:false,settingsLanguage:null,settingsBaseline:null,settingsRevision:0,contextSettings:null,
       imageSaves:[],imageRestarts:null});
     window.storageLimitSettings=()=>({toBackend:value=>Number(value)*1000000});
@@ -56,7 +56,7 @@ let browser,cases=0;
     assert.equal(await lossy.isChecked(),true);
     assert.equal(await directLimit.isDisabled(),false);
     assert.equal(await page.locator('#image-lossy-label').innerText(),lang==='zh'?'有损压缩':'Lossy compression');
-    assert.equal(await directLimit.inputValue(),'100');
+    assert.equal(await directLimit.inputValue(),'50');
     assert.equal(await page.locator('#image-direct-limit-label').innerText(),lang==='zh'?'大小阈值':'Size threshold');
     assert.match(await page.locator('#image-lossy-hint').innerText(),/WebP/);
     cases++;
@@ -74,6 +74,8 @@ let browser,cases=0;
   assert.equal(await page.locator('#updates-install').isDisabled(),false);
   assert.equal(await page.locator('#updates-install').getAttribute('aria-label'),'Install update');cases++;
   await go('compression');
+  await page.evaluate(()=>{state.status.image_direct_limit_bytes=100000;fillImageTarget();});
+  assert.equal(await directLimit.inputValue(),'100','Keep the previously saved image limit');
   await page.evaluate(()=>{settingsBaseline=readSettingsDraft();settingsEditing=true;});
   assert(await lossy.isChecked());
   assert(await directLimit.isEnabled());
