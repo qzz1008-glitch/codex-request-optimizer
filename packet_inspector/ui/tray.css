@@ -27,6 +27,13 @@ body{width:max(var(--tray-width),var(--tray-min-width,0px));background:var(--tra
 .tray-panel{padding:8px;border:1px solid var(--tray-line,#e8ebef);border-radius:12px;background:var(--tray-surface,#fff);user-select:none}
 .tray-heading{display:flex;align-items:center;gap:8px;min-height:28px;padding:2px 12px;font-size:12px;font-weight:600;line-height:18px}
 .tray-heading:has(#tray-error:not([hidden])) #tray-status{display:none}
+.tray-heading:has(#tray-status progress):has(#tray-error[hidden]) .status-dot{display:none}
+#tray-status progress{appearance:none;display:block;width:14px;height:14px;border:2px solid var(--tray-line,#e3e7ed);border-top-color:var(--tray-muted);border-radius:50%;background:none;animation:tray-appear .12s ease-out .15s backwards,tray-loading .85s linear infinite}
+#tray-status progress::-webkit-progress-bar{background:none}
+@keyframes tray-appear{from{opacity:0}to{opacity:1}}
+@keyframes tray-loading{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){#tray-status progress{animation-duration:0s,6s}}
+@media(forced-colors:active){#tray-status progress{forced-color-adjust:none;border-color:CanvasText;border-top-color:Canvas}}
 .tray-heading:has(#tray-error:not([hidden])) .status-dot{background:var(--tray-error,#bc3d37);box-shadow:none}
 #tray-error{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--tray-error,#bc3d37);font-size:11px;font-weight:400}
 .status-dot{width:7px;height:7px;flex:none;border-radius:50%;background:var(--tray-neutral,#a6aeb9)}

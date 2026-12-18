@@ -33,6 +33,7 @@ function fixture() {
     breakdownComparison:null,expandedBreakdownRows:new Set(),isToolSearch:()=>false,
   };
   vm.createContext(context);
+  vm.runInContext(extract('function showLoading(','function setText('),context);
   vm.runInContext(extract('function requestTextMessages(','function copyRequestBody('),context);
   vm.runInContext(extract('function requestTextSearchHits(','async function searchBody('),context);
   vm.runInContext(extract('async function loadTree(path)','async function goPath(path)'),context);

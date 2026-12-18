@@ -827,6 +827,14 @@ const timestampFormat = new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"n
 const names = uiI18n.labels({"message:user":"用户消息","message:assistant":"助手消息","message:developer":"开发者指令","message:system":"系统指令",reasoning:"推理（含密文）",function_call_output:"函数工具返回",custom_tool_call_output:"自定义工具返回",function_call:"函数工具调用",custom_tool_call:"自定义工具调用",additional_tools:"增量工具目录",tool_definition:"工具定义",compaction_trigger:"压缩触发项",compaction:"压缩状态",context_compaction:"压缩内容"});
 const states = uiI18n.labels({captured:"待响应",streaming:"响应中",complete:"完成",client_disconnected:"客户端断开",relay_error:"转发失败",interrupted:"进程中断"});
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
+function showLoading(container,label) {
+  const name=t(label),current=container.firstElementChild;
+  // Preserve the animation and its delay across refreshes of the same pending view.
+  if(current?.classList.contains("loading-spinner")&&current.getAttribute("aria-label")===name)return;
+  const spinner=el("progress","loading-spinner",name);
+  spinner.setAttribute("aria-label",name);
+  container.replaceChildren(spinner);
+}
 function setText(node,text) {if(node.textContent!==String(text))node.textContent=text;}
 function renderNodeKey(node) {
   if(node.nodeType!==Node.ELEMENT_NODE)return null;
@@ -1326,7 +1334,7 @@ function prepareSessionMotion(list,items,fragment) {
 }
 function renderSessions() {
   const list=$("session-list");
-  if(!state.status)return;
+  if(!state.status&&!document.body.dataset.desktopStartup)return;
   const trends=$("records-view").dataset.view==="trends";
   const groups=sessionGroups().filter(group=>!trends||group.thread_id!==OTHER_SESSION_GROUP);
   const summaries=new Map(groups.map(group=>[group.thread_id,group])),connections=sessionConnections(groups,state.filters.thread);
@@ -1396,9 +1404,7 @@ function renderSessions() {
   if(!fragment.childElementCount) {
     if(!sessionMetadataAt) {
       fragment.classList.add("session-loading");
-      const spinner=el("span","session-spinner");spinner.setAttribute("aria-hidden","true");
-      const status=el("span","sr-only",t("加载中…"));status.setAttribute("role","status");
-      fragment.append(spinner,status);
+      showLoading(fragment,"正在加载会话…");
     } else {
       const empty=el("p","session-empty",query?t("未找到匹配的会话"):t("暂无会话"));
       empty.setAttribute("role","status");fragment.append(empty);
@@ -1441,7 +1447,7 @@ async function selectSession(value,targetId=null) {
   state.detailRequest++;
   state.selected=null;state.detail=null;state.detailVersion="";state.text=null;
   breakdownComparison=null;expandedBreakdownRows.clear();
-  requestBodyCache=null;requestBodyView=null;requestBodySequence++;clearJsonFocus();clearJsonActions();
+  requestBodyCache=null;requestBodyView=null;beginBodyQuery();clearJsonFocus();clearJsonActions();
   state.packets=[];state.older=false;state.canLoadMore=false;state.canLoadPrevious=false;state.listRevision=null;
   $("packet-detail").hidden=true;$("empty-state").hidden=false;
   $("packet-list").scrollTop=0;
@@ -1762,10 +1768,13 @@ function refreshTokenSort() {
   state.canLoadMore=start+state.packets.length<sorted.length;
   renderList();
 }
+function renderListLoading(visible) {
+  const status=$("list-loading");
+  status.hidden=!visible;
+  if(visible)showLoading(status,state.sort==="input_tokens"?"正在读取输入 Token…":"正在加载更多记录…");
+}
 function renderTokenSortLoading() {
-  if(state.sort!=="input_tokens")return;
-  $("list-loading").hidden=!state.listController && !tokenSortCache?.loading;
-  $("list-loading").textContent=t("正在读取输入 Token…");
+  if(state.sort==="input_tokens")renderListLoading(!!state.listController||!!tokenSortCache?.loading);
 }
 function tokenSortExpiry(cache) {
   cache.expires=Infinity;
@@ -1941,8 +1950,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
   if(!append && !background)list.scrollTop=0;
   list.setAttribute("aria-busy","true");
   renderListEmpty();
-  $("list-loading").hidden=!append && state.sort!=="input_tokens";
-  $("list-loading").textContent=t(state.sort==="input_tokens"?"正在读取输入 Token…":"正在加载更多记录…");
+  renderListLoading(append||state.sort==="input_tokens");
   let loaded=false;
   const revision=state.status?.storage.revision;
   const q=new URLSearchParams({limit:String(packetPageSize),sort:state.sort,direction:state.direction});
@@ -3325,7 +3333,7 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
     cancelTokenRead();tokenWindow=null;
     state.selected=null;state.detail=null;state.detailVersion="";state.text=null;
     breakdownComparison=null;expandedBreakdownRows.clear();
-    requestBodyCache=null;requestBodyView=null;requestBodySequence++;clearJsonFocus();clearJsonActions();
+    requestBodyCache=null;requestBodyView=null;beginBodyQuery();clearJsonFocus();clearJsonActions();
     $("packet-detail").hidden=true;$("empty-state").hidden=false;renderList();return;
   }
   if(requestId!==state.detailRequest || (refresh && state.selected!==id) || (expectedListRequest!==null && expectedListRequest!==state.listRequest)) return;
@@ -4029,6 +4037,11 @@ function setRequestBodyActions(view,showText) {
   requestBodyExportUrl=URL.createObjectURL(new Blob([text],{type}));
   exportLink.href=requestBodyExportUrl;exportLink.download="codex-request-"+view.id+"."+extension;
 }
+function beginBodyQuery() {
+  clearTimeout(treeQueryTimer);
+  $("body-search-loading").hidden=true;
+  return ++requestBodySequence;
+}
 function clearJsonActions() {
   clearRequestBodyExport();
   $("json-actions").hidden=true;
@@ -4080,7 +4093,9 @@ function requestBodyData(id) {
 async function ensureJsonView(id,sequence) {
   if(state.detail?.id===id&&state.detail.details_evicted)throw new Error("请求详情已回收，仅保留基本信息。");
   if(requestBodyView?.id===id&&requestBodyView.language===uiI18n.language)return requestBodyView;
-  const root=$("json-tree");root.textContent=t("加载中…");requestBodyView=null;clearJsonFocus();clearJsonActions();
+  const root=$("json-tree");
+  showLoading(root,"正在加载请求正文…");
+  requestBodyView=null;clearJsonFocus();clearJsonActions();
   const {body,sourceSizes,reasoningEncryptedBytes}=await requestBodyData(id);
   if(state.selected!==id||sequence!==requestBodySequence)return null;
   const nodes=new Map(),node=jsonValueNode(body,null,false,true,"",nodes);
@@ -4113,9 +4128,8 @@ function focusJsonPath(view,path) {
   focusRequestBodyLine($("json-tree"),node.jsonLine||node);
 }
 async function loadTree(path) {
-  clearTimeout(treeQueryTimer);
   if(!state.selected)return;
-  const id=state.selected, sequence=++requestBodySequence;
+  const id=state.selected,sequence=beginBodyQuery();
   state.path=path;$("tree-query").value=path;$("body-results").hidden=true;
   $("request-body-view").hidden=false;clearJsonFocus();
   $("tree-query").disabled=!!state.detail?.details_evicted;
@@ -4130,22 +4144,22 @@ async function loadTree(path) {
     else {$("json-tree").scrollTop=0;$("json-tree").scrollLeft=0;}
   } catch(error) {
     if(state.selected===id&&sequence===requestBodySequence) {
+      if(!requestBodyView)$("json-tree").replaceChildren();
       fail(error);
-      if(!requestBodyView)$("json-tree").textContent="";
     }
   }
 }
 async function goPath(path) {setRequestBodyTextMode(false);showTab("tree");await loadTree(path);}
 async function switchRequestBodyTextMode(enabled) {
   if(enabled===requestBodyTextMode)return;
-  clearTimeout(treeQueryTimer);requestBodySequence++;
+  beginBodyQuery();
   setRequestBodyTextMode(enabled);
   const query=$("tree-query").value.trim();
   if(query&&!query.startsWith("/"))await searchBody(query);
   else $("body-results").hidden=true;
 }
 function scheduleTreeQuery(event) {
-  clearTimeout(treeQueryTimer);requestBodySequence++;
+  beginBodyQuery();
   $("body-results").hidden=true;clearJsonFocus();
   if(event.isComposing||!state.selected)return;
   if(!$("tree-query").value.trim()) {submitTreeQuery().catch(fail);return;}
@@ -4159,7 +4173,7 @@ async function submitTreeQuery() {
     await goPath(query);
   } else if(!query) {
     $("body-results").hidden=true;clearJsonFocus();
-    if(!requestBodyTextMode)await loadTree("");
+    if(!requestBodyTextMode||requestBodyView?.id!==state.selected)await loadTree("");
   } else await searchBody(query);
 }
 function requestTextSearchHits(messages,query) {
@@ -4185,12 +4199,13 @@ function requestTextSearchHits(messages,query) {
   return hits;
 }
 async function searchBody(query,focusFirst=true) {
-  const id=state.selected,sequence=++requestBodySequence,root=$("body-results"),textMode=requestBodyTextMode;
+  const id=state.selected,sequence=beginBodyQuery(),root=$("body-results"),textMode=requestBodyTextMode;
+  const loading=$("body-search-loading");
   $("request-body-view").hidden=false;
   if(focusFirst)clearJsonFocus();
   try {
     const pending=ensureJsonView(id,sequence);
-    root.hidden=false;root.replaceChildren(el("small","muted",t("加载中…")));
+    root.hidden=true;loading.hidden=textMode;
     const [view,jsonHits]=await Promise.all([pending,textMode?null:api("/api/packets/"+id+"/search?q="+encodeURIComponent(query))]);
     if(!view||state.selected!==id||sequence!==requestBodySequence||$("tree-query").value.trim()!==query)return;
     const results=textMode?requestTextSearchHits(view.messages,query):jsonHits;
@@ -4207,15 +4222,19 @@ async function searchBody(query,focusFirst=true) {
       const n=el("div","search-hit");
       n.append(link(hit.label||hit.path||t("根节点"),()=>jump(hit)),el("p","",hit.preview));root.append(n);
     }
+    root.hidden=false;
     if(results.length&&focusFirst) {
       if(textMode)jump(results[0]);
       else {state.path=results[0].path||"";focusJsonPath(view,state.path);}
     }
   } catch(error) {
     if(state.selected===id&&sequence===requestBodySequence) {
-      root.hidden=true;fail(error);
-      if(!requestBodyView)$("json-tree").textContent="";
+      root.hidden=true;
+      if(!requestBodyView)$("json-tree").replaceChildren();
+      fail(error);
     }
+  } finally {
+    if(sequence===requestBodySequence)loading.hidden=true;
   }
 }
 function reasoningItemCiphertextBytes(item) {
@@ -4453,6 +4472,7 @@ function bindImagePreview(dialog) {
         image.remove();
       }
       pane.image=null;
+      pane.status.replaceChildren();pane.status.hidden=true;
       stage.tabIndex=-1;
       stage.removeAttribute("data-pannable");
     }
@@ -4521,7 +4541,7 @@ function bindImagePreview(dialog) {
 
   function load(pane,label,url,error) {
     const {stage,status}=pane;
-    status.hidden=false;status.textContent=t("正在加载图片…");
+    status.hidden=false;showLoading(status,"正在加载图片…");
     const next=el("img");next.alt=label;next.hidden=true;next.draggable=false;
     function showResult(message) {
       if(!dialog.open||pane.image!==next)return;
@@ -4649,7 +4669,7 @@ async function setInterfaceLanguage(language,{persist=true}={}) {
     if($("exit-confirm-dialog").open)renderExitRequest();
     if(state.detail) {
       showTab(state.tab);renderOverview(state.detail);renderHeaders(state.detail);
-      const selected=state.selected, path=state.path, query=$("tree-query").value, searchVisible=!$("body-results").hidden;
+      const selected=state.selected, path=state.path, query=$("tree-query").value, searchVisible=!$("body-results").hidden||!$("body-search-loading").hidden;
       await loadTree(path);
       if(revision!==interfaceLanguageRevision)return;
       if(state.selected===selected && state.path===path && $("tree-query").value===path) {
@@ -5613,7 +5633,8 @@ class TokenTrendView {
     for(const [id,layer] of chart.layers)if(!visible.has(id)){layer.node.remove();chart.layers.delete(id);}
     chart.empty.hidden=known;
     const missingWindow=!this.packets.size||!this.covers(this.loadedBounds,model.view);
-    chart.empty.textContent=t(model.waiting?"正在加载趋势…":this.error&&missingWindow?"暂时无法加载趋势，请稍后重试":!model.matched.length?(this.query?"没有匹配的会话":"此时间范围内没有请求"):chart.key==="size"?"暂无可确认的请求大小":"暂无可确认的 Token 用量");
+    if(model.waiting&&!known)showLoading(chart.empty,"正在加载趋势…");
+    else chart.empty.textContent=t(this.error&&missingWindow?"暂时无法加载趋势，请稍后重试":!model.matched.length?(this.query?"没有匹配的会话":"此时间范围内没有请求"):chart.key==="size"?"暂无可确认的请求大小":"暂无可确认的 Token 用量");
   }
   renderGrid(chart,{clipId,width,left,right,top,plotWidth,plotHeight,scale,y,limit}) {
     const root=document.createDocumentFragment(),clip=this.svgNode("clipPath",{id:clipId}),clipDefs=this.svgNode("defs");
@@ -5950,13 +5971,13 @@ async function initializePage() {
   try {
     if(startup) {
       for(const control of controls)control.inert=true;
-      if(progress)progress.hidden=false;
       if(startup==="service") {
-        if(progress)uiI18n.text(progress,"正在启动中转…");
+        if(progress){uiI18n.text(progress,"正在启动中转…");progress.hidden=false;}
         let service;
         do {service=await api("/api/desktop-startup");} while(!service.ready);
+        if(progress)progress.hidden=true;
       }
-      if(progress)uiI18n.text(progress,"正在加载会话…");
+      renderSessions();
     }
     await Promise.all([refreshStatus(true),refreshFilters()]);
     refreshUpdateNotice();

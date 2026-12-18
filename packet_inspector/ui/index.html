@@ -272,7 +272,7 @@
         <p id="list-empty" class="muted help" hidden></p>
       </div>
       <div id="requests-inline-feedback" class="inline-feedback requests-inline-feedback" data-feedback-inline role="status" aria-live="polite"></div>
-      <p id="list-loading" data-feedback-source data-feedback-target="requests-inline-feedback" class="list-loading" role="status" hidden>正在加载更多记录…</p>
+      <p id="list-loading" data-feedback-source data-feedback-target="requests-inline-feedback" class="list-loading" role="status" hidden></p>
     </aside>
     <section class="detail" aria-labelledby="request-info-title">
       <header class="sidebar-title detail-title">
@@ -295,6 +295,7 @@
           <div id="tab-tree" class="tab-panel" role="tabpanel" aria-labelledby="request-tab-tree" hidden>
             <div class="tree-tools">
               <input id="tree-query" type="search" placeholder="搜索关键词或路径" aria-label="搜索内容或定位路径" data-hint="输入后自动定位；支持关键词或 / 开头的 JSON 路径" autocomplete="off" spellcheck="false">
+              <progress id="body-search-loading" class="loading-spinner" aria-label="正在搜索正文…" hidden></progress>
               <div id="request-body-modes" class="request-body-modes" role="radiogroup" aria-label="正文视图">
                 <input id="request-body-chat-mode" class="sr-only" type="radio" name="request-body-mode" value="chat" aria-controls="request-body-text" checked disabled>
                 <label for="request-body-chat-mode"><span>聊天视图</span></label>

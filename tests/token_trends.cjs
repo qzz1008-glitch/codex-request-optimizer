@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('packet_inspector/ui/app.js','utf8');
 const classSource=source.slice(source.indexOf('function motionEnabled('),source.indexOf('function renderWindowState('))+
+  source.slice(source.indexOf('function showLoading('),source.indexOf('function setText('))+
   source.slice(source.indexOf('function isTrendGeneration('),source.indexOf('tokenTrendView=new TokenTrendView('));
 const helpers=source.split(/\r?\n/).filter(line=>/^function (tokenVersion|compressedBytes|originalBytes|uploadBytes|compact)\(/.test(line)||/^const (auxiliaryLabels|OTHER_SESSION_GROUP)=/.test(line)).join('\n');
 const sessionHelpers=source.slice(source.indexOf('function auxiliarySessionKind('),source.indexOf('function purposeFromMetadata('));
@@ -1169,7 +1170,9 @@ function eventRows(){return [
   result.setActive(false);result.loadedBounds=null;result.chartModel=null;
   result.setActive(true);
   for(const chart of result.charts){
-   assert.ok(chartNodes(chart,'trend-grid').length>0);assert.equal(chart.empty.textContent,'正在加载趋势…');
+   assert.ok(chartNodes(chart,'trend-grid').length>0);
+   assert.equal(chart.empty.children[0].tag,'progress');
+   assert.equal(chart.empty.children[0].attrs['aria-label'],'正在加载趋势…');
   }
   result.setActive(false);frames.shift()();
   const {result:warm}=rendered(dualRows()),model=warm.chartModel;

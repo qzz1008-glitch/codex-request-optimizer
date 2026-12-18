@@ -186,6 +186,8 @@ async function run(){
   "window.closeZstdLevelPicker=()=>{};window.discardSettingsDraft=()=>{};",
   "window.fail=error=>{throw error;};",
   "function el(tag,cls,value){const node=document.createElement(tag);node.className=cls;node.textContent=value;return node;}",
+  extract('function showLoading(','function setText('),
+  extract('function renderListLoading(','function renderTokenSortLoading('),
   app.match(/^function setText\(.*$/m)[0],
   extract('function motionEnabled(','function renderWindowState('),
   extract('let serverList=null;', 'async function detectServers('),
@@ -689,10 +691,13 @@ async function run(){
   await page.evaluate(id=>document.getElementById(id).close(),id);cases++;
  }
  const beforeLoading=await geometry(page,['packet-list','requests-inline-feedback']);
- await page.evaluate(()=>feedbackText('list-loading','正在加载更多记录…'));await noPopup(page);
- assert((await page.locator('#requests-inline-feedback').textContent()).includes('加载'));
+ await page.evaluate(()=>renderListLoading(true));await noPopup(page);
+ const listSpinner=page.locator('#requests-inline-feedback progress:indeterminate');
+ assert.equal(await listSpinner.getAttribute('aria-label'),'正在加载更多记录…');
+ await page.evaluate(()=>{state.sort='input_tokens';renderListLoading(true);});await noPopup(page);
+ assert.equal(await listSpinner.getAttribute('aria-label'),'正在读取输入 Token…');
  assert.deepEqual(await geometry(page,['packet-list','requests-inline-feedback']),beforeLoading);
- await page.evaluate(()=>feedbackText('list-loading',''));await noPopup(page);assert.equal(await page.locator('#requests-inline-feedback').textContent(),'');cases++;
+ await page.evaluate(()=>renderListLoading(false));await noPopup(page);assert.equal(await page.locator('#requests-inline-feedback').textContent(),'');cases++;
  const beforeFailure=await geometry(page,['records-view','app-inline-feedback']);
  await page.evaluate(()=>message('Synthetic content failure',true));await noPopup(page);
  assert.equal(await page.locator('#app-inline-feedback').textContent(),'Synthetic content failure');
@@ -878,6 +883,8 @@ async function run(){
  await sharing.locator('#quota-budget').fill('0');await sharing.evaluate(()=>document.getElementById('quota-budget').reportValidity());await noPopup(sharing);
  assert.equal(await sharing.locator('#quota-budget').getAttribute('aria-invalid'),'true');assert((await sharing.locator('#quota-inline-feedback').textContent()).includes('1'));cases++;
  const tray=await load(true),beforeTray=await tray.locator('.tray-panel').boundingBox();
+ assert(await tray.locator('#tray-status progress:indeterminate').isVisible());
+ assert(await tray.locator('#tray-dot').isHidden());
  await tray.evaluate(()=>feedbackText('tray-error','无法完成操作，请稍后重试。',true));await noPopup(tray);
  assert(await tray.locator('#tray-error').isVisible());assert(!await tray.locator('#tray-status').isVisible());assert.deepEqual(await tray.locator('.tray-panel').boundingBox(),beforeTray);
  await tray.evaluate(()=>feedbackText('tray-error',''));assert(await tray.locator('#tray-status').isVisible());cases++;

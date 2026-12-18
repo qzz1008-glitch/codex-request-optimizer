@@ -86,13 +86,24 @@ const context = {
 
 vm.createContext(context);
 const source = fs.readFileSync('packet_inspector/ui/app.js', 'utf8');
+vm.runInContext(source.slice(source.indexOf('function showLoading('), source.indexOf('function setText(')), context);
 const first = source.indexOf('function requestTextMessages(');
 const last = source.indexOf('function packetDiffItems(', first);
 assert(first >= 0 && last > first);
 vm.runInContext(source.slice(first, last), context);
 
 (async () => {
-  await context.loadTree('');
+  const load = context.loadTree('');
+  const spinner = $('json-tree').firstChild;
+  assert.equal(spinner.tagName, 'PROGRESS');
+  assert.equal(spinner.attributes['aria-label'], '正在加载请求正文…');
+  assert(!('value' in spinner.attributes));
+  // Clearing a search in chat mode must resume the pending body load.
+  context.scheduleTreeQuery({isComposing: true});
+  await context.submitTreeQuery();
+  await load;
+  assert.equal($('json-tree').firstChild.tagName, 'DIV');
+  assert.equal($('body-search-loading').hidden, true);
   const messages = context.requestBodyView.messages;
   const rows = $('request-body-text').children;
   assert.deepEqual(rows.map(row => row.dataset.role ?? row.dataset.kind), [
@@ -154,6 +165,22 @@ vm.runInContext(source.slice(first, last), context);
   $('tree-query').value = '';
   await context.switchRequestBodyTextMode(false);
   assert.deepEqual(JSON.parse(context.requestBodyView.output.text), view.body);
+  const originalApi = context.api, searches = [];
+  context.api = () => new Promise(resolve => searches.push(resolve));
+  $('tree-query').value = 'old';
+  const previous = context.searchBody('old');
+  $('tree-query').value = 'new';
+  const latest = context.searchBody('new');
+  searches[0]([]);
+  await previous;
+  assert.equal($('body-results').hidden, true, 'Pending search should not insert a row above the body');
+  assert.equal($('body-search-loading').hidden, false, 'A stale response must not clear the new indicator');
+  searches[1]([]);
+  await latest;
+  assert.equal($('body-search-loading').hidden, true);
+  assert.equal($('body-results').hidden, false);
+  context.api = originalApi;
+  $('tree-query').value = '';
   await context.switchRequestBodyTextMode(true);
   assert.equal($('request-body-text').children[1], rows[1], 'Switching modes preserves the expanded row');
 
@@ -218,5 +245,9 @@ vm.runInContext(source.slice(first, last), context);
   await context.loadTree('');
   assert.equal(context.requestBodyView, null);
   assert.equal($('request-body-text').children.length, 0);
+  context.state.detail = { id };
+  context.api = async () => { throw new Error('Failed to load'); };
+  await assert.rejects(context.loadTree(''), /Failed to load/);
+  assert.equal($('json-tree').children.length, 0);
   console.log('Request messages: mixed input order, pairing, disclosure, search, export and evicted records passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

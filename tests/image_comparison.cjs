@@ -17,12 +17,15 @@ async function run(){
   const page=await browser.newPage({viewport:{width:1120,height:730}});
   page.setDefaultTimeout(5000);
   const errors=[],requests=[];
+  let releaseImages;
+  const pendingImages=new Promise(resolve=>{releaseImages=resolve;});
   page.on('pageerror',error=>errors.push(error.message));
-  await page.route('http://images.test/**',route=>{
+  await page.route('http://images.test/**',async route=>{
     const url=new URL(route.request().url()),query=url.searchParams;
     if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><body>'+fixture+dialog+'</body></html>'});
     if(!url.pathname.endsWith('/image-preview'))return route.fulfill({status:404});
     requests.push(query.toString());
+    await pendingImages;
     if(query.get('index')==='2')return route.fulfill({status:404});
     const [w,h]=query.get('side')==='after'?[622,585]:[1076,1012];
     return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'"/>'});
@@ -31,7 +34,7 @@ async function run(){
   await page.addStyleTag({content:read('style.css')});
   await page.addScriptTag({content:read('i18n.js')});
   await page.addScriptTag({content:'const $=id=>document.getElementById(id), nf=new Intl.NumberFormat("en-US");\n'+
-    common+chunk('fact','showTab')+chunk('imageComparisonRows','requestForwardingPanel')+
+    common+chunk('showLoading','setText')+chunk('fact','showTab')+chunk('imageComparisonRows','requestForwardingPanel')+
     chunk('imageCompressionSummary','imagePathAction')+'const openImagePreview=bindImagePreview($("image-preview-dialog"));'});
   assert.deepEqual(errors,[]);
   await page.evaluate(()=>{
@@ -62,7 +65,12 @@ async function run(){
   const buttons=page.locator('.image-compare-button'),modal=page.locator('dialog'),images=modal.locator('img:visible');
   const close=async()=>{await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});};
   await buttons.first().click();
+  const spinners=modal.locator('.image-preview-stage progress:indeterminate');
+  assert.equal(await spinners.count(),2);
+  releaseImages();
   await images.nth(1).waitFor();
+  await images.first().waitFor();
+  assert.equal(await spinners.count(),0);
   assert.equal(await modal.locator('#image-preview-title').textContent(),'图1 · 对比视图');
   assert.match(await modal.locator('#image-preview-params').textContent(),/WebP 压缩.*有损处理.*缩放至.*16 色/);
   assert.deepEqual(await modal.locator('figcaption').allTextContents(),['处理前PNG · 551.4 KB · 1076 × 1012','处理后WebP · 7.3 KB · 622 × 585']);

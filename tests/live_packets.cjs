@@ -255,6 +255,13 @@ async function run(browser){
   await page.addStyleTag({content:read('style.css')});
   await page.addScriptTag({content:read('i18n.js')});
   await page.addScriptTag({content:read('app.js').replace('initializePage().catch(fail);','clearInterval(pollTimer);')});
+  await page.evaluate(()=>{
+    document.body.dataset.desktopStartup='service';
+    renderSessions();
+    delete document.body.dataset.desktopStartup;
+  });
+  const sessionLoading=page.locator('#session-list progress:indeterminate');
+  assert.equal(await sessionLoading.count(),1,'Show the session indicator even before the first status response');
   await page.evaluate(async()=>{
     const now=Date.now()/1000,first=now-100;
     const packet=(n,thread_id='s'+n)=>({thread_id,id:String(n).padStart(32,'0'),method:'POST',path:'/responses',
@@ -305,6 +312,7 @@ async function run(browser){
   });
   const first=page.locator('#session-list .session-item').first();
   await page.waitForFunction(()=>data.wake&&state.detail);
+  assert.equal(await sessionLoading.count(),0);
   assert.equal(await first.getAttribute('data-session'),'thread:s24');
   await page.evaluate(()=>{data.hold=true;data.add(25,'s3');});
   await page.waitForFunction(()=>!!data.release);
