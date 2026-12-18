@@ -3795,7 +3795,7 @@ function requestTextMessages(body,sourceSizes) {
       const role=item.role;
       if(role!=="user"&&role!=="assistant")continue;
       const text=requestContentText(item.content,role);
-      if(text)messages.push({role,label:role,text,created:time});
+      if(text)messages.push({role,text,created:time});
       continue;
     }
     if(type==="agent_message") {
@@ -3886,8 +3886,8 @@ function isRequestAgentNotice(item) {
   if(!item.id.startsWith("fco_")||item.id.length<=4||Object.hasOwn(item,"call_id")||typeof item.output!=="string")return false;
   return /^<codex_delegation>\s*<source_thread_id>[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}<\/source_thread_id>\s*<input>[\s\S]*<\/input>\s*<\/codex_delegation>$/u.test(item.output.trim());
 }
-function requestEntryLabel(entry) {
-  return entry.name?`${entry.label} · ${entry.name}`:entry.label;
+function requestEntryLabel({role,label=role,name}) {
+  return name?`${label} · ${name}`:label;
 }
 function requestEntrySize(entry) {
   return Number.isSafeInteger(entry.size)&&entry.size>=0?bytes(entry.size):"";
@@ -3905,7 +3905,6 @@ function renderRequestTextEntry(entry) {
   if(entry.role) {
     const message=el("div","request-message");
     message.dataset.role=entry.role;
-    if(entry.reply)message.dataset.reply="true";
     const meta=el("div","request-message-meta");
     meta.append(el("strong","request-message-author",requestEntryLabel(entry)),renderRequestEntryTime(entry.created));
     message.append(meta);
@@ -3961,7 +3960,7 @@ function requestReplyEntry(m) {
   if(typeof reply?.text!=="string"||!reply.text.trim())return null;
   const incomplete=["failed","cancelled","incomplete","interrupted"].includes(summary?.status);
   const created=Number.isFinite(m.created)&&Number.isFinite(m.duration_ms)?m.created+m.duration_ms/1000:null;
-  return {role:"assistant",label:t("本次回复"),reply:true,created,text:reply.text,
+  return {role:"assistant",reply:true,created,text:reply.text,
     name:reply.text_truncated?t("已截断"):incomplete?t("未完成"):""};
 }
 function appendRequestReply(m) {

@@ -804,16 +804,9 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   background:var(--soft);
 }
 .request-message[data-role="agent"]>.request-message-meta{color:var(--accent);overflow-wrap:anywhere}
-.request-message[data-reply] .request-message-author{color:var(--ink-purple,#6c469b)}
-.request-message[data-reply] .request-message-author::before{
-  content:"↳" / "";
-  margin-inline-end:4px;
-  font:1.25em/0 "Segoe UI Symbol",sans-serif;
-  vertical-align:-.04em;
-}
-.request-message[data-reply]>.request-message-text{
-  background:var(--surface-purple,#f5f2fc);
-  border-color:var(--line-purple,#e0d5f1);
+.request-message[data-role="assistant"]>.request-message-text{
+  background:var(--surface-success,#eaf7f3);
+  border-color:color-mix(in srgb,var(--line),var(--green) 22%);
 }
 .request-body-text>.request-message.json-focused{background:transparent;box-shadow:none}
 .request-message.json-focused>.request-message-text{border-color:var(--accent)}

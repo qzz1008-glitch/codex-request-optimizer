@@ -1061,7 +1061,6 @@ const uiI18n = (() => {
     "请求正文":"Request body",
     "正文视图":"Request body view",
     "聊天视图":"Chat view",
-    "本次回复":"Response",
     "已截断":"Truncated",
     "数据视图":"Data view",
     "没有可显示的消息或活动。":"No messages or activity to display.",
