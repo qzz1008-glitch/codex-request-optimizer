@@ -72,22 +72,22 @@ def texture(size, rng):
     return source.resize(size, Image.Resampling.BICUBIC)
 
 
-def measure(generate, size):
-    inputs, outputs, savings = [], [], []
-    for seed in range(SAMPLES):
-        with generate(size, random.Random(seed)) as source:
-            png = BytesIO()
-            source.save(png, format="PNG")
-            before = png.tell()
-            payload, dimensions, _ = compress(InputImage("", source, "PNG", before), None)
-            with Image.open(BytesIO(payload)) as decoded:
-                assert dimensions == size and decoded.convert("RGB").tobytes() == source.tobytes()
-            inputs.append(before)
-            outputs.append(len(payload))
-            savings.append(100 * (1 - len(payload) / before))
-    return [round(fmean(inputs)/1000, 1), round(fmean(outputs)/1000, 1), round(fmean(savings), 1)]
+def savings_percent(generate, size, seed):
+    with generate(size, random.Random(seed)) as source:
+        png = BytesIO()
+        source.save(png, format="PNG")
+        before = png.tell()
+        payload, dimensions, _ = compress(InputImage("", source, "PNG", before), None)
+        with Image.open(BytesIO(payload)) as decoded:
+            assert dimensions == size and decoded.convert("RGB").tobytes() == source.tobytes()
+        return 100 * (1 - len(payload) / before)
+
+
+def measure(generate):
+    return round(fmean(savings_percent(generate, size, seed)
+                       for size in RESOLUTIONS for seed in range(SAMPLES)), 1)
 
 
 if __name__ == "__main__":
     for generate in (code, grid, chart, texture):
-        print(generate.__name__, [measure(generate, size) for size in RESOLUTIONS], flush=True)
+        print(generate.__name__, f"{measure(generate):.1f}%", flush=True)

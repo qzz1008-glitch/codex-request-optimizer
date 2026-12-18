@@ -935,14 +935,14 @@
       <h2 id="webp-details-title">WebP 无损压缩效果</h2>
       <form method="dialog"><button type="submit" aria-label="关闭压缩效果" autofocus>✕</button></form>
     </div>
-    <p id="webp-details-note" class="muted">实测 60 张模拟 PNG 图片，每组 5 张。表中显示平均节省比例和平均大小（原图 → WebP，单位 KB）。</p>
     <div id="webp-details-scroll" role="region" aria-labelledby="webp-details-title" tabindex="0">
       <table>
-        <caption class="sr-only">不同图片类型和分辨率的平均节省比例与大小</caption>
-        <thead><tr><th scope="col">图片类型</th><th scope="col">1280 × 720</th><th scope="col">1920 × 1080</th><th scope="col">2560 × 1440</th></tr></thead>
+        <caption class="sr-only">各类图片使用无损 WebP 后的平均节省比例</caption>
+        <thead><tr><th scope="col">图片类型</th><th scope="col">平均节省比例</th></tr></thead>
         <tbody id="webp-details-rows"></tbody>
       </table>
     </div>
+    <p id="webp-details-note" class="muted">实测 60 张模拟 PNG，每类在 720p、1080p 和 1440p 下各 5 张，按每张图片的节省比例取平均。</p>
   </dialog>
   <dialog id="zstd-level-dialog" aria-labelledby="zstd-level-title" aria-describedby="zstd-level-note">
     <div class="dialog-heading"><h2 id="zstd-level-title">选择压缩等级</h2><button id="zstd-level-close" type="button" aria-label="关闭等级选择">✕</button></div>
