@@ -4466,26 +4466,38 @@ function imagePathGroups(paths) {
   return [...groups.values()];
 }
 const imagePathOpening=new Set();
-function imageCompressionSummary(image) {
-  const format=image.format==="WEBP"?"WebP":image.format;
-  if(image.lossless===true&&format==="WebP")return t("WebP 无损压缩");
-  const details=[];
-  if(image.lossless===false) {
-    // A reduced palette or resolution can be followed by lossless WebP encoding.
-    details.push(format==="WebP"&&!image.quality?t("WebP 压缩 + 有损处理"):[format,t("有损压缩")].filter(Boolean).join(" "));
+function imageComparisonFields(image) {
+  const valid=n=>Number.isSafeInteger(n)&&n>0;
+  const format=value=>{
+    const name=typeof value==="string"?value.trim().toUpperCase():"";
+    return name==="WEBP"?"WebP":name==="JPG"?"JPEG":name;
+  };
+  const resolution=(w,h)=>valid(w)&&valid(h)?w+" × "+h:"";
+  const sizes=[image.original_bytes,image.bytes].map(n=>valid(n)?n:null);
+  const sizeChanged=sizes.every(valid)&&sizes[0]!==sizes[1];
+  // A change of a few bytes can disappear when both sides round to the same KB.
+  const sizeLabel=sizeChanged&&compact(sizes[0])===compact(sizes[1])?bytes:compact;
+  const fields=[];
+  function add(key,label,before,after,change,hints=[]) {
+    if(!before&&!after)return;
+    fields.push({key,label,values:[before,after],hints,
+      change:change??(before&&after&&before!==after?"changed":"")});
   }
-  if(image.width&&image.height&&image.original_width&&image.original_height&&
-      (image.width!==image.original_width||image.height!==image.original_height)) {
-    const scale=Math.min(image.width/image.original_width,image.height/image.original_height);
-    details.push(t("缩放至 {percent}%").replace("{percent}",Number((scale*100).toFixed(1))));
+  const mode=typeof image.lossless==="boolean"?t(image.lossless?"无损压缩":"有损压缩"):"";
+  add("format",t("格式"),format(image.original_format),format(image.format),null,["",mode]);
+  add("size",t("大小"),...sizes.map(n=>n?sizeLabel(n):""),
+    sizeChanged?(sizes[1]<sizes[0]?"smaller":"larger"):"",sizes.map(n=>n?bytes(n):""));
+  add("resolution",t("分辨率"),resolution(image.original_width,image.original_height),resolution(image.width,image.height));
+  // These settings apply to the encoder. They do not measure the source image.
+  if(image.bilevel||valid(image.palette_colors)){
+    add("colors",t("颜色处理"),"",image.bilevel?t("黑白二值化"):t("最多 {count} 色").replace("{count}",image.palette_colors),"added");
   }
-  if(image.bilevel)details.push(t("黑白二值化"));
-  else if(image.palette_colors)details.push(t("调色板最多 {count} 色").replace("{count}",image.palette_colors));
-  if(image.quality)details.push(t("编码质量 {value}").replace("{value}",image.quality));
-  return details.join(" · ");
+  if(valid(image.quality))add("quality",t("编码质量"),"",String(image.quality),"added");
+  if(Number.isInteger(image.webp_level))add("level",t("压缩等级"),"",t("{level}级").replace("{level}",image.webp_level),"added");
+  return fields;
 }
 function bindImagePreview(dialog) {
-  const title=$("image-preview-title"),params=$("image-preview-params"),note=$("image-preview-note");
+  const title=$("image-preview-title"),note=$("image-preview-note");
   const panes=Array.from($("image-preview-panes").querySelectorAll("figure"),figure=>({
     figure,stage:figure.querySelector(".image-preview-stage"),status:figure.querySelector("p"),
     caption:figure.querySelector("figcaption"),image:null
@@ -4640,8 +4652,6 @@ function bindImagePreview(dialog) {
     const first=panes[0];
     const filename=comparison?comparison.name+" · "+t("对比视图"):path.split(/[\\/]/).at(-1);
     title.textContent=filename;title.dataset.hintOverflow="";
-    params.textContent=comparison?imageCompressionSummary(comparison.image):"";
-    params.hidden=!params.textContent;
     dialog.toggleAttribute("data-comparison",!!comparison);
     first.caption.hidden=panes[1].figure.hidden=!comparison;
     first.stage.setAttribute("aria-label",comparison?t("处理前"):t("图片预览区"));
@@ -4651,16 +4661,23 @@ function bindImagePreview(dialog) {
       load(first,filename,base+new URLSearchParams({path}),t("无法预览图片，请检查文件是否仍可访问。"));
       return;
     }
-    const {image,index}=comparison;
+    const {image,index}=comparison,fields=imageComparisonFields(image);
     const available=image.comparison_id&&/^[a-f0-9]{32}$/.test(packetId);
     if(!available) {note.textContent=t("此记录未保留对比图片。");note.hidden=false;}
     for(const [i,pane] of panes.entries()) {
-      const label=i?t("处理后"):t("处理前");
-      const [format,size,w,h]=i?[image.format,image.bytes,image.width,image.height]
-        :[image.original_format,image.original_bytes,image.original_width,image.original_height];
-      const description=[format==="WEBP"?"WebP":format,compact(size),w&&h?w+" × "+h:""].filter(Boolean);
-      pane.caption.replaceChildren(el("strong","",label),el("span","",description.join(" · ")));
-      if(size)pane.caption.dataset.hint=bytes(size);else delete pane.caption.dataset.hint;
+      const label=i?t("处理后"):t("处理前"),list=el("dl","image-comparison-fields");
+      for(const {key,label:term,values,hints,change} of fields) {
+        const field=el("div"),value=el("dd","",values[i]||"—");
+        field.dataset.field=key;
+        if(hints[i])value.dataset.hint=hints[i];
+        if(i&&change){
+          value.dataset.change=change;
+          value.setAttribute("aria-label",values[i]+" · "+(change==="added"?t("新增"):t("已变更")));
+        }
+        field.append(el("dt","",term),value);
+        list.append(field);
+      }
+      pane.caption.replaceChildren(el("strong","",label),list);
       if(available)load(pane,label,base+new URLSearchParams({index,side:i?"after":"before"}),t("对比图片已过期或暂时无法加载。"));
     }
   };

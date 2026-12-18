@@ -35,7 +35,7 @@ async function run(){
   await page.addScriptTag({content:read('i18n.js')});
   await page.addScriptTag({content:'const $=id=>document.getElementById(id), nf=new Intl.NumberFormat("en-US");\n'+
     common+chunk('showLoading','setText')+chunk('fact','showTab')+chunk('imageComparisonRows','requestForwardingPanel')+
-    chunk('imageCompressionSummary','imagePathAction')+'const openImagePreview=bindImagePreview($("image-preview-dialog"));'});
+    chunk('imageComparisonFields','imagePathAction')+'const openImagePreview=bindImagePreview($("image-preview-dialog"));'});
   assert.deepEqual(errors,[]);
   await page.evaluate(()=>{
     const image={original_format:'PNG',format:'WEBP',original_width:1076,original_height:1012,
@@ -64,6 +64,10 @@ async function run(){
   }
   const buttons=page.locator('.image-compare-button'),modal=page.locator('dialog'),images=modal.locator('img:visible');
   const close=async()=>{await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});};
+  const captions=modal.locator('figcaption');
+  const values=()=>captions.evaluateAll(nodes=>nodes.map(node=>Array.from(node.querySelectorAll('dd'),dd=>dd.textContent)));
+  const changes=()=>modal.locator('dd[data-change]').evaluateAll(nodes=>Object.fromEntries(
+    nodes.map(node=>[node.parentNode.dataset.field,node.dataset.change])));
   await buttons.first().click();
   const spinners=modal.locator('.image-preview-stage progress:indeterminate');
   assert.equal(await spinners.count(),2);
@@ -72,8 +76,12 @@ async function run(){
   await images.first().waitFor();
   assert.equal(await spinners.count(),0);
   assert.equal(await modal.locator('#image-preview-title').textContent(),'图1 · 对比视图');
-  assert.match(await modal.locator('#image-preview-params').textContent(),/WebP 压缩.*有损处理.*缩放至.*16 色/);
-  assert.deepEqual(await modal.locator('figcaption').allTextContents(),['处理前PNG · 551.4 KB · 1076 × 1012','处理后WebP · 7.3 KB · 622 × 585']);
+  assert.equal(await modal.locator('#image-preview-params').count(),0);
+  assert.deepEqual(await captions.locator('strong').allTextContents(),['处理前','处理后']);
+  assert.deepEqual(await captions.first().locator('dt').allTextContents(),['格式','大小','分辨率','颜色处理']);
+  assert.deepEqual(await values(),[['PNG','551.4 KB','1076 × 1012','—'],['WebP','7.3 KB','622 × 585','最多 16 色']]);
+  assert.equal(await captions.first().locator('dd[data-change]').count(),0);
+  assert.deepEqual(await changes(),{format:'changed',size:'smaller',resolution:'changed',colors:'added'});
   assert.deepEqual(requests.sort(),['index=0&side=after','index=0&side=before']);
   const [a,b]=await Promise.all([images.first().boundingBox(),images.last().boundingBox()]);
   assert(a.width>400&&a.x+a.width<b.x&&a.y===b.y&&a.width===b.width&&a.height===b.height);
@@ -87,18 +95,62 @@ async function run(){
   await close();
   assert(await buttons.first().evaluate(button=>document.activeElement===button));
   await buttons.nth(1).click();
-  assert.equal(await modal.locator('#image-preview-params').textContent(),'WebP 无损压缩');
+  assert.deepEqual(await changes(),{format:'changed',size:'smaller'});
+  assert.deepEqual(await values(),[['PNG','603 B','1076 × 1012'],['WebP','305 B','1076 × 1012']]);
   await close();
   await buttons.nth(2).click();
   await modal.locator('#image-preview-note').waitFor();
   assert.equal(await modal.locator('#image-preview-note').textContent(),'对比图片已过期或暂时无法加载。');
   assert((await modal.boundingBox()).height<200);
-  assert.match(await modal.locator('#image-preview-params').textContent(),/编码质量 66/);
+  assert.equal(await modal.locator('[data-field="quality"] dd[data-change]').textContent(),'66');
   await close();
   await buttons.nth(3).click();
   assert.equal(await modal.locator('#image-preview-note').textContent(),'此记录未保留对比图片。');
   assert((await modal.boundingBox()).height<200);
   await close();
+  const preview=(overrides={},lang='zh')=>page.evaluate(([overrides,lang])=>{
+    uiI18n.setLanguage(lang,{persist:false});
+    const image={original_format:'PNG',format:'WEBP',original_width:1076,original_height:1012,width:1076,height:1012,
+      original_bytes:551366,bytes:22200,palette_colors:64,lossless:false,webp_level:0,comparison_id:'sample',...overrides};
+    openImagePreview('a'.repeat(32),null,{image,index:0,name:'1'});
+  },[overrides,lang]);
+  await preview();
+  assert.deepEqual(await values(),[['PNG','551.4 KB','1076 × 1012','—','—'],['WebP','22.2 KB','1076 × 1012','最多 64 色','0级']]);
+  assert.deepEqual(await changes(),{format:'changed',size:'smaller',colors:'added',level:'added'});
+  assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22,200 B');
+  await close();
+  await preview({original_format:'WebP',original_bytes:22201,bytes:22202,palette_colors:null,bilevel:true,webp_level:null});
+  assert.deepEqual(await changes(),{size:'larger',colors:'added'});
+  assert.match(await captions.last().locator('[data-field="size"] dd').evaluate(dd=>getComputedStyle(dd,'::after').content),/↑/);
+  assert.deepEqual(await values(),[['WebP','22,201 B','1076 × 1012','—'],['WebP','22,202 B','1076 × 1012','黑白二值化']]);
+  await close();
+  await preview({original_format:null,original_bytes:22200,palette_colors:null,webp_level:null});
+  assert.deepEqual(await changes(),{});
+  await close();
+  for(const lang of ['en','zh'])for(const width of [1120,880,640,400]){
+    await page.setViewportSize({width,height:730});
+    await page.evaluate(dark=>document.documentElement.toggleAttribute('data-system-dark',dark),width===880||width===400);
+    await preview({},lang);
+    await images.nth(1).waitFor();
+    assert(await captions.last().evaluate(caption=>{
+      const value=field=>caption.querySelector('[data-field="'+field+'"] dd');
+      const same=getComputedStyle(value('resolution')),changed=getComputedStyle(value('format'));
+      return changed.backgroundColor!==same.backgroundColor&&Number(changed.fontWeight)>Number(same.fontWeight)&&
+        getComputedStyle(value('size'),'::after').content.includes('↓');
+    }),'Changed fields are visually distinct from unchanged resolution');
+    assert(await captions.evaluateAll(captions=>{
+      const columns=captions.map(caption=>[...caption.querySelectorAll('dd')].map(dd=>{
+        const rect=dd.getBoundingClientRect(),box=caption.getBoundingClientRect();
+        return {left:rect.left-box.left,top:rect.top-box.top,fits:rect.right<=box.right&&rect.bottom<=box.bottom};
+      }));
+      return columns[0].every(({left,top,fits},i)=>fits&&columns[1][i].fits&&
+        Math.abs(columns[1][i].left-left)<1&&Math.abs(columns[1][i].top-top)<1);
+    }),'Comparison fields stay aligned at '+width+' in '+lang);
+    const [before,after]=await Promise.all([images.first().boundingBox(),images.last().boundingBox()]);
+    assert.equal(before.y,after.y);
+    await close();
+  }
+  await page.setViewportSize({width:1120,height:730});
   await page.evaluate(()=>openImagePreview('a'.repeat(32),'legacy.png'));
   await images.first().waitFor();
   assert.equal(await modal.locator('figure:visible').count(),1);
