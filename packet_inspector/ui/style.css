@@ -804,7 +804,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   background:var(--soft);
 }
 .request-message[data-role="agent"]>.request-message-meta{color:var(--accent);overflow-wrap:anywhere}
-.request-message[data-role="assistant"]>.request-message-text{
+.request-message[data-reply]>.request-message-text{
   background:var(--surface-success,#eaf7f3);
   border-color:color-mix(in srgb,var(--line),var(--green) 22%);
 }
