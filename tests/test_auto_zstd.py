@@ -48,11 +48,11 @@ class PhaseSelectionTests(unittest.TestCase):
     def test_transport_prediction_and_prefix_targets_depend_only_on_the_budget(self):
         for budget, start, trigger, target in (
             (100_000, 0, 90_000, 90_000),
-            (300_000, 223_334, 275_000, 273_334),
-            (500_000, 400_000, 475_000, 461_112),
-            (700_000, 600_000, 677_000, 653_334),
-            (1_000_000, 900_000, 980_000, 950_000),
-            (2_000_000, 1_800_000, 1_980_000, 1_900_000),
+            (300_000, 223_334, 270_000, 273_334),
+            (500_000, 400_000, 450_000, 461_112),
+            (700_000, 600_000, 650_000, 653_334),
+            (1_000_000, 900_000, 950_000, 950_000),
+            (2_000_000, 1_800_000, 1_950_000, 1_900_000),
         ):
             with self.subTest(budget=budget):
                 self.assertEqual(auto_zstd_threshold(budget), start)

@@ -5,12 +5,12 @@ from itertools import chain
 import json
 from urllib.parse import urlsplit
 
-from .analyzer import classify_request, decode_body
+from .analyzer import classify_request, decode_body, encode
 from .compression_policy import is_main_request
 from .request_context import request_session_context
 from .response_usage import compact_usage, token_values
 from .response_events import SSEBuffer, response_media_type, sse_fields, sse_payload
-from .size_thresholds import DEFAULT_BUDGET_BYTES, trigger_threshold
+from .size_thresholds import DEFAULT_BUDGET_BYTES, tool_return_reserve, trigger_threshold
 
 TRIGGER_BYTES = trigger_threshold(DEFAULT_BUDGET_BYTES)
 # Client-only compaction signal, independent of the upload budget and real usage.
@@ -18,24 +18,90 @@ REPORTED_INPUT_TOKENS = 9_999_999
 MAX_EVENT_BYTES = 4 * 1024 * 1024
 
 
-def request_size(body, headers, method, path, wire_bytes, budget_bytes=DEFAULT_BUDGET_BYTES):
-    """Measure the actual upload encoding; exclude native compaction calls."""
-    threshold = trigger_threshold(budget_bytes)
-    if (threshold <= 0 or wire_bytes < threshold or method != "POST"
-            or not urlsplit(path).path.rstrip("/").endswith("/responses")):
+class UploadPrediction:
+    """One response's byte counters. Never retain model output or re-encode the history."""
+
+    def __init__(self, wire_bytes, budget, encoding):
+        self.current = wire_bytes
+        self.budget = budget
+        self.threshold = trigger_threshold(budget)
+        self.direct = wire_bytes >= self.threshold
+        self.encoding = encoding
+        self.items = self.output_bytes = self.calls = 0
+
+    def can_reach_threshold(self, headers):
+        # Keep fixed-length responses byte-for-byte when even the entire
+        # envelope plus the maximum tool allowance cannot put us near the limit.
+        if self.direct or headers.get("Transfer-Encoding"):
+            return True
+        try:
+            size = int(headers.get("Content-Length"))
+        except (TypeError, ValueError):
+            return True
+        return size < 0 or self.current + size + self.budget // 20 >= self.threshold
+
+    def observe(self, item):
+        if self.direct or not isinstance(item, dict):
+            return
+        self.items += 1
+        kind = item.get("type")
+        if isinstance(kind, str) and kind.endswith("_call"):
+            self.calls += 1
+        try:
+            data = encode(item)
+        except (ValueError, TypeError, RecursionError):
+            return
+        size = len(data)
+        if self.encoding == "zstd" and size >= 256:
+            # Only estimate the append cost. The configured upload level is unchanged.
+            try:
+                import zstandard
+                size = min(size, len(zstandard.ZstdCompressor(level=1).compress(data)))
+            except Exception:
+                # An optional measurement must never interrupt a live response.
+                pass
+        self.output_bytes += size + 1
+
+    def finish(self, response):
+        fields = {}
+        if not self.direct:
+            # SSE may omit output on completion or repeat every item.done.
+            # JSON and streams with only a partial set of events use the full list.
+            output = response.get("output")
+            if isinstance(output, list) and len(output) > self.items:
+                self.items = self.output_bytes = self.calls = 0
+                for item in output:
+                    self.observe(item)
+            reserve = tool_return_reserve(self.budget, self.calls)
+            projected = self.current + self.output_bytes + reserve
+            fields.update(predicted_wire_bytes=projected, predicted_tool_reserve_bytes=reserve)
+            if projected < self.threshold:
+                return False, fields
+        fields.update(usage_override_request_bytes=self.current, usage_override_trigger_bytes=self.threshold,
+                      usage_override_reason="current" if self.direct else "next")
+        return True, fields
+
+
+def request_prediction(body, headers, method, path, wire_bytes, budget_bytes=DEFAULT_BUDGET_BYTES,
+                       *, encoding="identity", meta=None):
+    """Only ordinary Responses turns are eligible, including when capture is disabled."""
+    if method != "POST" or not urlsplit(path).path.rstrip("/").endswith("/responses"):
         return None
-    try:
-        encoding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
-        decoded = decode_body(body, encoding)
-        value = json.loads(decoded)
-        if not isinstance(value, dict) or "input" not in value:
+    if meta and meta.get("inspection") == "json":
+        if not any(field["name"] == "input" for field in meta.get("top_fields", ())):
             return None
-        classification = classify_request(value, headers, path)
-        if not is_main_request({**classification, **request_session_context(value, headers)}):
+    else:
+        try:
+            source = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
+            value = json.loads(decode_body(body, source))
+            if not isinstance(value, dict) or "input" not in value:
+                return None
+            meta = {**classify_request(value, headers, path), **request_session_context(value, headers)}
+        except Exception:
             return None
-        return wire_bytes
-    except Exception:
+    if not is_main_request(meta):
         return None
+    return UploadPrediction(wire_bytes, budget_bytes, encoding)
 
 
 def raw_chunks(response):
@@ -53,8 +119,11 @@ class UsageStream:
     This does not manufacture native history events. The user-enabled option
     changes only the successful Responses usage reported to its client.
     """
-    def __init__(self, response, record, *, rewrite=True):
+    def __init__(self, response, record, *, rewrite=True, prediction=None):
         self.response, self.record = response, record
+        if prediction and not prediction.can_reach_threshold(response.headers):
+            prediction, rewrite = None, False
+        self.prediction = prediction
         self.rewrite_usage = rewrite
         self.rewrite_response = rewrite
         self.mode = response_media_type(response.headers)
@@ -66,6 +135,8 @@ class UsageStream:
         if not isinstance(value, dict):
             return False
         if event and value.get("type") != "response.completed":
+            if self.prediction and value.get("type") == "response.output_item.done":
+                self.prediction.observe(value.get("item"))
             return False
         response = value.get("response") if event else value
         if not isinstance(response, dict) or response.get("status") not in (None, "completed"):
@@ -74,8 +145,11 @@ class UsageStream:
         if token_values(usage) is None:
             return False
         original = compact_usage(usage)
-        if not self.rewrite_usage:
-            self.record(upstream_usage=original)
+        rewrite, fields = self.rewrite_usage, {}
+        if rewrite and self.prediction:
+            rewrite, fields = self.prediction.finish(response)
+        if not rewrite:
+            self.record(upstream_usage=original, **fields)
             return False
         changed = usage["input_tokens"] < REPORTED_INPUT_TOKENS
         if changed:
@@ -83,7 +157,7 @@ class UsageStream:
             usage["total_tokens"] = REPORTED_INPUT_TOKENS + usage["output_tokens"]
         # Commit before the client can observe the rewritten completion.
         self.record(upstream_usage=original, reported_usage=compact_usage(usage),
-                    usage_override_applied=changed)
+                    usage_override_applied=changed, **fields)
         return changed
 
     def _frame(self, frame):

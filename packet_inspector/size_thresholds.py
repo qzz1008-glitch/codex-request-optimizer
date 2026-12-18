@@ -3,7 +3,6 @@
 SMALL_BUDGET_BYTES = 100_000
 DEFAULT_BUDGET_BYTES = 1_000_000
 MIN_BUDGET_BYTES = 50_001
-PREDICTION_BREAKPOINT_BYTES = 500_000
 HIGH_ONLY_MAX_BYTES = 150_000
 SKIP_FAST_MAX_BYTES = 500_000
 
@@ -42,9 +41,10 @@ def auto_zstd_threshold(budget_bytes):
 
 
 def trigger_threshold(budget_bytes):
-    """Prediction always uses the transport size before prefix substitution."""
-    if budget_bytes <= PREDICTION_BREAKPOINT_BYTES:
-        return budget_bytes - min(budget_bytes // 10, 25_000)
-    span = DEFAULT_BUDGET_BYTES - PREDICTION_BREAKPOINT_BYTES
-    reserve = 20_000 + 5_000 * max(0, DEFAULT_BUDGET_BYTES - budget_bytes) // span
-    return budget_bytes - reserve
+    """Leave room for the turn that would otherwise precede native compaction."""
+    return budget_bytes - min(budget_bytes // 10, 50_000)
+
+
+def tool_return_reserve(budget_bytes, calls):
+    """Typical incremental tool output; unusually large results share the safety margin."""
+    return min(budget_bytes // 20, 800 * calls)
