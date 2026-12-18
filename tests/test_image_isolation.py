@@ -20,7 +20,7 @@ from packet_inspector.image_config import LEGACY_IMAGE_WORKER_HEADER
 from packet_inspector.image_cache import ImagePreparationError
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import InputImage, read_image
-from packet_inspector.image_webp import compress
+from packet_inspector.image_webp import _Plan, compress
 from tests import test_packet_inspector as fixtures
 
 
@@ -182,7 +182,7 @@ class DirectImagesTests(unittest.TestCase):
         with self.assertRaises(ImagePreparationError):
             images.rewrite(encode(value), {}, 100_000)
 
-    def test_image_threshold_guides_one_encode_without_rejecting_output(self):
+    def test_image_threshold_is_advisory_and_encodes_at_most_twice(self):
         item = read_image(image_part()["image_url"], "")
         self.addCleanup(item.image.close)
         for target in (20_000, 35_001, 50_000, 100_000, 200_000, 300_000):
@@ -192,10 +192,58 @@ class DirectImagesTests(unittest.TestCase):
                         "packet_inspector.image_webp._encode", return_value=(encoded, (32, 24))) as fn:
                     output, _, calls = compress(item, target)
                     self.assertEqual(output, encoded)
-                    self.assertEqual(calls, 1)
-                    fn.assert_called_once()
+                    self.assertEqual(calls, 2 if length == target * 2 else 1)
+                    self.assertEqual(fn.call_count, calls)
 
-    def test_single_webp_encode_for_text_color_and_transparency_at_each_limit(self):
+    def test_flat_panels_and_text_retain_resolution_when_they_fit(self):
+        for size in ((1076, 1012), (2044, 862)):
+            with self.subTest(size=size), Image.new("RGB", size) as image:
+                draw = ImageDraw.Draw(image)
+                rng = random.Random(182)
+                for column, color in enumerate(("#f4f6ff", "#ffffff", "#f3f4f6", "#e8efff")):
+                    x = column * image.width // 4
+                    draw.rectangle((x, 0, (column + 1) * image.width // 4, image.height), fill=color)
+                    for y in range(10, image.height - 10, 25):
+                        draw.text((x + 8, y), f"Request {rng.randrange(100000)} / {rng.randrange(10000)} KB",
+                                  fill="#283458", font_size=14)
+                png = BytesIO()
+                image.save(png, "PNG")
+                self.assertGreater(png.tell(), 100_000)
+                payload, dimensions, passes = compress(InputImage("", image, "PNG", png.tell()), 100_000)
+                self.assertEqual(dimensions, size)
+                self.assertLessEqual(len(payload), 100_000)
+                self.assertEqual(passes, 1)
+
+    def test_refinement_uses_the_original_and_keeps_the_better_result(self):
+        with Image.new("RGB", (2044, 862)) as source:
+            item = InputImage("", source, "PNG", 564_345)
+            for initial, first, second, selected in (
+                    (.36, 2_608, 60_000, 1),   # restore the full resolution
+                    (.96, 35_000, 45_000, 1),  # avoid a needless near-native resize
+                    (.36, 2_608, 103_000, 0),  # the larger version overshot
+                    (1., 145_000, 90_000, 1),  # reduce an overrun
+                    (1., 145_000, 115_000, 1),  # both exceed the target
+                    (1., 145_000, 151_000, 0)):
+                outputs = []
+
+                def encode_original(image, plan):
+                    self.assertIs(image, source)
+                    size = tuple(round(side * plan.scale) for side in image.size)
+                    outputs.append((bytes((first, second)[len(outputs)]), size))
+                    return outputs[-1]
+
+                with self.subTest(first=first, second=second), patch(
+                        "packet_inspector.image_webp._plan", return_value=_Plan(scale=initial)), patch(
+                        "packet_inspector.image_webp._encode", side_effect=encode_original):
+                    data, dimensions, passes = compress(item, 100_000)
+                    self.assertEqual(passes, 2)
+                    self.assertEqual((data, dimensions), outputs[selected])
+                    if initial < 1:
+                        self.assertEqual(outputs[1][1], source.size)
+                    else:
+                        self.assertLess(outputs[1][1][0], source.width)
+
+    def test_bounded_webp_encodes_for_text_color_and_transparency_at_each_limit(self):
         rng = random.Random(13)
         size = (900, 600)
         text = Image.new("RGB", size, "white")
@@ -221,8 +269,8 @@ class DirectImagesTests(unittest.TestCase):
                 with self.subTest(fmt=fmt, mode=source.mode, limit=limit), patch.object(
                         Image.Image, "save", autospec=True, side_effect=save) as encoder:
                     payload, dimensions, passes = compress(item, limit)
-                    encoder.assert_called_once()
-                    self.assertEqual(passes, 1)
+                    self.assertEqual(encoder.call_count, passes)
+                    self.assertIn(passes, (1, 2))
                     self.assertLessEqual(len(payload), limit)
                     with Image.open(BytesIO(payload)) as result:
                         self.assertEqual(result.format, "WEBP")

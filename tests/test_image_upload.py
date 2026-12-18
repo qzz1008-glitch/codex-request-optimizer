@@ -126,15 +126,21 @@ class ImageUploadTests(unittest.TestCase):
             {"type": "input_image", "image_url": image_uri()},
         ]}]}).encode()
         target = 35_001
-        changed, metrics = DirectImages().rewrite(raw, HEADERS, target)
+        images = DirectImages()
+        changed, metrics = images.rewrite(raw, HEADERS, target)
         self.assertTrue(metrics["image_upload_optimized"])
-        self.assertEqual(metrics["image_upload_iterations"], 1)
+        self.assertIn(metrics["image_upload_iterations"], (1, 2))
+        part = metrics["image_upload_images"][0]
+        self.assertEqual(metrics["image_upload_iterations"], part["iterations"])
         self.assertLessEqual(metrics["image_direct_bytes"], target)
         result = json.loads(changed)["input"][0]["content"]
         self.assertEqual(result[0]["text"], "Describe this image")
         self.assertEqual(result[1]["type"], "input_image")
         self.assertTrue(result[1]["image_url"].startswith("data:image/webp;base64,"))
         self.assertEqual(len(base64.b64decode(result[1]["image_url"].split(",")[1])), metrics["image_direct_bytes"])
+        cached, reused = images.rewrite(raw, HEADERS, target)
+        self.assertEqual(cached, changed)
+        self.assertTrue(reused["image_upload_images"][0]["cached"])
 
     def test_invalid_animated_and_ambiguous_mask_inputs_are_not_modified(self):
         cases = [({"images":[{"image_url":"data:image/png;base64,AAAA"}]}, "invalid_image"),

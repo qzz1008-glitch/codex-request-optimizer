@@ -65,7 +65,7 @@ The Linux server build is under validation on EulerOS 3.0 x86_64. It supports fo
 
 - **Connection and forwarding**: Codex's standard provider configuration routes requests through a local Python relay. Processed requests continue to the original upstream service. The optimizer backs up settings when connecting and syncs active connections in the background after an upgrade.
 - **Compression and protection**: zstd provides lossless transport compression. Actual upload size determines whether predictive or overflow protection is triggered to control request size.
-- **Image processing** applies only to the forwarded copy. Local originals stay intact. With lossy compression enabled, the relay chooses colors, quality and resolution based on the image and the target size, then encodes it once.
+- **Image processing** applies only to the forwarded copy. Local originals stay intact. With lossy compression enabled, the relay chooses colors, quality and resolution based on the image and the target size, aiming to preserve small text and thin lines in screenshots.
 - **Interface and records**: WebView2 provides the desktop interface, while SQLite stores request records locally. Captured records omit authentication values; JSON views and downloads use redacted copies.
 
 ## 📄 License

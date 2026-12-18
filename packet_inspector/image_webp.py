@@ -1,8 +1,8 @@
-"""Choose size, palette and quality before a single WebP encode per chat image."""
+"""Estimate WebP settings from image samples and refine the size when needed."""
 import io
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PIL import Image, ImageChops
 
@@ -10,6 +10,7 @@ from .image_cache import ImagePreparationError
 
 DEFAULT_DIRECT_BYTES = 100_000
 WEBP_MAX_SIDE = 16_383
+_CONTAINER_ALLOWANCE = 200
 
 
 @dataclass(frozen=True)
@@ -32,13 +33,19 @@ def _tiles(image, length, count=8):
     return result
 
 
-def _edges(gray, tile):
+def _edges(image, tile, step=1):
     # Omit gradients across the artificial tile boundaries.
-    mask = Image.new("L", gray.size)
-    mask.putdata(([0] + [255] * (tile - 1)) * (gray.width // tile) * gray.height)
-    dx = ImageChops.difference(gray, ImageChops.offset(gray, 1, 0)).histogram(mask)
-    dy = ImageChops.difference(gray, ImageChops.offset(gray, 0, 1)).histogram(mask.transpose(Image.Transpose.TRANSPOSE))
+    mask = Image.new("L", image.size)
+    mask.putdata(([0] * step + [255] * (tile - step)) * (image.width // tile) * image.height)
+    dx = ImageChops.difference(image, ImageChops.offset(image, step, 0)).histogram(mask)
+    dy = ImageChops.difference(image, ImageChops.offset(image, 0, step)).histogram(mask.transpose(Image.Transpose.TRANSPOSE))
     return [a + b for a, b in zip(dx, dy)]
+
+
+def _change_rate(indexed, step=1):
+    # Palette indices have no ordering, so only equality matters.
+    transitions = _edges(indexed, 16, step)
+    return 1 - transitions[0] / sum(transitions)
 
 
 def _alpha_cost(sample):
@@ -59,7 +66,7 @@ def _alpha_cost(sample):
 def _plan(item, limit):
     im = item.image
     # Reserve container overhead. All rate estimates below are in bytes per pixel.
-    room = max(1, limit - 200)
+    room = max(1, limit - _CONTAINER_ALLOWANCE)
     budget = room / (im.width * im.height)
     if budget >= len(im.getbands()) * 1.05 or (item.format == "PNG" and item.original_bytes < room * .84):
         return _Plan()
@@ -86,25 +93,34 @@ def _plan(item, limit):
         quality = max(46, min(88, round(64 + 6 * math.log2(ratio))))
         return _Plan(scale=min(1., ratio ** (.47 if strong > .57 else .56)), quality=quality)
 
+    # Count local transitions after reducing the sample to a representative
+    # palette. A second solid panel costs very little regardless of its area.
+    palette16 = rgb.quantize(colors=16, method=Image.Quantize.MAXCOVERAGE)
+    preview = rgb.quantize(palette=palette16, dither=Image.Dither.NONE)
+
     def indexed(count, scale=1.):
         # Pick representative colors before resizing so anti-aliased text does
         # not crowd out less common highlights and diagram colors.
-        palette = rgb.quantize(colors=count, method=Image.Quantize.MAXCOVERAGE)
+        palette = palette16 if count == 16 else rgb.quantize(colors=count, method=Image.Quantize.MAXCOVERAGE)
         return _Plan(scale=scale, palette=palette)
 
-    # Text and diagrams benefit from retaining their resolution. Allocate the
-    # available bytes to pixels distinct from the dominant background first.
-    # A small region with high detail can fall between tiles. Its contribution
-    # to the source file still sets a floor on the estimated foreground area.
+    # Keep a margin for photo inserts and details between tiles, but don't
+    # charge the full source size for variations the palette removes.
     source_density = item.original_bytes / (im.width * im.height * len(im.getbands()))
-    density = max(.03, 1 - peak, strong, min(1., source_density))
+    detail = min(1 - peak, _change_rate(preview))
+    density = max(.03, detail, strong, .5 * len(colors) / pixels, min(.12, .5 * source_density))
     available = (budget - alpha) / density
     if len(colors) <= 4 and available > .31:
         return _Plan()
-    for minimum, count in ((1.1, 64), (.73, 16), (.48, 8)):
+    for minimum, count in ((.80, 64), (.56, 16), (.48, 8)):
         if available > minimum:
             return indexed(count)
     if alpha or peak < .46 or weak > .1:
+        # After downsampling, neighbours can span several source pixels.
+        # Account for the denser edges of grids and multi-colour patterns.
+        scale = math.sqrt(budget / (.54 * density + alpha))
+        step = min(4, math.ceil(1 / scale))
+        density = max(density, _change_rate(preview, step))
         return indexed(8, min(1., math.sqrt(budget / (.54 * density + alpha))))
     if available >= .325:
         return indexed(4)
@@ -113,15 +129,18 @@ def _plan(item, limit):
     return indexed(4, min(1., (budget / (.023 + .32 * density)) ** .61))
 
 
+def _dimensions(im, scale):
+    return tuple(max(1, round(v * scale)) for v in im.size)
+
+
 def _encode(im, plan):
-    scale = min(plan.scale, WEBP_MAX_SIDE / max(im.size))
-    size = tuple(max(1, round(v * scale)) for v in im.size)
+    size = _dimensions(im, plan.scale)
     out = im if size == im.size else im.resize(size, Image.Resampling.LANCZOS, reducing_gap=2.)
     if plan.palette is not None or plan.dark_text is not None:
         alpha = out.getchannel("A") if out.mode == "RGBA" else None
         if plan.dark_text is not None:
             # Preserve thin strokes as monochrome text gets smaller.
-            mid = round(226 - 75 * scale) if plan.dark_text else round(36 + 80 * scale)
+            mid = round(226 - 75 * plan.scale) if plan.dark_text else round(36 + 80 * plan.scale)
             out = out.convert("L").point([0] * mid + [255] * (256 - mid)).convert("RGB")
         else:
             rgb = out if alpha is None else out.convert("RGB")
@@ -136,15 +155,42 @@ def _encode(im, plan):
 
 
 def compress(item, limit=None):
-    """Use the byte target to plan a single WebP encode. Keep the result at any size."""
+    """Encode from the original pixels each time. The byte target is advisory."""
+    im = item.image
     if limit is None:
-        if max(item.image.size) > WEBP_MAX_SIDE:
+        if max(im.size) > WEBP_MAX_SIDE:
             raise ImagePreparationError("image_dimensions_exceeded",
                 "图片边长超过 WebP 上限，请缩小图片或开启图片有损压缩。原请求未发送。", 413)
-        plan = _Plan()
-    elif type(limit) is not int or limit <= 0:
+        payload, size = _encode(im, _Plan())
+        return payload, size, 1
+    if type(limit) is not int or limit <= 0:
         raise ValueError("invalid image size limit")
+
+    plan = _plan(item, limit)
+    maximum = min(1., WEBP_MAX_SIDE / max(im.size))
+    scale = min(plan.scale, maximum)
+    payload, size = _encode(im, replace(plan, scale=scale))
+    length = len(payload)
+    if limit <= _CONTAINER_ALLOWANCE:
+        return payload, size, 1
+    # A second encode is only worthwhile for a sizable overrun or when a
+    # downscaled image has enough room to recover meaningful detail.
+    ceiling = limit * 1.05
+    if length > ceiling:
+        adjusted = scale * (.90 * limit / length) ** .65
+    elif scale < maximum and length < limit * .60:
+        # Photographic detail also costs more per pixel at higher resolutions.
+        exponent = 1 / 3 if plan.quality is not None else .5
+        adjusted = min(maximum, scale * (.85 * limit / length) ** exponent)
     else:
-        plan = _plan(item, limit)
-    payload, size = _encode(item.image, plan)
-    return payload, size, 1
+        return payload, size, 1
+    if _dimensions(im, adjusted) == size:
+        return payload, size, 1
+
+    # Always resample the original. A smaller resolution can produce more
+    # bytes, so keep the first result when the adjustment doesn't help.
+    candidate, dimensions = _encode(im, replace(plan, scale=adjusted))
+    improved = len(candidate) < length if adjusted < scale else len(candidate) <= limit
+    if improved:
+        return candidate, dimensions, 2
+    return payload, size, 2
