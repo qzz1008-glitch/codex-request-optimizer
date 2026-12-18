@@ -12,7 +12,7 @@ import zstandard
 from packet_inspector.analyzer import encode
 from packet_inspector.overflow import encode_changed_info
 from packet_inspector.server import InspectorServer
-from packet_inspector.size_thresholds import auto_zstd_threshold, compression_target, trigger_threshold
+from packet_inspector.size_thresholds import auto_zstd_threshold, compression_target, overflow_target, trigger_threshold
 from packet_inspector.transport import prepare_request_info
 from packet_inspector.compression_policy import CompressionPolicy, select_phase
 from packet_inspector.storage import Store
@@ -45,17 +45,19 @@ class PhaseSelectionTests(unittest.TestCase):
                 self.assertEqual(select_phase(previous, start, budget), 17)
             self.assertEqual(select_phase(previous, 450_000, 500_001), 17 if previous == 17 else 1)
 
-    def test_unsynced_overflows_lower_both_thresholds_with_a_floor(self):
-        for budget, starts, triggers in (
-            (100_000, [0, 0, 0], [90_000, 70_000, 60_000]),
-            (300_000, [223_334, 198_334, 173_334], [275_000, 225_000, 200_000]),
-            (500_000, [400_000, 375_000, 350_000], [475_000, 425_000, 400_000]),
-            (700_000, [600_000, 575_000, 550_000], [677_000, 635_000, 600_000]),
-            (1_000_000, [900_000, 875_000, 850_000], [980_000, 950_000, 900_000]),
+    def test_transport_prediction_and_prefix_targets_depend_only_on_the_budget(self):
+        for budget, start, trigger, target in (
+            (100_000, 0, 90_000, 90_000),
+            (300_000, 223_334, 275_000, 273_334),
+            (500_000, 400_000, 475_000, 461_112),
+            (700_000, 600_000, 677_000, 653_334),
+            (1_000_000, 900_000, 980_000, 950_000),
+            (2_000_000, 1_800_000, 1_980_000, 1_900_000),
         ):
-            for count in (0, 1, 2, 3, 50):
-                self.assertEqual(auto_zstd_threshold(budget, count), starts[min(count, 2)])
-                self.assertEqual(trigger_threshold(budget, count), triggers[min(count, 2)])
+            with self.subTest(budget=budget):
+                self.assertEqual(auto_zstd_threshold(budget), start)
+                self.assertEqual(trigger_threshold(budget), trigger)
+                self.assertEqual(overflow_target(budget), target)
         self.assertEqual(auto_zstd_threshold(100_000, image_request=True), 70_000)
 
     def test_unknown_session_uses_fixed_initial_threshold_after_small_body_check(self):
@@ -417,12 +419,12 @@ class AutomaticTransportTests(unittest.TestCase):
                         self.assertEqual(result.zstd_level, 16)
                         self.assertEqual(zstandard.ZstdDecompressor().decompress(result.body), raw)
 
-    def test_rebuilt_bodies_apply_the_pending_history_threshold(self):
-        for size, count, expected in ((210_000, 0, None), (210_000, 1, 16), (180_000, 1, None), (180_000, 2, 16)):
+    def test_rebuilt_bodies_follow_the_same_auto_threshold_as_original_requests(self):
+        for size, expected in ((180_000, None), (223_333, None), (223_334, 16)):
             raw = encode({'input': 'a'}).ljust(size)
             for headers in ({}, {'Content-Encoding': 'zstd'}):
                 prepared = encode_changed_info(raw, headers, '/responses', 'zstd', 16,
-                                               auto_zstd_level=True, budget_bytes=300_000, overflow_count=count)
+                                               auto_zstd_level=True, budget_bytes=300_000)
                 self.assertEqual(prepared.attempted_zstd_level, expected)
 
     def test_saved_settings_preserve_manual_level_and_require_size_protection(self):
