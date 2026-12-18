@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from contextlib import suppress
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -59,7 +60,7 @@ from .network_diagnostics import NetworkDiagnostics, DiagnosticHTTPHandler, Diag
 from .proxy_settings import MAX_PROXY_SETTINGS_BYTES, ProxySettings, SelectedProxyHandler, system_proxies
 from .proxy_test import ProxyTester
 from .loopback_proxy import repair_loopback_proxy
-from .size_thresholds import DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES, compression_target, trigger_threshold
+from .size_thresholds import DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES, compression_target, prediction_bounds, trigger_threshold
 from .usage_trigger import raw_chunks, request_prediction
 from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
                        remaining_compaction_time)
@@ -785,6 +786,7 @@ class InspectorServer(ThreadingHTTPServer):
                 "overflow_compaction_enabled": self.settings["packet_size_protection_enabled"],
                 "native_compact_trigger_enabled": self.settings["packet_size_protection_enabled"],
                 "native_compact_trigger_bytes": trigger_threshold(self.settings["budget_bytes"]),
+                "native_compact_trigger_bounds": prediction_bounds(self.settings["budget_bytes"]),
                 "packet_size_min_bytes": MIN_BUDGET_BYTES, "packet_size_max_bytes": MAX_BODY,
                 "start_on_login": self.settings["start_on_login"],
                 "start_on_login_supported": startup_supported(self.data_dir),
@@ -1894,9 +1896,11 @@ class Handler(BaseHTTPRequestHandler):
                     if trial_level is None and outbound_encoding.strip().lower() == "zstd":
                         # A preserved native zstd frame has no known level. Use the manual setting.
                         trial_level = zstd_level
+                    recent_steps = (partial(self.server.compression_policy.recent_upload_steps, packet_id, budget)
+                                    if packet_id and capture_meta.get("thread_id") else None)
                     prediction = request_prediction(
                         body, self.headers, self.command, suffix, len(outbound_body), budget,
-                        zstd_level=trial_level, meta=capture_meta)
+                        zstd_level=trial_level, meta=capture_meta, recent_steps=recent_steps)
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,

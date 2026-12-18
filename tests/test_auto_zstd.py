@@ -12,7 +12,8 @@ import zstandard
 from packet_inspector.analyzer import encode
 from packet_inspector.overflow import encode_changed_info
 from packet_inspector.server import InspectorServer
-from packet_inspector.size_thresholds import auto_zstd_threshold, compression_target, overflow_target, trigger_threshold
+from packet_inspector.size_thresholds import (auto_zstd_threshold, compression_target, overflow_target,
+                                              prediction_bounds, prediction_target, trigger_threshold)
 from packet_inspector.transport import prepare_request_info
 from packet_inspector.compression_policy import CompressionPolicy, select_phase
 from packet_inspector.storage import Store
@@ -45,19 +46,40 @@ class PhaseSelectionTests(unittest.TestCase):
                 self.assertEqual(select_phase(previous, start, budget), 17)
             self.assertEqual(select_phase(previous, 450_000, 500_001), 17 if previous == 17 else 1)
 
-    def test_transport_prediction_and_prefix_targets_depend_only_on_the_budget(self):
+    def test_transport_baseline_prediction_and_prefix_targets_follow_the_budget(self):
         for budget, start, trigger, target in (
             (100_000, 0, 90_000, 90_000),
             (300_000, 223_334, 270_000, 273_334),
-            (500_000, 400_000, 450_000, 461_112),
-            (700_000, 600_000, 650_000, 653_334),
-            (1_000_000, 900_000, 950_000, 950_000),
-            (2_000_000, 1_800_000, 1_950_000, 1_900_000),
+            (500_000, 400_000, 470_000, 461_112),
+            (700_000, 600_000, 670_000, 653_334),
+            (1_000_000, 900_000, 970_000, 950_000),
+            (2_000_000, 1_800_000, 1_970_000, 1_900_000),
         ):
             with self.subTest(budget=budget):
                 self.assertEqual(auto_zstd_threshold(budget), start)
                 self.assertEqual(trigger_threshold(budget), trigger)
                 self.assertEqual(overflow_target(budget), target)
+
+    def test_forecast_bounds_preserve_small_budgets(self):
+        for budget, floor, ceiling in (
+            (50_001, 45_001, 45_001), (100_000, 90_000, 90_000),
+            (200_000, 180_000, 180_000), (300_000, 270_000, 280_000),
+            (500_000, 460_000, 480_000), (1_000_000, 960_000, 980_000),
+            (2_000_000, 1_960_000, 1_980_000),
+        ):
+            with self.subTest(budget=budget):
+                self.assertEqual(prediction_bounds(budget), (floor, ceiling))
+                self.assertEqual(trigger_threshold(budget, 0), ceiling)
+                self.assertEqual(trigger_threshold(budget, budget), floor)
+                self.assertTrue(floor <= trigger_threshold(budget) <= ceiling)
+
+    def test_only_the_two_turn_target_reserves_an_extra_percent(self):
+        self.assertEqual(prediction_target(500_000), 495_000)
+        self.assertEqual(prediction_target(1_000_000), 990_000)
+        self.assertEqual(prediction_target(2_000_000), 1_990_000)
+        self.assertEqual(trigger_threshold(500_000, 25_000), 470_000)
+        self.assertEqual(trigger_threshold(1_000_000, 20_000), 970_000)
+        self.assertEqual(trigger_threshold(1_000_000), 970_000)
 
     def test_unknown_session_uses_fixed_initial_threshold_after_small_body_check(self):
         for raw, expected in ((899999, 0), (900000, 1), (1499999, 1), (1500000, 17), (2000000, 17)):
@@ -92,6 +114,39 @@ class CompressionPolicyTests(unittest.TestCase):
                 'relay_compression_scope': key[0], 'decoded_bytes': 1_200_000,
                 'outbound_wire_bytes': 750_000, **fields}
         return self.store.add(meta, {'input': 'retained request details'})
+
+    def upload(self, size, *, key=None, state='complete', **overrides):
+        meta = dict(transport_wire_bytes=size, transport_content_encoding='zstd', transport_zstd_level=16)
+        packet = self.record(key or self.key, **{**meta, **overrides})
+        self.store.update(packet, state=state, status=200)
+        return packet
+
+    def test_growth_uses_only_successful_main_turns_before_the_current_packet(self):
+        self.upload(890_000)
+        self.upload(900_000)
+        self.upload(940_000)
+        self.upload(11, request_kind="prewarm")
+        self.upload(12, request_kind="tool_search")
+        self.upload(13, state="relay_error")
+        self.upload(14, key=("elsewhere", self.key[1]))
+        self.upload(15, key=(self.key[0], "unrelated"))
+        current = self.upload(965_000, state="streaming")
+        self.upload(987_000)
+        self.assertEqual(self.policy.recent_upload_steps(current, 1_000_000), (25_000, 40_000, 10_000))
+        self.assertEqual(self.policy.recent_upload_steps("pruned", 1_000_000), ())
+
+    def test_growth_restarts_at_changes_to_packet_history_or_transport(self):
+        for marker in (dict(is_compaction=True), dict(overflow_compaction_calls=1),
+                       dict(overflow_cache_hit=True), dict(transport_zstd_level=1),
+                       dict(transport_content_encoding="identity"), dict(transport_wire_bytes=970_000),
+                       dict(relay_auto_zstd_budget_bytes=800_000)):
+            with self.subTest(marker=marker):
+                self.upload(820_000)
+                self.upload(885_000)
+                self.upload(920_000, **marker)
+                self.upload(947_000)
+                current = self.upload(966_000)
+                self.assertEqual(self.policy.recent_upload_steps(current, 1_000_000), ())
 
     def test_high_phase_does_not_drop_when_high_compression_reduces_wire_size(self):
         fast = self.begin()
