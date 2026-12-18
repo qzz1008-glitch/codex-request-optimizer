@@ -959,7 +959,7 @@ class RelayTests(unittest.TestCase):
                 patch.object(policy, "finish", wraps=policy.finish) as finish, \
                 patch.object(self.server.overflow, "prepare", side_effect=AssertionError("Images cannot be summarized")):
             for path in ("/images/edits", "/images/generations"):
-                for size, level in ((800_000,None), (1_000_000,1), (1_600_000,16)):
+                for size, level in ((800_000,None), (1_000_000,1), (1_600_000,1)):
                     with self.subTest(path=path, size=size):
                         raw=b' {"model":"gpt-image-2","prompt":"'+b'x'*size+b'","images":[]}\n'
                         self.assertEqual(self.relay(raw,path=path)[0],200)
@@ -973,6 +973,7 @@ class RelayTests(unittest.TestCase):
                             self.assertEqual(encoding,"identity")
                         meta,_=self.latest()
                         self.assertEqual(meta["transport_zstd_level"],level)
+                        self.assertNotIn("relay_auto_zstd_fast_wire_bytes",meta)
                         self.assertEqual(meta["relay_wire_bytes"],len(forwarded["body"]))
                         self.assertEqual(meta["request_kind"],"image_edit" if path.endswith("edits") else "image_generation")
                         self.assertNotIn("relay_auto_zstd_phase",meta)

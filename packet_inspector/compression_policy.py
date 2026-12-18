@@ -6,33 +6,25 @@ from typing import NamedTuple
 
 from .request_context import temporary_kind_from_metadata
 from .request_types import image_request_kind
-from .size_thresholds import SKIP_FAST_MAX_BYTES, auto_zstd_threshold
-from .transport import AUTO_ZSTD_HIGH_LEVEL, below_auto_zstd_threshold
+from .size_thresholds import thresholds_for
 
-INITIAL_HIGH_BYTES = 1_500_000
+AUTO_ZSTD_HIGH_LEVEL = 16
 # Phase IDs are durable state, not encoder levels. Retain the existing HIGH ID
 # so upgraded and draining workers can share the database without migration.
 ORIGINAL, FAST, HIGH = 0, 1, 17
 
 
-def initial_high_threshold(budget_bytes):
-    return auto_zstd_threshold(budget_bytes) if budget_bytes <= SKIP_FAST_MAX_BYTES else INITIAL_HIGH_BYTES
-
-
 def select_phase(previous, uncompressed_bytes, budget_bytes):
-    """Initial phase selection for main requests and read-only auxiliaries.
-
-    Smaller budgets never use FAST. Only the three-phase policy needs an
-    initial size split and promotion based on the first wire size.
-    """
-    if below_auto_zstd_threshold(uncompressed_bytes, budget_bytes):
+    """All requests start from the same rule. Only a retained high phase overrides fast."""
+    limits = thresholds_for(budget_bytes)
+    if uncompressed_bytes < limits.zstd_start:
         return ORIGINAL
-    if previous is None:
-        return HIGH if uncompressed_bytes >= initial_high_threshold(budget_bytes) else FAST
-    return HIGH if previous == HIGH or budget_bytes <= SKIP_FAST_MAX_BYTES else FAST
+    return HIGH if previous == HIGH or limits.retry_high_at is None else FAST
 
 
 def phase_level(phase):
+    if phase == ORIGINAL:
+        return None
     return AUTO_ZSTD_HIGH_LEVEL if phase == HIGH else FAST
 
 
@@ -97,11 +89,11 @@ class CompressionPolicy:
             summary = meta.get("overflow_compaction_calls", 0) > 0 or meta.get("overflow_cache_hit") is True
             level = (meta.get("transport_zstd_level") if "transport_content_encoding" in meta
                      else None if summary else meta.get("relay_zstd_level"))
-            if level in {AUTO_ZSTD_HIGH_LEVEL, 17} or not below_auto_zstd_threshold(size, budget_bytes):
+            start = thresholds_for(budget_bytes).zstd_start
+            if level in {AUTO_ZSTD_HIGH_LEVEL, 17} or size >= start:
                 return HIGH
             uncompressed = meta.get("transport_input_bytes", meta.get("decoded_bytes"))
-            return (ORIGINAL if type(uncompressed) is int and below_auto_zstd_threshold(uncompressed, budget_bytes)
-                    else FAST)
+            return ORIGINAL if type(uncompressed) is int and uncompressed < start else FAST
         return None
 
     def recent_upload_steps(self, packet_id, budget_bytes):
@@ -185,7 +177,7 @@ class CompressionPolicy:
 
     def finish(self, key, decision, compressed_bytes, budget_bytes):
         phase = decision.phase
-        if phase == FAST and not below_auto_zstd_threshold(compressed_bytes, budget_bytes):
+        if phase == FAST and compressed_bytes >= thresholds_for(budget_bytes).zstd_start:
             phase = HIGH
         with self.store.lock, self.store.connect() as c:
             changed = c.execute("UPDATE auto_zstd_sessions SET phase=? WHERE scope=? AND thread=? AND ticket=?",

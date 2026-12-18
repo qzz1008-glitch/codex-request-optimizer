@@ -1,13 +1,12 @@
 """Optional lossless HTTP body encoding; never parses or rewrites the payload."""
 from urllib.parse import urlsplit
 from typing import NamedTuple
+from .compression_policy import AUTO_ZSTD_HIGH_LEVEL, HIGH, phase_level, select_phase
 from .request_types import is_json_image_request
-from .size_thresholds import SKIP_FAST_MAX_BYTES, auto_zstd_threshold
 
 DEFAULT_ZSTD_LEVEL = 3
 MIN_ZSTD_LEVEL = 1
 MAX_ZSTD_LEVEL = 22
-AUTO_ZSTD_HIGH_LEVEL = 16
 
 
 class PreparedRequest(NamedTuple):
@@ -28,31 +27,20 @@ def validate_zstd_level(value):
     return value
 
 
-def select_zstd_level(encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
-                      auto_zstd_level=False, budget_bytes=None):
-    if not auto_zstd_level:
-        return validate_zstd_level(zstd_level)
-    if type(budget_bytes) is not int or budget_bytes <= 0:
-        raise ValueError("automatic compression requires a positive byte budget")
-    # Accept the previous high-level selection from older callers as well.
-    high = validate_zstd_level(zstd_level) >= AUTO_ZSTD_HIGH_LEVEL or budget_bytes <= SKIP_FAST_MAX_BYTES
-    level = AUTO_ZSTD_HIGH_LEVEL if high else MIN_ZSTD_LEVEL
-    if encoding.strip().lower() == "zstd":
-        if level == MIN_ZSTD_LEVEL:
-            return None
-    return level
+def _keep_original(level, encoding):
+    return level is None or (level == MIN_ZSTD_LEVEL and encoding.strip().lower() == "zstd")
 
 
-def below_auto_zstd_threshold(body_bytes, budget_bytes):
-    return body_bytes < auto_zstd_threshold(budget_bytes)
+def encode_selected_zstd(body, encoding, level, *, on_compress=None):
+    """The session policy has already selected the automatic level for these bytes."""
+    if _keep_original(level, encoding):
+        return PreparedRequest(body, encoding or "identity")
+    return prepare_zstd(body, encoding, level, on_compress=on_compress)
 
 
 def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
                  auto_zstd_level=False, budget_bytes=None, on_compress=None):
-    level = select_zstd_level(encoding, zstd_level,
-                              auto_zstd_level=auto_zstd_level, budget_bytes=budget_bytes)
-    if level is None:
-        return PreparedRequest(body, encoding or "identity")
+    level = validate_zstd_level(zstd_level)
     import zstandard
     decoded = body
     if encoding.strip().lower() == "zstd":
@@ -61,10 +49,14 @@ def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *,
             decoded = decode_body(body, "zstd")
         except (ValueError, zstandard.ZstdError):
             return PreparedRequest(body, encoding)
-    # The uncompressed body entering transport takes priority over the previous session mode.
-    # Native zstd stays byte-for-byte intact when no extra compression is needed.
-    if auto_zstd_level and len(decoded) < auto_zstd_threshold(budget_bytes):
-        return PreparedRequest(body, encoding or "identity")
+    if auto_zstd_level:
+        # Standalone and rebuilt requests need a decision for their own decoded size.
+        if type(budget_bytes) is not int or budget_bytes <= 0:
+            raise ValueError("automatic compression requires a positive byte budget")
+        previous = HIGH if level >= AUTO_ZSTD_HIGH_LEVEL else None
+        level = phase_level(select_phase(previous, len(decoded), budget_bytes))
+        if _keep_original(level, encoding):
+            return PreparedRequest(body, encoding or "identity")
     if on_compress:
         on_compress()
     compressed = zstandard.ZstdCompressor(level=level).compress(decoded)
