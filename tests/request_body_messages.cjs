@@ -198,19 +198,29 @@ vm.runInContext(source.slice(first, last), context);
   assert.equal(context.renderRequestTextEntry(withoutInput).firstChild.firstChild.textContent, 'readiness');
   assert.equal(withoutInput.parts[0].text, 'Ready');
 
+  const styledCall = context.renderRequestTextEntry({ ...localShell, reply: true });
+  assert.equal(styledCall.dataset.reply, 'true');
+  const content = node => [node.tagName, node.textContent, node.children.map(content)];
+  assert.deepEqual(content(styledCall), content(context.renderRequestTextEntry(localShell)),
+    'Tinting preserves the original tool preview and details');
+
   const reply = 'Visible reply <b>literal</b>\nOnly here';
   const finished = { id, created: 100, duration_ms: 1500,
-    response_summary: { status: 'completed', text: 'Visible', text_truncated: true },
+    response_summary: { status: 'completed', text: 'Visible', text_truncated: true, tools: ['exec', 'summary_only_tool'] },
     response_detail: { text: reply, text_truncated: false } };
   const count = rows.length;
+  const originalInput = JSON.stringify(messages);
   context.appendRequestReply({ ...finished, id: 'different-request' });
-  context.appendRequestReply({ id, response_summary: { text: '  ', tools: [null, ' ', {}] } });
+  context.appendRequestReply({ id, response_summary: { text: '  ', tools: ['exec'], tools_truncated: true } });
   assert.equal(rows.length, count);
+  assert.equal(context.requestBodyView.output.text, text);
   $('request-body-text').scrollTop = 10;
   context.state.detail = finished;
   context.appendRequestReply(finished);
   context.appendRequestReply(finished);
   assert.equal(rows.length, count + 1);
+  assert.equal(JSON.stringify(messages.slice(0, count)), originalInput);
+  assert.equal(context.requestTextSearchHits(messages, 'summary_only_tool').length, 0);
   assert.equal(rows.at(-1).dataset.role, 'assistant');
   const assistantRows = rows.filter(row => row.dataset.role === 'assistant');
   assert.deepEqual(assistantRows.map(row => row.firstChild.firstChild.textContent), ['assistant', 'assistant']);
@@ -230,47 +240,20 @@ vm.runInContext(source.slice(first, last), context);
   context.requestBodyView = null;
   context.state.detail = { id, response_summary: finished.response_summary };
   await context.loadTree('');
+  assert.equal($('request-body-text').children.length, count + 1, 'Reopening does not turn summary names into extra tool calls');
   const legacy = $('request-body-text').children.at(-1);
   assert.equal(legacy.dataset.role, 'assistant');
   assert.equal(legacy.dataset.reply, 'true');
   assert.equal(legacy.firstChild.firstChild.textContent, 'assistant · 已截断');
   assert.equal(legacy.children[1].textContent, 'Visible');
-  assert.equal(context.requestReplyEntries({response_summary: {status: 'interrupted', text: 'partial'}})[0].name, '未完成');
-
-  // Detail text and the tool names in the summary belong to the same response.
-  context.requestBodyView = null;
-  context.state.detail = { ...finished, response_summary: { ...finished.response_summary, tools: ['exec', 'web_search_call'] } };
-  await context.loadTree('');
-  const mixed = $('request-body-text').children;
-  assert.equal(mixed.length, count + 3);
-  assert(mixed.slice(0, count).every(row => !row.dataset.reply), 'History stays neutral even for the same tool');
-  assert(mixed.slice(count).every(row => row.dataset.reply === 'true'));
-  assert.deepEqual(mixed.slice(count).map(row => row.firstChild.firstChild.textContent),
-    ['工具调用 · exec', '工具调用 · 网页搜索', 'assistant']);
-  assert.equal(mixed[count].tagName, 'DIV', 'A tool name without arguments should not offer an empty disclosure');
-  assert.equal(mixed.at(-1).children[1].textContent, reply);
-  assert.equal(context.requestTextSearchHits(context.requestBodyView.messages, '网页搜索')[0].index, count + 1);
-  assert.equal(context.requestBodyView.output.text.trimEnd(), text + '\n工具调用 · exec\n\n工具调用 · 网页搜索\n\nassistant\n' + reply);
-  await context.switchRequestBodyTextMode(false);
-  assert.deepEqual(JSON.parse(context.requestBodyView.output.text), view.body);
-  await context.switchRequestBodyTextMode(true);
-  context.appendRequestReply(context.state.detail);
-  assert.equal($('request-body-text').children.length, count + 3);
-
+  assert.equal(context.requestReplyEntry({response_summary: {status: 'interrupted', text: 'partial'}}).name, '未完成');
   context.state.detail = { id };
   context.requestBodyView = { id, body: { input: [] } };
   context.setRequestBodyTextMode(true);
   assert.equal($('request-body-text').firstChild.className, 'muted');
-  const toolOnly = { id, response_summary: { status: 'completed', text: ' ', tools: ['read_file'], tools_truncated: true } };
-  context.appendRequestReply(toolOnly);
-  context.appendRequestReply(toolOnly);
+  context.appendRequestReply(finished);
   assert.equal($('request-body-text').children.length, 1);
-  const tool = $('request-body-text').firstChild;
-  assert.equal(tool.dataset.kind, 'tool-call');
-  assert.equal(tool.dataset.reply, 'true');
-  assert.equal(tool.firstChild.firstChild.textContent, '工具调用 · read_file · 工具列表已截断');
-  assert.equal(context.requestBodyView.output.text.trimEnd(), tool.firstChild.firstChild.textContent);
-  assert.equal(context.requestReplyEntries({ ...toolOnly, details_evicted: true }).length, 0);
+  assert.equal($('request-body-text').firstChild.dataset.role, 'assistant');
   context.state.detail.details_evicted = true;
   await context.loadTree('');
   assert.equal(context.requestBodyView, null);

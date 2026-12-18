@@ -1065,7 +1065,6 @@ const uiI18n = (() => {
     "数据视图":"Data view",
     "没有可显示的消息或活动。":"No messages or activity to display.",
     "工具调用":"Tool call",
-    "工具列表已截断":"Tool list truncated",
     "调用输入":"Call input",
     "工具返回":"Tool result",
     "脚本完成":"Script completed",
