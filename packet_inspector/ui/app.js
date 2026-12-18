@@ -2144,7 +2144,7 @@ async function testProxySettings() {
 function fillImageTarget() {
   const s=state.status;
   const lossy=$("image-lossy-compression"),imageLimit=$("image-direct-limit");
-  if(!settingsEditing)lossy.checked=s.image_lossy_compression_enabled===true;
+  if(!settingsEditing)lossy.checked=s.image_lossy_compression_enabled!==false;
   if(!settingsEditing||!lossy.checked)imageLimit.value=(s.image_direct_limit_bytes||100000)/1000;
   lossy.disabled=settingsSaving;
   imageLimit.disabled=settingsSaving||!lossy.checked;

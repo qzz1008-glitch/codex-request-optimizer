@@ -53,12 +53,12 @@ let browser,cases=0;
     await page.evaluate(lang=>{uiI18n.setLanguage(lang);fillImageTarget();renderUpdates();},lang);
     await go('compression');
     assert(await directLimit.isVisible());
-    assert.equal(await lossy.isChecked(),false);
-    assert.equal(await directLimit.isDisabled(),true);
+    assert.equal(await lossy.isChecked(),true);
+    assert.equal(await directLimit.isDisabled(),false);
     assert.equal(await page.locator('#image-lossy-label').innerText(),lang==='zh'?'图片有损压缩':'Lossy image compression');
     assert.equal(await directLimit.inputValue(),'100');
-    assert.equal(await page.locator('#image-direct-limit-label').innerText(),lang==='zh'?'单图目标大小':'Target per image');
-    assert.match(await page.locator('#image-lossy-hint').innerText(),/WebP.*120%/);
+    assert.equal(await page.locator('#image-direct-limit-label').innerText(),lang==='zh'?'单图大小上限':'Per-image limit');
+    assert.match(await page.locator('#image-lossy-hint').innerText(),/WebP/);
     cases++;
     await go('general');
     assert.equal(await page.locator('#updates-settings .settings-note').count(),0);
@@ -75,18 +75,18 @@ let browser,cases=0;
   assert.equal(await page.locator('#updates-install').getAttribute('aria-label'),'Install update');cases++;
   await go('compression');
   await page.evaluate(()=>{settingsBaseline=readSettingsDraft();settingsEditing=true;});
-  await lossy.check();
+  assert(await lossy.isChecked());
   assert(await directLimit.isEnabled());
   await directLimit.fill('0');
   assert.equal(await directLimit.evaluate(node=>node.checkValidity()),false);
   await directLimit.fill('35');
   await page.evaluate(()=>{updateSettingsSaveState();return saveSettings();});
-  assert.deepEqual(await page.evaluate(()=>imageSaves.splice(0)),[{path:'/api/settings',values:{image_lossy_compression_enabled:true,image_direct_limit_bytes:35000}}]);
+  assert.deepEqual(await page.evaluate(()=>imageSaves.splice(0)),[{path:'/api/settings',values:{image_direct_limit_bytes:35000}}]);
   assert.deepEqual(await page.evaluate(()=>imageRestarts.items),[]);
   await directLimit.fill('0');
   await lossy.uncheck();
   assert(await directLimit.isDisabled());
-  assert.equal(await directLimit.inputValue(),'35','Disabling keeps the saved target, ignoring an invalid draft');
+  assert.equal(await directLimit.inputValue(),'35','Disabling keeps the saved limit, ignoring an invalid draft');
   await page.evaluate(()=>{updateSettingsSaveState();return saveSettings();});
   assert.deepEqual(await page.evaluate(()=>imageSaves.splice(0)),[{path:'/api/settings',values:{image_lossy_compression_enabled:false}}]);
   await lossy.check();
@@ -97,7 +97,7 @@ let browser,cases=0;
   cases+=2;
   await page.evaluate(()=>{
     uiI18n.floatingFeedback();
-    state.status={image_direct_limit_bytes:35000,storage_dir_supported:true,storage_dir_max_bytes:111,
+    state.status={image_lossy_compression_enabled:false,image_direct_limit_bytes:35000,storage_dir_supported:true,storage_dir_max_bytes:111,
       linux_data_directories:{'ssh-build':'~/saved','offline':'~/offline'}};
     settingsEditing=false;settingsBaseline=null;
     renderLinuxStorageTargets({targets:[{kind:'ssh',id:'ssh-build',name:'192.0.2.10',

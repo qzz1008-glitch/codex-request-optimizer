@@ -120,7 +120,7 @@ class ImageUploadTests(unittest.TestCase):
         self.assertIs(result, original)
         self.assertEqual(metrics, {})
 
-    def test_native_image_is_sent_directly_at_a_custom_target_without_changing_prompt(self):
+    def test_native_image_is_sent_directly_with_a_custom_limit_without_changing_prompt(self):
         raw = json.dumps({"input": [{"role": "user", "content": [
             {"type": "input_text", "text": "Describe this image"},
             {"type": "input_image", "image_url": image_uri()},
@@ -128,8 +128,8 @@ class ImageUploadTests(unittest.TestCase):
         target = 35_001
         changed, metrics = DirectImages().rewrite(raw, HEADERS, target)
         self.assertTrue(metrics["image_upload_optimized"])
-        self.assertIn(metrics["image_upload_iterations"], (1, 2))
-        self.assertLessEqual(metrics["image_direct_bytes"], target * 6 // 5)
+        self.assertEqual(metrics["image_upload_iterations"], 1)
+        self.assertLessEqual(metrics["image_direct_bytes"], target)
         result = json.loads(changed)["input"][0]["content"]
         self.assertEqual(result[0]["text"], "Describe this image")
         self.assertEqual(result[1]["type"], "input_image")
@@ -206,11 +206,12 @@ class ImageUploadTests(unittest.TestCase):
         self.assertEqual(metrics["image_upload_outcome"],"over_budget")
         self.assertGreater(len(result.body),100_000)
 
-    def test_legacy_image_options_cannot_enable_loss_or_override_transport(self):
-        for saved, expected in (({},False), ({"image_upload_optimization_enabled":True},False),
-                                ({"image_zstd_level":12, "image_direct_limit_bytes":20_000},False),
+    def test_default_image_limit_respects_saved_switch_and_ignores_legacy_transport_options(self):
+        for saved, expected in (({},True), ({"image_upload_optimization_enabled":True},True),
+                                ({"image_zstd_level":12, "image_direct_limit_bytes":20_000},True),
                                 ({"image_zstd_level":22,"zstd_level":11,"packet_size_protection_enabled":True,
-                                  "auto_image_zstd_level_enabled":True},False),
+                                  "auto_image_zstd_level_enabled":True},True),
+                                ({"image_lossy_compression_enabled":False,"image_direct_limit_bytes":50_000},False),
                                 ({"image_lossy_compression_enabled":"true"},False),
                                 ({"image_lossy_compression_enabled":True},True)):
             with self.subTest(saved=saved), tempfile.TemporaryDirectory() as directory:

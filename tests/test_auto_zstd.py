@@ -446,7 +446,7 @@ class AutomaticTransportTests(unittest.TestCase):
                     status = server.status()
                     self.assertEqual(status['auto_zstd_level_enabled'], automatic)
                     self.assertEqual(server.settings['zstd_level'], 9)
-                    self.assertFalse(status['image_lossy_compression_enabled'])
+                    self.assertTrue(status['image_lossy_compression_enabled'])
                     for key in ('auto_image_zstd_level_enabled', 'image_zstd_level', 'auto_image_zstd_level'):
                         self.assertNotIn(key, status)
                         self.assertNotIn(key, server.settings)

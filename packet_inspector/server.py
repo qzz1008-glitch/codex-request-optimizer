@@ -156,7 +156,7 @@ def protection_settings(saved, *, default_enabled=False):
     values.pop("image_isolation_enabled", None)
     values.pop("image_zstd_level", None)
     values.pop("auto_image_zstd_level_enabled", None)
-    values["image_lossy_compression_enabled"] = values.get("image_lossy_compression_enabled") is True
+    values["image_lossy_compression_enabled"] = values.get("image_lossy_compression_enabled", True) is True
     direct = values.get("image_direct_limit_bytes")
     values["image_direct_limit_bytes"] = (direct if type(direct) is int and 0 < direct <= MAX_IMAGE_BYTES
                                           else DEFAULT_DIRECT_BYTES)

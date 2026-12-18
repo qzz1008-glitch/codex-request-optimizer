@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 import zstandard
 
 from packet_inspector.analyzer import decode_body, encode
@@ -19,7 +19,7 @@ from packet_inspector.codex_runtime import find_codex_cli
 from packet_inspector.image_config import LEGACY_IMAGE_WORKER_HEADER
 from packet_inspector.image_isolation import ImageIsolationFailure
 from packet_inspector.image_routing import DirectImages
-from packet_inspector.image_upload import read_image
+from packet_inspector.image_upload import InputImage, read_image
 from packet_inspector.image_webp import compress
 from tests import test_packet_inspector as fixtures
 
@@ -101,7 +101,7 @@ class ImageDirectoryStartupTests(unittest.TestCase):
 
 
 class DirectImagesTests(unittest.TestCase):
-    def test_default_lossless_preserves_dimensions_colors_and_transparent_pixels(self):
+    def test_switch_off_preserves_dimensions_colors_and_transparent_pixels(self):
         source = Image.frombytes("RGBA", (256, 192), random.Random(8).randbytes(256 * 192 * 4))
         self.addCleanup(source.close)
         stream = BytesIO()
@@ -150,7 +150,7 @@ class DirectImagesTests(unittest.TestCase):
                     self.assertEqual(output.getpixel((2, 3)), (10, 50, 150, 125))
                 self.assertTrue(meta["image_upload_images"][1]["cached"])
 
-    def test_repeated_original_uses_cache_until_target_or_ttl_changes(self):
+    def test_repeated_original_uses_cache_until_limit_or_ttl_changes(self):
         images = DirectImages()
         body = encode(request_body())
         with patch("packet_inspector.image_routing.compress", wraps=compress) as fn:
@@ -185,23 +185,61 @@ class DirectImagesTests(unittest.TestCase):
         with self.assertRaises(ImageIsolationFailure):
             images.rewrite(encode(value), {}, 100_000)
 
-    def test_exact_limit_and_bounded_correction(self):
+    def test_exact_byte_limit_and_one_encode_even_on_overflow(self):
         item = read_image(image_part()["image_url"], "")
         self.addCleanup(item.image.close)
-        for target in (20_000, 35_001, 50_000, 100_000, 200_000, 300_000):
-            cap = target * 6 // 5
-            def result(n):
-                return b"x" * n, (32, 24), "raw"
-            for sizes in ((cap,), (cap + 1, cap), (cap + 1, cap + 1)):
-                with patch("packet_inspector.image_webp._encode", side_effect=[result(n) for n in sizes]) as fn:
-                    if sizes[-1] == cap:
-                        output, _, calls = compress(item, target)
-                        self.assertEqual((len(output), calls), (cap, len(sizes)))
+        for limit in (20_000, 35_001, 50_000, 100_000, 200_000, 300_000):
+            for length in (limit, limit + 1):
+                with self.subTest(limit=limit, length=length), patch(
+                        "packet_inspector.image_webp._encode", return_value=(b"x" * length, (32, 24))) as fn:
+                    if length == limit:
+                        output, _, calls = compress(item, limit)
+                        self.assertEqual((len(output), calls), (limit, 1))
                     else:
                         with self.assertRaises(ImageIsolationFailure) as err:
-                            compress(item, target)
+                            compress(item, limit)
                         self.assertEqual(err.exception.status, 413)
-                    self.assertEqual(fn.call_count, len(sizes))
+                        self.assertIn("单图大小上限", str(err.exception))
+                    fn.assert_called_once()
+
+    def test_single_webp_encode_for_text_color_and_transparency_at_each_limit(self):
+        rng = random.Random(13)
+        size = (900, 600)
+        text = Image.new("RGB", size, "white")
+        draw = ImageDraw.Draw(text)
+        for y in range(3, 590, 18):
+            draw.text((8, y), "12345678 ABC " * 10, fill="black")
+        color = text.copy()
+        draw = ImageDraw.Draw(color)
+        for i in range(10):
+            draw.rectangle((10 + 80*i, 90, 50 + 80*i, 180), fill=(200 - 15*i, 40, 15*i))
+        noise = Image.frombytes("RGBA", size, rng.randbytes(900*600*4))
+        photo = noise.convert("RGB")
+        sparse_mask = Image.new("RGB", size, "white")
+        sparse_mask.putalpha(noise.getchannel("A").point([0]*9 + [255]*247))
+        save = Image.Image.save
+        for source, fmt in ((text, "PNG"), (color, "PNG"), (noise, "PNG"),
+                            (photo, "JPEG"), (sparse_mask, "PNG")):
+            self.addCleanup(source.close)
+            original = BytesIO()
+            source.save(original, fmt)
+            item = InputImage("", source, fmt, original.tell())
+            for limit in (20_000, 50_000, 100_000, 200_000, 300_000):
+                with self.subTest(fmt=fmt, mode=source.mode, limit=limit), patch.object(
+                        Image.Image, "save", autospec=True, side_effect=save) as encoder:
+                    payload, dimensions, passes = compress(item, limit)
+                    encoder.assert_called_once()
+                    self.assertEqual(passes, 1)
+                    self.assertLessEqual(len(payload), limit)
+                    with Image.open(BytesIO(payload)) as result:
+                        self.assertEqual(result.format, "WEBP")
+                        self.assertEqual(result.size, dimensions)
+                        if source.mode == "RGBA":
+                            self.assertIn("A", result.getbands())
+                        if source is color:
+                            # The first red annotation must stand out from the gray text.
+                            red, _, blue = result.getpixel((result.width // 30, result.height // 5))
+                            self.assertGreater(red, blue)
 
     def test_plain_text_and_external_urls_are_transparent(self):
         images = DirectImages()
@@ -230,8 +268,8 @@ class ImageRelayTests(unittest.TestCase):
     def tearDown(self):
         self.server.settings["packet_size_protection_enabled"] = False
         restore = {}
-        if self.server.settings["image_lossy_compression_enabled"]:
-            restore["image_lossy_compression_enabled"] = False
+        if not self.server.settings["image_lossy_compression_enabled"]:
+            restore["image_lossy_compression_enabled"] = True
         if self.server.settings["image_direct_limit_bytes"] != 100_000:
             restore["image_direct_limit_bytes"] = 100_000
         if self.server.settings["image_save_dir"]:
@@ -239,9 +277,9 @@ class ImageRelayTests(unittest.TestCase):
         if restore:
             self.assertEqual(self.api("/api/settings", restore)[0], 200)
 
-    def test_target_setting_is_live_and_never_changes_native_configuration(self):
+    def test_limit_setting_is_live_and_never_changes_native_configuration(self):
         before = self.config.read_bytes()
-        self.assertFalse(self.api("/api/status")[1]["image_lossy_compression_enabled"])
+        self.assertTrue(self.api("/api/status")[1]["image_lossy_compression_enabled"])
         code, status = self.api("/api/settings", {"image_lossy_compression_enabled": True,
                                                   "image_direct_limit_bytes": 20000})
         self.assertEqual(code, 200)
@@ -292,13 +330,13 @@ class ImageRelayTests(unittest.TestCase):
             self.assertIs(image.get("cached", False), cached)
             self.assertEqual(image["bytes"], enabled_sizes.setdefault(enabled, image["bytes"]))
             if enabled:
-                self.assertLessEqual(image["bytes"], 42_000)
+                self.assertLessEqual(image["bytes"], 35_000)
             else:
                 self.assertGreater(image["bytes"], 120_000)
                 self.assertEqual((image["width"], image["height"]), (900, 800))
         self.assertEqual(len(self.up.requests), initial + 4)
 
-    def test_impossible_target_does_not_leak_original_or_drop_image(self):
+    def test_impossible_limit_does_not_leak_original_or_drop_image(self):
         before = len(self.up.requests)
         self.assertEqual(self.api("/api/settings", {"image_lossy_compression_enabled": True,
                                                      "image_direct_limit_bytes": 1})[0], 200)

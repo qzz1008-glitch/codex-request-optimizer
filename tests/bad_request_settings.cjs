@@ -113,7 +113,7 @@ async function run(){
   const manual=compressionMode.getByRole('radio',{name:'手动'});
   const automatic=compressionMode.getByRole('radio',{name:'自动'});
   const lossy=settings.getByRole('switch',{name:'图片有损压缩'});
-  const imageLimit=settings.getByRole('spinbutton',{name:'单图目标大小'});
+  const imageLimit=settings.getByRole('spinbutton',{name:'单图大小上限'});
   const sizeProtection=settings.locator('#packet-size-protection');
   const protectionRow=page.locator('.settings-nav [data-panel="request-protection-settings"]');
   const protectionBackground=()=>protectionRow.evaluate(row=>getComputedStyle(row).backgroundColor);
@@ -153,7 +153,7 @@ async function run(){
   assert.equal(await hint.textContent(),'手动选择 zstd 压缩等级');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
   assert.equal(await hint.textContent(),'Manually select a zstd compression level');
-  assert.match(await settings.locator('#image-lossy-hint').textContent(),/lossless WebP.*120%/);
+  assert.match(await settings.locator('#image-lossy-hint').textContent(),/Limits each chat image.*lossless WebP/);
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
   assert.equal(await page.evaluate(()=>readSettingsDraft().auto_zstd_level_enabled),false);
   await manual.press('ArrowLeft');
@@ -209,8 +209,8 @@ async function run(){
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});renderContextPlaceholders();settingsLanguage=language;settingsBaseline=readSettingsDraft();},language);
     const names=await settings.locator('.settings-key').allTextContents();
     assert.deepEqual(await settings.locator('.settings-subkey').allTextContents(),language==='zh'
-      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','单图目标大小','窗口大小','触发用量','代理地址']
-      :['Size limit','Retry count','Wait time','Retry count','Compression level','Target per image','Window size','Token threshold','Proxy address']);
+      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','单图大小上限','窗口大小','触发用量','代理地址']
+      :['Size limit','Retry count','Wait time','Retry count','Compression level','Per-image limit','Window size','Token threshold','Proxy address']);
     if(language==='zh'){
       assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),['图片有损压缩'],'Only the image compression switch uses the longer label');
     }else{

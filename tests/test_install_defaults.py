@@ -27,7 +27,7 @@ class InstallationSettingsTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         return server
 
-    def test_standalone_relay_keeps_optional_features_off_without_installation(self):
+    def test_standalone_relay_defaults_without_installation(self):
         original = self.config.read_bytes()
         server = self.server()
         status = server.status()
@@ -39,6 +39,8 @@ class InstallationSettingsTests(unittest.TestCase):
         self.assertEqual(status["retention_policy"], "records_first")
         self.assertIsNone(server.store.max_detail_count)
         self.assertNotIn("image_isolation_enabled", status)
+        self.assertIs(status["image_lossy_compression_enabled"], True)
+        self.assertEqual(status["image_direct_limit_bytes"], 100_000)
         for key in ("packet_size_protection_enabled",
                     "capacity_retry_enabled", "start_on_login"):
             self.assertIs(status[key], False, key)

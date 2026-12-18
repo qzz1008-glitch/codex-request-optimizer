@@ -641,16 +641,16 @@
       <div class="settings-row">
         <div class="settings-caption">
           <span id="image-lossy-label" class="settings-key">图片有损压缩</span>
-          <p id="image-lossy-hint" class="settings-note">对话图片默认使用 WebP 无损压缩。图片仍较大时，可开启有损压缩，将单图大小限制在目标值的 120% 以内。</p>
+          <p id="image-lossy-hint" class="settings-note">限制每张对话图片的大小，可能损失细节。关闭后仅使用 WebP 无损压缩。</p>
         </div>
         <div class="settings-controls">
-          <div class="settings-switch" data-settings-field="image_lossy_compression_enabled"><input id="image-lossy-compression" type="checkbox" switch role="switch" aria-labelledby="image-lossy-label" aria-controls="image-direct-limit" aria-describedby="image-lossy-hint"></div>
+          <div class="settings-switch" data-settings-field="image_lossy_compression_enabled"><input id="image-lossy-compression" type="checkbox" checked switch role="switch" aria-labelledby="image-lossy-label" aria-controls="image-direct-limit" aria-describedby="image-lossy-hint"></div>
         </div>
         <div class="settings-subrow">
-          <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">单图目标大小</label>
+          <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">单图大小上限</label>
           <div class="settings-controls" data-settings-field="image_direct_limit_bytes">
             <label class="settings-value-unit">
-              <input id="image-direct-limit" type="number" min="0.001" max="52428.8" step="0.001" value="100" aria-labelledby="image-direct-limit-label" aria-describedby="image-direct-limit-unit image-lossy-hint" required disabled>
+              <input id="image-direct-limit" type="number" min="0.001" max="52428.8" step="0.001" value="100" aria-labelledby="image-direct-limit-label" aria-describedby="image-direct-limit-unit image-lossy-hint" required>
               <span id="image-direct-limit-unit">KB</span>
             </label>
           </div>
