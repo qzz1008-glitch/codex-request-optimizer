@@ -1,4 +1,4 @@
-"""Legacy SSH image cache, previews and ownership-aware tool retirement."""
+"""SSH attachment storage, previews and ownership-aware tool retirement."""
 from __future__ import annotations
 
 import base64
@@ -15,6 +15,7 @@ from .linux_image_control import LINUX_IMAGE_DATA_DIR, LINUX_IMAGE_MAX
 from .providers import _get, _put
 
 SETTINGS_BYTES = 512 * 1024
+UPLOAD_BATCH_BYTES = 8 * 1024 * 1024
 MCP_TOOL = ["mcp_servers", TOOL_SERVER]
 
 
@@ -56,13 +57,23 @@ class LinuxImageTarget:
             for name, stamp in list(self.confirmed.items()):
                 if now - stamp >= 3600:
                     del self.confirmed[name]
-            uploads = {name: base64.b64encode(data).decode("ascii") for name, data in files.items()
-                       if name not in self.confirmed}
+            uploads, size = {}, 0
+            for name, data in files.items():
+                if name in self.confirmed:
+                    continue
+                if uploads and size + len(data) > UPLOAD_BATCH_BYTES:
+                    self._upload(uploads, now)
+                    uploads, size = {}, 0
+                uploads[name] = base64.b64encode(data).decode("ascii")
+                size += len(data)
             if uploads:
-                result = self.send("image_retain", directory=self.directory, files=uploads)
-                if result.get("retained") != list(uploads):
-                    raise ValueError("未确认远端旧图缓存。")
-                self.confirmed.update(dict.fromkeys(uploads, now))
+                self._upload(uploads, now)
+
+    def _upload(self, uploads, now):
+        result = self.send("image_retain", directory=self.directory, files=uploads)
+        if not isinstance(result, dict) or result.get("retained") != list(uploads):
+            raise ValueError("未确认远端旧图缓存。")
+        self.confirmed.update(dict.fromkeys(uploads, now))
 
     def preview(self, path):
         data = self.send("image_preview", path=path).get("data")

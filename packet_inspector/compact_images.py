@@ -15,6 +15,7 @@ from .compression_policy import is_main_request
 from .image_cache import ATTACHMENT_TTL
 from .image_names import compact_image_name
 from .request_context import request_session_context
+from .size_thresholds import thresholds_for
 
 
 def _digest(value):
@@ -78,14 +79,15 @@ class CompactImages:
     def __init__(self, windows, upstream, origin, path, budget, target):
         self.windows, self.scope, self.path = windows, (upstream, origin), path
         self.target = target
-        self.image_limit = budget // 2
-        self.wire_target = budget * 85 // 100
+        limits = thresholds_for(budget)
+        self.image_limit = limits.compact_image_limit
+        self.wire_target = limits.compact_request_target
         self.photos = []
         self.native = self.watching = False
         self.key = None
         self.failed = self.reuse_checkpoint = False
 
-    def begin(self, body, headers, parts):
+    def begin(self, body, headers, parts, fingerprints):
         items = body.get("input")
         if not isinstance(items, list) or body.get("previous_response_id") or body.get("conversation"):
             return
@@ -105,31 +107,35 @@ class CompactImages:
             if field == "output" and item.get("type") not in ("function_call_output", "custom_tool_call_output"):
                 continue
             uri = item[field][position]["image_url"]
-            digest = field + hashlib.sha256(uri.encode("ascii")).hexdigest()
+            digest = field + fingerprints[info["field"]].hex()
             counts[digest] += 1
             self.photos.append(Attachment(f"{digest}:{counts[digest]}", index, position, field, info, uri))
         if not self.photos:
             return
-        boundary = next((i for i in range(len(items)-1, -1, -1) if isinstance(items[i], dict)
-                         and items[i].get("type") == "compaction" and items[i].get("encrypted_content")), None)
+        boundary = next((i for i in range(len(items) - 1, -1, -1) if isinstance(items[i], dict)
+                         and items[i].get("type") == "compaction"
+                         and isinstance(items[i].get("encrypted_content"), str)
+                         and items[i]["encrypted_content"].strip()), None)
         marker = _digest(items[boundary]["encrypted_content"]) if boundary is not None else None
-        thread = thread_identity(headers, body)
-        if not thread and not marker:
+        self.thread = thread_identity(headers, body)
+        if not self.thread and not marker:
             return
-        account = next((v for k,v in headers.items() if k.lower() == "chatgpt-account-id"), "")
-        self.key = _digest([*self.scope, account, thread or marker])
+        account = next((v for k, v in headers.items() if k.lower() == "chatgpt-account-id"), "")
+        self.key = _digest([*self.scope, account, self.thread or marker])
         self.state, self.touched = self.windows.load(self.key)
         self.forced = set(self.state.get("paths", []))
-        self.previous = set(self.state.get("pending", []))
+        previous = set(self.state.get("pending", []))
         self.marker = marker
         # The V2 checkpoint is the exact boundary. Older clients may send a
         # rebuilt history without one, so intersect it with a successful compact.
         self.retained = [p for p in self.photos if (p.index < boundary if boundary is not None
-                                                   else p.key in self.previous)]
-        self.fresh = not self.native and (bool(self.previous) or
-            (marker is not None and (self.state.get("marker") != marker or self.state.get("limit") != self.image_limit)))
-        if self.fresh:
+                                                   else p.key in previous)]
+        changed = self.state.get("marker") != marker or self.state.get("limit") != self.image_limit
+        self.fresh = not self.native and (bool(previous) or (marker is not None and changed))
+        if self.fresh or (marker and not self.state.get("checkpoint")):
             self.forced.intersection_update(p.key for p in self.retained)
+        elif self.state.get("marker") and not marker:
+            self.forced.clear()
 
     def observe(self):
         if self.key and self.native:
@@ -137,6 +143,11 @@ class CompactImages:
                 self.windows.inflight[self.key] += 1
                 self.watching = True
         return self.watching
+
+    def release_sources(self):
+        # Streams can stay open for minutes. Only identifiers are needed after preparation.
+        for photo in self.photos:
+            photo.uri = ""
 
     def finish(self, success):
         if not self.watching:
@@ -177,7 +188,7 @@ class CompactImages:
                 directory = target.directory
                 paths.append(str((PurePosixPath(directory) if isinstance(directory, str) else directory) / name))
             target.retain(files)
-        except (OSError, ValueError, TimeoutError):
+        except (OSError, ValueError):
             self.failed = True
             return False
         for photo, path in zip(photos, paths):
@@ -192,9 +203,12 @@ class CompactImages:
         excess = remaining - self.image_limit
         while inline:
             if excess <= 0:
-                excess = measure() - self.wire_target
-                if excess <= 0:
+                wire_excess = measure() - self.wire_target
+                if wire_excess <= 0:
                     break
+                # With identity transport the base64 alone costs four bytes
+                # per three source bytes. Verify the actual saving after each batch.
+                excess = (wire_excess * 3 + 3) // 4
             batch = []
             while inline and excess > 0:
                 photo = inline.popleft()

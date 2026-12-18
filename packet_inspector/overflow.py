@@ -742,7 +742,13 @@ class OverflowCompactor:
                             "tools": value.get("tools"), "replacement_format": REPLACEMENT_FORMAT})
             started = time.monotonic()
             deadline = started + COMPACTION_TIMEOUT_SECONDS
-            mapping, has_mapping = self._read(key, scope, items, progress)
+            try:
+                mapping, has_mapping = self._read(key, scope, items, progress)
+            except OverflowFailure:
+                if not fits_before_lookup:
+                    raise
+                # Optional reuse must never reject a request that already fits.
+                return original, original_encoding, metrics
             # Path substitutions alone can bring the next request below budget.
             # Reuse the compacted prefix only if its full fingerprint still matches.
             if fits_before_lookup and not mapping:

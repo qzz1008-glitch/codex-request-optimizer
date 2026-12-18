@@ -1798,6 +1798,12 @@ class Handler(BaseHTTPRequestHandler):
         compression_scope = hashlib.sha256(upstream.encode()).hexdigest()
         auto_key, auto_decision = None, None
         image_history = None
+        image_trial = {}
+
+        def retry_high(level, size):
+            return (auto_eligible and level == MIN_ZSTD_LEVEL and limits.retry_high_at is not None
+                    and size >= limits.retry_high_at)
+
         try:
             rewritten = None
             if writes_responses:
@@ -1807,12 +1813,29 @@ class Handler(BaseHTTPRequestHandler):
                             return self.server.remote_relays.image_target(ssh_origin)
                         return self.server.image_cache
 
+                    def encode_images(data, level):
+                        if auto_eligible:
+                            return encode_selected_zstd(data, "identity", level, on_compress=mark_compressing)
+                        return encode_changed_info(data, headers, suffix, compression, level,
+                                                   auto_zstd_level=auto_zstd_level, budget_bytes=budget,
+                                                   on_compress=mark_compressing)
+
                     def image_wire_size(data):
-                        if len(data) <= budget * 85 // 100:
+                        # Measure only a new compacted window. Do not advance the
+                        # session's zstd phase for trial bodies that won't be sent.
+                        image_trial.clear()
+                        if len(data) <= limits.compact_request_target:
                             return len(data)
-                        level = MIN_ZSTD_LEVEL if auto_zstd_level else zstd_level
-                        return len(encode_changed_info(data, headers, suffix, compression, level,
-                                   auto_zstd_level=auto_zstd_level, budget_bytes=budget).body)
+                        level = zstd_level
+                        if auto_eligible:
+                            key = (compression_scope, image_history.thread) if image_history.thread else None
+                            level = self.server.compression_policy.level(key, len(data), budget)
+                        image_trial[level, data] = encode_images(data, level)
+                        size = len(image_trial[level, data].body)
+                        if retry_high(level, size):
+                            image_trial[AUTO_ZSTD_HIGH_LEVEL, data] = encode_images(data, AUTO_ZSTD_HIGH_LEVEL)
+                            size = min(size, len(image_trial[AUTO_ZSTD_HIGH_LEVEL, data].body))
+                        return size
 
                     if protection_enabled and not wsl_origin and (connected or ssh_origin or shared_client):
                         image_history = CompactImages(self.server.image_windows, upstream, ssh_origin or "local",
@@ -1861,15 +1884,15 @@ class Handler(BaseHTTPRequestHandler):
 
             def encode_transport(level):
                 try:
+                    if rewritten is not None:
+                        if image_trial and (level, rewritten[0]) in image_trial:
+                            return image_trial[level, rewritten[0]]
+                        return encode_images(rewritten[0], level)
                     if selected_input is not None:
                         return encode_selected_zstd(*selected_input, level, on_compress=mark_compressing)
-                    if rewritten is None:
-                        return prepare_request_info(body, headers, self.command, suffix, compression, level,
-                                                    auto_zstd_level=auto_zstd_level, budget_bytes=budget,
-                                                    on_compress=mark_compressing)
-                    return encode_changed_info(
-                        rewritten[0], headers, suffix, compression, level,
-                        auto_zstd_level=auto_zstd_level, budget_bytes=budget, on_compress=mark_compressing)
+                    return prepare_request_info(body, headers, self.command, suffix, compression, level,
+                                                auto_zstd_level=auto_zstd_level, budget_bytes=budget,
+                                                on_compress=mark_compressing)
                 except (ImagePreparationError, ImportError):
                     raise
                 except Exception:
@@ -1879,14 +1902,14 @@ class Handler(BaseHTTPRequestHandler):
 
             encoded = encode_transport(zstd_level)
             first_wire_bytes = len(encoded.body)
-            if (auto_eligible and zstd_level == MIN_ZSTD_LEVEL and limits.retry_high_at is not None
-                    and first_wire_bytes >= limits.retry_high_at):
+            if retry_high(zstd_level, first_wire_bytes):
                 high = encode_transport(AUTO_ZSTD_HIGH_LEVEL)
                 if len(high.body) < first_wire_bytes:
                     encoded = high
                     zstd_level = AUTO_ZSTD_HIGH_LEVEL
                 if high.attempted_zstd_level is not None:
                     update(relay_auto_zstd_fast_wire_bytes=first_wire_bytes)
+            image_trial.clear()
             outbound_body, outbound_encoding, applied_zstd_level, _ = encoded
 
             source_body = body
@@ -1945,6 +1968,8 @@ class Handler(BaseHTTPRequestHandler):
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
                     if image_history and rewritten is not None:
                         overflow_meta.update(image_history.fields(image_meta["image_upload_images"]))
+                if image_history:
+                    image_history.release_sources()
                 applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)
                 if prediction and prediction.direct:
                     update(usage_override_request_bytes=prediction.current,

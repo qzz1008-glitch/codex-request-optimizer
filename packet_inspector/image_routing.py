@@ -63,7 +63,7 @@ class DirectImages:
                 if key in self.cache:
                     _, value, info, reference = self.cache.pop(key)
                     self.cache[key] = (now, value, info, reference)
-                    return value, {**info, "cached": True}, reference
+                    return value, {**info, "cached": True}, reference, key[0]
             try:
                 item = read_image(uri, "", allow_generic=True)
             except UnsupportedImage as exc:
@@ -86,7 +86,7 @@ class DirectImages:
                     self.cache[key] = (now, value, info, reference)
                     self.size += len(value)
                     self._prune(now)
-            return value, info, reference
+            return value, info, reference, key[0]
 
     def rewrite(self, raw, headers, target=None, *, comparisons=None, history=None, measure=len):
         coding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
@@ -102,8 +102,11 @@ class DirectImages:
         started = time.monotonic()
         parts = []
         replacements = {}
+        fingerprints = {}
         for path, uri in _inline_parts(body.get("input"), "/input"):
-            encoded, info, reference = self._encode(uri, target)
+            encoded, info, reference, fingerprint = self._encode(uri, target)
+            if history is not None:
+                fingerprints[path] = fingerprint
             replacements[path] = encoded
             part = {"field": path, **info}
             if comparisons is not None:
@@ -115,7 +118,7 @@ class DirectImages:
         def render():
             return replace_strings(decoded, index, replacements)
         if history is not None:
-            history.begin(body, headers, parts)
+            history.begin(body, headers, parts, fingerprints)
             history.apply(replacements, render, measure)
         changed = render()
         return changed, {"image_direct_count": len(parts), "image_direct_bytes": sum(p["bytes"] for p in parts),

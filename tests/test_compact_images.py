@@ -108,6 +108,27 @@ class CompactImageTests(unittest.TestCase):
         self.assertEqual(meta["image_history_count"], 2)
         self.assertEqual(meta["image_direct_bytes"], 80_000)
 
+    def test_historical_tool_image_and_repeated_new_image_do_not_share_fate(self):
+        old = {"type": "function_call_output", "call_id": "first", "output": [photo(1)]}
+        new = {**old, "call_id": "second"}
+        sent, _, _ = self.run_turn([old, turn(2), checkpoint_item(), new], budget=100000, measure=lambda _: 50000)
+        self.assertEqual(sent[0]["output"][0]["type"], "input_text")
+        self.assertEqual(sent[3]["output"][0]["type"], "input_image")
+        # Even if the client discards the old tool result, its new copy stays inline.
+        sent, _, _ = self.run_turn([checkpoint_item(), new], budget=100000)
+        self.assertEqual(sent[1]["output"][0]["type"], "input_image")
+
+    def test_same_name_with_different_content_cannot_be_overwritten_or_used(self):
+        old = turn(1)
+        data = original(old)
+        self.cache.directory.mkdir(mode=0o700)
+        path = self.cache.directory / compact_image_name(data, "png")
+        path.write_bytes(bytes(len(data)))
+        sent, meta, _ = self.run_turn([old, turn(2), checkpoint_item()], budget=100000)
+        self.assertTrue(meta["image_history_unavailable"])
+        self.assertEqual(sent[0]["content"][1]["type"], "input_image")
+        self.assertEqual(path.read_bytes(), bytes(len(data)))
+
     def test_markerless_history_requires_success_and_matches_session(self):
         items = [turn(i) for i in range(3)]
         for success in (False, True):
@@ -166,6 +187,31 @@ class CompactImageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 linux_image_control(directory.parent, {**args, "files": {bad: payload}})
 
+    def test_ssh_batches_require_acknowledgement_before_substitution(self):
+        calls = []
+
+        def send(action, **params):
+            calls.append(list(params["files"]))
+            if len(calls) == 2:
+                raise TimeoutError()
+            return {"retained": calls[-1]}
+
+        items = [turn(i) for i in range(3)] + [checkpoint_item()]
+        self.target = LinuxImageTarget("/home/test/images", send)
+        with patch("packet_inspector.linux_images.UPLOAD_BATCH_BYTES", 1):
+            _, meta, _ = self.run_turn(items, origin="wsl-local", budget=100000)
+            self.assertEqual(meta["image_direct_count"], 3)
+            self.assertNotIn("image_paths", meta)
+            _, retry, _ = self.run_turn(items, origin="wsl-local", budget=100000)
+        self.assertEqual(retry["image_history_count"], 2)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[1], calls[2])
+
+    def test_wire_target_accounts_for_base64_with_uncompressed_transport(self):
+        items = [turn(i) for i in range(3)] + [checkpoint_item(), overflow.message(15, 733000)]
+        _, meta, _ = self.run_turn(items)
+        self.assertEqual(meta["image_history_count"], 1)
+
     def test_active_files_refresh_then_expire_and_recreate_on_demand(self):
         items = [turn(1), turn(2), checkpoint_item()]
         _, meta, _ = self.run_turn(items, budget=100000)
@@ -193,9 +239,9 @@ class CompactImageRelayTests(unittest.TestCase):
         # Simulate 10 distinct 7 kB encoder outputs with realistic zstd entropy.
         def compress(item, target, **kwargs):
             return hashlib.shake_256(item.image.tobytes()).digest(7000), (8, 8), 1
-        encoder = patch("packet_inspector.image_routing.compress", side_effect=compress)
-        encoder.start()
-        self.addCleanup(encoder.stop)
+        self.encoder = patch("packet_inspector.image_routing.compress", side_effect=compress)
+        self.encoder.start()
+        self.addCleanup(self.encoder.stop)
 
     def count_paths(self):
         sent = self.up.requests[-1][2]["input"]
@@ -213,6 +259,40 @@ class CompactImageRelayTests(unittest.TestCase):
         self.assertEqual(self.post(self.images + [checkpoint_item()])[0], 200)
         self.assertEqual(self.count_paths(), 0)
 
+    def test_wire_pressure_removes_last_old_image_and_forwards_final_encoding(self):
+        for automatic in (False, True):
+            self.server.settings.update(auto_zstd_level_enabled=automatic)
+            items = [turn(0), checkpoint_item(), overflow.message(1, 147000)]
+            self.assertEqual(self.post(items, session=str(automatic))[0], 200)
+            size, compact, data = self.up.requests[-1]
+            self.assertFalse(compact)
+            self.assertLessEqual(size, 85000)
+            self.assertEqual(data["input"][0]["content"][1]["type"], "input_text")
+            self.assertTrue(data["input"][-1] == items[-1])
+
+    def test_real_webp_and_transport_keep_as_many_images_as_fit(self):
+        self.encoder.stop()
+        self.server.settings.update(image_lossy_compression_enabled=False, budget_bytes=1_000_000,
+                                    auto_zstd_level_enabled=True)
+        items = []
+        for n in range(20):
+            buf = BytesIO()
+            pixels = hashlib.shake_256(str(n).encode()).digest(96 * 96 * 3)
+            with Image.frombytes("RGB", (96, 96), pixels) as image:
+                image.save(buf, "PNG")
+            item = turn(n)
+            item["content"][1]["image_url"] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+            items.append(item)
+        self.assertEqual(self.post(items + [checkpoint_item()])[0], 200)
+        size, _, data = self.up.requests[-1]
+        paths = self.count_paths()
+        self.assertTrue(0 < paths < 10)
+        self.assertLessEqual(size, 850_000)
+        inline = [p["content"][1] for p in data["input"][paths:-1]]
+        lengths = [len(base64.b64decode(p["image_url"].split(",")[1])) for p in inline]
+        self.assertLessEqual(sum(lengths), 500_000)
+        self.assertGreater(sum(lengths) + min(lengths), 500_000)
+
     def test_relay_checkpoint_reused_with_paths_and_live_tail_untouched(self):
         items = self.images + [overflow.message(i, 9000) for i in range(16)] + [turn(11)]
         self.assertEqual(self.post(items)[0], 200)
@@ -226,3 +306,7 @@ class CompactImageRelayTests(unittest.TestCase):
         self.assertEqual(len(self.up.requests), count + 1)
         self.assertTrue(sent == self.up.requests[-1][2]["input"][:-1])
         self.assertTrue(all(size <= 100_000 for size, _, _ in self.up.requests))
+        # A change to the verified prefix invalidates the summary, even with identical images.
+        items[0]["content"][0]["text"] = "更新历史中的文字"
+        self.assertEqual(self.post(items)[0], 200)
+        self.assertEqual(self.up.requests[-1][2]["input"][0]["content"][0]["text"], "更新历史中的文字")
