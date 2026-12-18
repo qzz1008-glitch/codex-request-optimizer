@@ -191,7 +191,7 @@ class OverflowTests(unittest.TestCase):
                 budget = len(original) * 99 // 100
                 self.calls.clear()
                 wire, encoding, meta = self.run_prepare(raw, budget=budget, mode=mode, compactor=compactor)
-                self.assertEqual(meta["overflow_strategy"], "minimal_prefix")
+                self.assertEqual(meta["overflow_strategy"], "adaptive_prefix")
                 self.assertEqual(meta["overflow_compaction_calls"], 1)
                 self.assertLess(meta["overflow_covered_items"], len(history) // 4)
                 self.assertLessEqual(len(wire), budget)
@@ -307,7 +307,7 @@ class OverflowTests(unittest.TestCase):
         history = [message(i) for i in range(32)]
         raw = native_body(history)
         diagnostic = self.stop_at_deadline(raw, rounds=2)
-        self.assertEqual(diagnostic["strategy"], "minimal_prefix")
+        self.assertEqual(diagnostic["strategy"], "adaptive_prefix")
         first, second = diagnostic["rounds"]
         self.assertGreater(second["covered_before"], 0)
         self.assertEqual(second["covered_before"], first["planned_covered_items"])
@@ -323,7 +323,7 @@ class OverflowTests(unittest.TestCase):
         self.assertEqual(ciphertext(json.loads(wire)["input"]), f"opaque-{len(self.calls)}")
         self.assertLessEqual(len(wire), self.budget)
 
-    def test_both_kinds_choose_the_shortest_estimated_prefix_and_preserve_the_rest(self):
+    def test_without_a_turn_boundary_both_kinds_keep_the_shortest_sufficient_prefix(self):
         history = [message(i, 1200) for i in range(80)]
         for build in (make_body, native_body):
             with self.subTest(kind=build.__name__):
@@ -334,7 +334,7 @@ class OverflowTests(unittest.TestCase):
                 self.calls.clear()
                 result, _, meta = self.run_prepare(original, budget=budget,
                                                    compactor=OverflowCompactor(self.root / build.__name__))
-                self.assertEqual(meta["overflow_strategy"], "minimal_prefix")
+                self.assertEqual(meta["overflow_strategy"], "adaptive_prefix")
                 self.assertEqual(meta["overflow_target_wire_bytes"], 88_200)
                 self.assertEqual(meta["overflow_compaction_calls"], 1)
                 cut = meta["overflow_covered_items"]
@@ -348,6 +348,81 @@ class OverflowTests(unittest.TestCase):
                             + meta["overflow_summary_estimate_bytes"])
                 self.assertLessEqual(estimate(cut), overflow_target(budget))
                 self.assertGreater(estimate(cut - 1), overflow_target(budget))
+
+    def test_nearby_final_answer_finishes_the_turn_without_an_extra_upload(self):
+        start = [message("question", 100, "user"), dict(message("progress", 18_000), phase="commentary")]
+        tools = [{"type": "function_call", "call_id": "a", "name": "inspect", "arguments": "{}"},
+                 {"type": "function_call_output", "call_id": "a", "output": "done"}]
+        tail = [message("next", 100, "user"), message("recent", 81_000)]
+        for build in (make_body, native_body):
+            for phase in ("final_answer", None):
+                with self.subTest(kind=build.__name__, phase=phase):
+                    answer = message("answer", 3000)
+                    if phase:
+                        answer["phase"] = phase
+                    prefix = start + tools + [answer]
+                    raw = build(prefix + tail)
+                    progress = OverflowProgress(len(raw), "identity", 100_000)
+                    self.calls.clear()
+                    wire, _, meta = self.run_prepare(raw, budget=100_000, progress=progress,
+                        compactor=OverflowCompactor(self.root / f"{build.__name__}-{phase}"))
+                    self.assertEqual(meta["overflow_compaction_calls"], 1)
+                    self.assertEqual(progress.rounds[0]["cut_reason"], "turn_end")
+                    self.assertEqual(self.calls[0]["input"][:-1], prefix)
+                    self.assertEqual(json.loads(wire)["input"],
+                        [start[0], checkpoint_item("opaque-1"), *json.loads(raw)["input"][len(prefix):]])
+
+    def test_alignment_stays_within_headroom_and_never_splits_a_tool_or_crosses_a_user(self):
+        start = [message("question", 100, "user"), dict(message("progress", 18_000), phase="commentary")]
+        start[-1]["internal_chat_message_metadata_passthrough"] = {"turn_id": "before"}
+        final = dict(message("final", 2000), phase="final_answer")
+        cases = {
+            "distant": [dict(message("long", 15_000), phase="final_answer")],
+            "pending": [{"type": "function_call", "call_id": "a"}, final,
+                        {"type": "function_call_output", "call_id": "a", "output": "ok"}],
+            "next-user": [message("steer", 100, "user"), final],
+            "different-turn": [dict(final, internal_chat_message_metadata_passthrough={"turn_id": "after"})],
+            "commentary": [dict(message("note", 2000), phase="commentary")],
+        }
+        for name, extra in cases.items():
+            with self.subTest(case=name):
+                tail = extra + [message("next", 100, "user"), message("tail", 84_000 - len(encode(extra)))]
+                raw = make_body(start + tail)
+                self.calls.clear()
+                wire, _, _ = self.run_prepare(raw, budget=100_000, compactor=OverflowCompactor(self.root / name))
+                self.assertEqual(len(self.calls), 1)
+                self.assertEqual(self.calls[0]["input"][:-1], start)
+                self.assertEqual(json.loads(wire)["input"][2:], tail)
+
+    def test_large_overflow_fills_intermediate_uploads_then_reuses_the_chain_for_native(self):
+        budget = 100_000
+        history = [dict(message(i, 4800), phase="final_answer" if i % 5 == 4 else "commentary")
+                   for i in range(182)]
+        raw = make_body(history)
+        progress = OverflowProgress(len(raw), "identity", budget)
+        wire, _, meta = self.run_prepare(raw, budget=budget, progress=progress)
+        self.assertLessEqual(len(wire), budget)
+        self.assertGreaterEqual(len(self.calls), 9)
+        covered = 0
+        for number, (request, step) in enumerate(zip(self.calls, progress.rounds)):
+            prefix = [checkpoint_item(f"opaque-{number}")] if number else []
+            end = step["planned_covered_items"]
+            self.assertEqual(request["input"][:-1], prefix + history[covered:end])
+            if number < len(self.calls) - 1:
+                self.assertEqual(step["cut_reason"], "capacity")
+                larger = [*request["input"][:-1], history[end], request["input"][-1]]
+                self.assertGreater(len(encode(dict(request, input=larger))), budget)
+            covered = end
+        self.assertEqual(progress.rounds[-1]["cut_reason"], "turn_end")
+        self.assertEqual(covered % 5, 0)
+        self.assertEqual(meta["overflow_covered_items"], covered)
+        reply = message("reply", 1200)
+        native, _, info = self.run_prepare(native_body(history + [reply]), budget=budget)
+        self.assertTrue(info["overflow_cache_hit"])
+        self.assertEqual(info["overflow_compaction_calls"], 0)
+        self.assertLessEqual(len(native), budget)
+        self.assertEqual(json.loads(native)["input"],
+            [*json.loads(wire)["input"], reply, {"type": "compaction_trigger"}])
 
     def test_lite_reasoning_context_survives_every_checkpoint(self):
         reasoning = {"effort": "max", "summary": "detailed", "context": "all_turns"}

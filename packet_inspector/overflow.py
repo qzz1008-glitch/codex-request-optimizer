@@ -275,8 +275,30 @@ def safe_cuts(items):
     return cuts
 
 
+def _turn_end(items, cut):
+    """Look for the final answer of this turn, without taking the next user input."""
+    turn_id = None
+    for index in range(cut - 1, len(items) - 1):
+        item = items[index]
+        if index >= cut and item.get("role") == "user":
+            break
+        metadata = item.get("internal_chat_message_metadata_passthrough")
+        if isinstance(metadata, dict) and metadata.get("turn_id"):
+            if turn_id and turn_id != metadata["turn_id"]:
+                break
+            turn_id = metadata["turn_id"]
+        if item.get("role") != "assistant" or item.get("type", "message") != "message":
+            continue
+        # Older messages can lack phase. A new user after an unmarked
+        # assistant reply is also a boundary, but commentary never is.
+        phase = item.get("phase")
+        if phase == "final_answer" or (not phase and items[index + 1].get("role") == "user"):
+            return index + 1
+    return None
+
+
 def _plan_prefix(items, reused, budget, tail_budget, checkpoint, wire, attempt):
-    """Prefer the shortest safe cut estimated to fit, for both types of request."""
+    """Fill intermediate uploads, then prefer a nearby complete turn on the last one."""
     # Include prior ciphertext intact and advance past at least one new item.
     last_compaction = max((i + 1 for i, item in enumerate(items)
                            if item.get("type") == "compaction"), default=0)
@@ -287,30 +309,55 @@ def _plan_prefix(items, reused, budget, tail_budget, checkpoint, wire, attempt):
     if not cuts:
         raise OverflowFailure("overflow_no_safe_prefix", "没有可安全压缩的旧上下文；最新内容或工具定义可能过大。")
 
-    # All probes are local. The actual prefix upload must also fit the hard
-    # limit. If one round cannot reach the target, advance as far as it can.
+    def measure_prefix(cut):
+        request, encoding = checkpoint(items[:cut])
+        attempt["smallest_measured_summary_request_bytes"] = min(
+            attempt.get("smallest_measured_summary_request_bytes", len(request)), len(request))
+        return request, encoding
+
+    def measure_tail(cut):
+        return len(wire(_retained_prefix(items[:cut]) + items[cut:]).body)
+
+    # When we need to remove at least a whole upload, searching for a
+    # shorter cut would repeatedly encode the same large, unprocessed tail.
+    fill = attempt["wire_bytes_before"] - tail_budget >= budget
     lo, hi = 0, len(cuts) - 1
     shortest = largest = None
     while lo <= hi:
         mid = (lo + hi) // 2
         cut = cuts[mid]
-        request, encoding = checkpoint(items[:cut])
-        attempt["smallest_measured_summary_request_bytes"] = min(
-            attempt.get("smallest_measured_summary_request_bytes", len(request)), len(request))
+        request, encoding = measure_prefix(cut)
         if len(request) > budget:
             hi = mid - 1
             continue
-        remaining = _retained_prefix(items[:cut]) + items[cut:]
-        plan = cut, request, encoding, len(wire(remaining).body)
-        if plan[3] <= tail_budget:
-            shortest = plan
+        size = None if fill else measure_tail(cut)
+        if size is not None and size <= tail_budget:
+            shortest = cut, request, encoding, size
             hi = mid - 1
         else:
-            largest = plan
+            largest = cut, request, encoding, size
             lo = mid + 1
-    if shortest or largest:
-        return shortest or largest
-    raise OverflowFailure("overflow_compaction_too_large", "最小安全压缩请求仍超过上传限制；原请求未发送。")
+    if not shortest:
+        if not largest:
+            raise OverflowFailure("overflow_compaction_too_large", "最小安全压缩请求仍超过上传限制；原请求未发送。")
+        attempt["cut_reason"] = "capacity"
+        cut, request, encoding, size = largest
+        return cut, request, encoding, measure_tail(cut) if size is None else size
+
+    # Spend at most one headroom allowance to finish the current turn.
+    # Probe just this one alternative locally, never a second upstream call.
+    cut, request, _, size = shortest
+    end = _turn_end(items, cut)
+    attempt["cut_reason"] = "turn_end" if end == cut else "minimal"
+    if end and end > cut and end in cuts:
+        extra = budget - overflow_target(budget)
+        aligned, encoding = measure_prefix(end)
+        if len(aligned) <= min(budget, len(request) + extra):
+            remaining = measure_tail(end)
+            if size - extra <= remaining <= tail_budget:
+                attempt["cut_reason"] = "turn_end"
+                return end, aligned, encoding, remaining
+    return shortest
 
 
 def encode_changed_info(decoded, headers, path, compression, zstd_level=DEFAULT_ZSTD_LEVEL, *,
@@ -686,7 +733,7 @@ class OverflowCompactor:
                 raise OverflowFailure("overflow_stateful_input", "超限兜底不改写服务端会话引用。")
             items = value["input"]
             target = overflow_target(budget)
-            detail.update(input_items=len(items), strategy="minimal_prefix", stage="checkpoint_lookup")
+            detail.update(input_items=len(items), strategy="adaptive_prefix", stage="checkpoint_lookup")
             metrics.update(overflow_strategy=detail["strategy"], overflow_target_wire_bytes=target)
             scope = digest({"model": value.get("model"), "instructions": value.get("instructions"),
                             "tools": value.get("tools"), "replacement_format": REPLACEMENT_FORMAT})
