@@ -127,7 +127,7 @@ async function run(){
   assert.equal(await imageLimit.isDisabled(),true);
   const webp=settings.getByRole('button',{name:'WebP 压缩'}),details=page.locator('#webp-details-dialog');
   assert.equal(await settings.getByRole('group',{name:'图片压缩'}).getByRole('radio').count(),0);
-  assert.match(await settings.locator('#image-lossy-hint').innerText(),/固定使用 WebP 无损压缩/);
+  assert.match(await settings.locator('#image-lossy-hint').innerText(),/固定使用 WebP 无损压缩.*大小阈值为参考/);
   await webp.press('Enter');
   assert(await details.isVisible());
   assert.equal(await details.locator('button').count(),1);
@@ -168,7 +168,7 @@ async function run(){
   assert.equal(await hint.textContent(),'手动选择 zstd 压缩等级');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
   assert.equal(await hint.textContent(),'Manually select a zstd compression level');
-  assert.match(await settings.locator('#image-lossy-hint').textContent(),/lossless WebP.*limits each image/);
+  assert.match(await settings.locator('#image-lossy-hint').textContent(),/lossless WebP.*as a target for each image/);
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
   assert.equal(await page.evaluate(()=>readSettingsDraft().auto_zstd_level_enabled),false);
   await manual.press('ArrowLeft');

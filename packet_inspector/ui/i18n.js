@@ -931,7 +931,7 @@ const uiI18n = (() => {
     "图片配置已变化，已保留当前修改。":"The image configuration changed. Your edits have been preserved.",
     "大小阈值":"Size threshold",
     "有损压缩":"Lossy compression",
-    "关闭有损压缩时，固定使用 WebP 无损压缩。开启后按单图大小阈值压缩，可能损失细节。":"With lossy compression off, images always use lossless WebP. Turning it on limits each image’s size and may reduce detail.",
+    "关闭有损压缩时，固定使用 WebP 无损压缩。开启后以大小阈值为参考压缩每张图片，可能损失细节。":"With lossy compression off, images always use lossless WebP. Turning it on uses the size threshold as a target for each image and may reduce detail.",
     "WebP 压缩":"WebP compression",
     "查看 WebP 无损压缩效果":"View lossless WebP results",
     "WebP 无损压缩效果":"Lossless WebP results",

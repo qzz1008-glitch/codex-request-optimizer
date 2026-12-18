@@ -136,7 +136,7 @@ def _encode(im, plan):
 
 
 def compress(item, limit=None):
-    """Limit WebP bytes before Base64 and HTTP encoding. Never retry the encoder."""
+    """Use the byte target to plan a single WebP encode. Keep the result at any size."""
     if limit is None:
         if max(item.image.size) > WEBP_MAX_SIDE:
             raise ImageIsolationFailure("image_dimensions_exceeded",
@@ -147,7 +147,4 @@ def compress(item, limit=None):
     else:
         plan = _plan(item, limit)
     payload, size = _encode(item.image, plan)
-    if limit is not None and len(payload) > limit:
-        raise ImageIsolationFailure("image_target_exceeded",
-            f"图片压缩后为 {len(payload):,} 字节，超过单图大小上限 {limit:,} 字节。请调高上限。原请求未发送。", 413)
     return payload, size, 1
