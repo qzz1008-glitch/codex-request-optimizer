@@ -258,7 +258,9 @@ async function run(){
       const scheme=page.locator('meta[name="color-scheme"]');
       await scheme.evaluate((meta,dark)=>{meta.content=dark?'dark':'light';},dark);
       await settings.locator('#webp-details-open').click();
-      assert.equal(await details.locator('h2').innerText(),language==='zh'?'WebP 无损压缩效果':'Lossless WebP results');
+      assert.equal(await details.locator('h2').innerText(),language==='zh'?'WebP 压缩效果':'WebP compression results');
+      assert(await details.locator('h2').evaluate(title=>title.offsetHeight<=parseFloat(getComputedStyle(title).lineHeight)+1),
+        language+' WebP title fits on one line at '+width);
       assert.deepEqual(await details.locator('thead th[scope="col"]').allTextContents(),
         language==='zh'?['图片类型','平均压缩率']:['Image type','Average compression']);
       assert.deepEqual(await details.locator('tbody th[scope="row"]').allTextContents(),
@@ -272,7 +274,8 @@ async function run(){
       assert.equal(await details.evaluate(node=>getComputedStyle(node).colorScheme),dark?'dark':'light');
       assert(await details.evaluate(node=>{
         const cells=[...node.querySelectorAll('td')],first=node.querySelector('meter').getBoundingClientRect();
-        return node.clientWidth<=420&&cells.every(cell=>{
+        const rateWidth=cells[0].getBoundingClientRect().width;
+        return node.clientWidth<=344&&rateWidth<=184&&cells.every(cell=>{
           const bar=cell.querySelector('meter'),label=cell.querySelector('strong'),box=bar.getBoundingClientRect();
           return bar.max===100&&Math.abs(bar.value-parseFloat(label.textContent))<.01&&
             box.width>40&&Math.abs(box.left-first.left)<1&&Math.abs(box.right-first.right)<1&&

@@ -1479,11 +1479,14 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   justify-content:space-between;line-height:1.25;overflow-wrap:anywhere
 }
 #webp-details-open svg{flex:none;color:var(--accent)}
-#webp-details-dialog{inline-size:min(420px,calc(100vw - 24px))}
+#webp-details-dialog{inline-size:min(344px,calc(100vw - 24px))}
+@media(max-width:360px){
+  #webp-details-title:lang(en){font-size:calc(15rem / 14)}
+}
 #webp-details-scroll{
   container:webp-details / inline-size;font-variant-numeric:tabular-nums;
   & thead{background:var(--surface-subtle,#f6f8fb)}
-  & thead th:first-child{inline-size:32%}
+  & thead th:first-child{inline-size:40%}
   & thead th:last-child{text-align:center}
   & td{text-align:end}
   & tbody th{position:sticky;inset-inline-start:0;background:var(--panel);color:var(--ink)}
@@ -1499,7 +1502,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 .webp-saving meter::-webkit-meter-bar{background:transparent;border:0}
 .webp-saving meter::-webkit-meter-optimum-value{background:var(--accent);border-radius:5px}
 .webp-saving meter::-moz-meter-bar{background:var(--accent);border-radius:5px}
-@container webp-details (max-width:315px){
+@container webp-details (max-width:280px){
   #webp-details-scroll thead th:first-child{inline-size:36%}
   #webp-details-scroll :is(th,td){padding-inline:6px}
   .webp-saving{gap:6px}
