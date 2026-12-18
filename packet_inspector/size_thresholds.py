@@ -40,9 +40,23 @@ def auto_zstd_threshold(budget_bytes):
     return _small_budget_threshold(budget_bytes, 70, 90)
 
 
-def trigger_threshold(budget_bytes):
-    """Leave room for the turn that would otherwise precede native compaction."""
-    return budget_bytes - min(budget_bytes // 10, 50_000)
+def prediction_bounds(budget_bytes):
+    """Earliest and latest next-packet sizes eligible for a signal."""
+    headroom = budget_bytes // 10
+    return budget_bytes - min(headroom, 40_000), budget_bytes - min(headroom, 20_000)
+
+
+def prediction_target(budget_bytes):
+    """Allow 1% for two-turn forecast error, capped at 10 decimal KB."""
+    return budget_bytes - min(budget_bytes // 100, 10_000)
+
+
+def trigger_threshold(budget_bytes, growth_bytes=None):
+    """Apply the safety margin only to a two-turn estimate, then clamp once."""
+    if growth_bytes is None:
+        return budget_bytes - min(budget_bytes // 10, 30_000)
+    lower, upper = prediction_bounds(budget_bytes)
+    return min(upper, max(lower, prediction_target(budget_bytes) - growth_bytes))
 
 
 def tool_return_reserve(budget_bytes, calls):
