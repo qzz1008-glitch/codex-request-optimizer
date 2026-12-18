@@ -1579,7 +1579,10 @@ function showTab(tab) {
     button.tabIndex=active?0:-1;
     $("tab-"+key).hidden=!active;
   }
-  if(tab==="tree")scrollRequestTextOnFirstShow();
+  if(tab==="tree") {
+    highlightAddedToolCalls();
+    scrollRequestTextOnFirstShow();
+  }
   refreshOverflowClock();
   if(tab==="overview"&&state.detail)loadBreakdownComparison(state.detail).catch(fail);
   if(refocus)$("request-tab-headers").focus();
@@ -3820,7 +3823,7 @@ function requestTextMessages(body,sourceSizes) {
     const payload=item.arguments??item.input??item.action??item.queries??item.revised_prompt;
     const text=requestToolDetailText(payload);
     const parts=text?[{label:requestEntryLabel({label:t("调用输入"),name}),text}]:[];
-    const call={kind:"tool-call",type,label:t("工具调用"),name,size,preview:requestToolPreview(payload,text)||name,parts,created:time};
+    const call={kind:"tool-call",type,path,label:t("工具调用"),name,size,preview:requestToolPreview(payload,text)||name,parts,created:time};
     messages.push(call);
     if(typeof callId==="string"&&callId)calls.set(callId,call);
   }
@@ -3912,7 +3915,6 @@ function renderRequestTextEntry(entry) {
   const expandable=Boolean(entry.parts?.length);
   const event=el(expandable?"details":"div","request-event");
   event.dataset.kind=entry.kind;
-  if(entry.reply)event.dataset.reply="true";
   const heading=el(expandable?"summary":"div","request-event-heading");
   heading.append(el("span","request-event-preview",entry.preview||entry.type),renderRequestEntryTime(entry.created));
   event.append(heading);
@@ -3942,6 +3944,22 @@ function renderRequestTextEntry(entry) {
     event.append(panel);
   }
   return event;
+}
+function highlightAddedToolCalls() {
+  const view=requestBodyView;
+  if(state.tab!=="tree"||!requestBodyTextMode||!view?.toolRows?.size||view.id!==state.selected)return;
+  if(!breakdownComparison) {
+    loadBreakdownComparison(state.detail).catch(fail);
+    return;
+  }
+  if(!breakdownComparison.data)return;
+  // Diff paths refer to the original input, before hidden items and paired outputs are folded.
+  for(const item of breakdownComparison.items) {
+    if(item.change!=="added")continue;
+    const row=view.toolRows.get(item.path);
+    if(row)row.dataset.added="true";
+  }
+  view.toolRows.clear();
 }
 function scrollRequestTextOnFirstShow() {
   const view=requestBodyView;
@@ -3989,7 +4007,12 @@ function setRequestBodyTextMode(enabled) {
     const reply=state.detail?.id===view.id?requestReplyEntry(state.detail):null;
     if(reply)view.messages.push(reply);
     const fragment=document.createDocumentFragment();
-    for(const entry of view.messages)fragment.append(renderRequestTextEntry(entry));
+    view.toolRows=new Map();
+    for(const entry of view.messages) {
+      const row=renderRequestTextEntry(entry);
+      if(entry.kind==="tool-call")view.toolRows.set(entry.path,row);
+      fragment.append(row);
+    }
     if(!fragment.firstChild)fragment.append(el("p","muted",t("没有可显示的消息或活动。")));
     root.replaceChildren(fragment);
   }
@@ -3999,7 +4022,10 @@ function setRequestBodyTextMode(enabled) {
   jsonMode.disabled=chatMode.disabled=!available;
   $("json-tree").hidden=showText;
   root.hidden=!showText;
-  if(showText)scrollRequestTextOnFirstShow();
+  if(showText) {
+    highlightAddedToolCalls();
+    scrollRequestTextOnFirstShow();
+  }
   if(available)setRequestBodyActions(view,showText);
 }
 function clearRequestBodyExport() {
@@ -4326,6 +4352,7 @@ async function loadBreakdownComparison(current) {
       comparison.previous={top_fields,input_groups,json_envelope_bytes,reasoning_encrypted_bytes,encrypted_content_bytes,decoded_bytes,
         outbound_wire_bytes,usage_override_request_bytes,overflow_original_wire_bytes};
     }
+    if(state.tab==="tree")highlightAddedToolCalls();
     renderOverview(state.detail);
   } catch(error) {
     if(!active())return;

@@ -67,6 +67,7 @@ const view = {
 
 const context = {
   state: { selected: id, detail: { id } }, $,
+  breakdownComparison: null, isToolSearch: () => false, renderOverview() {},
   requestBodyView: null, requestBodyCache: null, requestBodySequence: 0, requestBodyTextMode: true,
   requestBodyExportUrl: '', requestBodyHighlight: null, treeQueryTimer: null,
   t: label => label, bytes: value => `${value} B`, uiI18n: { language: 'zh' },
@@ -88,7 +89,7 @@ vm.createContext(context);
 const source = fs.readFileSync('packet_inspector/ui/app.js', 'utf8');
 vm.runInContext(source.slice(source.indexOf('function showLoading('), source.indexOf('function setText(')), context);
 const first = source.indexOf('function requestTextMessages(');
-const last = source.indexOf('function packetDiffItems(', first);
+const last = source.indexOf('function localImagePath(', first);
 assert(first >= 0 && last > first);
 vm.runInContext(source.slice(first, last), context);
 
@@ -198,12 +199,6 @@ vm.runInContext(source.slice(first, last), context);
   assert.equal(context.renderRequestTextEntry(withoutInput).firstChild.firstChild.textContent, 'readiness');
   assert.equal(withoutInput.parts[0].text, 'Ready');
 
-  const styledCall = context.renderRequestTextEntry({ ...localShell, reply: true });
-  assert.equal(styledCall.dataset.reply, 'true');
-  const content = node => [node.tagName, node.textContent, node.children.map(content)];
-  assert.deepEqual(content(styledCall), content(context.renderRequestTextEntry(localShell)),
-    'Tinting preserves the original tool preview and details');
-
   const reply = 'Visible reply <b>literal</b>\nOnly here';
   const finished = { id, created: 100, duration_ms: 1500,
     response_summary: { status: 'completed', text: 'Visible', text_truncated: true, tools: ['exec', 'summary_only_tool'] },
@@ -262,5 +257,56 @@ vm.runInContext(source.slice(first, last), context);
   context.api = async () => { throw new Error('Failed to load'); };
   await assert.rejects(context.loadTree(''), /Failed to load/);
   assert.equal($('json-tree').children.length, 0);
-  console.log('Request messages: mixed input order, pairing, disclosure, search, export and evicted records passed.');
+  await checkAddedTools();
+  console.log('Request messages: pairing, added tool styles, disclosure, search, export and evicted records passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function checkAddedTools() {
+  const previous = { id: 'before', thread_id: 'same', source: 'live', created: 10, inspection: 'json' };
+  const current = { ...previous, id: 'after', created: 20 };
+  const body = { input: [
+    { type: 'custom_tool_call', call_id: 'a', name: 'exec', input: 'old command' },
+    { type: 'custom_tool_call_output', call_id: 'a', output: 'old result' },
+    { type: 'reasoning', summary: [] },
+    { type: 'custom_tool_call', call_id: 'b', name: 'exec', input: 'new command' },
+    { type: 'custom_tool_call_output', call_id: 'b', output: 'new result' },
+    { type: 'function_call', call_id: 'c', name: 'read_file', arguments: '{}' }
+  ] };
+  const diff = { previous_id: previous.id, added: [3, 4, 5].map(index => ({
+    index, path: '/input/' + index, kind: body.input[index].type, bytes: 80
+  })) };
+  let resolveDiff, comparisons = 0;
+  context.api = async route => {
+    if (route === '/api/packets/after/export') return { view: { body }, metadata: current };
+    if (route === '/api/packets/before') return previous;
+    assert.equal(route, '/api/packets/after/diff');
+    comparisons++;
+    return new Promise(resolve => { resolveDiff = resolve; });
+  };
+  context.state = { selected: current.id, detail: current, tab: 'tree' };
+  await context.loadTree('');
+  const rows = $('request-body-text').children;
+  const text = context.requestBodyView.output.text;
+  rows[1].open = true;
+  const added = rows[1];
+  const before = JSON.stringify(added.children);
+  assert.equal(comparisons, 1, 'Opening chat must request the diff without first visiting the size tab');
+  resolveDiff(diff);
+  await new Promise(setImmediate);
+  assert.deepEqual(rows.map(row => row.dataset.added), [undefined, 'true', 'true']);
+  assert.equal(rows[1], added);
+  assert(added.open);
+  assert.equal(JSON.stringify(added.children), before);
+  assert.equal(context.requestBodyView.output.text, text);
+  context.appendRequestReply({ ...current, response_summary: { text: 'done', tools: ['exec'] } });
+  assert.equal(rows.length, 4, 'A highlighted final tool must not suppress the live text reply');
+  assert.equal(rows[3].dataset.reply, 'true');
+  await context.switchRequestBodyTextMode(false);
+  assert.deepEqual(JSON.parse(context.requestBodyView.output.text), body);
+  await context.switchRequestBodyTextMode(true);
+  assert.equal(comparisons, 1);
+  context.requestBodyView = null;
+  await context.loadTree('');
+  assert.deepEqual($('request-body-text').children.map(row => row.dataset.added), [undefined, 'true', 'true']);
+  assert.equal(comparisons, 1, 'Rebuilding chat reuses the size comparison');
+}
