@@ -24,6 +24,8 @@ const paths=[directory+filename,directory+"参考图 & icon.PNG","C:\\Other\\sec
   const upload="C:\\Temp\\codex-isolated-vision-123\\upload.jpg",marker={
     codex_inspector_request_kind:"image_analysis",codex_inspector_image_source_path:paths[0]};
   const oldMeta={image_paths:[upload]},body={input:[{role:"user",content:upload}]};
+  assert.deepEqual(Array.from(context.requestImagePaths({image_paths:[paths[0]],
+    image_path_rewrites:{[paths[0]]:paths[1]}},body)),[],"Retired path mappings must not expose either file");
   for(const field of ["client_metadata","metadata"])for(const value of [marker,
     {"x-codex-turn-metadata":JSON.stringify(marker)},{"x-codex-client-metadata":marker}]) {
     const original=Array.from(context.requestImagePaths(oldMeta,{...body,[field]:value}));
@@ -41,25 +43,8 @@ const paths=[directory+filename,directory+"参考图 & icon.PNG","C:\\Other\\sec
     assert.deepEqual(Array.from(context.requestImagePaths(oldMeta,{...body,client_metadata:value})),[upload]);
   assert.deepEqual(Array.from(context.requestImagePaths(oldMeta,{...body,client_metadata:marker,
     metadata:{...marker,codex_inspector_image_source_path:paths[1]}})),[upload],"Conflicting sources must not be guessed");
-  assert.deepEqual(Array.from(context.requestImagePaths({...oldMeta,image_path_rewrites:{[paths[0]]:paths[1]}},
-    {...body,client_metadata:marker})),[paths[1]],"An explicit retained clipboard copy still takes precedence");
-  const savedDirectory="C:\\Users\\example\\.codex-packet-inspector\\image-attachments\\";
-  const saved=[savedDirectory+"i-"+"a".repeat(30)+".png",savedDirectory+"i-"+"b".repeat(30)+".png"];
   const retired="C:\\Users\\example\\AppData\\Local\\Temp\\CodexRequestOptimizer\\";
   const temporary=[retired+"1".repeat(32)+".png",retired+"2".repeat(32)+".png"];
-  const clipboardPath="C:\\Temp\\codex-clipboard-03e0b476-9b71-4aab-8be6-dd96754b0f1d.png";
-  const original={input:[{role:"user",content:'<image path="'+clipboardPath+'">'}]};
-  const optimized={image_isolation_applied:true,image_paths:[...saved,...temporary],
-    image_path_rewrites:{[clipboardPath]:temporary[0]}};
-  const actual=Array.from(context.requestImagePaths(optimized,original));
-  assert.deepEqual(actual,saved,"Only the permanent context paths are displayed for optimized requests");
-  assert.deepEqual(descendants(context.renderImagePaths(actual),"code").map(node=>node.textContent),
-    [savedDirectory,...saved.map(path=>path.slice(savedDirectory.length))]);
-  assert.deepEqual(Array.from(context.requestImagePaths({image_isolation_removed:1,image_paths:[saved[0]]},original)),
-    [saved[0]],"The original clipboard path must not be added back");
-  assert.deepEqual(Array.from(context.requestImagePaths({image_isolation_applied:true,image_paths:[clipboardPath],
-    image_path_rewrites:{[clipboardPath]:saved[0]}},original)),[saved[0]]);
-  assert.deepEqual(Array.from(context.requestImagePaths({image_isolation_applied:true,image_paths:[]},original)),[]);
   assert.deepEqual(Array.from(context.requestImagePaths({image_paths:temporary},null)),[]);
   assert.deepEqual(Array.from(context.requestImagePaths({}, {client_metadata:{...marker,
     codex_inspector_image_source_path:temporary[0]}})),[],"Retired paths are also hidden in old image analysis records");
@@ -79,8 +64,8 @@ const paths=[directory+filename,directory+"参考图 & icon.PNG","C:\\Other\\sec
   assert.deepEqual(requests.splice(0).map(({route,data})=>[route,data.path]),[
     ["/api/reveal-image",paths[0]],["/api/reveal-image",paths[1]],["/api/reveal-image",paths[2]]]);
   const clipboard=directory+"codex-clipboard-03e0b476-9b71-4aab-8be6-dd96754b0f1d.png";
-  await click(buttons(context.renderImagePaths([clipboard],{showDirectoryRow:false}))[1]);
-  assert.deepEqual(requests.splice(0).map(({route,data})=>[route,data.path]),[["/api/reveal-image",clipboard]],"The full file path must be used even when only the filename is displayed");
+  await click(buttons(context.renderImagePaths([clipboard]))[2]);
+  assert.deepEqual(requests.splice(0).map(({route,data})=>[route,data.path]),[["/api/reveal-image",clipboard]],"Reveal the recorded image using its full path");
 
   let finish;
   context.api=(route,data)=>{requests.push({route,data});return new Promise(resolve=>{finish=resolve;});};
@@ -106,12 +91,12 @@ const paths=[directory+filename,directory+"参考图 & icon.PNG","C:\\Other\\sec
   await click(withoutReveal[2]);assert.equal(errors.length,1,"An unavailable file manager action must stay disabled");
   assert.equal(buttons(context.renderImagePaths([])).length,0);
   const packetId="a".repeat(32),remotePath="/home/test/cache/images/73k3.jpg";
-  const remoteOptions={remote:true,packetId,showDirectoryRow:false};
+  const remoteOptions={remote:true,packetId};
   const [invalidRemote]=buttons(context.renderImagePaths([remotePath],{...remoteOptions,packetId:null}));
   assert.equal(invalidRemote,undefined,'Do not offer a remote preview without a packet ID');
   context.state.status.reveal_image_supported=true;
   const previews=[];context.openImagePreview=(id,path)=>previews.push([id,path]);
-  const [localPreview,reveal]=buttons(context.renderImagePaths([paths[1]],{packetId,showDirectoryRow:false}));
+  const [,localPreview,reveal]=buttons(context.renderImagePaths([paths[1]],{packetId}));
   const remoteActions=buttons(context.renderImagePaths([remotePath],remoteOptions));
   assert.deepEqual(remoteActions.map(button=>button.dataset.hint),["快速预览"]);
   assert.equal(localPreview.attributes["aria-haspopup"],"dialog");

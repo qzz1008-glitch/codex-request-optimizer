@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import stat
 
-from .image_isolation import MAX_IMAGE_BYTES
+from .image_cache import MAX_IMAGE_BYTES
 from .image_upload import MAX_PIXELS
 from .request_context import local_image_path
 
@@ -19,13 +19,11 @@ def recorded_image_path(meta, value):
     if not wanted or any(ord(char) < 32 for char in wanted):
         return None
     paths = meta.get("image_paths")
-    rewrites = meta.get("image_path_rewrites")
-    rewrites = rewrites if isinstance(rewrites, dict) else {}
-    if not isinstance(paths, list):
+    # A retired mapping may name a clipboard source that was never a preview target.
+    if not isinstance(paths, list) or meta.get("image_path_rewrites"):
         return None
     for path in paths:
-        source = local_image_path(path)
-        if source and local_image_path(rewrites.get(source, source)) == wanted:
+        if local_image_path(path) == wanted:
             return wanted
     return None
 

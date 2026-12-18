@@ -233,7 +233,7 @@ class NetworkRelayTests(unittest.TestCase):
 
     def test_unified_root_applies_all_three_directories_only_on_next_launch(self):
         target = self.root / "new data"
-        active = (self.server.cache_dir, self.server.log_dir, self.server.image_isolation.directory)
+        active = (self.server.cache_dir, self.server.log_dir, self.server.image_cache.directory)
         request = Request(self.server.ui_url.rstrip("/") + "/api/settings",
                           data=json.dumps({"storage_dir": str(target)}).encode(),
                           headers={"Content-Type": "application/json", "Origin": self.server.ui_url.rstrip("/")})
@@ -242,14 +242,14 @@ class NetworkRelayTests(unittest.TestCase):
         self.assertEqual(status["storage_dir"], str(target))
         self.assertEqual(status["storage_layout"], "grouped")
         self.assertTrue(status["storage_paths_pending"])
-        self.assertEqual((self.server.cache_dir, self.server.log_dir, self.server.image_isolation.directory), active)
+        self.assertEqual((self.server.cache_dir, self.server.log_dir, self.server.image_cache.directory), active)
         self.send("/html")  # The current relay and error logging still use the original locations.
         with InspectorServer(("127.0.0.1", 0), self.root / "data", self.config, self.upstream) as replacement:
             self.assertEqual(replacement.store.path.parent, target / "cache")
             self.assertEqual(replacement.overflow.path.parent, target / "cache")
             self.assertEqual(replacement.retry_journal.path.parent, target / "logs")
             self.assertEqual(replacement.network_diagnostics.path.parent, target / "logs")
-            self.assertEqual(replacement.image_isolation.directory, target / "images")
+            self.assertEqual(replacement.image_cache.directory, target / "images")
             self.assertFalse(replacement.status()["storage_paths_pending"])
         self.assertTrue(self.server.store.path.exists())
 

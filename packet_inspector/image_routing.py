@@ -1,17 +1,15 @@
 """Direct inline images for Responses, including native view_image tool output."""
 import base64
 from collections import OrderedDict
-from contextlib import suppress
 import hashlib
 import json
 import threading
 import time
 
 from .analyzer import JsonBytes, decode_body, pointer
-from .image_isolation import ImageIsolationFailure, MAX_IMAGE_BYTES
+from .image_cache import ImagePreparationError, MAX_IMAGE_BYTES
 from .image_upload import UnsupportedImage, read_image, replace_strings
 from .image_webp import compress
-from .request_context import request_image_paths
 
 
 def _inline_parts(value, path):
@@ -55,7 +53,7 @@ class DirectImages:
 
     def _encode(self, uri, target):
         if len(uri) > (MAX_IMAGE_BYTES + 2) // 3 * 4 + 4096:
-            raise ImageIsolationFailure("image_too_large", "图片过大，原请求未发送。", 413)
+            raise ImagePreparationError("image_too_large", "图片过大，原请求未发送。", 413)
         key = (hashlib.sha256(uri.encode()).digest(), target)
         with self.slots:
             with self.lock:
@@ -68,7 +66,7 @@ class DirectImages:
             try:
                 item = read_image(uri, "", allow_generic=True)
             except UnsupportedImage as exc:
-                raise ImageIsolationFailure(str(exc), "无法安全压缩该图片，请使用静态 PNG、JPEG 或 WebP。") from None
+                raise ImagePreparationError(str(exc), "无法安全压缩该图片，请使用静态 PNG、JPEG 或 WebP。") from None
             try:
                 payload, (width, height), passes = compress(item, target)
                 info = {"original_width": item.image.width, "original_height": item.image.height,
@@ -85,22 +83,17 @@ class DirectImages:
                     self._prune(now)
             return value, info
 
-    def rewrite(self, raw, headers, target=None, *, history=None):
+    def rewrite(self, raw, headers, target=None):
         coding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
         try:
             decoded = decode_body(raw, coding)
-            has_image = b"input_image" in decoded or b"\\u" in decoded
-            if not has_image and not (history and (b".codex-packet-inspector" in decoded or b"<image" in decoded)):
+            if b"input_image" not in decoded and b"\\u" not in decoded:
                 return None
             body = json.loads(decoded)
         except (TypeError, ValueError, RecursionError):
-            raise ImageIsolationFailure("image_request_invalid", "无法检查图片请求，原请求未发送。", 400) from None
+            raise ImagePreparationError("image_request_invalid", "无法检查图片请求，原请求未发送。", 400) from None
         if not isinstance(body, dict):
             return None
-        if history:
-            # Housekeeping on legacy files must not block a native image request.
-            with suppress(OSError, ValueError):
-                history.refresh_references(request_image_paths(body))
         started = time.monotonic()
         parts = []
         replacements = {}

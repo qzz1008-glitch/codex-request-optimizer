@@ -234,11 +234,11 @@ class RequestContextTests(unittest.TestCase):
         for value in ("relative.png", "https://example.org/image.png", "data:image/png;redacted", "C:\\a.png\ncode"):
             self.assertIsNone(local_image_path(value))
 
-    def test_metadata_contains_purpose_and_paths(self):
+    def test_non_image_request_records_purpose_without_searching_for_paths(self):
         body = {"model": "test", "input": [{"role": "user", "content": NEXT_MESSAGE_PREFIX}]}
         meta, _ = inspect_request(json.dumps(body).encode(), {}, "/responses")
         self.assertEqual(meta["request_kind"], "next_message_suggestion")
-        self.assertEqual(meta["image_paths"], [])
+        self.assertNotIn("image_paths", meta)
 
     def test_image_source_metadata_replaces_deleted_upload_path(self):
         source = r"D:\project\original 原图.png"

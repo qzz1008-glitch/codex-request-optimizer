@@ -79,7 +79,7 @@ class StoragePathTests(unittest.TestCase):
         with InspectorServer(("127.0.0.1", 0), self.data, config, "http://127.0.0.1:1") as server:
             self.assertEqual(server.cache_dir, target / "cache")
             self.assertEqual(server.log_dir, target / "logs")
-            self.assertEqual(server.image_isolation.directory, target / "images")
+            self.assertEqual(server.image_cache.directory, target / "images")
             self.assertFalse(server.status()["storage_paths_pending"])
 
     def test_cold_worker_preserves_requests_and_diagnostics_across_upgrade(self):
@@ -108,7 +108,7 @@ class StoragePathTests(unittest.TestCase):
             self.assertFalse(store.path.exists())
             self.assertEqual(server.store.get(packet, content=True)[1]["body"]["value"], "history")
             self.assertFalse(server.status()["storage_paths_pending"])
-            self.assertEqual(server.image_isolation.directory, self.data / "images")
+            self.assertEqual(server.image_cache.directory, self.data / "images")
             self.assertEqual(server.settings["max_packets"], 7890)
             self.assertEqual(server.log_dir, self.data / "logs")
         trace.ready()
@@ -139,7 +139,7 @@ class StoragePathTests(unittest.TestCase):
         with InspectorServer(("127.0.0.1", 0), self.data, config, "http://127.0.0.1:1") as upgraded:
             self.assertEqual(upgraded.store.path.parent, self.data / "cache")
             self.assertEqual(upgraded.log_dir, self.data / "logs")
-            self.assertEqual(upgraded.image_isolation.directory, images)
+            self.assertEqual(upgraded.image_cache.directory, images)
             self.assertEqual(upgraded.status()["storage_layout"], "legacy")
             self.assertFalse(upgraded.status()["storage_paths_pending"])
             with closing(sqlite3.connect(upgraded.store.path)) as db:
@@ -157,7 +157,7 @@ class StoragePathTests(unittest.TestCase):
             server.worker_control({"action": "upgrade_prepare"})
             self.assertEqual(server.worker_state, "standby")
             self.assertTrue(server.configuration_prepared)
-            self.assertEqual(server.image_isolation.directory, self.data / "images")
+            self.assertEqual(server.image_cache.directory, self.data / "images")
             self.assertFalse(settings.exists())
         self.assertEqual(config.read_text(encoding="utf8"), 'model="test-only"\n')
 

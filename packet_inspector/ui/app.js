@@ -1594,11 +1594,10 @@ function packetProtection(p) {
   return {
     predictive:p.usage_override_applied===true,
     overflow:overflowTriggered(p),
-    retry:p.native_retry_advised===true||autoRetryCount(p)>0,
-    optimization:p.image_direct_count>0&&p.image_upload_optimized===true||p.image_isolation_applied===true||Number.isSafeInteger(p.image_isolation_removed)&&p.image_isolation_removed>0
+    retry:p.native_retry_advised===true||autoRetryCount(p)>0
   };
 }
-const protectionLabels={predictive:"大小预测",overflow:"超限压缩",retry:"容量重试",optimization:"解图优化"};
+const protectionLabels={predictive:"大小预测",overflow:"超限压缩",retry:"容量重试"};
 function renderProtectionMarkers(flags) {
   const markers=el("span","packet-protection-markers"),labels=[];
   for(const [key,label] of Object.entries(protectionLabels))if(flags[key]) {
@@ -1607,23 +1606,6 @@ function renderProtectionMarkers(flags) {
   }
   if(!labels.length)return null;
   markers.setAttribute("role","img");markers.setAttribute("aria-label",labels.join(" · ")+" · "+t("已触发"));return markers;
-}
-function imageOptimizationRows(packets) {
-  const seen=new Map(),marked=new Set();
-  const chronological=[...packets].sort((a,b)=>a.created-b.created||String(a.id).localeCompare(String(b.id)));
-  for(const packet of chronological) {
-    if(!packetProtection(packet).optimization)continue;
-    if(packet.image_direct_count>0&&Array.isArray(packet.image_upload_images)&&
-      packet.image_upload_images.some(image=>image&&image.cached!==true))marked.add(packet.id);
-    const session=packet.thread_id||"";
-    if(!seen.has(session))seen.set(session,new Set());
-    const images=seen.get(session);
-    for(const path of requestImagePaths(packet,null)) {
-      const key=/^(?:[A-Za-z]:[/\\]|\\\\|\/\/)/.test(path)?path.replace(/\\/g,"/").replace(/\/+/g,"/").toLowerCase():path;
-      if(!images.has(key)){images.add(key);marked.add(packet.id);}
-    }
-  }
-  return marked;
 }
 function overflowApplied(p) {return p.overflow_compaction_calls>0||p.overflow_cache_hit===true;}
 function overflowTriggered(p) {
@@ -1858,14 +1840,13 @@ function renderList() {
   const sessionCount=selectedSessionGroup()?.packet_count;
   const total=!filtered?state.status.storage.count:!state.filters.kind && !state.filters.status && state.filters.thread && Number.isFinite(sessionCount)?sessionCount:null;
   setText($("record-count"),total===null?nf.format(state.packets.length)+(state.canLoadMore?"+":"")+t(" 条"):nf.format(total)+t(" 条"));
-  const signature=JSON.stringify([state.selected,state.status.budget_bytes,state.older,state.canLoadMore,state.sort,state.direction,state.filters,state.packets.map(p=>[p.id,p.created,p.method,p.is_compaction,requestKind(p),p.state,p.status,p.duration_ms,p.decoded_bytes,p.outbound_wire_bytes,p.outbound_content_encoding,p.thread_id,transferVersion(p),p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,p.native_retry_delay_ms,p.relay_error,p.upstream_usage?.input_tokens,p.image_upload_optimized,p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites])]);
+  const signature=JSON.stringify([state.selected,state.status.budget_bytes,state.older,state.canLoadMore,state.sort,state.direction,state.filters,state.packets.map(p=>[p.id,p.created,p.method,p.is_compaction,requestKind(p),p.state,p.status,p.duration_ms,p.decoded_bytes,p.outbound_wire_bytes,p.outbound_content_encoding,p.thread_id,transferVersion(p),p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,p.native_retry_delay_ms,p.relay_error,p.upstream_usage?.input_tokens])]);
   if(signature===state.listVersion)return;
   state.listVersion=signature;
   const root=$("packet-rows"), fragment=document.createDocumentFragment(); renderSort();
   listTokenObserver.disconnect();visibleTokenRows.clear();listTokenCells.clear();
-  const optimizedImages=imageOptimizationRows(state.packets);
   for (const p of state.packets) {
-    const flags={...packetProtection(p),optimization:optimizedImages.has(p.id)};
+    const flags=packetProtection(p);
     const row=el("tr",["request-"+packetStatus(p),state.selected===p.id?"selected":""].filter(Boolean).join(" ")), date=new Date(p.created*1000);
     const time=el("button","packet-open");
     time.append(el("span","packet-date",dateFormat.format(date)),el("span","packet-clock",clockFormat.format(date)));
@@ -3332,11 +3313,11 @@ function packetDetailVersion(p) {
   return JSON.stringify([p.state,p.status,p.relay_error,transferVersion(p),p.overflow_round_sizes,p.overflow_round_durations_ms,
     p.overflow_round_started_ms,p.duration_ms,p.outbound_wire_bytes,p.outbound_content_encoding,
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
-    p.transport_input_bytes,p.transport_wire_bytes,p.inline_image_bytes,p.image_isolation_decoded_before,p.image_isolation_decoded_after,
+    p.transport_input_bytes,p.transport_wire_bytes,p.inline_image_bytes,
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
     p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
     p.upstream_usage,p.reported_usage,p.response_summary?.status,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
-    p.image_isolation_applied,p.image_isolation_removed,p.image_paths,p.image_path_rewrites,p.image_direct_bytes,p.image_direct_count,
+    p.image_paths,p.image_direct_bytes,p.image_direct_count,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
 }
 function transferVersion(p) {
@@ -3375,8 +3356,7 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
 }
 function renderProtectionPanelState() {
   const panel=$("packet-protection-panel");if(!panel)return;
-  const enabled={size:state.status?.packet_size_protection_enabled===true,retry:state.status?.capacity_retry_enabled===true||state.status?.bad_request_retry_enabled===true,
-    optimization:true};
+  const enabled={size:state.status?.packet_size_protection_enabled===true,retry:state.status?.capacity_retry_enabled===true||state.status?.bad_request_retry_enabled===true};
   for(const row of panel.querySelectorAll("[data-protection]")) {
     const inactive=!enabled[row.dataset.protection];
     row.classList.toggle("protection-inactive",inactive);
@@ -3445,7 +3425,7 @@ function requestForwardingPanel(m) {
   fact(facts,t("请求压缩"),compression);
   if(isCompressed) {
     // Older resized requests did not record the uncompressed body of the selected resize.
-    const legacyInput=m.image_upload_optimized?null:m.image_isolation_decoded_after??(m.image_isolation_applied?null:originalBytes(m));
+    const legacyInput=m.image_upload_optimized?null:originalBytes(m);
     const before=m.transport_input_bytes??legacyInput,after=m.transport_wire_bytes??compressed;
     if(Number.isSafeInteger(before)&&before>0&&Number.isSafeInteger(after)&&after>0) {
       fact(facts,t("压缩比例"),(100*after/before).toFixed(1)+"%");
@@ -3454,11 +3434,6 @@ function requestForwardingPanel(m) {
   const imageSize=m.inline_image_bytes;
   if(Number.isSafeInteger(imageSize)&&imageSize>0) {
     fact(facts,t("图片大小"),bytes(imageSize));
-  } else if(imageSize==null&&m.image_isolation_removed>0&&Number.isSafeInteger(m.image_isolation_decoded_before)&&
-      Number.isSafeInteger(m.image_isolation_decoded_after)&&m.image_isolation_decoded_after>=0&&
-      m.image_isolation_decoded_before>m.image_isolation_decoded_after) {
-    // Older records only have the net change from replacing images with paths.
-    fact(facts,t("图片大小"),"≈ "+bytes(m.image_isolation_decoded_before-m.image_isolation_decoded_after));
   }
   if(Number.isSafeInteger(m.image_direct_count)&&m.image_direct_count>0)
     fact(facts,t("直传图片"),t("{count} 张").replace("{count}",nf.format(m.image_direct_count))+" · "+compact(m.image_direct_bytes));
@@ -3583,19 +3558,6 @@ function requestProtectionPanel(m) {
   if(overflow)renderOverflowRounds(overflow,m);
   const retry=item("retry","retry");
   if(retry)renderRetryTime(retry,m);
-  const optimization=item("optimization","optimization");
-  if(optimization) {
-    const body=requestBodyView&&requestBodyView.id===m.id?requestBodyView.body:null;
-    const fileSizes=new Map(),paths=requestImagePaths(m,body,fileSizes);
-    if(paths.length)optimization.append(renderImagePaths(paths,{
-      showDirectoryRow:false,fileSizes,remote:!!(m.ssh_connection_key||m.wsl_connection_key),packetId:m.id
-    }));
-    else if(m.image_direct_count>0&&Array.isArray(m.image_upload_images)) {
-      const sizes=m.image_upload_images.filter(image=>image&&Number.isSafeInteger(image.original_bytes)&&Number.isSafeInteger(image.bytes))
-        .map(image=>compact(image.original_bytes)+" → "+compact(image.bytes));
-      fact(optimization,t("图片大小"),sizes.join("\n")||"—").lastChild.classList.add("image-compression-details");
-    } else fact(optimization,t("图片路径"),"—");
-  }
   return steps;
 }
 function bars(section, title, rows, total, bodyAvailable, detailsFor) {
@@ -4352,14 +4314,10 @@ function localImagePath(value) {
   }
   return !/[\r\n]/.test(value)&&/\.(png|jpe?g|webp|gif|bmp|tiff?|heic|heif|avif)$/i.test(value)&&(/^(?:[A-Za-z]:[/\\]|\/|\\\\)/.test(value))?value:null;
 }
-function requestImagePaths(meta,body,fileSizes=null) {
-  const rewrites=new Map();
-  if(meta.image_path_rewrites&&typeof meta.image_path_rewrites==="object"&&!Array.isArray(meta.image_path_rewrites))
-    for(const [from,to] of Object.entries(meta.image_path_rewrites).slice(0,32)) {
-      const source=localImagePath(from),target=localImagePath(to);if(source&&target)rewrites.set(source,target);
-    }
+function requestImagePaths(meta,body) {
+  if(meta.image_path_rewrites)return [];
   const retired=/(?:^|[\\/])CodexRequestOptimizer[\\/](?:[a-f\d]{32}|codex-clipboard-[a-f\d-]{36})\.(?:png|jpe?g|webp|gif)$/i;
-  const contextPath=value=>{const source=localImagePath(value),path=rewrites.get(source)||source;return path&&!retired.test(path)?path:null;};
+  const contextPath=value=>{const path=localImagePath(value);return path&&!retired.test(path)?path:null;};
   const sources=new Set();
   for(const value of [body?.client_metadata,body?.metadata]) {
     if(!value||typeof value!=="object"||Array.isArray(value))continue;
@@ -4373,19 +4331,7 @@ function requestImagePaths(meta,body,fileSizes=null) {
       const path=localImagePath(candidate.codex_inspector_image_source_path);if(path)sources.add(path);
     }
   }
-  if(fileSizes&&Array.isArray(meta.image_paths)&&Array.isArray(meta.image_path_bytes)) {
-    // Match before filtering, deduplicating and grouping files by directory.
-    meta.image_paths.forEach((value,index)=>{
-      const path=contextPath(value),size=meta.image_path_bytes[index];
-      if(path&&Number.isSafeInteger(size)&&size>=0)fileSizes.set(path,size);
-    });
-  }
   if(sources.size===1)return [...sources].map(contextPath).filter(Boolean);
-  if(meta.image_isolation_applied===true||meta.image_isolation_removed>0) {
-    // Show the relay's context replacements, without merging original clipboard references.
-    return [...new Set((Array.isArray(meta.image_paths)?meta.image_paths:[])
-      .map(contextPath).filter(Boolean))];
-  }
   const paths=new Set(), add=value=>{const path=contextPath(value);if(path&&paths.size<32)paths.add(path);};
   if(Array.isArray(meta.image_paths))meta.image_paths.forEach(add);
   for(const item of Array.isArray(body?.input)?body.input:[]) {
@@ -4566,12 +4512,12 @@ function imagePathAction(kind,path,{packetId,remote}={}) {
   };
   return button;
 }
-function renderImagePaths(paths,{showDirectoryRow=true,remote=false,packetId,fileSizes=null}={}) {
+function renderImagePaths(paths,{remote=false,packetId}={}) {
   const images=el("div","image-paths");
-  const singlePath=showDirectoryRow&&paths.length===1;
+  const singlePath=paths.length===1;
   for(const group of imagePathGroups(paths)) {
     const section=el("section","image-path-group");section.dataset.renderKey="image-folder:"+group.directory;
-    if(showDirectoryRow&&!singlePath) {
+    if(!singlePath) {
       section.setAttribute("aria-label",t("图片目录")+"："+group.directory);
       const directory=el("code","image-path-directory",group.directory);directory.dataset.hintOverflow="";
       const heading=el("div","image-path-directory-row");
@@ -4585,13 +4531,6 @@ function renderImagePaths(paths,{showDirectoryRow=true,remote=false,packetId,fil
       item.dataset.renderKey="image:"+path;
       filename.dataset.hintOverflow=path;
       item.append(filename);
-      if(fileSizes) {
-        const size=fileSizes.get(path),label=compact(size);
-        const column=el("span","image-path-size",label);
-        column.setAttribute("aria-label",t("图片大小")+" "+label);
-        if(size>=1000)column.dataset.hint=bytes(size);
-        item.append(column);
-      }
       if(!remote&&singlePath)item.append(imagePathAction("directory",group.directory));
       if(!remote||packetId)item.append(imagePathAction("image",path,{packetId,remote}));
       if(!remote)item.append(imagePathAction("reveal",path));

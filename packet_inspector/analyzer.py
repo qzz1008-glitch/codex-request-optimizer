@@ -339,11 +339,12 @@ def inspect_request(raw, headers, path=""):
         thread = thread_identity(headers, value)
         model = value.get("model", "") if isinstance(value, dict) else ""
         meta.update(stats)
-        meta["image_paths"] = request_image_paths(value)
         meta.update(request_session_context(value, headers))
         kind = temporary_request_kind(value)
         if kind:
             meta["request_kind"] = kind
+        if kind == "image_analysis" or meta.get("session_kind") == "image_analysis":
+            meta["image_paths"] = request_image_paths(value)
         meta.update(thread_id=thread, model=clean_text(str(model))[:120], inline_image_bytes=image_bytes,
                     inspection="json", redactions=dict(counts))
         return meta, {"body": view, "source_sizes": index.sizes}

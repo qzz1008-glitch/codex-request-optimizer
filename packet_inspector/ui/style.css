@@ -77,7 +77,6 @@
   --protection-predictive:#b499f3;
   --protection-overflow:#edb56b;
   --protection-retry:#7bcbd8;
-  --protection-optimization:#89b9f3;
   --chart-guide:#7589a2;
   --chart-thumb:#9ab0cf;
   --chart-thumb-hover:#b5c9e4;
@@ -162,7 +161,6 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
   --protection-predictive:#c4a7ff;
   --protection-overflow:#ffc574;
   --protection-retry:#77dcea;
-  --protection-optimization:#83bdff;
   --packet-marker-width:4px;
 }
 .packet-table tbody tr{--row-bg:var(--panel);--row-hover:var(--surface-hover,#f4f7fc);cursor:pointer;background:var(--row-bg);transition:background-color .12s ease}
@@ -179,7 +177,6 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
 [data-mechanism="predictive"]{--protection-color:var(--protection-predictive,#7063b8)}
 [data-mechanism="overflow"]{--protection-color:var(--protection-overflow,#c58a32)}
 [data-mechanism="retry"]{--protection-color:var(--protection-retry,#167f8e)}
-[data-mechanism="optimization"]{--protection-color:var(--protection-optimization,#3f78c5)}
 .packet-table .packet-compressed{position:relative}
 .packet-protection-markers{position:absolute;inset:3px 0 3px auto;display:flex;flex-direction:column;gap:1px;width:var(--packet-marker-width,3px);overflow:hidden;border-radius:2px}
 .packet-protection-marker{display:block;flex:1;min-height:0;background:var(--protection-color)}
@@ -1873,16 +1870,6 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 @container style(--ui-motion:reduce){.overflow-round-spinner{animation-duration:6s}}
 @media(forced-colors:active){
   .overflow-round-spinner{forced-color-adjust:none;background:conic-gradient(Canvas 0 22%,CanvasText 22% 100%)}
-}
-.protection-details .image-paths{
-  display:grid;grid-template-columns:fit-content(144px) max-content max-content 1fr;column-gap:4px;
-}
-.protection-details :is(.image-path-group,.image-path-list,.image-path-item){
-  display:grid;grid-column:1/-1;grid-template-columns:subgrid;
-}
-.protection-details .image-path-item{align-items:center;justify-items:start;gap:4px;padding-block:0}
-.protection-details .image-path-size{
-  margin-inline:12px;white-space:nowrap;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;
 }
 .image-compression-details{min-width:0;white-space:pre-line;text-align:right;line-height:1.5;overflow-wrap:anywhere}
 

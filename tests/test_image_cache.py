@@ -1,7 +1,5 @@
 """Image cache retention uses only synthetic files and no model calls."""
 from contextlib import closing
-import hashlib
-import json
 import os
 from pathlib import Path
 import sqlite3
@@ -12,8 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from packet_inspector.analyzer import encode
-from packet_inspector.image_isolation import ATTACHMENT_TTL, CLEANUP_INTERVAL, ImageIsolation
-from packet_inspector.image_names import IMAGE_NAME_ALPHABET, IMAGE_NAME_SLOTS, image_cache_name
+from packet_inspector.image_cache import ATTACHMENT_TTL, CLEANUP_INTERVAL, ImageCache
 from packet_inspector.locking import file_lock
 
 
@@ -22,7 +19,7 @@ class ImageCacheTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
-        self.cache = ImageIsolation(self.root / "data")
+        self.cache = ImageCache(self.root / "data")
         self.busy = threading.Event()
 
     def owned(self, number=1, *, old=False, payload=b"synthetic cache"):
@@ -36,11 +33,6 @@ class ImageCacheTests(unittest.TestCase):
     def age(path, seconds=ATTACHMENT_TTL + 1):
         stamp = time.time() - seconds
         os.utime(path, (stamp, stamp))
-
-    @staticmethod
-    def request(payload):
-        return {"input": [{"role": "user", "content": [{"type": "input_image",
-            "image_url": "data:image/png;base64," + base64.b64encode(payload).decode()}]}]}
 
     def test_empty_maintenance_does_not_create_cache_files(self):
         self.assertEqual(self.cache.maintenance(self.busy)["state"], "absent")
@@ -59,14 +51,14 @@ class ImageCacheTests(unittest.TestCase):
 
     def test_periodic_cleanup_does_not_scan_on_every_maintenance_tick(self):
         self.owned()
-        with patch("packet_inspector.image_isolation.time.monotonic", return_value=1000):
+        with patch("packet_inspector.image_cache.time.monotonic", return_value=1000):
             self.cache.maintenance(self.busy)
         stale = self.owned(2)
         self.age(stale)
-        with patch("packet_inspector.image_isolation.time.monotonic", return_value=1001):
+        with patch("packet_inspector.image_cache.time.monotonic", return_value=1001):
             self.cache.maintenance(self.busy)
         self.assertTrue(stale.exists())
-        with patch("packet_inspector.image_isolation.time.monotonic", return_value=1000 + CLEANUP_INTERVAL):
+        with patch("packet_inspector.image_cache.time.monotonic", return_value=1000 + CLEANUP_INTERVAL):
             self.cache.maintenance(self.busy)
         self.assertFalse(stale.exists())
 
@@ -122,109 +114,44 @@ class ImageCacheTests(unittest.TestCase):
         self.assertFalse(stale.exists())
         self.assertTrue(all(path.exists() for path in (fresh, foreign, *unregistered, nested)))
 
-    def test_expired_short_path_stays_reserved_for_the_same_image(self):
-        first_payload = b"synthetic image 2850"
-        collision_payload = b"synthetic image 3448"
-        first_slot, collision_slot = (int(hashlib.sha256(payload).hexdigest()[:8], 16) % IMAGE_NAME_SLOTS
-                                      for payload in (first_payload, collision_payload))
-        self.assertEqual(first_slot, collision_slot)
-        first = self.legacy_file(first_payload)
-        self.age(first)
+    def test_cleanup_reads_existing_short_name_registry_without_allocating_names(self):
+        self.cache.directory.mkdir(parents=True)
+        registry = self.cache.directory / ".image-names.sqlite"
+        names = ["q112.png", "i-103.png"]
+        with closing(sqlite3.connect(registry)) as db, db:
+            db.execute("CREATE TABLE image_names (name TEXT)")
+            db.executemany("INSERT INTO image_names VALUES (?)", [(name,) for name in names])
+        for name in names:
+            path = self.cache.directory / name
+            path.write_bytes(b"synthetic")
+            self.age(path)
+        modified = registry.stat().st_mtime_ns
+        self.assertEqual(self.cache.maintenance(self.busy)["expired"], len(names))
+        self.assertEqual(registry.stat().st_mtime_ns, modified)
+        self.assertTrue(all(not (self.cache.directory / name).exists() for name in names))
+
+    def test_expired_clipboard_index_is_not_rebuilt(self):
+        self.owned()
+        index = self.cache.directory / ".clipboard-paths.json"
+        index.write_text("{}", encoding="utf8")
         self.cache.maintenance(self.busy)
-        self.assertFalse(first.exists())
-
-        reopened = ImageIsolation(self.root / "data")
-        second = self.legacy_file(collision_payload, reopened)
-        self.assertNotEqual(first, second)
-        self.assertFalse(first.exists())
-        self.assertEqual(self.legacy_file(first_payload, reopened), first)
-
-    def test_prefixed_registration_keeps_its_path_and_expiry(self):
-        payload = b"synthetic legacy registration"
-        path = self.legacy_file(payload)
-        legacy = path.with_name("i-abc.png")
-        path.rename(legacy)
-        with closing(sqlite3.connect(path.parent / ".image-names.sqlite")) as db, db:
-            db.execute("UPDATE image_names SET name = ? WHERE name = ?", (legacy.name, path.name))
-        self.assertEqual(self.cache.refresh_references([str(legacy)]), {legacy})
-        self.age(legacy)
+        self.assertTrue(index.is_file())
+        self.age(index)
         self.cache.maintenance(self.busy, force=True)
-        self.assertFalse(legacy.exists())
-        self.assertEqual(self.legacy_file(payload), legacy)
+        self.assertFalse(index.exists())
+        self.cache.maintenance(self.busy, force=True)
+        self.assertFalse(index.exists())
 
-    def test_short_name_allocator_skips_windows_device_names(self):
-        for device in ("com1", "lpt1"):
-            slot = int(device, len(IMAGE_NAME_ALPHABET))
-            digest = f"{slot:08x}" + "0" * 56
-            self.assertEqual(image_cache_name(self.root, digest, ".png", reserve=True), device[:3] + "a.png")
-
-    def test_expired_aliases_and_aliases_to_removed_files_are_reclaimed(self):
-        source = self.root / "codex-clipboard-00000000-0000-0000-0000-000000000001.png"
-        source.write_bytes(b"synthetic original")
-        self.cache.clipboard.root = self.root
-        target = self.owned()
-        self.cache.clipboard.aliases_path.write_text(json.dumps({str(source): {
-            "used": time.time(), "path": str(target), "name": target.name}}),encoding="utf8")
-        source.unlink()
-        self.age(target)
-        self.cache.maintenance(self.busy)
-        self.assertFalse(target.exists())
-        self.assertEqual(json.loads(self.cache.clipboard.aliases_path.read_text(encoding="utf8")), {})
-
-    def test_expired_alias_metadata_is_reclaimed_even_when_the_file_is_recent(self):
-        source = self.root / "codex-clipboard-00000000-0000-0000-0000-000000000001.png"
-        source.write_bytes(b"synthetic original")
-        self.cache.clipboard.root = self.root
-        target = self.owned()
-        self.cache.clipboard.aliases_path.write_text(json.dumps({str(source): {
-            "used": time.time(), "path": str(target), "name": target.name}}),encoding="utf8")
-        aliases = json.loads(self.cache.clipboard.aliases_path.read_text(encoding="utf8"))
-        for record in aliases.values():
-            record["used"] = time.time() - ATTACHMENT_TTL - 1
-        self.cache.clipboard.aliases_path.write_text(json.dumps(aliases), encoding="utf8")
-        self.cache.maintenance(self.busy)
-        self.assertTrue(target.exists())
-        self.assertEqual(json.loads(self.cache.clipboard.aliases_path.read_text(encoding="utf8")), {})
-
-    def legacy_file(self, payload, cache=None):
-        directory = (cache or self.cache).directory
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / image_cache_name(directory, hashlib.sha256(payload).hexdigest(), ".png", reserve=True)
-        path.write_bytes(payload)
-        return path
-
-    def test_image_analysis_refreshes_only_managed_sources(self):
-        for path in (self.owned(1), self.owned(2, old=True), self.root / "user-photo.png"):
-            if not path.exists():
-                path.write_bytes(b"synthetic user file")
-            self.age(path)
-            before = path.stat().st_mtime
-            body = {"client_metadata": {"codex_inspector_request_kind": "image_analysis",
-                                       "codex_inspector_image_source_path": str(path)}}
-            self.cache.observe_request(encode(body), {})
-            if path.parent == self.root:
-                self.assertEqual(path.stat().st_mtime, before)
-            else:
-                self.assertGreater(path.stat().st_mtime, before)
-        self.cache.maintenance(self.busy)
-        self.assertEqual(self.cache.last_cleanup["expired"], 0)
-
-    def test_referenced_history_survives_then_expires_after_seven_days(self):
+    def test_referenced_legacy_path_is_left_untouched_and_expires(self):
         from packet_inspector.image_routing import DirectImages
-        for old in [False,True]:
-            path = self.owned(3,old=old)
-            self.age(path)
-            raw=encode({"input":[{"role":"user","content":'<image path="'+str(path)+'">existing</image>'}]})
-            self.assertIsNone(DirectImages().rewrite(raw,{},100_000,history=self.cache))
-            self.cache.maintenance(self.busy,force=True)
-            self.assertTrue(path.exists())
-            self.age(path)
-            self.cache.maintenance(self.busy,force=True)
-            self.assertFalse(path.exists())
-
-    def test_invalid_observation_cannot_fail_a_relay_request(self):
-        self.cache.observe_request(b"invalid zstd stream", {"Content-Encoding": "zstd"})
-        self.assertFalse((self.root / "data").exists())
+        path = self.owned(old=True)
+        self.age(path)
+        original_time = path.stat().st_mtime_ns
+        body = {"input":[{"role":"user", "content":f'<image path="{path}">'}]}
+        self.assertIsNone(DirectImages().rewrite(encode(body), {}))
+        self.assertEqual(path.stat().st_mtime_ns, original_time)
+        self.cache.maintenance(self.busy)
+        self.assertFalse(path.exists())
 
     def test_unlink_failure_is_reported_without_removing_files(self):
         path = self.owned(old=True)

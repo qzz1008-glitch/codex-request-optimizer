@@ -903,7 +903,6 @@ const uiI18n = (() => {
     "上下文占用":"Context usage",
     "处理前大小":"Size before",
     "处理后大小":"Size after",
-    "解图优化":"Image analysis optimization",
     "原始分辨率":"Original resolution",
     "处理后分辨率":"Processed resolution",
     "请求大小上限（KB）":"Request size limit (KB)",

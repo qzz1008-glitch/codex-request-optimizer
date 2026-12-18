@@ -198,7 +198,7 @@ class CompressionPolicyTests(unittest.TestCase):
                 self.assertEqual((decision.previous_phase, decision.phase), (17, 17))
                 self.assertEqual(decision.level, 16)
 
-    def test_recorded_image_rewrite_releases_wrong_phase_in_details_and_summaries(self):
+    def test_old_image_path_metadata_cannot_override_recorded_phase(self):
         for details in (True, False):
             self.store.configure_limits(512 * 1024**2, 2000, int(details))
             for active in (True, False):
@@ -211,18 +211,15 @@ class CompressionPolicyTests(unittest.TestCase):
                                          relay_auto_zstd_budget_bytes=800_000, image_isolation_decoded_after=699_999,
                                          transport_content_encoding='identity', outbound_wire_bytes=699_999)
                     self.assertEqual(self.store.get(packet, content=True)[1] is not None, details)
-                    self.assertEqual(self.policy.level(key, 1500000, 800_000), 1)
+                    self.assertEqual(self.policy.level(key, 1500000, 800_000), 16)
                     decision = self.begin(raw=1500000, key=key)
-                    self.assertEqual((decision.previous_phase, decision.phase), (0, 1))
-                    self.assertEqual(self.policy.finish(key, decision, 760_000, 800_000), 17)
-                    # No capture for the new ticket. The older small body cannot release it.
-                    self.assertEqual(self.begin(raw=1500000, key=key).phase, 17)
+                    self.assertEqual((decision.previous_phase, decision.phase), (17, 17))
 
-    def test_legacy_history_uses_rewritten_size_without_a_saved_next_phase(self):
+    def test_history_uses_transport_input_without_a_saved_next_phase(self):
         for rewritten, wire, level, expected in ((699_999, 699_999, None, 0), (700_000, 400, 16, 17)):
             with self.subTest(rewritten=rewritten):
                 key = ('upstream', f'legacy-image-{rewritten}')
-                self.record(key, image_isolation_decoded_after=rewritten, outbound_wire_bytes=wire,
+                self.record(key, transport_input_bytes=rewritten, outbound_wire_bytes=wire,
                             transport_content_encoding='zstd' if level else 'identity', transport_zstd_level=level)
                 decision = self.begin(raw=1500000, key=key)
                 self.assertEqual(decision.previous_phase, expected)

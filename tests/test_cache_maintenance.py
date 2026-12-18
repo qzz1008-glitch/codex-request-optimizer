@@ -349,14 +349,14 @@ class CleanupRelayTests(unittest.TestCase):
                 server.overflow.next_cleanup = 0.0
                 images = []
                 with server.maintenance_guard:
-                    for directory in (server.image_isolation.directory, server.image_isolation.previous_directory):
+                    for directory in (server.image_cache.directory, server.image_cache.previous_directory):
                         directory.mkdir(parents=True, exist_ok=True)
                         path = directory / ("i-" + "a" * 30 + ".png")
                         path.write_bytes(b"synthetic expired image")
                         stamp = time.time() - 8 * 86400
                         os.utime(path, (stamp, stamp))
                         images.append(path)
-                    server.image_isolation.next_cleanup = 0
+                    server.image_cache.next_cleanup = 0
                 deadline = time.monotonic() + 5
                 remaining = 1
                 while (remaining or any(path.exists() for path in images)) and time.monotonic() < deadline:

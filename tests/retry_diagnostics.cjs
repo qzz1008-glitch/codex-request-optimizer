@@ -61,32 +61,8 @@ vm.runInContext(source.slice(source.indexOf('function localImagePath('),source.i
 vm.runInContext(source.slice(source.indexOf('function renderProtectionPanelState('),source.indexOf('function bars(')),context);
 vm.runInContext(source.slice(source.indexOf('function renderHeaders('),source.indexOf('async function setInterfaceLanguage(')),context);
 vm.runInContext(source.slice(source.indexOf('function packetDetailVersion('),source.indexOf('async function selectPacket(')),context);
-const pictureA='C:\\saved-images\\a.png',pictureB='C:\\saved-images\\b.png';
-const imagePacket=(id,created,image_paths,extra={})=>({id,created,thread_id:'session-a',image_isolation_applied:true,image_paths,...extra});
-const uniqueImageRows=packets=>Array.from(context.imageOptimizationRows(packets));
-const repeatedImages=[imagePacket('first',1,[pictureA]),imagePacket('repeat',2,[pictureA]),
-  imagePacket('new-image',3,[pictureA,pictureB]),imagePacket('repeat-both',4,[pictureA,pictureB])];
-for(const order of [repeatedImages,[...repeatedImages].reverse(),[repeatedImages[2],repeatedImages[0],repeatedImages[3],repeatedImages[1]]])
-  assert.deepEqual(uniqueImageRows(order),['first','new-image'],'List sorting must not change the first image occurrence');
-assert.deepEqual(repeatedImages.map(row=>row.id),['first','repeat','new-image','repeat-both'],'Deduplication must not reorder source records');
-assert.equal(context.packetProtection(repeatedImages[1]).optimization,true,'Request details must retain the actual processing flag');
-assert.deepEqual(uniqueImageRows([imagePacket('first',1,[pictureA,pictureA]),imagePacket('alias',2,['c:/SAVED-images/a.png','file:///C:/saved-images/a.png'])]),['first']);
-assert.deepEqual(uniqueImageRows([imagePacket('source',1,['C:\\clipboard.png'],{image_path_rewrites:{'C:\\clipboard.png':pictureA}}),imagePacket('retained',2,[pictureA])]),['source']);
-const retiredImage='C:\\Temp\\CodexRequestOptimizer\\'+'a'.repeat(32)+'.png';
-assert.deepEqual(uniqueImageRows([imagePacket('permanent',1,[pictureA]),imagePacket('old-duplicate',2,[pictureA,retiredImage])]),
-  ['permanent'],'Removed temporary copies must not create extra image markers');
-assert.deepEqual(uniqueImageRows([imagePacket('first',1,[pictureA]),imagePacket('other-session',2,[pictureA],{thread_id:'session-b'})]),['first','other-session']);
-assert.deepEqual(uniqueImageRows([imagePacket('upper',1,['/home/user/A.png']),imagePacket('lower',2,['/home/user/a.png'])]),['upper','lower'],'Linux paths are case sensitive');
-assert.deepEqual(uniqueImageRows([imagePacket('tie-b',1,[pictureA]),imagePacket('tie-a',1,[pictureA])]),['tie-a']);
-assert.deepEqual(uniqueImageRows([imagePacket('native',1,[pictureA],{image_isolation_applied:false}),imagePacket('optimized',2,[pictureA])]),['optimized']);
-assert.deepEqual(uniqueImageRows([imagePacket('tools-only',1,[]),imagePacket('missing',2,undefined),imagePacket('invalid',3,['https://example.invalid/a.png'])]),[],
-  'A changed tool catalog or missing image identity must not create a per-image marker');
-const manyPictures=Array.from({length:33},(_,index)=>`C:\\saved-images\\picture-${index}.png`);
-assert.deepEqual(uniqueImageRows([imagePacket('old-images',1,manyPictures.slice(0,32)),imagePacket('image-33',2,manyPictures)]),['old-images','image-33']);
-assert.deepEqual(uniqueImageRows(repeatedImages.slice(1)),['repeat','new-image']);
-assert.deepEqual(uniqueImageRows(repeatedImages),['first','new-image'],'Loading older history must remove the duplicate marker from the later row');
 const waitingPacket={id:'pending',state:'captured',status:null};
-for(const fields of [{image_isolation_applied:true},{image_paths:['C:\\image.png']},
+for(const fields of [{image_direct_bytes:39000},{image_paths:['C:\\image.png']},
   {upstream_usage:{input_tokens:123},reported_usage:{input_tokens:500000}},
   {configured_retry_delay_ms:30000},{upstream_retry_delay_ms:355000},{overflow_round_sizes:[300000,200000,null]},
   {overflow_round_durations_ms:[2300]},{overflow_round_started_ms:1700000000000},
@@ -94,7 +70,7 @@ for(const fields of [{image_isolation_applied:true},{image_paths:['C:\\image.png
   {overflow_cache_hit:true,relay_wire_bytes:1000},{image_upload_before_bytes:1200000},{image_upload_images:[{width:1600,height:900}]}])
   assert.notEqual(context.packetDetailVersion({...waitingPacket,...fields}),context.packetDetailVersion(waitingPacket),
     'Protection details must refresh even if request status has not changed');
-const labels=['大小预测','超限压缩','容量重试','解图优化'];
+const labels=['大小预测','超限压缩','容量重试'];
 function protection(){return rendered.children.at(-1);}
 function rows(){return protection().children.filter(child=>child.dataset.protection);}
 function headings(){return rows().map(row=>{
@@ -121,11 +97,11 @@ function overviewTitles(){return rendered.children.map(section=>{
 function basicFacts(){return fields(rendered.children[0]);}
 function forwardedFacts(){return fields(rendered.children[1]);}
 function protectionFacts(){return Object.fromEntries(headings().map(row=>[row.label,row.value]));}
-const mechanisms=['predictive','overflow','retry','optimization'];
-for(let mask=0;mask<16;mask++) {
+const mechanisms=['predictive','overflow','retry'];
+for(let mask=0;mask<2**mechanisms.length;mask++) {
   const active=mechanisms.filter((_,index)=>mask&(1<<index));
   const meta={source:'live',usage_override_applied:active.includes('predictive'),overflow_cache_hit:active.includes('overflow'),
-    native_retry_advised:active.includes('retry'),image_isolation_applied:active.includes('optimization'),image_upload_optimized:true};
+    native_retry_advised:active.includes('retry'),image_isolation_applied:true,image_direct_count:2,image_upload_optimized:true};
   const flags=context.packetProtection(meta),markers=context.renderProtectionMarkers(flags);
   assert.deepEqual(Object.keys(flags).filter(key=>flags[key]),active);
   if(!active.length)assert.equal(markers,null);
@@ -144,8 +120,7 @@ for(let mask=0;mask<16;mask++) {
   assert.deepEqual(items,rows(),'Protection rows are direct children of the section');
   assert.deepEqual(Array.from(headings(),row=>row.value),mechanisms.map(key=>active.includes(key)?'✓':'—'));
 }
-assert.equal(context.packetProtection({image_isolation_removed:1}).optimization,true);
-assert.equal(context.packetProtection({image_isolation_removed:'1'}).optimization,false);
+assert.equal(context.renderProtectionMarkers(context.packetProtection({image_isolation_removed:1})),null);
 assert.equal(context.renderProtectionMarkers(context.packetProtection({image_upload_optimized:true})),null,
   'Resizing an image is ordinary compression and must not create a special mechanism marker');
 context.renderHeaders(packet({outcome:'capacity_error',capacity_error_seen:true,stop_reason:'retry_limit'},3));
@@ -241,13 +216,12 @@ assert.equal(forwardedFacts()['请求压缩'],'-');
 context.renderHeaders({relay_content_encoding:'gzip'});
 assert.equal(forwardedFacts()['请求压缩'],'gzip');
 const historicalImageRequest={source:'live',model:'example',state:'complete',status:200,duration_ms:1300,response_summary:{status:'completed'},
-  decoded_bytes:2806092,image_isolation_removed:3,image_isolation_applied:true,
-  image_isolation_decoded_before:2806092,image_isolation_decoded_after:1931967,
+  decoded_bytes:2806092,transport_input_bytes:1931967,inline_image_bytes:874125,
   transport_content_encoding:'zstd',transport_zstd_level:16,overflow_original_wire_bytes:954743};
 context.renderHeaders(historicalImageRequest);
 assert.deepEqual(basicFacts(),{'模型':'example','结果':'完成 · HTTP 200','总耗时':'1.3 秒'});
 assert.deepEqual(Object.entries(forwardedFacts()),[
-  ['原始请求','2806092'],['转发请求','954743'],['请求压缩','zstd · 16 级'],['压缩比例','49.4%'],['图片大小','≈ 874125']]);
+  ['原始请求','2806092'],['转发请求','954743'],['请求压缩','zstd · 16 级'],['压缩比例','49.4%'],['图片大小','874125']]);
 assert.deepEqual(overviewTitles(),['基本信息','转发处理','请求保护']);
 for(const section of rendered.children.slice(0,2)) {
   const list=section.children[1];
@@ -294,27 +268,14 @@ assert.deepEqual([1,10,11,20,32].map(context.overflowRoundLabel),['第1轮','第
 context.renderHeaders({state:'complete',overflow_cache_hit:true,overflow_compaction_calls:1,overflow_original_wire_bytes:952705,
   overflow_round_sizes:[302323,96248]});
 assert.deepEqual(roundFacts(),[['第1轮','complete','302.3 KB → 96.2 KB']],'First round starts with the measured cache replacement');
-// A normal generation request must expose its retained images inside protection.
+// Image information belongs to forwarding, never to request protection.
 context.renderHeaders({source:'live',image_direct_count:2,image_direct_bytes:75200});
 assert.equal(forwardedFacts()['直传图片'],'2 张 · 75.2 KB');
 assert.equal(details('optimization'),undefined);
 const folder='C:\\retained-images\\',image=folder+'example.png';
 context.renderHeaders({source:'live',request_kind:'turn',image_isolation_applied:true,image_paths:[image,image]});
-assert.equal(protectionFacts()['解图优化'],'✓');
-assert.equal(protectionFacts()['缩图保护'],undefined);
-assert.equal(details('resize'),undefined);
-const codes=descendants(details('optimization')).filter(child=>child.tag==='code');
-assert.deepEqual(codes.map(child=>child.text),['example.png']);
-assert.deepEqual(descendants(details('optimization')).filter(child=>child.tag==='button')
-  .map(button=>button.attributes['aria-label']),['查看图片','在文件夹中显示']);
-const imageRows=()=>descendants(details('optimization')).filter(child=>child.className==='image-path-item');
-assert.equal(imageRows()[0].children[1].text,'—');
-const alternate='D:\\other\\example.png',alias=folder+'original.png';
-context.renderHeaders({source:'live',image_isolation_applied:true,image_path_rewrites:{[alias]:folder+'su92.png'},
-  image_paths:[image,alternate,alias,image,folder+'unknown.png'],image_path_bytes:[483,1234567,92500,483,null]});
-assert.deepEqual(imageRows().map(row=>row.children.slice(0,2).map(child=>child.text)),[
-  ['example.png','483 B'],['su92.png','92.5 KB'],['unknown.png','—'],['example.png','1.23 MB']]);
-assert.equal(imageRows()[1].children[1].dataset.hint,context.bytes(92500));
+assert.deepEqual(Array.from(headings(),row=>row.label),labels);
+assert.equal(descendants(protection()).some(child=>child.className==='image-path-item'),false);
 context.sessionSummaries=[{thread_id:'image-session',title:'示例会话',title_source:'native'}];
 context.renderHeaders({source:'live',request_kind:'image_analysis',thread_id:'image-session',image_paths:[image]});
 assert.equal(descendants(rendered).some(child=>child.className==='image-path-size'),false);
@@ -363,10 +324,7 @@ context.renderHeaders({source:'live',image_paths:[image]});
 assert.deepEqual(overviewTitles(),['基本信息','转发处理','请求保护']);
 assert.equal(basicFacts()['独立会话 ID'],undefined);
 assert.equal(basicFacts()['独立会话名称'],undefined);
-assert.equal(protectionFacts()['解图优化'],'—','A path in a request does not prove that this request optimized an image');
-assert.equal(details('optimization'),undefined);
-context.renderHeaders({source:'live',image_isolation_applied:true});
-assert.deepEqual(fields(details('optimization')),{'图片路径':'—'});
+assert.deepEqual(Array.from(headings(),row=>row.label),labels);
 context.renderHeaders({source:'live',image_upload_optimized:true,image_upload_before_bytes:1200000,image_upload_images:[
   {original_width:2560,original_height:1440,width:1600,height:900},
   {mask:true,original_width:1000,original_height:1000,width:800,height:800}]});
@@ -383,26 +341,19 @@ assert.equal(forwardedFacts()['图片压缩'],undefined,'Invalid dimensions must
 context.renderHeaders({source:'live',image_upload_optimized:false,image_upload_images:[{original_width:2560,original_height:1440,width:2560,height:1440}]});
 assert.equal(forwardedFacts()['图片压缩'],undefined,'Unmodified images must not show an image compression row');
 // Direct WebP viewing is independent of request-size protection.
-const direct={image_direct_count:1,image_upload_optimized:true,image_upload_images:[{bytes:50,original_bytes:100}]};
-assert(context.packetProtection(direct).optimization);
-assert.deepEqual(uniqueImageRows([{id:'direct',...direct}]),['direct']);
-assert.deepEqual(uniqueImageRows([{id:'cached',...direct,image_upload_images:[{cached:true}]}]),[]);
-assert.deepEqual(uniqueImageRows([{id:'legacy',...direct,image_upload_images:[null]}]),[]);
-context.renderHeaders({source:'live',...direct});
-assert.match(fields(details('optimization'))['图片大小'],/100.*→.*50/);
-context.renderHeaders({source:'live',...direct,image_upload_images:[null,{}]});
-assert.equal(fields(details('optimization'))['图片大小'],'—');
+const direct={image_direct_count:1,image_direct_bytes:50000,image_upload_optimized:true,
+  image_upload_images:[{bytes:50000,original_bytes:100000}]};
+for(const cached of [true,false]) {
+  const meta={...direct,image_upload_images:[{...direct.image_upload_images[0],cached}]};
+  assert.equal(context.renderProtectionMarkers(context.packetProtection(meta)),null);
+  context.renderHeaders({source:'live',...meta});
+  assert.equal(forwardedFacts()['直传图片'],'1 张 · 50.0 KB');
+  assert.deepEqual(Array.from(headings(),row=>row.label),labels);
+}
 context.state.status.packet_size_protection_enabled=false;context.state.status.capacity_retry_enabled=false;
-context.renderHeaders({source:'live',image_isolation_applied:true,image_paths:[image]});
-assert.equal(rows()[3].classList.contains('protection-inactive'),false);
+context.renderHeaders({source:'live',...direct});
 assert.equal(rows()[0].classList.contains('protection-inactive'),true);
-context.state.status.image_analysis_mode='native';context.renderProtectionPanelState();
-assert.equal(rows()[3].dataset.hint,'');
-assert.equal(descendants(details('optimization')).filter(child=>child.tag==='button').every(button=>!button.disabled),true,
-  'Turning a feature off must not disable access to images saved in an earlier request');
 english=true;
-const englishMarkers=context.renderProtectionMarkers(context.packetProtection({image_isolation_applied:true,image_upload_optimized:true}));
-assert.equal(englishMarkers.attributes['aria-label'],'Image analysis optimization · Triggered');
 context.renderHeaders({source:'live',transport_content_encoding:'zstd',transport_zstd_level:1,image_upload_optimized:true,image_upload_before_bytes:1200000,
   image_upload_images:[{original_width:2560,original_height:1440,width:1600,height:900}]});
 assert.equal(forwardedFacts()['Request compression'],'zstd · Level 1');
@@ -421,22 +372,21 @@ assert.equal(protectionFacts()['Size prediction'],'—');
 context.renderHeaders({...interrupted,usage_override_applied:false,reported_usage:{input_tokens:500000}});
 assert.equal(protectionFacts()['Size prediction'],'—');
 context.renderHeaders(packet({outcome:'capacity_error',capacity_error_seen:true,stop_reason:'retry_limit'},3));
-assert.deepEqual(Array.from(headings(),row=>row.label),['Size prediction','Over-limit compaction','Capacity retry','Image analysis optimization']);
+assert.deepEqual(Array.from(headings(),row=>row.label),['Size prediction','Over-limit compaction','Capacity retry']);
 assert.equal(headings()[2].value,'✓');
 assert.deepEqual(fields(details('retry')),{});
 (async()=>{
   english=false;
-  context.renderHeaders({source:'live',image_isolation_applied:true,image_paths:[image]});
-  const actions=descendants(details('optimization')).filter(child=>child.tag==='button');
+  context.renderHeaders({source:'live',request_kind:'image_analysis',image_paths:[image]});
+  const actions=descendants(imagePathField()).filter(child=>child.tag==='button');
   for(const action of actions)await action.onclick({currentTarget:action});
-  assert.deepEqual(opened,[['/api/open-image',image],['/api/reveal-image',image]]);
-  context.renderHeaders({id:previewPacketId,source:'live',image_isolation_applied:true,ssh_connection_key:'server',
-    image_paths:[remoteImage],image_path_bytes:[35000]});
-  assert.equal(imageRows()[0].children[1].text,'35.0 KB');
-  const [preview,...extra]=descendants(details('optimization')).filter(child=>child.tag==='button');
+  assert.deepEqual(opened,[['/api/open-directory',folder],['/api/open-image',image],['/api/reveal-image',image]]);
+  context.renderHeaders({id:previewPacketId,source:'live',request_kind:'image_analysis',ssh_connection_key:'server',
+    image_paths:[remoteImage]});
+  const [preview,...extra]=descendants(imagePathField()).filter(child=>child.tag==='button');
   assert.equal(preview.dataset.hint,'快速预览');assert.equal(extra.length,0);
   const previews=[];context.openImagePreview=(id,path)=>previews.push([id,path]);
   await preview.onclick({currentTarget:preview});
   assert.deepEqual(previews,[[previewPacketId,remoteImage]]);
-  console.log('Image markers, request size and compression fields, protection indicators, file actions, refresh and English labels passed.');
+  console.log('Direct images, request size and compression fields, protection indicators, file actions, refresh and English labels passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

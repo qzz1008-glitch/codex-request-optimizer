@@ -64,7 +64,7 @@ from .usage_trigger import raw_chunks, request_prediction
 from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
                        remaining_compaction_time)
 from .image_config import LEGACY_IMAGE_WORKER_HEADER, cleanup_retired_tool, retire_image_tool, retirement_pending
-from .image_isolation import (ImageIsolation, ImageIsolationFailure, MAX_IMAGE_BYTES, check_image_directory,
+from .image_cache import (ImageCache, ImagePreparationError, MAX_IMAGE_BYTES, check_image_directory,
                               resolve_image_directory)
 from .image_routing import DirectImages
 from .image_webp import DEFAULT_DIRECT_BYTES
@@ -291,7 +291,7 @@ class InspectorServer(ThreadingHTTPServer):
         self._startup_step("images.initialize")
         self.image_migration_error = ""
         self.next_image_cleanup = 0
-        self.image_isolation = ImageIsolation(self.data_dir, self.settings["image_save_dir"])
+        self.image_cache = ImageCache(self.data_dir, self.settings["image_save_dir"])
         self.default_image_save_dir = resolve_image_directory(self.data_dir)
         self.configuration_prepared = False
         if not worker_id:
@@ -395,7 +395,7 @@ class InspectorServer(ThreadingHTTPServer):
                 if fingerprint != self.provider_fingerprint or time.monotonic() >= self.provider_next_scan:
                     self.auto_sync_providers()
             self.overflow.maintenance()
-            self.image_isolation.maintenance(self.overflow.busy)
+            self.image_cache.maintenance(self.overflow.busy)
             self.direct_images.maintenance()
             if time.monotonic() >= self.next_image_cleanup and self.worker_state != "standby":
                 self.next_image_cleanup = time.monotonic() + 600
@@ -440,7 +440,7 @@ class InspectorServer(ThreadingHTTPServer):
                             saved.update(grouped_paths(self.data_dir, saved["storage_dir"]))
                         self.settings = {**self.settings, **protection_settings(saved)}
                         self.settings["upstream"] = self._default_upstream()
-                    self.image_isolation = ImageIsolation(self.data_dir, self.settings["image_save_dir"])
+                    self.image_cache = ImageCache(self.data_dir, self.settings["image_save_dir"])
                     self.image_migration_error = (
                         "旧版图片工具配置尚未恢复。请检查 Codex 配置和读写权限后重启中转服务。"
                         if retirement_pending(self.data_dir) else "")
@@ -822,13 +822,13 @@ class InspectorServer(ThreadingHTTPServer):
                 "storage_paths_pending": (resolve_directory(self.data_dir, self.settings["log_dir"]) != self.log_dir
                                           or resolve_directory(self.data_dir, self.settings["cache_dir"]) != self.cache_dir
                                           or resolve_image_directory(self.data_dir, self.settings["image_save_dir"])
-                                          != self.image_isolation.directory),
+                                          != self.image_cache.directory),
                 "image_lossy_compression_enabled": self.settings["image_lossy_compression_enabled"],
                 "image_direct_limit_bytes": self.settings["image_direct_limit_bytes"],
                 "linux_data_directories": self.settings["linux_data_directories"],
                 "image_migration_error": self.image_migration_error,
                 "image_preview_supported": True,
-                "image_save_dir": str(self.image_isolation.directory),
+                "image_save_dir": str(self.image_cache.directory),
                 "image_save_dir_default": str(self.default_image_save_dir), "image_save_dir_supported": True,
                 "budget_bytes": self.settings["budget_bytes"], "upstream": self.settings["upstream"],
                 "max_storage_mb": self.settings["max_storage_mb"], "max_packets": self.settings["max_packets"],
@@ -839,7 +839,7 @@ class InspectorServer(ThreadingHTTPServer):
                 "retention_policy": self.settings["retention_policy"],
                 "capture_errors": self.capture_errors, "analysis_errors": self.analysis_errors,
                 "maintenance_errors": self.maintenance_errors, "overflow_cache": self.overflow.cache_status(),
-                "image_cache": self.image_isolation.cache_status(),
+                "image_cache": self.image_cache.cache_status(),
                 "active_requests": self.active_requests,
                 "relay_active_requests": self.active_requests,
                 "auto_detect_providers": self.settings["auto_detect_providers"],
@@ -1321,13 +1321,13 @@ class Handler(BaseHTTPRequestHandler):
                     candidate["linux_data_directories"] = linux_data_directories(
                         data["linux_data_directories"], previous=self.server.settings["linux_data_directories"]
                     )
-                image_isolation = self.server.image_isolation
+                image_cache = self.server.image_cache
                 if "image_save_dir" in data:
                     directory = resolve_image_directory(self.server.data_dir, data["image_save_dir"])
                     check_image_directory(directory)
                     candidate["image_save_dir"] = "" if directory == self.server.default_image_save_dir else str(directory)
                     candidate["storage_dir"] = None
-                    image_isolation = ImageIsolation(self.server.data_dir, candidate["image_save_dir"])
+                    image_cache = ImageCache(self.server.data_dir, candidate["image_save_dir"])
                 if "request_compression" in data:
                     raise ValueError("仅支持接入和断开；接入后由本软件管理 zstd 压缩。")
                 if "zstd_level" in data:
@@ -1408,7 +1408,7 @@ class Handler(BaseHTTPRequestHandler):
                         except Exception:
                             pass  # sync_providers retains the configuration error in status.
                     raise
-                self.server.image_isolation = image_isolation
+                self.server.image_cache = image_cache
                 if retry_config_applied:
                     self.server.restart_notices.change("capacity_retry", capacity_retry_limit(previous),
                                                        capacity_retry_limit(candidate))
@@ -1504,12 +1504,6 @@ class Handler(BaseHTTPRequestHandler):
                 if one("view") == "trend":
                     self._json(200, trend_packet_metadata(meta))
                     return
-                if ((meta.get("image_isolation_applied") or meta.get("image_isolation_removed"))
-                        and "image_path_bytes" not in meta and isinstance(meta.get("image_paths"), list)
-                        and not (meta.get("ssh_connection_key") or meta.get("wsl_connection_key"))):
-                    # Older packets only carry paths. Inspect local cache entries on detail views only.
-                    size = self.server.image_isolation.retained_file_size
-                    meta["image_path_bytes"] = [size(path) for path in meta["image_paths"]]
                 diagnostic = meta.get("capacity_retry_diagnostic")
                 if isinstance(diagnostic, dict):
                     diagnostic["journal_available"] = self.server.retry_journal.available(diagnostic.get("id", ""))
@@ -1709,8 +1703,6 @@ class Handler(BaseHTTPRequestHandler):
             budget = self.server.settings["budget_bytes"]
             direct_limit = (self.server.settings["image_direct_limit_bytes"]
                             if self.server.settings["image_lossy_compression_enabled"] else None)
-            image_isolation = self.server.image_isolation
-            image_origin = ssh_origin or wsl_origin
             auto_zstd_level = (protection_enabled and self.server.settings["auto_zstd_level_enabled"]
                                and compression == "zstd")
             auto_eligible = (auto_zstd_level and self.command == "POST"
@@ -1794,12 +1786,11 @@ class Handler(BaseHTTPRequestHandler):
             rewritten = None
             if writes_responses:
                 try:
-                    rewritten = self.server.direct_images.rewrite(
-                        body, headers, direct_limit, history=None if image_origin else image_isolation)
-                except (ImageIsolationFailure, ImportError):
+                    rewritten = self.server.direct_images.rewrite(body, headers, direct_limit)
+                except (ImagePreparationError, ImportError):
                     raise
                 except Exception as exc:
-                    raise ImageIsolationFailure("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from exc
+                    raise ImagePreparationError("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from exc
             if auto_eligible:
                 if capture_meta.get("inspection") != "json":
                     try:
@@ -1841,10 +1832,10 @@ class Handler(BaseHTTPRequestHandler):
                     return encode_changed_info(
                         rewritten[0], headers, suffix, compression, level,
                         auto_zstd_level=auto_zstd_level, budget_bytes=budget, on_compress=mark_compressing)
-                except (ImageIsolationFailure, ImportError):
+                except (ImagePreparationError, ImportError):
                     raise
                 except Exception:
-                    raise ImageIsolationFailure("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from None
+                    raise ImagePreparationError("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from None
 
             encoded = encode_transport(zstd_level)
             last_attempted_level = encoded.attempted_zstd_level
@@ -1917,7 +1908,7 @@ class Handler(BaseHTTPRequestHandler):
                     update(usage_override_request_bytes=prediction.current,
                            usage_override_trigger_bytes=prediction.threshold,
                            usage_override_reason="current")
-        except ImageIsolationFailure as exc:
+        except ImagePreparationError as exc:
             self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, exc.status, packet_id)
             preparation_failed(exc.code, exc.status)
             self._json(exc.status, {"error": {"code": exc.code, "message": exc.message}})

@@ -1,23 +1,23 @@
-"""Expire old path-based attachments and resolve references in historical requests."""
-import json
+"""Expire attachments from previous installations without touching current requests."""
 import os
+import re
 from pathlib import Path
-import stat
 import tempfile
 import threading
 import time
 
-from .analyzer import decode_body
-from .clipboard_images import ATTACHMENT_NAME, STAGING_NAME, ClipboardImageCache
-from .image_names import (MAX_IMAGE_DIRECTORY_BYTES, SHORT_IMAGE_NAME, check_image_path_length,
-                          registered_image_names)
+from .image_names import (MAX_IMAGE_DIRECTORY_BYTES, SHORT_IMAGE_NAME, SHORT_IMAGE_STEM,
+                          check_image_path_length, registered_image_names)
 from .locking import file_lock
-from .request_context import request_image_paths
 
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
 MAX_ATTACHMENTS_BYTES = 256 * 1024 * 1024
 ATTACHMENT_TTL = 7 * 24 * 3600
 CLEANUP_INTERVAL = 600
+ATTACHMENT_NAME = re.compile(
+    rf"(?:{SHORT_IMAGE_STEM}|[a-f0-9]{{64}}|[a-f0-9]{{32}}|i-[a-f0-9]{{30}}|i-[a-f0-9]{{1,28}}-[1-9][0-9]*)"
+    r"\.(?:png|jpe?g|webp|gif)", re.I)
+STAGING_NAME = re.compile(r"(?:\.clipboard-)?[0-9a-f]{32}\.new")
 
 
 def resolve_image_directory(data_dir, value=""):
@@ -44,13 +44,13 @@ def check_image_directory(directory):
         raise ValueError("图片保存路径必须是可写的文件夹。") from None
 
 
-class ImageIsolationFailure(Exception):
+class ImagePreparationError(Exception):
     def __init__(self, code, message, status=422):
         self.code, self.message, self.status = code, message, status
         super().__init__(message)
 
 
-class ImageIsolation:
+class ImageCache:
     def __init__(self, directory, attachment_dir=""):
         self.directory = resolve_image_directory(directory, attachment_dir)
         self.previous_directory = (Path(directory) / "image-attachments").resolve()
@@ -58,9 +58,6 @@ class ImageIsolation:
         self.lock = threading.RLock()
         self.next_cleanup = 0.0
         self.last_cleanup = {"state": "not_run", "expired": 0, "reclaimed_bytes": 0}
-        self.clipboard = ClipboardImageCache(self.directory,
-                                            legacy_directories=[self.previous_directory],
-                                            ttl=ATTACHMENT_TTL)
 
     def _prune(self, *, stop=None):
         """Caller holds the storage locks; only owned files in the two cache roots qualify."""
@@ -81,14 +78,15 @@ class ImageIsolation:
                         return {**result, "state": "deferred"}
                     path = Path(entry.path)
                     staging = STAGING_NAME.fullmatch(path.name)
-                    if not (staging or ATTACHMENT_NAME.fullmatch(path.name)):
+                    old_index = directory == self.directory and path.name == ".clipboard-paths.json"
+                    if not (staging or old_index or ATTACHMENT_NAME.fullmatch(path.name)):
                         continue
                     if SHORT_IMAGE_NAME.fullmatch(path.name) and path.name.casefold() not in registered:
                         continue
                     try:
-                        if not self.clipboard._regular(path):
+                        if not entry.is_file(follow_symlinks=False) or path.is_symlink():
                             continue
-                        info = path.stat()
+                        info = entry.stat(follow_symlinks=False)
                         if now - info.st_mtime > (3600 if staging else ATTACHMENT_TTL):
                             if stop and stop():
                                 return {**result, "state": "deferred"}
@@ -132,44 +130,8 @@ class ImageIsolation:
             self.next_cleanup = now + 60
         finally:
             self.lock.release()
-        if not busy.is_set():
-            self.clipboard.prune()
         return self.last_cleanup
 
     def cache_status(self):
         return {"ttl_seconds": ATTACHMENT_TTL, "max_bytes": MAX_ATTACHMENTS_BYTES,
                 "cleanup_interval_seconds": CLEANUP_INTERVAL, **self.last_cleanup}
-
-    def refresh_references(self, paths):
-        if not paths:
-            return set()
-        with self.lock, file_lock(self.lock_path):
-            references = self.clipboard.retained_paths(paths)
-            for path in references:
-                try:
-                    os.utime(path, None)
-                except OSError:
-                    continue
-            return references
-
-    def observe_request(self, raw, headers):
-        """Refresh references independent of request capture."""
-        try:
-            coding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
-            body = json.loads(decode_body(raw, coding))
-            if isinstance(body, dict):
-                self.refresh_references(request_image_paths(body))
-        except Exception:
-            pass  # Optional usage observation must not change the forwarding outcome.
-
-    def retained_file_size(self, value):
-        if not isinstance(value, str):
-            return None
-        path = Path(value)
-        if path.parent not in (self.directory, self.previous_directory) or not ATTACHMENT_NAME.fullmatch(path.name):
-            return None
-        try:
-            info = path.lstat()
-        except (OSError, ValueError):
-            return None
-        return info.st_size if stat.S_ISREG(info.st_mode) else None

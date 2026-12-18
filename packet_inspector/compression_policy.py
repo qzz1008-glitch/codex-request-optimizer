@@ -44,12 +44,6 @@ def is_main_request(meta):
             and temporary_kind_from_metadata(meta) in {None, "subagent"})
 
 
-def _rewritten_body_is_small(size, recorded_budget, budget_bytes):
-    if type(recorded_budget) is int and recorded_budget > 0:
-        budget_bytes = recorded_budget
-    return type(size) is int and size >= 0 and below_auto_zstd_threshold(size, budget_bytes)
-
-
 class CompressionDecision(NamedTuple):
     ticket: int
     phase: int  # 0 = original body, 1 = fast, 17 = locked high compression
@@ -73,9 +67,6 @@ class CompressionPolicy:
                 phase INTEGER NOT NULL CHECK(phase IN (0,1,17)),
                 ticket INTEGER NOT NULL, touched REAL NOT NULL,
                 PRIMARY KEY(scope,thread))""")
-            c.execute("""CREATE INDEX IF NOT EXISTS packet_summary_image_zstd_ticket
-                ON packet_summaries(json_extract(meta,'$.relay_auto_zstd_ticket'))
-                WHERE json_type(meta,'$.image_isolation_decoded_after')='integer'""")
 
     @staticmethod
     def _record_phase(c, key, before_ticket, budget_bytes):
@@ -92,11 +83,9 @@ class CompressionPolicy:
             if (not is_main_request(meta)
                     or not meta.get("path", "").split("?", 1)[0].rstrip("/").endswith("/responses")):
                 continue
-            rewritten = meta.get("image_isolation_decoded_after")
-            small_rewrite = _rewritten_body_is_small(rewritten, meta.get("relay_auto_zstd_budget_bytes"), budget_bytes)
             phase = meta.get("relay_auto_zstd_next_phase")
             if type(phase) is int and phase in {ORIGINAL, FAST, HIGH}:
-                return ORIGINAL if small_rewrite else phase
+                return phase
             # Older records lack a phase. Preserve a known high level even
             # when its compressed packet is small; pressure also promotes high.
             size = next((meta.get(k) for k in ("overflow_original_wire_bytes", "usage_override_request_bytes",
@@ -104,36 +93,15 @@ class CompressionPolicy:
                          if type(meta.get(k)) is int and meta[k] >= 0), None)
             if size is None:
                 continue
-            if small_rewrite:
-                return ORIGINAL
             summary = meta.get("overflow_compaction_calls", 0) > 0 or meta.get("overflow_cache_hit") is True
             level = (meta.get("transport_zstd_level") if "transport_content_encoding" in meta
                      else None if summary else meta.get("relay_zstd_level"))
             if level in {AUTO_ZSTD_HIGH_LEVEL, 17} or not below_auto_zstd_threshold(size, budget_bytes):
                 return HIGH
-            uncompressed = rewritten if type(rewritten) is int and rewritten >= 0 else meta.get("decoded_bytes")
+            uncompressed = meta.get("transport_input_bytes", meta.get("decoded_bytes"))
             return (ORIGINAL if type(uncompressed) is int and below_auto_zstd_threshold(uncompressed, budget_bytes)
                     else FAST)
         return None
-
-    def _previous_phase(self, c, key, stored, before_ticket, budget_bytes):
-        if stored is None:
-            return self._record_phase(c, key, before_ticket, budget_bytes)
-        phase, ticket = stored
-        if phase != ORIGINAL:
-            # Older workers advanced the phase using the body before image isolation.
-            # Only repair a stored phase using the record for that exact ticket.
-            row = c.execute("""SELECT json_extract(meta,'$.image_isolation_decoded_after'),
-                       json_extract(meta,'$.relay_auto_zstd_budget_bytes')
-                FROM packet_summaries
-                WHERE json_extract(meta,'$.relay_auto_zstd_ticket')=? AND thread=?
-                AND json_extract(meta,'$.source')='live'
-                AND json_extract(meta,'$.relay_compression_scope')=?
-                AND json_type(meta,'$.image_isolation_decoded_after')='integer'""",
-                (ticket, key[1], key[0])).fetchone()
-            if row and _rewritten_body_is_small(row[0], row[1], budget_bytes):
-                return ORIGINAL
-        return phase
 
     def reserve(self):
         # Allocate before inspection/compression so slow old requests cannot
@@ -148,16 +116,19 @@ class CompressionPolicy:
         previous = None
         if key is not None:
             with self.store.connect() as c:
-                row = c.execute("SELECT phase,ticket FROM auto_zstd_sessions WHERE scope=? AND thread=?", key).fetchone()
-                before = c.execute("SELECT serial FROM auto_zstd_clock WHERE singleton=1").fetchone()[0] + 1
-                previous = self._previous_phase(c, key, row, before, budget_bytes)
+                row = c.execute("SELECT phase FROM auto_zstd_sessions WHERE scope=? AND thread=?", key).fetchone()
+                if row is not None:
+                    previous = row[0]
+                else:
+                    before = c.execute("SELECT serial FROM auto_zstd_clock WHERE singleton=1").fetchone()[0] + 1
+                    previous = self._record_phase(c, key, before, budget_bytes)
         return phase_level(select_phase(previous, uncompressed_bytes, budget_bytes))
 
     def begin(self, key, ticket, uncompressed_bytes, budget_bytes):
         with self.store.lock, self.store.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             previous = c.execute("SELECT phase,ticket FROM auto_zstd_sessions WHERE scope=? AND thread=?", key).fetchone()
-            previous_phase = self._previous_phase(c, key, previous, ticket, budget_bytes)
+            previous_phase = previous[0] if previous else self._record_phase(c, key, ticket, budget_bytes)
             phase = select_phase(previous_phase, uncompressed_bytes, budget_bytes)
             decision = CompressionDecision(ticket, phase, previous_phase)
             reset = c.execute("SELECT reset_after FROM auto_zstd_clock WHERE singleton=1").fetchone()[0]

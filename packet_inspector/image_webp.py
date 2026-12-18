@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageChops
 
-from .image_isolation import ImageIsolationFailure
+from .image_cache import ImagePreparationError
 
 DEFAULT_DIRECT_BYTES = 100_000
 WEBP_MAX_SIDE = 16_383
@@ -139,7 +139,7 @@ def compress(item, limit=None):
     """Use the byte target to plan a single WebP encode. Keep the result at any size."""
     if limit is None:
         if max(item.image.size) > WEBP_MAX_SIDE:
-            raise ImageIsolationFailure("image_dimensions_exceeded",
+            raise ImagePreparationError("image_dimensions_exceeded",
                 "图片边长超过 WebP 上限，请缩小图片或开启图片有损压缩。原请求未发送。", 413)
         plan = _Plan()
     elif type(limit) is not int or limit <= 0:

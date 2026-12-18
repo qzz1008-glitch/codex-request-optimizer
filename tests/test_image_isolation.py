@@ -9,7 +9,7 @@ import random
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 import zstandard
@@ -17,7 +17,7 @@ import zstandard
 from packet_inspector.analyzer import decode_body, encode
 from packet_inspector.codex_runtime import find_codex_cli
 from packet_inspector.image_config import LEGACY_IMAGE_WORKER_HEADER
-from packet_inspector.image_isolation import ImageIsolationFailure
+from packet_inspector.image_cache import ImagePreparationError
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import InputImage, read_image
 from packet_inspector.image_webp import compress
@@ -96,7 +96,7 @@ class ImageDirectoryStartupTests(unittest.TestCase):
             data_dir.mkdir()
             (data_dir / "settings.json").write_text(json.dumps({"image_save_dir": str(custom)}), encoding="utf8")
             with fixtures.InspectorServer(("127.0.0.1", 0), data_dir, config, "http://127.0.0.1:9/v1") as server:
-                self.assertEqual(server.image_isolation.directory, custom.resolve())
+                self.assertEqual(server.image_cache.directory, custom.resolve())
                 self.assertEqual(server.status()["image_save_dir"], str(custom.resolve()))
 
 
@@ -123,7 +123,7 @@ class DirectImagesTests(unittest.TestCase):
         item = read_image(image_part()["image_url"], "")
         self.addCleanup(item.image.close)
         with patch("packet_inspector.image_webp.WEBP_MAX_SIDE", 31):
-            with self.assertRaises(ImageIsolationFailure) as error:
+            with self.assertRaises(ImagePreparationError) as error:
                 compress(item)
             self.assertEqual(error.exception.code, "image_dimensions_exceeded")
             self.assertEqual(compress(item, 100_000)[1][0], 31)
@@ -166,23 +166,20 @@ class DirectImagesTests(unittest.TestCase):
             images.rewrite(body, {}, 20000)
             self.assertFalse(images.cache)
 
-    def test_generic_tool_mime_escaped_uris_and_unavailable_legacy_storage(self):
+    def test_generic_tool_mime_and_escaped_uris(self):
         images = DirectImages()
         value = tool_image_body()
         part = value["input"][-1]["output"][-1]
         part["image_url"] = part["image_url"].replace("image/png", "application/octet-stream")
         value["input"][-1]["output"][0]["text"] = 'data:quoted "tool result"'
         raw = encode(value).replace(b"application/", b"application\\/")
-        history = Mock()
-        history.refresh_references.side_effect = PermissionError()
-        changed, metrics = images.rewrite(raw, {}, 100_000, history=history)
-        history.refresh_references.assert_called_once()
+        changed, metrics = images.rewrite(raw, {}, 100_000)
         output = json.loads(changed)["input"][-1]["output"]
         self.assertTrue(output[-1]["image_url"].startswith("data:image/webp;base64,"))
         self.assertEqual(output[0]["text"], 'data:quoted "tool result"')
         self.assertEqual(metrics["image_direct_count"], 2)
         part["image_url"] = "data:application/octet-stream;base64,AAAA"
-        with self.assertRaises(ImageIsolationFailure):
+        with self.assertRaises(ImagePreparationError):
             images.rewrite(encode(value), {}, 100_000)
 
     def test_image_threshold_guides_one_encode_without_rejecting_output(self):
@@ -296,6 +293,8 @@ class ImageRelayTests(unittest.TestCase):
         for path in ("/responses", "/responses/compact"):
             body = tool_image_body()
             body["tools"] = [{"name": "view_image", "type": "function"}]
+            original_text = '<image path="C:/Temp/codex-clipboard-example.png">'
+            body["input"][2]["content"][0]["text"] = original_text
             before = len(self.up.requests)
             self.assertEqual(self.relay(encode(body), path, {LEGACY_IMAGE_WORKER_HEADER:"old"})[0], 200)
             self.assertEqual(len(self.up.requests), before + 1)
@@ -303,6 +302,11 @@ class ImageRelayTests(unittest.TestCase):
             self.assertNotIn(LEGACY_IMAGE_WORKER_HEADER, req["headers"])
             value = json.loads(decode_body(req["body"], req["headers"].get("Content-Encoding", "identity")))
             self.assertEqual(value["tools"], body["tools"])
+            self.assertEqual(value["input"][2]["content"][0]["text"], original_text)
+            self.assertTrue(value["input"][2]["content"][1]["image_url"].startswith("data:image/webp;"))
+            meta, _ = self.latest()
+            self.assertNotIn("image_paths", meta)
+            self.assertNotIn("image_path_rewrites", meta)
             self.assertTrue(value["input"][-1]["output"][1]["image_url"].startswith("data:image/webp;"))
             self.assertEqual(self.latest()[0]["image_direct_count"], 2)
 
@@ -363,25 +367,25 @@ class ImageRelayTests(unittest.TestCase):
         existing_file.write_text("keep", encoding="utf8")
         before = self.server.settings_path.read_bytes()
         config_before = self.config.read_bytes()
-        original = self.server.image_isolation
+        original = self.server.image_cache
         for value in (None, 17, True, "relative-images", "bad\x00path", str(existing_file)):
             with self.subTest(value=value):
                 code, _ = self.api("/api/settings", {"image_save_dir": value})
                 self.assertEqual(code, 400)
                 self.assertEqual(self.server.settings_path.read_bytes(), before)
                 self.assertEqual(self.config.read_bytes(), config_before)
-                self.assertIs(self.server.image_isolation, original)
+                self.assertIs(self.server.image_cache, original)
         self.assertEqual(existing_file.read_text(encoding="utf8"), "keep")
 
     def test_image_directory_permission_or_settings_failure_keeps_active_directory(self):
-        original = self.server.image_isolation
+        original = self.server.image_cache
         before = self.server.settings_path.read_bytes()
         custom = Path(self.temp.name) / "new-image-folder"
-        with patch("packet_inspector.image_isolation.tempfile.TemporaryFile", side_effect=PermissionError):
+        with patch("packet_inspector.image_cache.tempfile.TemporaryFile", side_effect=PermissionError):
             self.assertEqual(self.api("/api/settings", {"image_save_dir": str(custom)})[0], 400)
         with patch.object(self.server, "save_settings", side_effect=OSError("disk full")):
             self.assertEqual(self.api("/api/settings", {"image_save_dir": str(custom)})[0], 500)
-        self.assertIs(self.server.image_isolation, original)
+        self.assertIs(self.server.image_cache, original)
         self.assertEqual(self.server.settings_path.read_bytes(), before)
 
     def test_http_image_tool_endpoint_is_retired(self):
