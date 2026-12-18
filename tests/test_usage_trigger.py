@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".local" / "builddeps"))
-from packet_inspector.analyzer import decode_body
+from packet_inspector.analyzer import decode_body, encode
 from packet_inspector.server import InspectorServer
 from packet_inspector.token_window import TokenWindows
 from packet_inspector.transport import prepare_request
@@ -219,7 +219,7 @@ class UsageStreamTests(unittest.TestCase):
                     current = 90_000 - growth - 1600 - gap
                     fields = {}
                     stream = UsageStream(Response(prefix + sse(end), chunk=7), fields.update,
-                                         prediction=UploadPrediction(current, 100_000, "identity"))
+                                         prediction=UploadPrediction(current, 100_000))
                     data = b"".join(stream.chunks())
                     self.assertEqual(fields["upstream_usage"], USAGE)
                     self.assertEqual(fields["predicted_wire_bytes"], 90_000 - gap)
@@ -240,7 +240,7 @@ class UsageStreamTests(unittest.TestCase):
             raw = json.dumps(response).encode()
             fields = {}
             stream = UsageStream(Response(raw, mode="application/json"), fields.update,
-                                 prediction=UploadPrediction(900, 100_000, "identity"))
+                                 prediction=UploadPrediction(900, 100_000))
             data = b"".join(stream.chunks())
             if status == "completed":
                 self.assertEqual(json.loads(data)["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
@@ -250,16 +250,29 @@ class UsageStreamTests(unittest.TestCase):
                 self.assertFalse(fields)
 
     def test_direct_trigger_skips_estimation_and_tool_allowance_is_capped(self):
-        high = UploadPrediction(950_000, 1_000_000, "zstd")
+        high = UploadPrediction(950_000, 1_000_000, zstd_level=16)
         with patch("packet_inspector.usage_trigger.encode", side_effect=AssertionError):
             high.observe({"type": "function_call"})
             signal, fields = high.finish(completed()["response"])
         self.assertTrue(signal)
         self.assertEqual(fields["usage_override_reason"], "current")
-        small = UploadPrediction(50_000, 100_000, "identity")
+        small = UploadPrediction(50_000, 100_000)
         signal, fields = small.finish({"output": [{"type": "function_call"}] * 30})
         self.assertFalse(signal)
         self.assertEqual(fields["predicted_tool_reserve_bytes"], 5000)
+
+    def test_prediction_uses_same_level_at_small_budget_boundary(self):
+        import zstandard
+        item = {"type": "reasoning", "encrypted_content": hashlib.shake_256(b"estimate").hexdigest(5000)}
+        for level in range(1, 23):
+            growth = 1 + len(zstandard.ZstdCompressor(level=level).compress(encode(item)))
+            for gap in (0, 1):
+                with self.subTest(level=level, gap=gap):
+                    prediction = UploadPrediction(90_000 - growth - gap, 100_000, zstd_level=level)
+                    prediction.observe(item)
+                    signal, fields = prediction.finish({"output": [item]})
+                    self.assertEqual(fields["predicted_wire_bytes"], 90_000 - gap)
+                    self.assertEqual(signal, gap == 0)
 
     def test_missing_original_usage_never_displays_client_override(self):
         reader = TokenWindows()
@@ -453,13 +466,15 @@ class UsageRelayTests(unittest.TestCase):
                 self.assertEqual(self.up.requests[-1][0], raw)
 
     def test_predicts_with_actual_output_compressibility_in_manual_and_auto_high_modes(self):
+        import zstandard
         raw = request_body(text_bytes=100_000)
         dense = hashlib.shake_256(b"test-output").hexdigest(50_000)
-        for auto in (False, True):
+        for auto, setting in ((False, 1), (False, 7), (False, 22), (True, 3)):
+            level = 16 if auto else setting
             for output, expected in ((dense, True), ("x" * len(dense), False)):
-                with self.subTest(auto=auto, should_signal=expected):
+                with self.subTest(auto=auto, level=level, should_signal=expected):
                     self.server.settings.update(auto_detect_providers=True, budget_bytes=100_000,
-                                               auto_zstd_level_enabled=auto, zstd_level=1)
+                                                auto_zstd_level_enabled=auto, zstd_level=setting)
                     self.up.output_items = [{"type": "reasoning", "encrypted_content": output}]
                     client, reply = self.post(raw)
                     try:
@@ -468,13 +483,54 @@ class UsageRelayTests(unittest.TestCase):
                         client.close()
                     packet = self.server.store.list(limit=1)[0]
                     self.assertLess(packet["transport_wire_bytes"], 90_000)
-                    self.assertEqual(packet["transport_zstd_level"], 16 if auto else 1)
+                    self.assertEqual(packet["transport_zstd_level"], level)
+                    growth = len(zstandard.ZstdCompressor(level=level).compress(encode(self.up.output_items[0]))) + 1
+                    self.assertEqual(packet["predicted_wire_bytes"], packet["transport_wire_bytes"] + growth)
                     self.assertEqual(packet["predicted_wire_bytes"] >= 90_000, expected)
                     self.assertEqual(packet["upstream_usage"], USAGE)
                     self.assertEqual(data["output"], self.up.output_items)
                     self.assertEqual(data["usage"]["input_tokens"],
                                      REPORTED_INPUT_TOKENS if expected else USAGE["input_tokens"])
                     self.assertEqual(packet.get("usage_override_reason"), "next" if expected else None)
+
+    def test_small_request_large_output_uses_request_level_even_if_settings_change(self):
+        import zstandard
+        self.server.settings.update(auto_detect_providers=True, budget_bytes=100_000,
+                                    auto_zstd_level_enabled=True, zstd_level=3)
+        item = {"type": "reasoning", "encrypted_content": hashlib.shake_256(b"long-output").hexdigest(90_000)}
+        self.up.output_items = [item]
+        client, reply = self.post(request_body(text_bytes=8_000), {"X-Test-Hold": "1"})
+        try:
+            self.server.settings.update(auto_zstd_level_enabled=False, zstd_level=1)
+            self.up.release.set()
+            response = json.loads(reply.read()[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]
+        finally:
+            client.close()
+        packet = self.server.store.list(limit=1)[0]
+        self.assertLess(packet["transport_wire_bytes"], 5_000)
+        self.assertEqual(packet["transport_zstd_level"], 16)
+        growth = 1 + len(zstandard.ZstdCompressor(level=16).compress(encode(item)))
+        self.assertEqual(packet["predicted_wire_bytes"], packet["transport_wire_bytes"] + growth)
+        self.assertEqual(packet["usage_override_reason"], "next")
+        self.assertEqual(response["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
+
+    def test_manual_prediction_for_preserved_native_zstd_uses_configured_level(self):
+        import zstandard
+        self.server.settings.update(auto_detect_providers=True, budget_bytes=100_000,
+                                    auto_zstd_level_enabled=False, zstd_level=8)
+        compressor = zstandard.ZstdCompressor(level=8)
+        body = compressor.compress(request_body(text_bytes=100_000))
+        item = {"type": "reasoning", "encrypted_content": hashlib.shake_256(b"native").hexdigest(50_000)}
+        self.up.output_items = [item]
+        client, reply = self.post(body, {"Content-Encoding": "zstd"})
+        try:
+            self.assertEqual(reply.status, 200)
+            reply.read()
+        finally:
+            client.close()
+        packet = self.server.store.list(limit=1)[0]
+        self.assertIsNone(packet["transport_zstd_level"])
+        self.assertEqual(packet["predicted_wire_bytes"], len(body) + 1 + len(compressor.compress(encode(item))))
 
     def test_auto_uncompressed_and_fast_pass_ignore_large_outputs(self):
         self.server.settings.update(auto_detect_providers=True, auto_zstd_level_enabled=True)

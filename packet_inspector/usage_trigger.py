@@ -21,12 +21,12 @@ MAX_EVENT_BYTES = 4 * 1024 * 1024
 class UploadPrediction:
     """One response's byte counters. Never retain model output or re-encode the history."""
 
-    def __init__(self, wire_bytes, budget, encoding):
+    def __init__(self, wire_bytes, budget, zstd_level=None):
         self.current = wire_bytes
         self.budget = budget
         self.threshold = trigger_threshold(budget)
         self.direct = wire_bytes >= self.threshold
-        self.encoding = encoding
+        self.zstd_level = zstd_level
         self.items = self.output_bytes = self.calls = 0
 
     def can_reach_threshold(self, headers):
@@ -52,11 +52,11 @@ class UploadPrediction:
         except (ValueError, TypeError, RecursionError):
             return
         size = len(data)
-        if self.encoding == "zstd" and size >= 256:
-            # Only estimate the append cost. The configured upload level is unchanged.
+        if self.zstd_level is not None and size >= 256:
+            # Match this request's level even if settings change while it streams.
             try:
                 import zstandard
-                size = min(size, len(zstandard.ZstdCompressor(level=1).compress(data)))
+                size = min(size, len(zstandard.ZstdCompressor(level=self.zstd_level).compress(data)))
             except Exception:
                 # An optional measurement must never interrupt a live response.
                 pass
@@ -83,7 +83,7 @@ class UploadPrediction:
 
 
 def request_prediction(body, headers, method, path, wire_bytes, budget_bytes=DEFAULT_BUDGET_BYTES,
-                       *, encoding="identity", meta=None):
+                       *, zstd_level=None, meta=None):
     """Only ordinary Responses turns are eligible, including when capture is disabled."""
     if method != "POST" or not urlsplit(path).path.rstrip("/").endswith("/responses"):
         return None
@@ -101,7 +101,7 @@ def request_prediction(body, headers, method, path, wire_bytes, budget_bytes=DEF
             return None
     if not is_main_request(meta):
         return None
-    return UploadPrediction(wire_bytes, budget_bytes, encoding)
+    return UploadPrediction(wire_bytes, budget_bytes, zstd_level)
 
 
 def raw_chunks(response):

@@ -1899,8 +1899,13 @@ class Handler(BaseHTTPRequestHandler):
                 # Use the selected wire encoding, not a discarded compression trial.
                 # Actual overflow independently requires a native compaction signal.
                 if overflow_progress or not auto_zstd_level or applied_zstd_level == AUTO_ZSTD_HIGH_LEVEL:
-                    prediction = request_prediction(body, self.headers, self.command, suffix,
-                        len(outbound_body), budget, encoding=outbound_encoding, meta=capture_meta)
+                    trial_level = applied_zstd_level
+                    if trial_level is None and outbound_encoding.strip().lower() == "zstd":
+                        # A preserved native zstd frame has no known level. Use the manual setting.
+                        trial_level = zstd_level
+                    prediction = request_prediction(
+                        body, self.headers, self.command, suffix, len(outbound_body), budget,
+                        zstd_level=trial_level, meta=capture_meta)
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
                     outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
