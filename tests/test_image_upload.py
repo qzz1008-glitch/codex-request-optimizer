@@ -13,6 +13,7 @@ from PIL import Image
 import zstandard
 
 from packet_inspector.analyzer import decode_body
+from packet_inspector.image_preview import ImageComparisons
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import optimize_image_request
 from packet_inspector.server import InspectorServer
@@ -53,10 +54,11 @@ def decoded_image(request_body, pointer="image"):
 
 
 class ImageUploadTests(unittest.TestCase):
-    def resize(self, raw, level=6, headers=None, prepared=None):
+    def resize(self, raw, level=6, headers=None, prepared=None, comparisons=None):
         headers = headers or HEADERS
         prepared = prepared or prepare_request_info(raw, headers, "POST", PATH, "zstd", level)
-        return optimize_image_request(raw, headers, PATH, prepared, budget_bytes=BUDGET, zstd_level=level)
+        return optimize_image_request(raw, headers, PATH, prepared, budget_bytes=BUDGET, zstd_level=level,
+                                      comparisons=comparisons)
 
     def test_manual_level_stays_fixed_before_and_after_resizing(self):
         raw = body()
@@ -87,7 +89,8 @@ class ImageUploadTests(unittest.TestCase):
         self.assertTrue(metrics["image_upload_optimized"])
 
     def test_transparency_and_mask_dimensions_are_preserved(self):
-        result, metrics = self.resize(body(alpha=True, mask=True))
+        raw, pairs = body(alpha=True, mask=True), ImageComparisons()
+        result, metrics = self.resize(raw, comparisons=pairs)
         self.assertTrue(metrics["image_upload_optimized"])
         self.assertLessEqual(len(result.body), BUDGET)
         decoded = decode_body(result.body, result.encoding)
@@ -98,6 +101,11 @@ class ImageUploadTests(unittest.TestCase):
             self.assertEqual(image.getchannel("A").getextrema(), (128, 128))
             self.assertEqual(mask.getchannel("A").getextrema(), (0, 0))
         self.assertTrue(metrics["image_upload_images"][-1]["mask"])
+        for side, data in (("before", raw), ("after", decoded)):
+            content = json.loads(data)
+            for index, part in enumerate((content["images"][0], content["mask"])):
+                saved = pairs.read(metrics, index, side)
+                self.assertTrue(saved == base64.b64decode(part["image_url"].split(",")[1]))
 
     def test_jpeg_and_webp_remain_valid_static_images(self):
         for fmt in ("JPEG", "WEBP"):

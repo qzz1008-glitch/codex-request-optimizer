@@ -62,7 +62,7 @@ vm.runInContext(source.slice(source.indexOf('function renderProtectionPanelState
 vm.runInContext(source.slice(source.indexOf('function renderHeaders('),source.indexOf('async function setInterfaceLanguage(')),context);
 vm.runInContext(source.slice(source.indexOf('function packetDetailVersion('),source.indexOf('async function selectPacket(')),context);
 const waitingPacket={id:'pending',state:'captured',status:null};
-for(const fields of [{image_direct_bytes:39000},{image_paths:['C:\\image.png']},
+for(const fields of [{image_paths:['C:\\image.png']},
   {upstream_usage:{input_tokens:123},reported_usage:{input_tokens:500000}},
   {configured_retry_delay_ms:30000},{upstream_retry_delay_ms:355000},{overflow_round_sizes:[300000,200000,null]},
   {overflow_round_durations_ms:[2300]},{overflow_round_started_ms:1700000000000},
@@ -96,6 +96,8 @@ function overviewTitles(){return rendered.children.map(section=>{
 });}
 function basicFacts(){return fields(rendered.children[0]);}
 function forwardedFacts(){return fields(rendered.children[1]);}
+function comparisonRows(){return descendants(rendered.children[1]).filter(child=>child.className==='image-comparison-row')
+  .map(row=>row.children.map(cell=>cell.text));}
 function protectionFacts(){return Object.fromEntries(headings().map(row=>[row.label,row.value]));}
 const mechanisms=['predictive','overflow','retry'];
 for(let mask=0;mask<2**mechanisms.length;mask++) {
@@ -270,7 +272,7 @@ context.renderHeaders({state:'complete',overflow_cache_hit:true,overflow_compact
 assert.deepEqual(roundFacts(),[['第1轮','complete','302.3 KB → 96.2 KB']],'First round starts with the measured cache replacement');
 // Image information belongs to forwarding, never to request protection.
 context.renderHeaders({source:'live',image_direct_count:2,image_direct_bytes:75200});
-assert.equal(forwardedFacts()['直传图片'],'2 张 · 75.2 KB');
+assert.equal(forwardedFacts()['直传图片'],undefined);
 assert.equal(details('optimization'),undefined);
 const folder='C:\\retained-images\\',image=folder+'example.png';
 context.renderHeaders({source:'live',request_kind:'turn',image_isolation_applied:true,image_paths:[image,image]});
@@ -331,7 +333,7 @@ context.renderHeaders({source:'live',image_upload_optimized:true,image_upload_be
 assert.equal(protectionFacts()['缩图保护'],undefined);
 assert.equal(details('resize'),undefined);
 assert.equal(rendered.children.length,3,'Resolution details belong inside forwarding, without a separate card');
-assert.equal(forwardedFacts()['图片压缩'],'参考图 1 · 2560 × 1440 → 1600 × 900\n编辑蒙版 · 1000 × 1000 → 800 × 800');
+assert.deepEqual(comparisonRows(),[['图1','2560×1440','→','1600×900','对比视图'],['编辑蒙版','1000×1000','→','800×800','对比视图']]);
 assert.equal(descendants(rendered).some(child=>child.tag==='h4'),false,'Image compression belongs in a fact row');
 context.renderHeaders({source:'live',image_upload_optimized:true});
 assert.equal(forwardedFacts()['图片压缩'],undefined,'Missing resolutions must not add an empty row');
@@ -347,7 +349,8 @@ for(const cached of [true,false]) {
   const meta={...direct,image_upload_images:[{...direct.image_upload_images[0],cached}]};
   assert.equal(context.renderProtectionMarkers(context.packetProtection(meta)),null);
   context.renderHeaders({source:'live',...meta});
-  assert.equal(forwardedFacts()['直传图片'],'1 张 · 50.0 KB');
+  assert.equal(forwardedFacts()['直传图片'],undefined);
+  assert.deepEqual(comparisonRows(),[['图1','100.0 KB','→','50.0 KB','对比视图']]);
   assert.deepEqual(Array.from(headings(),row=>row.label),labels);
 }
 context.state.status.packet_size_protection_enabled=false;context.state.status.capacity_retry_enabled=false;
@@ -357,7 +360,7 @@ english=true;
 context.renderHeaders({source:'live',transport_content_encoding:'zstd',transport_zstd_level:1,image_upload_optimized:true,image_upload_before_bytes:1200000,
   image_upload_images:[{original_width:2560,original_height:1440,width:1600,height:900}]});
 assert.equal(forwardedFacts()['Request compression'],'zstd · Level 1');
-assert.equal(forwardedFacts()['Image compression'],'2560 × 1440 → 1600 × 900');
+assert.deepEqual(comparisonRows(),[['Image 1','2560×1440','→','1600×900','Compare']]);
 assert.deepEqual(overviewTitles(),['Basic information','Forwarding','Request protection']);
 context.renderHeaders({source:'live',request_kind:'image_analysis',thread_id:'image-session',image_paths:[image]});
 assert.deepEqual(overviewTitles(),['Basic information','Forwarding','Request protection']);

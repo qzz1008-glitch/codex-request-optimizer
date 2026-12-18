@@ -68,7 +68,7 @@ from .image_cache import (ImageCache, ImagePreparationError, MAX_IMAGE_BYTES, ch
                               resolve_image_directory)
 from .image_routing import DirectImages
 from .image_webp import DEFAULT_DIRECT_BYTES
-from .image_preview import image_content_type, read_local_image, recorded_image_path
+from .image_preview import ImageComparisons, image_content_type, read_local_image, recorded_image_path
 from .image_names import MAX_STORAGE_DIRECTORY_BYTES
 from .linux_images import SETTINGS_BYTES, linux_data_directories
 from .sharing import Sharing, SharingError, forwarding_headers, allowed_request as sharing_request_allowed
@@ -259,6 +259,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.upgrade_draining = False
         self.session_label_updates = SessionLabelUpdates()
         self.direct_images = DirectImages()
+        self.image_comparisons = ImageComparisons()
         self.token_windows = TokenWindows()
         self.cache_dir = resolve_directory(self.data_dir, self.settings["cache_dir"])
         self.log_dir = resolve_directory(self.data_dir, self.settings["log_dir"])
@@ -397,6 +398,7 @@ class InspectorServer(ThreadingHTTPServer):
             self.overflow.maintenance()
             self.image_cache.maintenance(self.overflow.busy)
             self.direct_images.maintenance()
+            self.image_comparisons.maintenance()
             if time.monotonic() >= self.next_image_cleanup and self.worker_state != "standby":
                 self.next_image_cleanup = time.monotonic() + 600
                 with suppress(OSError, ValueError, TypeError, AttributeError):
@@ -1015,14 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._json(500, {"error": type(exc).__name__})
 
-    def _image_preview(self, packet_id, value):
-        if (self.client_address[0] not in {"127.0.0.1", "::1"}
-                or self.headers.get("Sec-Fetch-Site") not in {None, "same-origin", "none"}):
-            self._json(403, {"error": "local_origin_required"})
-            return
-        if not re.fullmatch(r"[0-9a-f]{32}", packet_id):
-            raise KeyError(packet_id)
-        meta, _ = self.server.store.get(packet_id)
+    def _recorded_image(self, packet_id, meta, value):
         image_path = recorded_image_path(meta, value)
         # Older image analysis records can retain the source in their browsing copy.
         if not image_path and "image_analysis" in (meta.get("session_kind"), meta.get("request_kind")):
@@ -1032,20 +1027,34 @@ class Handler(BaseHTTPRequestHandler):
                 image_path = recorded_image_path(meta, value)
         if not image_path:
             raise KeyError("image_not_recorded")
+        ssh, wsl = meta.get("ssh_connection_key"), meta.get("wsl_connection_key")
+        if not ssh and not wsl:
+            return read_local_image(image_path)
+        target = None
+        if ssh and self.server.remote_relays:
+            target = self.server.remote_relays.image_target(ssh, preview=True)
+        if target is None:
+            raise ValueError("对应的远端图片连接不可用。")
+        return target.preview(image_path)
+
+    def _image_preview(self, packet_id, value, index, side):
+        if (self.client_address[0] not in {"127.0.0.1", "::1"}
+                or self.headers.get("Sec-Fetch-Site") not in {None, "same-origin", "none"}):
+            self._json(403, {"error": "local_origin_required"})
+            return
+        if not re.fullmatch(r"[0-9a-f]{32}", packet_id):
+            raise KeyError(packet_id)
+        meta, _ = self.server.store.get(packet_id)
         if not self.server.image_preview_slots.acquire(blocking=False):
             self._json(503, {"error": "图片预览繁忙，请稍后重试。"})
             return
         try:
-            ssh, wsl = meta.get("ssh_connection_key"), meta.get("wsl_connection_key")
-            if ssh or wsl:
-                target = None
-                if ssh and self.server.remote_relays:
-                    target = self.server.remote_relays.image_target(ssh, preview=True)
-                if target is None:
-                    raise ValueError("对应的远端图片连接不可用。")
-                data = target.preview(image_path)
+            if index is not None or side is not None:
+                if value or not re.fullmatch(r"[0-9]{1,8}", index or ""):
+                    raise KeyError("invalid_image_index")
+                data = self.server.image_comparisons.read(meta, int(index), side)
             else:
-                data = read_local_image(image_path)
+                data = self._recorded_image(packet_id, meta, value)
             kind = image_content_type(data)
             try:
                 self._bytes(200, data, kind, {"Cross-Origin-Resource-Policy": "same-origin"})
@@ -1461,7 +1470,7 @@ class Handler(BaseHTTPRequestHandler):
             packet_id = parts[3]
             action = parts[4] if len(parts) > 4 else ""
             if action == "image-preview" and len(parts) == 5:
-                self._image_preview(packet_id, one("path"))
+                self._image_preview(packet_id, one("path"), one("index", None), one("side", None))
                 return
             if action == "diff":
                 self._json(200, self.server.store.compare(packet_id))
@@ -1786,7 +1795,8 @@ class Handler(BaseHTTPRequestHandler):
             rewritten = None
             if writes_responses:
                 try:
-                    rewritten = self.server.direct_images.rewrite(body, headers, direct_limit)
+                    rewritten = self.server.direct_images.rewrite(
+                        body, headers, direct_limit, comparisons=self.server.image_comparisons if packet_id else None)
                 except (ImagePreparationError, ImportError):
                     raise
                 except Exception as exc:
@@ -1866,7 +1876,7 @@ class Handler(BaseHTTPRequestHandler):
             if protection_enabled and json_image and self.command == "POST" and compression == "zstd":
                 prepared_image, upload_meta = optimize_image_request(
                     body, headers, suffix, encoded, budget_bytes=budget,
-                    zstd_level=zstd_level)
+                    zstd_level=zstd_level, comparisons=self.server.image_comparisons if packet_id else None)
                 outbound_body, outbound_encoding, applied_zstd_level, _ = prepared_image
                 transport_input_bytes = upload_meta.pop("transport_input_bytes", transport_input_bytes)
                 update(**upload_meta)

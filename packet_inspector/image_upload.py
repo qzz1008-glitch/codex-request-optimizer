@@ -15,6 +15,7 @@ from .size_thresholds import compression_target
 MAX_PIXELS = 32_000_000
 MIN_LONG_SIDE = 256
 MAX_PASSES = 2
+RESIZE_QUALITY = 90
 INLINE_IMAGE = re.compile(r"data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\r\n]+)", re.I)
 
 
@@ -29,6 +30,7 @@ class InputImage:
     format: str
     original_bytes: int
     is_mask: bool = False
+    original_format: str = ""
 
 
 def reference(value, path):
@@ -74,7 +76,7 @@ def read_image(uri, path, *, is_mask=False, allow_generic=False):
             output_format = "PNG" if alpha or is_mask or fmt in {"PNG", "GIF"} else fmt
             converted = image.convert("RGBA" if alpha or is_mask else "RGB")
             image.close()
-            return InputImage(path, converted, output_format, len(payload), is_mask)
+            return InputImage(path, converted, output_format, len(payload), is_mask, fmt)
     except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
         if isinstance(exc, UnsupportedImage):
             raise
@@ -97,7 +99,7 @@ def resized_uri(item, size):
     resized = item.image.resize(size, Image.Resampling.LANCZOS)
     try:
         output = BytesIO()
-        options = {"compress_level":6} if item.format == "PNG" else {"quality":90}
+        options = {"compress_level":6} if item.format == "PNG" else {"quality":RESIZE_QUALITY}
         if item.format == "WEBP":
             options["method"] = 4
         profile = item.image.info.get("icc_profile")
@@ -120,11 +122,11 @@ def image_references(value):
             yield reference(item, "/images/" + str(position))
 
 
-def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_level):
+def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_level, comparisons=None):
     """Estimate once, correct at most once; every pass starts from originals.
 
-    No image files or caches are created. The caller has already selected the
-    single zstd level used throughout this request, including resized bodies.
+    The caller has already selected the single zstd level for this request.
+    Only the selected output is eligible for in-memory comparison.
     """
     if not is_json_image_request(path, headers) or len(prepared.body) <= budget_bytes:
         return prepared, {}
@@ -134,13 +136,14 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
     started = time.monotonic()
     metrics = {"image_upload_optimized":False, "image_upload_iterations":0,
                "image_upload_before_bytes":len(prepared.body), "image_upload_target_bytes":compression_target(budget_bytes)}
-    images = []
+    images, originals = [], {}
     try:
         decoded = decode_body(raw, encoding)
         value = json.loads(decoded)
         for uri, pointer in image_references(value):
             if isinstance(uri, str) and uri.lower().startswith("data:"):
                 images.append(read_image(uri, pointer))
+                originals[pointer] = uri
                 if sum(image.image.width*image.image.height for image in images) > MAX_PIXELS:
                     raise UnsupportedImage("image_pixel_limit")
         if not images:
@@ -151,6 +154,7 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
                 raise UnsupportedImage("unsupported_mask_reference")
             mask = read_image(uri, pointer, is_mask=True)
             images.append(mask)
+            originals[pointer] = uri
             if mask.image.size != images[0].image.size:
                 raise UnsupportedImage("mask_dimension_mismatch")
             images[0].format = "PNG"
@@ -163,7 +167,7 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
         if fixed_bytes >= target:
             raise UnsupportedImage("non_image_body_exceeds_target")
         scale = min(.98, math.sqrt((target-fixed_bytes)/max(1, len(prepared.body)-fixed_bytes))*.92)
-        best, details = prepared, []
+        best, details, selected = prepared, [], {}
         best_input_bytes = None
         previous_sizes = None
         for attempt in range(1, MAX_PASSES+1):
@@ -178,14 +182,18 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
             for item, size in zip(images, sizes):
                 uri, count = resized_uri(item, size)
                 replacements[item.path] = uri
-                current_details.append({"field":item.path, "original_width":item.image.width, "original_height":item.image.height,
-                                        "width":size[0], "height":size[1], "format":item.format,
-                                        "original_bytes":item.original_bytes, "bytes":count, "mask":item.is_mask})
+                info = {"field":item.path, "original_width":item.image.width, "original_height":item.image.height,
+                        "width":size[0], "height":size[1], "format":item.format, "original_format":item.original_format,
+                        "original_bytes":item.original_bytes, "bytes":count, "mask":item.is_mask,
+                        "lossless":item.format == "PNG" and size == item.image.size}
+                if item.format in {"JPEG", "WEBP"}:
+                    info["quality"] = RESIZE_QUALITY
+                current_details.append(info)
             changed = replace_strings(decoded, index, replacements)
             candidate = prepare_request_info(changed, {"Content-Type":"application/json"}, "POST", path, "zstd", zstd_level)
             metrics["image_upload_iterations"] = attempt
             if len(candidate.body) < len(best.body):
-                best, details = candidate, current_details
+                best, details, selected = candidate, current_details, replacements
                 best_input_bytes = len(changed)
             if len(best.body) <= target:
                 break
@@ -197,6 +205,10 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
                        image_upload_outcome="within_budget" if len(best.body) <= budget_bytes else "over_budget")
         if changed:
             metrics["transport_input_bytes"] = best_input_bytes
+            if comparisons is not None:
+                for info in details:
+                    field = info["field"]
+                    info["comparison_id"] = comparisons.remember(originals[field], selected[field])
         return best, metrics
     except UnsupportedImage as exc:
         metrics.update(image_upload_outcome=str(exc), image_upload_after_bytes=len(prepared.body))

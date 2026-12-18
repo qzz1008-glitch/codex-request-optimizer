@@ -150,6 +150,19 @@ class DirectImagesTests(unittest.TestCase):
                     self.assertEqual(output.getpixel((2, 3)), (10, 50, 150, 125))
                 self.assertTrue(meta["image_upload_images"][1]["cached"])
 
+    def test_comparison_parameters_describe_the_selected_image_even_without_resizing(self):
+        raw = encode(request_body())
+        with Image.new("P", (4, 1)) as palette:
+            palette.putpalette([0, 0, 0, 32, 32, 32, 128, 128, 128, 255, 255, 255])
+            for plan, expected in ((_Plan(), {}), (_Plan(palette=palette), {"palette_colors": 4}),
+                                   (_Plan(quality=65), {"quality": 65}), (_Plan(dark_text=False), {"bilevel": True})):
+                with patch("packet_inspector.image_webp._plan", return_value=plan):
+                    _, meta = DirectImages().rewrite(raw, {}, 50_000)
+                info = meta["image_upload_images"][0]
+                self.assertEqual((info["width"], info["height"]), (32, 24))
+                self.assertEqual(info["lossless"], not expected)
+                self.assertEqual({k: info[k] for k in ("palette_colors", "bilevel", "quality") if k in info}, expected)
+
     def test_repeated_original_uses_cache_until_limit_or_ttl_changes(self):
         images = DirectImages()
         body = encode(request_body())
@@ -357,6 +370,11 @@ class ImageRelayTests(unittest.TestCase):
             self.assertNotIn("image_path_rewrites", meta)
             self.assertTrue(value["input"][-1]["output"][1]["image_url"].startswith("data:image/webp;"))
             self.assertEqual(self.latest()[0]["image_direct_count"], 2)
+            for index, (position, field) in enumerate(((2, "content"), (-1, "output"))):
+                for side, message in (("before", body), ("after", value)):
+                    uri = message["input"][position][field][1]["image_url"]
+                    data = self.server.image_comparisons.read(meta, index, side)
+                    self.assertTrue(data == base64.b64decode(uri.split(",")[1]))
 
     def test_switching_modes_reuses_only_matching_webp_and_keeps_request_compression(self):
         from tests.test_image_upload import image_uri
@@ -375,6 +393,8 @@ class ImageRelayTests(unittest.TestCase):
             meta, _ = self.latest()
             self.assertEqual(meta["transport_zstd_level"], self.server.settings["zstd_level"])
             image = meta["image_upload_images"][0]
+            self.assertEqual(image["lossless"], not enabled)
+            self.assertEqual("quality" in image, enabled)
             self.assertIs(image.get("cached", False), cached)
             self.assertEqual(image["bytes"], enabled_sizes.setdefault(enabled, image["bytes"]))
             if enabled:

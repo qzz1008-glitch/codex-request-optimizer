@@ -3,6 +3,7 @@ import base64
 from collections import OrderedDict
 import hashlib
 import json
+import secrets
 import threading
 import time
 
@@ -60,30 +61,34 @@ class DirectImages:
                 now = time.monotonic()
                 self._prune(now)
                 if key in self.cache:
-                    _, value, info = self.cache.pop(key)
-                    self.cache[key] = (now, value, info)
-                    return value, {**info, "cached": True}
+                    _, value, info, reference = self.cache.pop(key)
+                    self.cache[key] = (now, value, info, reference)
+                    return value, {**info, "cached": True}, reference
             try:
                 item = read_image(uri, "", allow_generic=True)
             except UnsupportedImage as exc:
                 raise ImagePreparationError(str(exc), "无法安全压缩该图片，请使用静态 PNG、JPEG 或 WebP。") from None
             try:
-                payload, (width, height), passes = compress(item, target)
+                params = {}
+                payload, (width, height), passes = compress(item, target, details=params)
                 info = {"original_width": item.image.width, "original_height": item.image.height,
                         "width": width, "height": height, "original_bytes": item.original_bytes,
-                        "bytes": len(payload), "format": "WEBP", "iterations": passes}
+                        "bytes": len(payload), "format": "WEBP", "iterations": passes,
+                        "original_format": item.original_format, "lossless": not params and (width, height) == item.image.size,
+                        **params}
             finally:
                 item.image.close()
             value = "data:image/webp;base64," + base64.b64encode(payload).decode("ascii")
+            reference = secrets.token_hex(16)
             with self.lock:
                 if key not in self.cache:
                     now = time.monotonic()
-                    self.cache[key] = (now, value, info)
+                    self.cache[key] = (now, value, info, reference)
                     self.size += len(value)
                     self._prune(now)
-            return value, info
+            return value, info, reference
 
-    def rewrite(self, raw, headers, target=None):
+    def rewrite(self, raw, headers, target=None, *, comparisons=None):
         coding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
         try:
             decoded = decode_body(raw, coding)
@@ -98,9 +103,12 @@ class DirectImages:
         parts = []
         replacements = {}
         for path, uri in _inline_parts(body.get("input"), "/input"):
-            encoded, info = self._encode(uri, target)
+            encoded, info, reference = self._encode(uri, target)
             replacements[path] = encoded
-            parts.append({"field": path, **info})
+            part = {"field": path, **info}
+            if comparisons is not None:
+                part["comparison_id"] = comparisons.remember(uri, encoded, reference)
+            parts.append(part)
         if not parts:
             return None
         changed = replace_strings(decoded, JsonBytes(decoded), replacements)

@@ -1,8 +1,13 @@
 """Read a recorded image for an in-app preview without creating a local copy."""
+import base64
+from collections import OrderedDict
 from io import BytesIO
 import os
 from pathlib import Path
+import secrets
 import stat
+import threading
+import time
 
 from .image_cache import MAX_IMAGE_BYTES
 from .image_upload import MAX_PIXELS
@@ -12,6 +17,58 @@ PREVIEW_TYPES = {
     "PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp",
     "GIF": "image/gif", "BMP": "image/bmp", "AVIF": "image/avif",
 }
+
+
+class ImageComparisons:
+    """Volatile pairs, independent of the forwarding cache and its eviction policy."""
+    TTL = 3600
+    MAX_BYTES = 64 * 1024 * 1024
+    MAX_ENTRIES = 256
+
+    def __init__(self):
+        self.pairs = OrderedDict()
+        self.size = 0
+        self.lock = threading.Lock()
+
+    def _prune(self, now):
+        while self.pairs:
+            stamp, before, after = next(iter(self.pairs.values()))
+            if (now - stamp < self.TTL and self.size <= self.MAX_BYTES
+                    and len(self.pairs) <= self.MAX_ENTRIES):
+                break
+            self.pairs.popitem(last=False)
+            self.size -= len(before) + len(after)
+
+    def maintenance(self):
+        with self.lock:
+            self._prune(time.monotonic())
+
+    def remember(self, before, after, key=None):
+        # Reuse the already validated ASCII data URIs. Decode only on a local
+        # preview request. Neither URI nor a content hash goes into the record.
+        if len(before) + len(after) > self.MAX_BYTES:
+            return None
+        key = key or secrets.token_hex(16)
+        with self.lock:
+            now = time.monotonic()
+            if key in self.pairs:
+                _, before, after = self.pairs.pop(key)
+            else:
+                self.size += len(before) + len(after)
+            self.pairs[key] = (now, before, after)
+            self._prune(now)
+        return key
+
+    def read(self, meta, index, side):
+        images = meta.get("image_upload_images")
+        if (not isinstance(images, list) or not 0 <= index < len(images)
+                or not isinstance(images[index], dict) or side not in ("before", "after")):
+            raise KeyError("image_not_recorded")
+        with self.lock:
+            self._prune(time.monotonic())
+            _, before, after = self.pairs[images[index]["comparison_id"]]
+        uri = before if side == "before" else after
+        return base64.b64decode(uri.partition(",")[2])
 
 
 def recorded_image_path(meta, value):

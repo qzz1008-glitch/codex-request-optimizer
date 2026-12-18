@@ -154,24 +154,31 @@ def _encode(im, plan):
     return buf.getvalue(), size
 
 
-def compress(item, limit=None):
+def compress(item, limit=None, *, details=None):
     """Encode from the original pixels each time. The byte target is advisory."""
     im = item.image
     if limit is None:
         if max(im.size) > WEBP_MAX_SIDE:
             raise ImagePreparationError("image_dimensions_exceeded",
                 "图片边长超过 WebP 上限，请缩小图片或开启图片有损压缩。原请求未发送。", 413)
-        payload, size = _encode(im, _Plan())
-        return payload, size, 1
-    if type(limit) is not int or limit <= 0:
+    elif type(limit) is not int or limit <= 0:
         raise ValueError("invalid image size limit")
 
-    plan = _plan(item, limit)
+    plan = _Plan() if limit is None else _plan(item, limit)
+    # Both attempts share these parameters. Only the dimensions vary, so use
+    # the selected payload's size (not the proposed scale) in the viewer.
+    if details is not None:
+        if plan.quality is not None:
+            details["quality"] = plan.quality
+        if plan.palette is not None:
+            details["palette_colors"] = len(plan.palette.getpalette()) // 3
+        if plan.dark_text is not None:
+            details["bilevel"] = True
     maximum = min(1., WEBP_MAX_SIDE / max(im.size))
     scale = min(plan.scale, maximum)
     payload, size = _encode(im, replace(plan, scale=scale))
     length = len(payload)
-    if limit <= _CONTAINER_ALLOWANCE:
+    if limit is None or limit <= _CONTAINER_ALLOWANCE:
         return payload, size, 1
     # A second encode is only worthwhile for a sizable overrun or when a
     # downscaled image has enough room to recover meaningful detail.
