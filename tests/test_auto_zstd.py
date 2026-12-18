@@ -12,8 +12,7 @@ import zstandard
 from packet_inspector.analyzer import encode
 from packet_inspector.overflow import encode_changed_info
 from packet_inspector.server import InspectorServer
-from packet_inspector.size_thresholds import (auto_zstd_threshold, compression_target, overflow_target,
-                                              prediction_bounds, prediction_target, trigger_threshold)
+from packet_inspector.size_thresholds import thresholds_for
 from packet_inspector.transport import prepare_request_info
 from packet_inspector.compression_policy import CompressionPolicy, select_phase
 from packet_inspector.storage import Store
@@ -30,8 +29,10 @@ class PhaseSelectionTests(unittest.TestCase):
             (1_000_001, 900_001, 950_001), (2_000_000, 1_800_000, 1_950_000),
         ):
             with self.subTest(budget=budget):
-                self.assertEqual(auto_zstd_threshold(budget), compression)
-                self.assertEqual(compression_target(budget), target)
+                limits = thresholds_for(budget)
+                self.assertEqual(limits.zstd_start, compression)
+                self.assertEqual(limits.image_target, target)
+                self.assertEqual(limits.retry_high_at, budget - 50_000 if budget > 500_000 else None)
                 if compression:
                     self.assertEqual(select_phase(17, compression - 1, budget), 0)
                 self.assertEqual(select_phase(0, compression, budget), 17 if budget <= 500_000 else 1)
@@ -41,7 +42,7 @@ class PhaseSelectionTests(unittest.TestCase):
             for budget in (100_000, 150_000):
                 self.assertEqual(select_phase(previous, 1024, budget), 17)
             for budget in (150_001, 300_000, 500_000):
-                start = auto_zstd_threshold(budget)
+                start = thresholds_for(budget).zstd_start
                 self.assertEqual(select_phase(previous, start - 1, budget), 0)
                 self.assertEqual(select_phase(previous, start, budget), 17)
             self.assertEqual(select_phase(previous, 450_000, 500_001), 17 if previous == 17 else 1)
@@ -56,9 +57,10 @@ class PhaseSelectionTests(unittest.TestCase):
             (2_000_000, 1_800_000, 1_970_000, 1_900_000),
         ):
             with self.subTest(budget=budget):
-                self.assertEqual(auto_zstd_threshold(budget), start)
-                self.assertEqual(trigger_threshold(budget), trigger)
-                self.assertEqual(overflow_target(budget), target)
+                limits = thresholds_for(budget)
+                self.assertEqual(limits.zstd_start, start)
+                self.assertEqual(limits.prediction_default, trigger)
+                self.assertEqual(limits.overflow_target, target)
 
     def test_forecast_bounds_preserve_small_budgets(self):
         for budget, floor, ceiling in (
@@ -68,33 +70,33 @@ class PhaseSelectionTests(unittest.TestCase):
             (2_000_000, 1_960_000, 1_980_000),
         ):
             with self.subTest(budget=budget):
-                self.assertEqual(prediction_bounds(budget), (floor, ceiling))
-                self.assertEqual(trigger_threshold(budget, 0), ceiling)
-                self.assertEqual(trigger_threshold(budget, budget), floor)
-                self.assertTrue(floor <= trigger_threshold(budget) <= ceiling)
+                limits = thresholds_for(budget)
+                self.assertEqual(limits.prediction_bounds, (floor, ceiling))
+                self.assertEqual(limits.trigger(0), ceiling)
+                self.assertEqual(limits.trigger(budget), floor)
+                self.assertTrue(floor <= limits.prediction_default <= ceiling)
+
+    def test_default_reserve_is_capped_after_taking_the_midpoint(self):
+        for budget, expected in ((250_000, 225_000), (300_000, 270_000), (350_000, 320_000),
+                                 (400_000, 370_000), (1_000_000, 970_000)):
+            self.assertEqual(thresholds_for(budget).trigger(), expected)
 
     def test_only_the_two_turn_target_reserves_an_extra_percent(self):
-        self.assertEqual(prediction_target(500_000), 495_000)
-        self.assertEqual(prediction_target(1_000_000), 990_000)
-        self.assertEqual(prediction_target(2_000_000), 1_990_000)
-        self.assertEqual(trigger_threshold(500_000, 25_000), 470_000)
-        self.assertEqual(trigger_threshold(1_000_000, 20_000), 970_000)
-        self.assertEqual(trigger_threshold(1_000_000), 970_000)
+        self.assertEqual(thresholds_for(500_000).prediction_target, 495_000)
+        self.assertEqual(thresholds_for(1_000_000).prediction_target, 990_000)
+        self.assertEqual(thresholds_for(2_000_000).prediction_target, 1_990_000)
+        self.assertEqual(thresholds_for(500_000).trigger(25_000), 470_000)
+        self.assertEqual(thresholds_for(1_000_000).trigger(20_000), 970_000)
+        self.assertEqual(thresholds_for(1_000_000).prediction_default, 970_000)
 
-    def test_unknown_session_uses_fixed_initial_threshold_after_small_body_check(self):
-        for raw, expected in ((899999, 0), (900000, 1), (1499999, 1), (1500000, 17), (2000000, 17)):
-            with self.subTest(raw=raw):
-                self.assertEqual(select_phase(None, raw, 1000000), expected)
-        # The first-selection split is fixed in bytes, not scaled with the cap.
-        self.assertEqual(select_phase(None, 1000000, 600000), 1)
-        self.assertEqual(select_phase(None, 1500000, 2000000), 0)
-
-    def test_initial_threshold_does_not_override_a_known_phase(self):
-        for previous in (0, 1):
-            self.assertEqual(select_phase(previous, 2000000, 1000000), 1)
-        self.assertEqual(select_phase(17, 2000000, 1000000), 17)
-        self.assertEqual(select_phase(17, 900000, 1000000), 17)
-        self.assertEqual(select_phase(17, 899999, 1000000), 0)
+    def test_unseen_and_known_sessions_use_the_same_start_and_fast_phase(self):
+        for budget in (500_001, 600_000, 1_000_000, 2_000_000):
+            start = thresholds_for(budget).zstd_start
+            for raw in (start - 1, start, 1_499_999, 1_500_000, 2_000_000):
+                with self.subTest(budget=budget, raw=raw):
+                    for previous in (None, 0, 1):
+                        self.assertEqual(select_phase(previous, raw, budget), 0 if raw < start else 1)
+                    self.assertEqual(select_phase(17, raw, budget), 0 if raw < start else 17)
 
 
 class CompressionPolicyTests(unittest.TestCase):
@@ -216,13 +218,13 @@ class CompressionPolicyTests(unittest.TestCase):
 
     def test_all_phases_survive_elapsed_time_and_restart(self):
         with patch('packet_inspector.compression_policy.time.time', return_value=0):
-            for name, raw in (('original', 500), ('fast', 1_200_000), ('high', 1500000)):
-                self.begin(raw=raw, key=('upstream', name))
+            self.begin(raw=500, key=('upstream', 'original'))
+            self.begin(raw=1_200_000, key=('upstream', 'fast'))
+            key = ('upstream', 'high')
+            self.assertEqual(self.policy.finish(key, self.begin(key=key), 700_000, 800_000), 17)
         self.policy = CompressionPolicy(Store(Path(self.temp.name)))
         with patch('packet_inspector.compression_policy.time.time', return_value=10**12):
             self.begin(key=('upstream', 'new'))
-            # Initial selection would choose high mode for this large original body.
-            # Known original/fast sessions must still select 1 after any gap.
             for name, expected in (('original', 1), ('fast', 1), ('high', 17)):
                 with self.subTest(name=name):
                     decision = self.begin(raw=1500000, key=('upstream', name))
@@ -261,7 +263,8 @@ class CompressionPolicyTests(unittest.TestCase):
                     key = ('upstream', f'old-image-phase-{details}-{active}')
                     ticket = self.policy.reserve()
                     if active:
-                        self.assertEqual(self.policy.begin(key, ticket, 1500000, 800_000).phase, 17)
+                        decision = self.policy.begin(key, ticket, 1_500_000, 800_000)
+                        self.assertEqual(self.policy.finish(key, decision, 700_000, 800_000), 17)
                     packet = self.record(key, relay_auto_zstd_ticket=ticket, relay_auto_zstd_next_phase=17,
                                          relay_auto_zstd_budget_bytes=800_000, image_isolation_decoded_after=699_999,
                                          transport_content_encoding='identity', outbound_wire_bytes=699_999)
@@ -640,7 +643,8 @@ class AutomaticRelayTests(unittest.TestCase):
         self.assertEqual(self.api('/api/settings', {'budget_bytes': budget})[0], 200)
         # Repeat data beyond the fast compressor's window but within level 16's.
         text = base64.b64encode(random.Random(23).randbytes(500000)).decode()
-        raw = encode({'input': text * 2})
+        raw = encode({'input': text * 3})
+        self.assertGreater(len(raw), 1_500_000)
         headers = {'session_id': 'same-request-high-compression'}
         before = len(self.up.requests)
         with patch('zstandard.ZstdCompressor', wraps=zstandard.ZstdCompressor) as compressor:
@@ -648,7 +652,7 @@ class AutomaticRelayTests(unittest.TestCase):
             self.assertEqual([call.kwargs['level'] for call in compressor.call_args_list], [1, 16])
         self.assertEqual(len(self.up.requests), before + 1)
         uploaded = self.up.requests[-1]['body']
-        self.assertLess(len(uploaded), auto_zstd_threshold(budget))
+        self.assertLess(len(uploaded), thresholds_for(budget).zstd_start)
         self.assertEqual(zstandard.ZstdDecompressor().decompress(uploaded), raw)
         meta, _ = self.latest()
         self.assertGreater(meta['relay_auto_zstd_fast_wire_bytes'], budget)
@@ -669,21 +673,46 @@ class AutomaticRelayTests(unittest.TestCase):
                 self.assertEqual(self.relay(raw, headers=headers)[0], 200)
                 self.assertEqual([call.kwargs['level'] for call in compressor.call_args_list], expected)
             meta, _ = self.latest()
-            self.assertEqual(meta['relay_auto_zstd_initial_threshold_bytes'], 223_334)
+            self.assertEqual(meta['relay_auto_zstd_start_bytes'], 223_334)
             self.assertIsNone(meta.get('relay_auto_zstd_fast_wire_bytes'))
 
-    def test_unseen_large_session_starts_in_high_mode_without_a_previous_packet(self):
+    def test_large_first_packet_stays_fast_when_the_wire_is_small(self):
         self.enable()
-        self.assertEqual(self.api('/api/settings', {'budget_bytes': 700000})[0], 200)
-        raw = encode({'input': 'retained history ' * 100000})
-        with patch('zstandard.ZstdCompressor', wraps=zstandard.ZstdCompressor) as compressor:
-            self.assertEqual(self.relay(raw, headers={'session_id': 'unseen-large-session'})[0], 200)
-            compressor.assert_called_once_with(level=16)
-        meta, _ = self.latest()
-        self.assertEqual(meta['relay_auto_zstd_phase'], 17)
-        self.assertIsNone(meta['relay_auto_zstd_previous_phase'])
-        self.assertEqual(meta['relay_auto_zstd_initial_threshold_bytes'], 1500000)
-        self.assertEqual(meta['relay_auto_zstd_budget_bytes'], 700000)
+        self.assertEqual(self.api('/api/settings', {'budget_bytes': 700_000})[0], 200)
+        raw = encode({'input': 'retained history ' * 100_000})
+        self.assertGreater(len(raw), 1_500_000)
+        for previous in (None, 1):
+            with patch('zstandard.ZstdCompressor', wraps=zstandard.ZstdCompressor) as compressor:
+                self.assertEqual(self.relay(raw, headers={'session_id': 'unseen-large-session'})[0], 200)
+                compressor.assert_called_once_with(level=1)
+            meta, _ = self.latest()
+            self.assertEqual(meta['relay_auto_zstd_phase'], 1)
+            self.assertEqual(meta['relay_auto_zstd_previous_phase'], previous)
+            self.assertEqual(meta['relay_auto_zstd_next_phase'], 1)
+            self.assertEqual(meta['relay_auto_zstd_start_bytes'], 600_000)
+            self.assertNotIn('relay_auto_zstd_initial_threshold_bytes', meta)
+            self.assertEqual(meta['relay_auto_zstd_budget_bytes'], 700_000)
+            self.assertEqual(zstandard.ZstdDecompressor().decompress(self.up.requests[-1]['body']), raw)
+
+    def test_large_first_packet_obeys_both_exact_wire_boundaries(self):
+        self.enable()
+        raw = encode({'input': random.Random(87).randbytes(550_000).hex()}).ljust(1_600_000)
+        fast_bytes = len(zstandard.ZstdCompressor(level=1).compress(raw))
+        for remaining, attempts, next_phase in (
+            (100_001, [1], 1), (100_000, [1], 17), (50_001, [1], 17), (50_000, [1, 16], 17),
+        ):
+            with self.subTest(remaining=remaining):
+                budget = fast_bytes + remaining
+                self.assertTrue(500_000 < budget <= 1_000_000)
+                self.assertEqual(self.api('/api/settings', {'budget_bytes': budget})[0], 200)
+                headers = {'session_id': f'first-large-{remaining}'}
+                with patch('zstandard.ZstdCompressor', wraps=zstandard.ZstdCompressor) as compressor:
+                    self.assertEqual(self.relay(raw, headers=headers)[0], 200)
+                    self.assertEqual([c.kwargs['level'] for c in compressor.call_args_list], attempts)
+                meta, _ = self.latest()
+                self.assertIsNone(meta['relay_auto_zstd_previous_phase'])
+                self.assertEqual(meta['relay_auto_zstd_next_phase'], next_phase)
+                self.assertLessEqual(meta['transport_wire_bytes'], fast_bytes)
 
     def test_reenabling_auto_uses_the_newer_small_manual_record(self):
         self.enable()

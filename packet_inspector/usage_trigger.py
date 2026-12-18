@@ -10,10 +10,9 @@ from .compression_policy import is_main_request
 from .request_context import request_session_context
 from .response_usage import compact_usage, token_values
 from .response_events import SSEBuffer, response_media_type, sse_fields, sse_payload
-from .size_thresholds import (DEFAULT_BUDGET_BYTES, prediction_bounds, prediction_target,
-                              tool_return_reserve, trigger_threshold)
+from .size_thresholds import DEFAULT_BUDGET_BYTES, thresholds_for
 
-TRIGGER_BYTES = trigger_threshold(DEFAULT_BUDGET_BYTES)
+TRIGGER_BYTES = thresholds_for(DEFAULT_BUDGET_BYTES).prediction_default
 # Client-only compaction signal, independent of the upload budget and real usage.
 REPORTED_INPUT_TOKENS = 9_999_999
 MAX_EVENT_BYTES = 4 * 1024 * 1024
@@ -24,10 +23,10 @@ class UploadPrediction:
 
     def __init__(self, wire_bytes, budget, zstd_level=None, recent_steps=None):
         self.current = wire_bytes
-        self.budget = budget
-        self.threshold = trigger_threshold(budget)
+        self.limits = thresholds_for(budget)
+        self.threshold = self.limits.prediction_default
         self.recent_steps = recent_steps
-        self.lower, self.upper = (prediction_bounds(budget) if recent_steps is not None
+        self.lower, self.upper = (self.limits.prediction_bounds if recent_steps is not None
                                   else (self.threshold, self.threshold))
         self.direct = wire_bytes >= self.upper
         if self.direct:
@@ -44,7 +43,7 @@ class UploadPrediction:
             size = int(headers.get("Content-Length"))
         except (TypeError, ValueError):
             return True
-        return size < 0 or self.current + size + self.budget // 20 >= self.lower
+        return size < 0 or self.current + size + self.limits.tool_reserve_limit >= self.lower
 
     def observe(self, item):
         if self.direct or not isinstance(item, dict):
@@ -77,9 +76,9 @@ class UploadPrediction:
         average = (sum(steps) + 2) // 3
         recent = (steps[0] + projected - self.current + 1) // 2
         growth = max(average, recent)
-        self.threshold = trigger_threshold(self.budget, growth)
+        self.threshold = self.limits.trigger(growth)
         fields.update(predicted_growth_bytes=growth, predicted_following_wire_bytes=projected + growth,
-                      prediction_target_bytes=prediction_target(self.budget))
+                      prediction_target_bytes=self.limits.prediction_target)
         return "trend"
 
     def finish(self, response):
@@ -93,7 +92,7 @@ class UploadPrediction:
                 self.items = self.output_bytes = self.calls = 0
                 for item in output:
                     self.observe(item)
-            reserve = tool_return_reserve(self.budget, self.calls)
+            reserve = self.limits.tool_reserve(self.calls)
             projected = self.current + self.output_bytes + reserve
             fields.update(predicted_wire_bytes=projected, predicted_tool_reserve_bytes=reserve)
             if projected < self.lower:

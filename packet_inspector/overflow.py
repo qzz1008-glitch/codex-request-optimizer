@@ -16,7 +16,7 @@ from .analyzer import JsonBytes, MAX_BODY, classify_request, decode_body, encode
 from .compression_policy import is_main_request
 from .transport import AUTO_ZSTD_HIGH_LEVEL, DEFAULT_ZSTD_LEVEL, PreparedRequest, prepare_request_info, prepare_zstd
 from .maintenance import SQLiteReclaimer
-from .size_thresholds import overflow_target
+from .size_thresholds import thresholds_for
 from .locking import file_lock
 from .request_context import is_native_context_item, request_session_context
 from .response_events import decode_sse, EVENT_BOUNDARY
@@ -350,7 +350,7 @@ def _plan_prefix(items, reused, budget, tail_budget, checkpoint, wire, attempt):
     end = _turn_end(items, cut)
     attempt["cut_reason"] = "turn_end" if end == cut else "minimal"
     if end and end > cut and end in cuts:
-        extra = budget - overflow_target(budget)
+        extra = budget - thresholds_for(budget).overflow_target
         aligned, encoding = measure_prefix(end)
         if len(aligned) <= min(budget, len(request) + extra):
             remaining = measure_tail(end)
@@ -735,7 +735,7 @@ class OverflowCompactor:
             if value.get("previous_response_id") or value.get("conversation"):
                 raise OverflowFailure("overflow_stateful_input", "超限兜底不改写服务端会话引用。")
             items = value["input"]
-            target = overflow_target(budget)
+            target = thresholds_for(budget).overflow_target
             detail.update(input_items=len(items), strategy="adaptive_prefix", stage="checkpoint_lookup")
             metrics.update(overflow_strategy=detail["strategy"], overflow_target_wire_bytes=target)
             scope = digest({"model": value.get("model"), "instructions": value.get("instructions"),

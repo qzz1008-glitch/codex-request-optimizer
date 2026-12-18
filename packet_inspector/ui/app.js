@@ -3897,6 +3897,7 @@ function renderRequestTextEntry(entry) {
   if(entry.role) {
     const message=el("div","request-message");
     message.dataset.role=entry.role;
+    if(entry.reply)message.dataset.reply="true";
     const meta=el("div","request-message-meta");
     meta.append(el("strong","request-message-author",requestEntryLabel(entry)),renderRequestEntryTime(entry.created));
     message.append(meta);

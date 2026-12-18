@@ -24,7 +24,7 @@ from packet_inspector.overflow import (CheckpointStream, OverflowCompactor, Over
                                        MAX_DIAGNOSTIC_ROUNDS, MAX_HISTORY_CHECKPOINTS, REPLACEMENT_FORMAT, digest,
                                        encode_changed, rebuild_prefix, safe_cuts, truncate_user_parts)
 from packet_inspector.server import InspectorServer
-from packet_inspector.size_thresholds import overflow_target
+from packet_inspector.size_thresholds import thresholds_for
 from packet_inspector.transport import prepare_request
 
 
@@ -254,7 +254,7 @@ class OverflowTests(unittest.TestCase):
         raw = native_body(history)
         budget = len(raw) * 99 // 100
         span = JsonBytes(raw).spans["/input"]
-        wanted = (overflow_target(budget) + budget) // 2
+        wanted = (thresholds_for(budget).overflow_target + budget) // 2
 
         def compact(body, encoding):
             self.compact(body, encoding)
@@ -346,8 +346,8 @@ class OverflowTests(unittest.TestCase):
                 def estimate(n):
                     return (start + len(encode(inputs[n:])) + len(original) - end
                             + meta["overflow_summary_estimate_bytes"])
-                self.assertLessEqual(estimate(cut), overflow_target(budget))
-                self.assertGreater(estimate(cut - 1), overflow_target(budget))
+                self.assertLessEqual(estimate(cut), thresholds_for(budget).overflow_target)
+                self.assertGreater(estimate(cut - 1), thresholds_for(budget).overflow_target)
 
     def test_nearby_final_answer_finishes_the_turn_without_an_extra_upload(self):
         start = [message("question", 100, "user"), dict(message("progress", 18_000), phase="commentary")]
