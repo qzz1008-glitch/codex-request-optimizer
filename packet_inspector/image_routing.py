@@ -85,7 +85,7 @@ class DirectImages:
                     self._prune(now)
             return value, info
 
-    def rewrite(self, raw, headers, target, *, history=None):
+    def rewrite(self, raw, headers, target=None, *, history=None):
         coding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
         try:
             decoded = decode_body(raw, coding)

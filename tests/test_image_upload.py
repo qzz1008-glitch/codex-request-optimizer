@@ -16,7 +16,7 @@ from packet_inspector.analyzer import decode_body
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import optimize_image_request
 from packet_inspector.server import InspectorServer
-from packet_inspector.transport import AUTO_IMAGE_ZSTD_LEVEL, PreparedRequest, prepare_request_info
+from packet_inspector.transport import AUTO_ZSTD_HIGH_LEVEL, PreparedRequest, prepare_request_info
 from tests import test_packet_inspector as fixtures
 
 HEADERS = {"Content-Type":"application/json"}
@@ -76,15 +76,14 @@ class ImageUploadTests(unittest.TestCase):
                     self.assertLess(resized.height, 800)
                 self.assertEqual(json.loads(raw)["prompt"], json.loads(decoded)["prompt"])
 
-    def test_smart_image_level_is_selected_offline_and_never_probes_other_levels(self):
+    def test_reference_resize_reuses_the_selected_transport_level(self):
         raw = body()
         with patch("zstandard.ZstdCompressor", wraps=zstandard.ZstdCompressor) as compressor:
-            prepared = prepare_request_info(raw, HEADERS, "POST", PATH, "zstd", 22,
+            prepared = prepare_request_info(raw, HEADERS, "POST", PATH, "zstd", AUTO_ZSTD_HIGH_LEVEL,
                                             auto_zstd_level=True, budget_bytes=BUDGET)
-            result, metrics = self.resize(raw, AUTO_IMAGE_ZSTD_LEVEL, prepared=prepared)
-        self.assertEqual(AUTO_IMAGE_ZSTD_LEVEL, 6)
-        self.assertEqual({call.kwargs["level"] for call in compressor.call_args_list}, {6})
-        self.assertEqual(result.zstd_level, 6)
+            result, metrics = self.resize(raw, prepared.zstd_level, prepared=prepared)
+        self.assertEqual({call.kwargs["level"] for call in compressor.call_args_list}, {AUTO_ZSTD_HIGH_LEVEL})
+        self.assertEqual(result.zstd_level, AUTO_ZSTD_HIGH_LEVEL)
         self.assertTrue(metrics["image_upload_optimized"])
 
     def test_transparency_and_mask_dimensions_are_preserved(self):
@@ -207,12 +206,13 @@ class ImageUploadTests(unittest.TestCase):
         self.assertEqual(metrics["image_upload_outcome"],"over_budget")
         self.assertGreater(len(result.body),100_000)
 
-    def test_defaults_and_existing_settings_survive_reload(self):
-        for saved, expected in (({},6), ({"image_upload_optimization_enabled":True},6),
-                                ({"image_upload_optimization_enabled":False,"image_zstd_level":12},12),
-                                ({"image_zstd_level":22,"zstd_level":11,"packet_size_protection_enabled":True},22),
-                                ({"image_zstd_level":True},6), ({"image_zstd_level":"9"},6),
-                                ({"image_zstd_level":0},6), ({"image_zstd_level":23},6)):
+    def test_legacy_image_options_cannot_enable_loss_or_override_transport(self):
+        for saved, expected in (({},False), ({"image_upload_optimization_enabled":True},False),
+                                ({"image_zstd_level":12, "image_direct_limit_bytes":20_000},False),
+                                ({"image_zstd_level":22,"zstd_level":11,"packet_size_protection_enabled":True,
+                                  "auto_image_zstd_level_enabled":True},False),
+                                ({"image_lossy_compression_enabled":"true"},False),
+                                ({"image_lossy_compression_enabled":True},True)):
             with self.subTest(saved=saved), tempfile.TemporaryDirectory() as directory:
                 folder = Path(directory)
                 config = folder/"config.toml"
@@ -221,15 +221,16 @@ class ImageUploadTests(unittest.TestCase):
                 data.mkdir()
                 (data/"settings.json").write_text(json.dumps(saved),encoding="utf-8")
                 with InspectorServer(("127.0.0.1",0),data,config,"http://127.0.0.1:9/v1") as server:
-                    self.assertEqual(server.status()["image_zstd_level"],expected)
-                    self.assertEqual(server.status()["auto_image_zstd_level"],6)
-                    self.assertEqual(server.settings["zstd_level"],saved.get("zstd_level",3))
-                    self.assertEqual(server.settings["packet_size_protection_enabled"],saved.get("packet_size_protection_enabled",False))
-                    self.assertNotIn("image_upload_optimization_enabled",server.status())
-                    self.assertNotIn("image_upload_optimization_enabled",server.settings)
+                    status = server.status()
                     persisted = json.loads(server.settings_path.read_text(encoding="utf-8"))
-                    self.assertNotIn("image_upload_optimization_enabled",persisted)
-                    self.assertEqual(persisted["image_zstd_level"],expected)
+                    for record in (status, server.settings, persisted):
+                        for name in ("auto_image_zstd_level", "image_zstd_level", "auto_image_zstd_level_enabled",
+                                     "image_upload_optimization_enabled"):
+                            self.assertNotIn(name, record)
+                        self.assertIs(record["image_lossy_compression_enabled"], expected)
+                        self.assertEqual(record["image_direct_limit_bytes"], saved.get("image_direct_limit_bytes",100_000))
+                        self.assertEqual(record["zstd_level"],saved.get("zstd_level",3))
+                        self.assertEqual(record["packet_size_protection_enabled"],saved.get("packet_size_protection_enabled",False))
 
 
 class ImageUploadRelayTests(unittest.TestCase):
@@ -246,13 +247,13 @@ class ImageUploadRelayTests(unittest.TestCase):
     api = fixtures.RelayTests.api
 
     def test_image_levels_and_size_protection_are_live_without_extra_inference_requests(self):
-        self.assertEqual(self.api("/api/status")[1]["image_zstd_level"],6)
+        self.assertNotIn("image_zstd_level", self.api("/api/status")[1])
         original_settings = self.server.settings_path.read_bytes()
         for invalid in (0,23,True,"6",None):
-            self.assertEqual(self.api("/api/settings",{"image_zstd_level":invalid,"zstd_level":8})[0],400)
+            self.assertEqual(self.api("/api/settings",{"zstd_level":invalid,"image_lossy_compression_enabled":True})[0],400)
             self.assertEqual(self.server.settings_path.read_bytes(),original_settings)
         with patch.dict(self.server.settings, {"auto_detect_providers":True,"packet_size_protection_enabled":False,
-                        "auto_zstd_level_enabled":False,"image_zstd_level":3,"zstd_level":22}):
+                        "auto_zstd_level_enabled":False,"zstd_level":3}):
             raw = body(alpha=True)
             before = len(self.up.requests)
             self.assertEqual(self.relay(raw,path=PATH)[0],200)
@@ -276,14 +277,14 @@ class ImageUploadRelayTests(unittest.TestCase):
             self.assertEqual(meta["transport_wire_bytes"],len(sent["body"]))
             self.assertNotIn("usage_override_applied",meta)
             self.assertNotIn("overflow_compaction_calls",meta)
-            self.assertEqual(self.api("/api/settings",{"image_zstd_level":17,"auto_image_zstd_level_enabled":True})[0],200)
+            self.assertEqual(self.api("/api/settings",{"zstd_level":17,"auto_zstd_level_enabled":True})[0],200)
             self.assertEqual(self.relay(raw,path=PATH)[0],200)
             meta,_ = self.latest()
-            self.assertEqual(meta["transport_zstd_level"],6)
+            self.assertEqual(meta["transport_zstd_level"],AUTO_ZSTD_HIGH_LEVEL)
             self.assertTrue(meta["image_upload_optimized"])
-            self.assertEqual(self.server.settings["image_zstd_level"],17)
+            self.assertEqual(self.server.settings["zstd_level"],17)
             self.assertEqual(self.api("/api/settings",{"packet_size_protection_enabled":False})[0],200)
-            self.assertFalse(self.server.settings["auto_image_zstd_level_enabled"])
+            self.assertFalse(self.server.settings["auto_zstd_level_enabled"])
             self.assertEqual(self.relay(raw,path=PATH)[0],200)
             sent = self.up.requests[-1]
             self.assertEqual(decode_body(sent["body"],sent["headers"].get("Content-Encoding","identity")),raw)
@@ -291,7 +292,7 @@ class ImageUploadRelayTests(unittest.TestCase):
             self.assertNotIn("image_upload_optimized",self.latest()[0])
             ordinary = json.dumps({"input":[{"role":"user","content":"ordinary request "*300}]}).encode()
             self.assertEqual(self.relay(ordinary,path="/responses")[0],200)
-            self.assertEqual(self.latest()[0]["transport_zstd_level"],22)
+            self.assertEqual(self.latest()[0]["transport_zstd_level"],17)
             self.assertEqual(len(self.up.requests),before+5)
 
 

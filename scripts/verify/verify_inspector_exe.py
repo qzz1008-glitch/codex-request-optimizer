@@ -116,7 +116,7 @@ def main():
         assert json.loads((folder/"settings.json").read_text(encoding="utf8"))["image_save_dir"]==str(custom_image_folder.resolve())
         original_config=config.read_bytes()
         model_requests=len(upstream.requests)
-        api("/api/settings",{"image_direct_limit_bytes":20000})
+        api("/api/settings",{"image_lossy_compression_enabled":True,"image_direct_limit_bytes":20000})
         sample=request_body()
         sample["tools"]=[{"type":"function","name":"view_image"}]
         connection=http.client.HTTPConnection("127.0.0.1",runtime["port"],timeout=5)

@@ -4,7 +4,6 @@ SMALL_BUDGET_BYTES = 100_000
 DEFAULT_BUDGET_BYTES = 1_000_000
 MIN_BUDGET_BYTES = 50_001
 PREDICTION_BREAKPOINT_BYTES = 500_000
-# Ordinary Responses only. Image requests have their own automatic level.
 HIGH_ONLY_MAX_BYTES = 150_000
 SKIP_FAST_MAX_BYTES = 500_000
 
@@ -32,12 +31,12 @@ def _extra_reserve(compression_margin, overflow_count):
     return compression_margin * min(2, overflow_count) // 2
 
 
-def auto_zstd_threshold(budget_bytes, overflow_count=0, *, image_request=False):
-    if not image_request and budget_bytes <= HIGH_ONLY_MAX_BYTES:
+def auto_zstd_threshold(budget_bytes, overflow_count=0):
+    if budget_bytes <= HIGH_ONLY_MAX_BYTES:
         return 0
     start = (budget_bytes - budget_bytes // 10 if budget_bytes >= DEFAULT_BUDGET_BYTES
              else _small_budget_threshold(budget_bytes, 70, 90))
-    if image_request or not overflow_count:
+    if not overflow_count:
         return start
     return start - _extra_reserve(budget_bytes - compression_target(budget_bytes), overflow_count)
 

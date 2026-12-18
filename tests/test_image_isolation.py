@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import random
 import tempfile
 import time
 import unittest
@@ -100,6 +101,33 @@ class ImageDirectoryStartupTests(unittest.TestCase):
 
 
 class DirectImagesTests(unittest.TestCase):
+    def test_default_lossless_preserves_dimensions_colors_and_transparent_pixels(self):
+        source = Image.frombytes("RGBA", (256, 192), random.Random(8).randbytes(256 * 192 * 4))
+        self.addCleanup(source.close)
+        stream = BytesIO()
+        source.save(stream, "PNG")
+        part = {"type": "input_image", "image_url": "data:image/png;base64," + base64.b64encode(stream.getvalue()).decode()}
+        body = encode({"input":[{"type":"function_call_output","output":[part]}]})
+        images = DirectImages()
+        with patch("packet_inspector.image_webp._plan", side_effect=AssertionError("no loss allowed")):
+            changed, metrics = images.rewrite(body, {})
+        self.assertGreater(metrics["image_direct_bytes"], 120_000)
+        self.assertEqual(metrics["image_upload_iterations"], 1)
+        uri = json.loads(changed)["input"][0]["output"][0]["image_url"]
+        with Image.open(BytesIO(base64.b64decode(uri.split(",")[1]))) as result:
+            self.assertEqual(result.format, "WEBP")
+            self.assertEqual(result.size, source.size)
+            self.assertTrue(result.convert("RGBA").tobytes() == source.tobytes())
+
+    def test_lossless_never_silently_shrinks_an_oversized_side(self):
+        item = read_image(image_part()["image_url"], "")
+        self.addCleanup(item.image.close)
+        with patch("packet_inspector.image_webp.WEBP_MAX_SIDE", 31):
+            with self.assertRaises(ImageIsolationFailure) as error:
+                compress(item)
+            self.assertEqual(error.exception.code, "image_dimensions_exceeded")
+            self.assertEqual(compress(item, 100_000)[1][0], 31)
+
     def test_only_inline_parts_change_including_tool_history(self):
         images = DirectImages()
         for custom in (False, True):
@@ -202,6 +230,8 @@ class ImageRelayTests(unittest.TestCase):
     def tearDown(self):
         self.server.settings["packet_size_protection_enabled"] = False
         restore = {}
+        if self.server.settings["image_lossy_compression_enabled"]:
+            restore["image_lossy_compression_enabled"] = False
         if self.server.settings["image_direct_limit_bytes"] != 100_000:
             restore["image_direct_limit_bytes"] = 100_000
         if self.server.settings["image_save_dir"]:
@@ -211,11 +241,16 @@ class ImageRelayTests(unittest.TestCase):
 
     def test_target_setting_is_live_and_never_changes_native_configuration(self):
         before = self.config.read_bytes()
-        code, status = self.api("/api/settings", {"image_direct_limit_bytes": 20000})
+        self.assertFalse(self.api("/api/status")[1]["image_lossy_compression_enabled"])
+        code, status = self.api("/api/settings", {"image_lossy_compression_enabled": True,
+                                                  "image_direct_limit_bytes": 20000})
         self.assertEqual(code, 200)
         self.assertNotIn("image_analysis_mode", status)
         self.assertNotIn("image_isolation_enabled", status)
+        self.assertTrue(status["image_lossy_compression_enabled"])
         self.assertEqual(status["image_direct_limit_bytes"], 20000)
+        for invalid in (0, 1, "false", None):
+            self.assertEqual(self.api("/api/settings", {"image_lossy_compression_enabled": invalid})[0], 400)
         for invalid in (0, True, -1, 52428801):
             self.assertEqual(self.api("/api/settings", {"image_direct_limit_bytes": invalid})[0], 400)
         for data in ({"image_isolation_enabled": True}, {"image_analysis_mode": "disabled"}):
@@ -237,13 +272,49 @@ class ImageRelayTests(unittest.TestCase):
             self.assertTrue(value["input"][-1]["output"][1]["image_url"].startswith("data:image/webp;"))
             self.assertEqual(self.latest()[0]["image_direct_count"], 2)
 
+    def test_switching_modes_reuses_only_matching_webp_and_keeps_request_compression(self):
+        from tests.test_image_upload import image_uri
+        body = request_body()
+        body["input"][-1]["content"][-1]["image_url"] = image_uri()
+        raw = encode(body)
+        initial = len(self.up.requests)
+        enabled_sizes = {}
+        for enabled, cached in ((False, False), (True, False), (False, True), (True, True)):
+            opts = {"image_lossy_compression_enabled": enabled}
+            if enabled:
+                opts["image_direct_limit_bytes"] = 35_000
+            self.assertEqual(self.api("/api/settings", opts)[0], 200)
+            with patch.dict(self.server.settings, {"auto_detect_providers": True}):
+                self.assertEqual(self.relay(raw)[0], 200)
+            meta, _ = self.latest()
+            self.assertEqual(meta["transport_zstd_level"], self.server.settings["zstd_level"])
+            image = meta["image_upload_images"][0]
+            self.assertIs(image.get("cached", False), cached)
+            self.assertEqual(image["bytes"], enabled_sizes.setdefault(enabled, image["bytes"]))
+            if enabled:
+                self.assertLessEqual(image["bytes"], 42_000)
+            else:
+                self.assertGreater(image["bytes"], 120_000)
+                self.assertEqual((image["width"], image["height"]), (900, 800))
+        self.assertEqual(len(self.up.requests), initial + 4)
+
     def test_impossible_target_does_not_leak_original_or_drop_image(self):
         before = len(self.up.requests)
-        self.assertEqual(self.api("/api/settings", {"image_direct_limit_bytes": 1})[0], 200)
+        self.assertEqual(self.api("/api/settings", {"image_lossy_compression_enabled": True,
+                                                     "image_direct_limit_bytes": 1})[0], 200)
         code, raw = self.relay(encode(request_body()))
         self.assertEqual(code, 413)
         self.assertEqual(json.loads(raw)["error"]["code"], "image_target_exceeded")
         self.assertEqual(len(self.up.requests), before)
+        code, status = self.api("/api/settings", {"image_lossy_compression_enabled": False})
+        self.assertEqual(code, 200)
+        self.assertEqual(status["image_direct_limit_bytes"], 1)
+        self.assertEqual(self.relay(encode(request_body()))[0], 200)
+        self.assertEqual(len(self.up.requests), before + 1)
+        self.assertGreater(self.latest()[0]["image_direct_bytes"], 1)
+        self.assertEqual(self.api("/api/settings", {"image_lossy_compression_enabled": True})[0], 200)
+        self.assertEqual(self.relay(encode(request_body()))[0], 413)
+        self.assertEqual(len(self.up.requests), before + 1)
 
     def test_unsupported_image_never_reaches_upstream(self):
         body = request_body()

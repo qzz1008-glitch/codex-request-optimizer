@@ -491,7 +491,6 @@ class Upgrade:
             "request_protection": {
                 "packet_size_protection_enabled": True,
                 "auto_zstd_level_enabled": True,
-                "auto_image_zstd_level_enabled": True,
                 "capacity_retry_enabled": True,
                 "bad_request_retry_enabled": True,
             },

@@ -620,12 +620,12 @@
     <section id="compression-settings" role="tabpanel" aria-labelledby="compression-settings-tab" hidden>
       <div class="settings-row">
         <div class="settings-caption">
-          <span id="zstd-level-label" class="settings-key">对话压缩</span>
+          <span id="zstd-level-label" class="settings-key">请求压缩</span>
           <span id="auto-zstd-level-hint" class="settings-note">手动选择 zstd 压缩等级。开启大小保护后可切换为自动</span>
         </div>
         <div class="settings-controls">
           <fieldset id="zstd-level-mode" class="image-mode-pills" data-settings-field="auto_zstd_level_enabled" aria-describedby="auto-zstd-level-hint">
-            <legend class="sr-only">对话压缩</legend>
+            <legend class="sr-only">请求压缩</legend>
             <label for="auto-zstd-level"><input id="auto-zstd-level" type="radio" name="zstd-level-mode" value="auto" aria-controls="zstd-level-open" disabled><span>自动</span></label>
             <label for="manual-zstd-level"><input id="manual-zstd-level" type="radio" name="zstd-level-mode" value="manual" checked disabled><span>手动</span></label>
           </fieldset>
@@ -640,31 +640,17 @@
       </div>
       <div class="settings-row">
         <div class="settings-caption">
-          <span id="image-zstd-level-label" class="settings-key">图片压缩</span>
-          <span id="image-zstd-level-hint" class="settings-note">手动选择 zstd 压缩等级。开启大小保护后可切换为自动</span>
+          <span id="image-lossy-label" class="settings-key">图片有损压缩</span>
+          <p id="image-lossy-hint" class="settings-note">对话图片默认使用 WebP 无损压缩。图片仍较大时，可开启有损压缩，将单图大小限制在目标值的 120% 以内。</p>
         </div>
         <div class="settings-controls">
-          <fieldset id="image-zstd-level-mode" class="image-mode-pills" data-settings-field="auto_image_zstd_level_enabled" aria-describedby="image-zstd-level-hint">
-            <legend class="sr-only">图片压缩</legend>
-            <label for="auto-image-zstd-level"><input id="auto-image-zstd-level" type="radio" name="image-zstd-level-mode" value="auto" aria-controls="image-zstd-level-open" disabled><span>自动</span></label>
-            <label for="manual-image-zstd-level"><input id="manual-image-zstd-level" type="radio" name="image-zstd-level-mode" value="manual" checked disabled><span>手动</span></label>
-          </fieldset>
-          <input id="image-zstd-level" type="hidden" value="6" disabled>
+          <div class="settings-switch" data-settings-field="image_lossy_compression_enabled"><input id="image-lossy-compression" type="checkbox" switch role="switch" aria-labelledby="image-lossy-label" aria-controls="image-direct-limit" aria-describedby="image-lossy-hint"></div>
         </div>
         <div class="settings-subrow">
-          <span id="image-zstd-level-key" class="settings-subkey">压缩等级</span>
-          <div class="settings-controls">
-            <button id="image-zstd-level-open" class="zstd-level-trigger" type="button" data-settings-field="image_zstd_level" aria-labelledby="image-zstd-level-label image-zstd-level-key image-zstd-level-value" aria-haspopup="dialog" aria-controls="zstd-level-dialog" aria-expanded="false" disabled><span id="image-zstd-level-value">6级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-          </div>
-        </div>
-        <div class="settings-subrow">
-          <div class="settings-caption settings-subkey">
-            <label id="image-direct-limit-label" for="image-direct-limit">单图目标大小</label>
-            <span id="image-direct-hint" class="settings-note">对话图片以 WebP 直发，单张不超过目标的 120%</span>
-          </div>
+          <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">单图目标大小</label>
           <div class="settings-controls" data-settings-field="image_direct_limit_bytes">
             <label class="settings-value-unit">
-              <input id="image-direct-limit" type="number" min="0.001" max="52428.8" step="0.001" value="100" aria-describedby="image-direct-limit-unit image-direct-hint" required>
+              <input id="image-direct-limit" type="number" min="0.001" max="52428.8" step="0.001" value="100" aria-labelledby="image-direct-limit-label" aria-describedby="image-direct-limit-unit image-lossy-hint" required disabled>
               <span id="image-direct-limit-unit">KB</span>
             </label>
           </div>

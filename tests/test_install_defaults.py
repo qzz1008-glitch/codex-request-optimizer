@@ -66,6 +66,7 @@ class InstallationSettingsTests(unittest.TestCase):
                 self.data.mkdir()
                 values = {"relay_token": "test-preserved-token", "request_compression": "off" if enabled else "zstd",
                           "packet_size_protection_enabled": enabled, "image_direct_limit_bytes": 50000 if enabled else 20000,
+                          "image_lossy_compression_enabled": not enabled,
                           "capacity_retry_enabled": enabled, "capacity_retry_max_retries": 7,
                           "start_on_login": enabled, "auto_detect_providers": False,
                           "budget_bytes": 777000, "max_storage_bytes": 102_000_000, "max_packets": 1234, "max_detail_packets": 321,

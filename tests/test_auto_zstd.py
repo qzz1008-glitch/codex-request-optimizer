@@ -56,7 +56,7 @@ class PhaseSelectionTests(unittest.TestCase):
             for count in (0, 1, 2, 3, 50):
                 self.assertEqual(auto_zstd_threshold(budget, count), starts[min(count, 2)])
                 self.assertEqual(trigger_threshold(budget, count), triggers[min(count, 2)])
-        self.assertEqual(auto_zstd_threshold(100_000, image_request=True), 70_000)
+        self.assertEqual(auto_zstd_threshold(100_000), 0)
 
     def test_unknown_session_uses_fixed_initial_threshold_after_small_body_check(self):
         for raw, expected in ((899999, 0), (900000, 1), (1499999, 1), (1500000, 17), (2000000, 17)):
@@ -427,12 +427,12 @@ class AutomaticTransportTests(unittest.TestCase):
 
     def test_saved_settings_preserve_manual_level_and_require_size_protection(self):
         protected = {'packet_size_protection_enabled': True}
-        for saved, conversation_auto, image_auto in (
-            ({}, False, False),
-            ({'auto_zstd_level_enabled': True, 'auto_image_zstd_level_enabled': True}, False, False),
-            ({**protected, 'auto_zstd_level_enabled': True}, True, True),
-            ({**protected, 'auto_zstd_level_enabled': True, 'auto_image_zstd_level_enabled': False}, True, False),
-            ({**protected, 'auto_zstd_level_enabled': False, 'auto_image_zstd_level_enabled': True}, False, True),
+        for saved, automatic in (
+            ({}, False),
+            ({'auto_zstd_level_enabled': True, 'auto_image_zstd_level_enabled': True}, False),
+            ({**protected, 'auto_zstd_level_enabled': True}, True),
+            ({**protected, 'auto_zstd_level_enabled': True, 'auto_image_zstd_level_enabled': False}, True),
+            ({**protected, 'auto_zstd_level_enabled': False, 'auto_image_zstd_level_enabled': True}, False),
         ):
             with self.subTest(saved=saved), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
@@ -443,10 +443,12 @@ class AutomaticTransportTests(unittest.TestCase):
                 (data / 'settings.json').write_text(json.dumps({'zstd_level': 9, 'image_zstd_level': 11, **saved}), encoding='utf-8')
                 with InspectorServer(('127.0.0.1', 0), data, config, 'http://127.0.0.1:9/v1') as server:
                     status = server.status()
-                    self.assertEqual(status['auto_zstd_level_enabled'], conversation_auto)
-                    self.assertEqual(status['auto_image_zstd_level_enabled'], image_auto)
+                    self.assertEqual(status['auto_zstd_level_enabled'], automatic)
                     self.assertEqual(server.settings['zstd_level'], 9)
-                    self.assertEqual(server.settings['image_zstd_level'], 11)
+                    self.assertFalse(status['image_lossy_compression_enabled'])
+                    for key in ('auto_image_zstd_level_enabled', 'image_zstd_level', 'auto_image_zstd_level'):
+                        self.assertNotIn(key, status)
+                        self.assertNotIn(key, server.settings)
 
     def test_image_rewrite_skips_zstd_for_small_inline_webp(self):
         from packet_inspector.image_routing import DirectImages
@@ -487,49 +489,43 @@ class AutomaticRelayTests(unittest.TestCase):
 
     def test_settings_validate_atomically_and_parent_disable_restores_manual_mode(self):
         before = self.server.settings_path.read_bytes()
-        modes = ('auto_zstd_level_enabled', 'auto_image_zstd_level_enabled')
-        for key in modes:
-            for invalid in (True, 1, 'true', None):
-                with self.subTest(key=key, invalid=invalid):
-                    self.assertEqual(self.api('/api/settings', {key: invalid, 'zstd_level': 7})[0], 400)
-                    self.assertEqual(self.server.settings_path.read_bytes(), before)
+        for invalid in (True, 1, 'true', None):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.api('/api/settings', {'auto_zstd_level_enabled': invalid, 'zstd_level': 7})[0], 400)
+                self.assertEqual(self.server.settings_path.read_bytes(), before)
         self.enable()
-        self.assertEqual(self.api('/api/settings', {'auto_image_zstd_level_enabled': True})[0], 200)
         saved = json.loads(self.server.settings_path.read_text())
-        self.assertTrue(all(saved[key] for key in modes))
+        self.assertTrue(saved['auto_zstd_level_enabled'])
         status, result = self.api('/api/settings', {'packet_size_protection_enabled': False})
         self.assertEqual(status, 200)
-        self.assertFalse(any(result[key] for key in modes))
+        self.assertFalse(result['auto_zstd_level_enabled'])
         self.assertEqual(result['zstd_level'], 9)
         raw = encode({'input': 'retained ' * 1000})
         self.assertEqual(self.relay(raw)[0], 200)
         self.assertEqual(self.latest()[0]['relay_zstd_level'], 9)
 
-    def test_each_request_type_uses_its_own_compression_mode(self):
-        dialogue = encode({'input': 'conversation ' * 1000})
-        image = encode({'prompt': 'image prompt ' * 1000})
-        for conversation_auto, image_auto, dialogue_level, image_level in (
-            (True, False, None, 11), (False, True, 9, None),
-        ):
-            with self.subTest(conversation_auto=conversation_auto, image_auto=image_auto):
+    def test_all_json_requests_share_transport_settings_and_ignore_legacy_overrides(self):
+        for automatic, expected in ((True, None), (False, 9)):
+            with self.subTest(automatic=automatic):
                 status, result = self.api('/api/settings', {
-                    'packet_size_protection_enabled': True, 'image_zstd_level': 11,
-                    'auto_zstd_level_enabled': conversation_auto, 'auto_image_zstd_level_enabled': image_auto,
+                    'packet_size_protection_enabled': True, 'auto_zstd_level_enabled': automatic,
+                    'auto_image_zstd_level_enabled': not automatic, 'image_zstd_level': 11,
                 })
                 self.assertEqual(status, 200, result)
-                self.assertEqual(self.relay(dialogue)[0], 200)
-                self.assertEqual(self.latest()[0]['transport_zstd_level'], dialogue_level)
-                self.assertEqual(self.relay(image, path='/images/edits')[0], 200)
-                self.assertEqual(self.latest()[0]['transport_zstd_level'], image_level)
+                self.assertNotIn('auto_image_zstd_level_enabled', result)
+                self.assertNotIn('image_zstd_level', result)
+                for path in ('/responses', '/images/edits', '/images/generations'):
+                    raw = encode({'input' if path == '/responses' else 'prompt': 'same payload ' * 1000})
+                    self.assertEqual(self.relay(raw, path=path)[0], 200)
+                    self.assertEqual(self.latest()[0]['transport_zstd_level'], expected)
 
-    def test_small_conversation_budget_keeps_image_threshold_and_level_separate(self):
+    def test_small_budget_uses_the_same_high_level_on_json_image_requests(self):
         self.enable()
-        self.assertEqual(self.api('/api/settings', {'budget_bytes': 100_000,
-                                                   'auto_image_zstd_level_enabled': True})[0], 200)
-        for size, expected in ((69_999, None), (70_000, 6)):
+        self.assertEqual(self.api('/api/settings', {'budget_bytes': 100_000})[0], 200)
+        for size in (69_999, 70_000):
             image = encode({'prompt': 'hello'}).ljust(size)
             self.assertEqual(self.relay(image, path='/images/edits')[0], 200)
-            self.assertEqual(self.latest()[0]['transport_zstd_level'], expected)
+            self.assertEqual(self.latest()[0]['transport_zstd_level'], 16)
 
     def test_fast_packet_schedules_high_next_and_small_main_body_releases_the_lock(self):
         self.enable()

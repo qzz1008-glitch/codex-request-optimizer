@@ -682,30 +682,6 @@ const zstdLevelEstimates = [
   [21,53.4394,50.5626,321.027],
   [22,53.4337,50.5681,334.609]
 ];
-const imageZstdLevelEstimates = [
-  [1,70.5345,25.0648,0.77],
-  [2,71.169,25.0651,1.118],
-  [3,71.5565,25.0535,1.182],
-  [4,71.6367,25.0535,1.799],
-  [5,71.8535,25.0543,1.783],
-  [6,71.9274,25.0544,1.871],
-  [7,71.9459,25.0543,2.016],
-  [8,71.9191,25.0543,2.284],
-  [9,71.9204,25.0551,2.438],
-  [10,71.9274,25.0551,3.214],
-  [11,71.9365,25.0551,3.162],
-  [12,71.9362,25.0551,3.167],
-  [13,71.9266,25.1097,7.071],
-  [14,71.9378,25.1091,8.894],
-  [15,71.9483,25.1081,12.744],
-  [16,72.0734,25.1071,12.137],
-  [17,72.0685,25.0963,13.561],
-  [18,72.0886,25.068,23.31],
-  [19,72.1214,25.0689,60.683],
-  [20,72.1214,25.0689,58.33],
-  [21,72.1235,25.0689,84.948],
-  [22,72.1248,25.0689,150.028]
-];
 let compressionTarget = null, compressionSaving = false, compressionRevision = 0;
 const restartNotices = InspectorRestartNotice.create({status:()=>state.status,request:api,
   busy:()=>settingsSaving||linkSaving||compressionSaving||exitSaving||connectSaving||connectionResumeBusy(),
@@ -2167,13 +2143,16 @@ async function testProxySettings() {
 }
 function fillImageTarget() {
   const s=state.status;
-  const imageLimit=$("image-direct-limit");
-  if(!settingsEditing)imageLimit.value=(s.image_direct_limit_bytes||100000)/1000;
-  imageLimit.disabled=settingsSaving;
+  const lossy=$("image-lossy-compression"),imageLimit=$("image-direct-limit");
+  if(!settingsEditing)lossy.checked=s.image_lossy_compression_enabled===true;
+  if(!settingsEditing||!lossy.checked)imageLimit.value=(s.image_direct_limit_bytes||100000)/1000;
+  lossy.disabled=settingsSaving;
+  imageLimit.disabled=settingsSaving||!lossy.checked;
   const migration=$("image-migration-message");
   migration.hidden=!s.image_migration_error;
   migration.textContent=t(s.image_migration_error||"");
 }
+$("image-lossy-compression").addEventListener("change",fillImageTarget);
 function fillZstdLevel() {
   const s=state.status,input=$("zstd-level");
   const selected=settingsEditing?Number(input.value):(s.zstd_level??3);
@@ -2182,39 +2161,16 @@ function fillZstdLevel() {
   input.disabled=settingsSaving||automatic;
   $("zstd-level-open").disabled=input.disabled;
   $("zstd-level-value").textContent=t("{level}级").replace("{level}",selected);
-  fillCompressionDescription("auto-zstd-level-hint",automatic,"按大小保护上限动态调整对话 zstd 压缩策略");
-  fillImageZstdLevel();
+  let description="手动选择 zstd 压缩等级";
+  if(automatic)description="按大小保护上限动态调整 zstd 压缩策略";
+  else if(!$("packet-size-protection").checked)description="手动选择 zstd 压缩等级。开启大小保护后可切换为自动";
+  uiI18n.text($("auto-zstd-level-hint"),description);
   if($("zstd-level-dialog").open) {
-    if(zstdLevelPickerTarget().input.disabled)closeZstdLevelPicker();else renderZstdLevelRows();
+    if(input.disabled)closeZstdLevelPicker();else renderZstdLevelRows();
   }
 }
-function fillImageZstdLevel() {
-  const s=state.status,input=$("image-zstd-level");
-  const selected=settingsEditing&&input.value?Number(input.value):(s.image_zstd_level??6);
-  const automatic=$("packet-size-protection").checked&&$("auto-image-zstd-level").checked;
-  input.value=String(selected);
-  input.disabled=settingsSaving||automatic;
-  $("image-zstd-level-open").disabled=input.disabled;
-  $("image-zstd-level-value").textContent=t("{level}级").replace("{level}",automatic?(s.auto_image_zstd_level??6):selected);
-  fillCompressionDescription("image-zstd-level-hint",automatic,"按大小保护上限动态调整图片 zstd 压缩策略");
-}
-function fillCompressionDescription(id,automatic,autoDescription) {
-  let description="手动选择 zstd 压缩等级";
-  if(automatic)description=autoDescription;
-  else if(!$("packet-size-protection").checked)description="手动选择 zstd 压缩等级。开启大小保护后可切换为自动";
-  uiI18n.text($(id),description);
-}
-function zstdLevelPickerTarget() {
-  const image=$("zstd-level-dialog").dataset.target==="image";
-  return {image,input:$(image?"image-zstd-level":"zstd-level"),trigger:$(image?"image-zstd-level-open":"zstd-level-open"),
-    estimates:image?imageZstdLevelEstimates:zstdLevelEstimates};
-}
 function renderZstdLevelRows() {
-  const {image,input,estimates}=zstdLevelPickerTarget(),selected=Number(input.value);
-  $("zstd-level-title").textContent=t(image?"选择图片压缩等级":"选择对话压缩等级");
-  $("zstd-level-note").textContent=t(image?
-    "基于7种生成测试图、每级3轮测试估算，大小相对原始未压缩包，耗时为单次压缩中位数。":
-    "基于120条请求、每级3轮测试估算，大小相对原始未压缩包，耗时为单次压缩中位数。");
+  const estimates=zstdLevelEstimates,selected=Number($("zstd-level").value);
   const rankedValues=[1,2,3].map(column=>
     [...new Set(estimates.map(row=>Number(row[column].toFixed(column===3?3:2))))].sort((a,b)=>a-b));
   const estimateCell=(column,value,text)=>{
@@ -2235,22 +2191,20 @@ function renderZstdLevelRows() {
     return row;
   }));
 }
-function openZstdLevelPicker(target="conversation") {
-  const dialog=$("zstd-level-dialog");
-  if(!$("settings-dialog").open||dialog.open)return;
-  dialog.dataset.target=target==="image"?"image":"conversation";
-  const {trigger}=zstdLevelPickerTarget();if(trigger.disabled)return;
+function openZstdLevelPicker() {
+  const dialog=$("zstd-level-dialog"),trigger=$("zstd-level-open");
+  if(!$("settings-dialog").open||dialog.open||trigger.disabled)return;
   renderZstdLevelRows();dialog.showModal();trigger.setAttribute("aria-expanded","true");
   const selected=dialog.querySelector(".zstd-level-option[aria-pressed='true']");
   selected?.focus({preventScroll:true});selected?.scrollIntoView({block:"center"});
 }
 function closeZstdLevelPicker(restoreFocus=true) {
   if($("zstd-level-dialog").open)$("zstd-level-dialog").close();
-  const {trigger}=zstdLevelPickerTarget();trigger.setAttribute("aria-expanded","false");
+  const trigger=$("zstd-level-open");trigger.setAttribute("aria-expanded","false");
   if(restoreFocus&&$("settings-dialog").open&&!trigger.disabled)trigger.focus({preventScroll:true});
 }
 function selectZstdLevel(value) {
-  const {input}=zstdLevelPickerTarget(),level=Number(value);
+  const input=$("zstd-level"),level=Number(value);
   fillZstdLevel();
   if(input.disabled||!Number.isInteger(level)||level<1||level>22)return;
   input.value=String(level);input.dispatchEvent(new Event("change",{bubbles:true}));
@@ -2818,10 +2772,8 @@ function readSettingsDraft() {
     sharing_port:$("sharing-port").value,
     egress_port:$("exit-port").value,
     zstd_level:$("zstd-level").value,
-    image_zstd_level:$("image-zstd-level").value,
     packet_size_protection_enabled:sizeProtection,
     auto_zstd_level_enabled:sizeProtection&&$("auto-zstd-level").checked,
-    auto_image_zstd_level_enabled:sizeProtection&&$("auto-image-zstd-level").checked,
     budget:$("budget").value,
     start_on_login:$("start-on-login").checked,
     sharing_tab_enabled:$("sharing-tab-enabled").checked,
@@ -2830,6 +2782,7 @@ function readSettingsDraft() {
     capacity_retry_delay_seconds:$("capacity-retry-delay").value,
     bad_request_retry_enabled:$("bad-request-retry").checked,
     bad_request_retry_max_retries:$("bad-request-retry").checked?$("bad-request-retry-count").value:String(state.status.bad_request_retry_max_retries??3),
+    image_lossy_compression_enabled:$("image-lossy-compression").checked,
     image_direct_limit_bytes:$("image-direct-limit").value,
     storage_dir:$("storage-dir").value,
     linux_data_directories:state.status.linux_data_directories?linuxStorageDraft():"{}",
@@ -2838,6 +2791,7 @@ function readSettingsDraft() {
     language:settingsLanguage??uiI18n.language,
     theme:uiAppearance.activeTheme
   };
+  if(settingsBaseline&&!draft.image_lossy_compression_enabled)draft.image_direct_limit_bytes=settingsBaseline.image_direct_limit_bytes;
   if(settingsBaseline&&!draft.packet_size_protection_enabled)draft.budget=settingsBaseline.budget;
   if(settingsBaseline&&!draft.capacity_retry_enabled) {
     draft.capacity_retry_max_retries=settingsBaseline.capacity_retry_max_retries;
@@ -2896,10 +2850,8 @@ async function saveSettings() {
     ["zstd_level","zstd_level",Number(draft.zstd_level)],
     ["sharing_port","sharing_port",Number(draft.sharing_port)],
     ["egress_port","egress_port",Number(draft.egress_port)],
-    ["image_zstd_level","image_zstd_level",Number(draft.image_zstd_level)],
     ["packet_size_protection_enabled","packet_size_protection_enabled",draft.packet_size_protection_enabled],
     ["auto_zstd_level_enabled","auto_zstd_level_enabled",draft.auto_zstd_level_enabled],
-    ["auto_image_zstd_level_enabled","auto_image_zstd_level_enabled",draft.auto_image_zstd_level_enabled],
     ["budget","budget_bytes",Math.round(Number(draft.budget)*1000)],
     ["start_on_login","start_on_login",draft.start_on_login,s.start_on_login_supported],
     ["sharing_tab_enabled","sharing_tab_enabled",draft.sharing_tab_enabled],
@@ -2908,6 +2860,7 @@ async function saveSettings() {
     ["capacity_retry_delay_seconds","capacity_retry_delay_seconds",Number(draft.capacity_retry_delay_seconds)],
     ["bad_request_retry_enabled","bad_request_retry_enabled",draft.bad_request_retry_enabled],
     ["bad_request_retry_max_retries","bad_request_retry_max_retries",Number(draft.bad_request_retry_max_retries)],
+    ["image_lossy_compression_enabled","image_lossy_compression_enabled",draft.image_lossy_compression_enabled],
     ["image_direct_limit_bytes","image_direct_limit_bytes",Math.round(Number(draft.image_direct_limit_bytes)*1000)],
     ["storage_dir","storage_dir",draft.storage_dir===s.data_dir?"":draft.storage_dir],
     ["linux_data_directories","linux_data_directories",JSON.parse(draft.linux_data_directories),!!s.linux_data_directories],
@@ -4711,14 +4664,13 @@ $("settings-dialog").querySelector(".settings-content").addEventListener("input"
 });
 $("settings-dialog").querySelector(".settings-content").addEventListener("change",()=>updateSettingsSaveState());
 $("zstd-level").addEventListener("change",fillZstdLevel);
-$("image-zstd-level").addEventListener("change",fillZstdLevel);
-action("zstd-level-open",()=>openZstdLevelPicker("conversation"));action("image-zstd-level-open",()=>openZstdLevelPicker("image"));action("zstd-level-close",()=>closeZstdLevelPicker());
+action("zstd-level-open",openZstdLevelPicker);action("zstd-level-close",()=>closeZstdLevelPicker());
 $("zstd-level-options").addEventListener("click",event=>{
   const row=event.target.closest("tr[data-level]");if(row)selectZstdLevel(row.dataset.level);
 });
 $("zstd-level-dialog").addEventListener("keydown",navigateZstdLevels);
 $("zstd-level-dialog").addEventListener("cancel",event=>{event.preventDefault();closeZstdLevelPicker();});
-$("zstd-level-dialog").addEventListener("close",()=>{for(const id of ["zstd-level-open","image-zstd-level-open"])$(id).setAttribute("aria-expanded","false");});
+$("zstd-level-dialog").addEventListener("close",()=>{$("zstd-level-open").setAttribute("aria-expanded","false");});
 $("zstd-level-dialog").addEventListener("click",event=>{
   const dialog=$("zstd-level-dialog"),rect=dialog.getBoundingClientRect();
   if(event.target===dialog&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom))closeZstdLevelPicker();
@@ -4747,25 +4699,22 @@ $("connect-confirm-dialog").addEventListener("cancel",event=>{event.preventDefau
 function fillPacketProtection() {
   const s=state.status;
   const protection=$("packet-size-protection"),budget=$("budget");
-  const automatic=$("auto-zstd-level"),imageAutomatic=$("auto-image-zstd-level");
+  const automatic=$("auto-zstd-level");
   if(!settingsEditing){
     protection.checked=!!s.packet_size_protection_enabled;
     budget.value=s.budget_bytes/1000;
     automatic.checked=s.auto_zstd_level_enabled===true;
-    imageAutomatic.checked=s.auto_image_zstd_level_enabled===true;
   }
-  if(!protection.checked)automatic.checked=imageAutomatic.checked=false;
+  if(!protection.checked)automatic.checked=false;
   $("manual-zstd-level").checked=!automatic.checked;
   $("manual-zstd-level").disabled=settingsSaving;
-  $("manual-image-zstd-level").checked=!imageAutomatic.checked;
-  $("manual-image-zstd-level").disabled=settingsSaving;
   budget.min=(s.packet_size_min_bytes||50001)/1000;budget.max=(s.packet_size_max_bytes||134217728)/1000;
   protection.disabled=settingsSaving;
-  budget.disabled=automatic.disabled=imageAutomatic.disabled=settingsSaving||!protection.checked;
+  budget.disabled=automatic.disabled=settingsSaving||!protection.checked;
   fillZstdLevel();
 }
 $("packet-size-protection").addEventListener("change",fillPacketProtection);
-for(const id of ["zstd-level-mode","image-zstd-level-mode"])$(id).addEventListener("change",fillPacketProtection);
+$("zstd-level-mode").addEventListener("change",fillPacketProtection);
 async function applyLinkAction(which) {
   linkRevision++;
   try {

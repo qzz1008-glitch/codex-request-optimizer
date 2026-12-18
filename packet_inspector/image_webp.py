@@ -8,6 +8,7 @@ from PIL import Image, ImageChops
 from .image_isolation import ImageIsolationFailure
 
 DEFAULT_DIRECT_BYTES = 100_000
+WEBP_MAX_SIDE = 16_383
 
 
 def _tiles(image, length, count, *, jitter=False):
@@ -159,7 +160,7 @@ def _reduce(rgb, original, mode, scale):
 
 
 def _encode(im, mode, scale, target, *, first):
-    size = tuple(max(1, min(16383, round(v * scale))) for v in im.size)
+    size = tuple(max(1, min(WEBP_MAX_SIDE, round(v * scale))) for v in im.size)
     out = im if size == im.size else im.resize(size, Image.Resampling.LANCZOS, reducing_gap=2.)
     lossy = mode.startswith("q")
     if lossy:
@@ -173,18 +174,24 @@ def _encode(im, mode, scale, target, *, first):
         if alpha is not None:
             out.putalpha(alpha)
     buf = io.BytesIO()
-    out.save(buf, format="WEBP", lossless=not lossy, quality=q if lossy else 75,
+    out.save(buf, format="WEBP", lossless=not lossy, exact=target is None, quality=q if lossy else 75,
              method=0 if lossy else 4 if mode == "raw" or mode.startswith("t") else 2)
     return buf.getvalue(), size, mode
 
 
-def compress(item, target):
-    """The hard limit applies to WebP bytes, before Base64 and request compression."""
+def compress(item, target=None):
+    """None means lossless only. A target limits WebP bytes before Base64 and HTTP encoding."""
+    if target is None:
+        if max(item.image.size) > WEBP_MAX_SIDE:
+            raise ImageIsolationFailure("image_dimensions_exceeded",
+                "图片边长超过 WebP 上限，请缩小图片或开启图片有损压缩。原请求未发送。", 413)
+        payload, size, _ = _encode(item.image, "raw", 1., None, first=True)
+        return payload, size, 1
     if type(target) is not int or target <= 0:
         raise ValueError("invalid image target")
     limit = target * 6 // 5
     mode, scale = _plan(item, target)
-    scale = min(scale, 16383 / max(item.image.size))
+    scale = min(scale, WEBP_MAX_SIDE / max(item.image.size))
     payload, size, mode = _encode(item.image, mode, scale, target, first=True)
     count = 1
     if len(payload) > limit:

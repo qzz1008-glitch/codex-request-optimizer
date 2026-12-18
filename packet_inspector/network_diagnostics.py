@@ -339,7 +339,7 @@ class NetworkDiagnostics:
                       "routes": destinations, "environment": selected_environment(self.proxies, self.proxy_mode),
                       "route_count": len(routes), "routes_truncated": len(routes) > len(destinations),
                       "settings": {k: settings.get(k) for k in ("zstd_level", "packet_size_protection_enabled", "budget_bytes",
-                                    "capacity_retry_enabled", "image_direct_limit_bytes")},
+                                    "capacity_retry_enabled", "image_lossy_compression_enabled", "image_direct_limit_bytes")},
                       "configuration_changed": bool((result or {}).get("changed")),
                       "provider_warnings": [{key: safe_text(item[key], limit=400)
                                              for key in ("file", "provider", "reason", "detail") if key in item}

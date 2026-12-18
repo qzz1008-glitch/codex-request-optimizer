@@ -1210,7 +1210,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
     --theme-choice-accent:HighlightText;forced-color-adjust:none;border-color:Highlight;box-shadow:none
   }
   #settings-dialog #ui-theme input:focus-visible+span{outline-color:Highlight}
-  #settings-dialog :is(#zstd-level-mode,#image-zstd-level-mode) input:checked+span{text-decoration:underline}
+  #settings-dialog #zstd-level-mode input:checked+span{text-decoration:underline}
 }
 #settings-dialog .entry-port-row input{inline-size:var(--settings-number-width);max-inline-size:100%}
 #settings-dialog .entry-port-status{min-inline-size:0;overflow-wrap:anywhere;text-align:end}

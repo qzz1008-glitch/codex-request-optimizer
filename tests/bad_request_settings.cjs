@@ -9,7 +9,7 @@ const root=path.join(__dirname,'../packet_inspector/ui'),read=name=>fs.readFileS
 const html=read('index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,'');
 const controls=source.slice(source.indexOf('function contextMessage('),source.indexOf('let updateStatus=null'));
 const protection=source.slice(source.indexOf('function fillPacketProtection()'),source.indexOf('async function applyLinkAction('));
-const compressionLevels=source.slice(source.indexOf('function fillZstdLevel()'),source.indexOf('function zstdLevelPickerTarget()'));
+const compressionLevels=source.slice(source.indexOf('function fillImageTarget()'),source.indexOf('function renderZstdLevelRows()'));
 const draft=source.slice(source.indexOf('function readSettingsDraft()'),source.indexOf('function setSettingsMessage('));
 const formats=source.slice(source.indexOf('const nf = '),source.indexOf('let workspaceView='));
 const storage=source.slice(source.indexOf('function renderStorageInfo()'),source.indexOf('function signed('));
@@ -27,8 +27,8 @@ async function run(){
     window.state={status:{
       bad_request_retry_enabled:false,bad_request_retry_supported:true,
       capacity_retry_supported:true,capacity_retry_mode:'native',capacity_retry_max_retries:15,capacity_retry_delay_seconds:30,
-      packet_size_protection_enabled:false,budget_bytes:1000000,auto_zstd_level_enabled:false,auto_image_zstd_level_enabled:false,
-      zstd_level:3,image_zstd_level:11,auto_image_zstd_level:6,
+      packet_size_protection_enabled:false,budget_bytes:1000000,auto_zstd_level_enabled:false,
+      zstd_level:3,image_lossy_compression_enabled:false,image_direct_limit_bytes:35000,
     }};
     window.contextSettings=null;window.contextCustomValues=new Map();
     window.renderRecordScope=()=>{};
@@ -38,7 +38,7 @@ async function run(){
   });
   await page.addScriptTag({content:[controls,protection,compressionLevels,draft,formats,storage].join('\n')});
   await page.evaluate(()=>{
-    fillBadRequestRetry();fillCapacityRetry();fillPacketProtection();
+    fillBadRequestRetry();fillCapacityRetry();fillPacketProtection();fillImageTarget();
     fillContextSettings({context_tokens:null,compact_tokens:220000,max_context_tokens:500000,model_defaults:[
       {model:'fixture',context_tokens:475000,compact_tokens:450000},
       {model:'partial',context_tokens:null,compact_tokens:12345},
@@ -109,71 +109,65 @@ async function run(){
   assert.equal(await settings.getByRole('switch',{includeHidden:true}).count(),8);
   assert.equal(await settings.getByRole('checkbox',{includeHidden:true}).count(),0);
   await go('compression');
-  const compressionMode=settings.getByRole('group',{name:'对话压缩'});
-  const imageMode=settings.getByRole('group',{name:'图片压缩'});
+  const compressionMode=settings.getByRole('group',{name:'请求压缩'});
   const manual=compressionMode.getByRole('radio',{name:'手动'});
   const automatic=compressionMode.getByRole('radio',{name:'自动'});
-  const imageManual=imageMode.getByRole('radio',{name:'手动'});
-  const imageAutomatic=imageMode.getByRole('radio',{name:'自动'});
+  const lossy=settings.getByRole('switch',{name:'图片有损压缩'});
+  const imageLimit=settings.getByRole('spinbutton',{name:'单图目标大小'});
   const sizeProtection=settings.locator('#packet-size-protection');
   const protectionRow=page.locator('.settings-nav [data-panel="request-protection-settings"]');
   const protectionBackground=()=>protectionRow.evaluate(row=>getComputedStyle(row).backgroundColor);
   const sizeRowDimensions=()=>protectionRow.evaluate(row=>[row.offsetWidth,row.offsetHeight]);
-  const dialogLevel=settings.locator('#zstd-level-open'),imageLevel=settings.locator('#image-zstd-level-open');
-  const compressionHints=settings.locator('#auto-zstd-level-hint,#image-zstd-level-hint');
-  for(const mode of [compressionMode,imageMode]){
-    assert.deepEqual(await mode.locator('label').allTextContents(),['自动','手动']);
-  }
+  const dialogLevel=settings.locator('#zstd-level-open');
+  const hint=settings.locator('#auto-zstd-level-hint');
+  assert.deepEqual(await compressionMode.locator('label').allTextContents(),['自动','手动']);
   assert.equal(await manual.isChecked(),true);
   assert.equal(await automatic.isDisabled(),true);
-  assert.equal(await imageManual.isChecked(),true);
-  assert.equal(await imageAutomatic.isDisabled(),true);
+  assert.equal(await lossy.isChecked(),false);
+  assert.equal(await imageLimit.isDisabled(),true);
+  await lossy.press('Space');
+  assert(await imageLimit.isEnabled(),'Lossy compression works independently of size protection');
+  await imageLimit.fill('75');
+  assert.equal(await page.evaluate(()=>readSettingsDraft().image_lossy_compression_enabled),true);
   const normalBackground=await protectionBackground(),normalSize=await sizeRowDimensions();
-  for(const id of ['auto-zstd-level','auto-image-zstd-level']){
-    await settings.locator(`label[for="${id}"]`).hover();
-    assert.notEqual(await protectionBackground(),normalBackground,'Hovering unavailable Auto highlights its prerequisite');
-    assert.deepEqual(await sizeRowDimensions(),normalSize,'The highlight preserves layout');
-    await page.mouse.move(1,1);
-    assert.equal(await protectionBackground(),normalBackground);
-  }
+  const autoLabel=settings.locator('label[for="auto-zstd-level"]');
+  await autoLabel.hover();
+  assert.notEqual(await protectionBackground(),normalBackground,'Hovering unavailable Auto highlights its prerequisite');
+  assert.deepEqual(await sizeRowDimensions(),normalSize,'The highlight preserves layout');
+  await page.mouse.move(1,1);
+  assert.equal(await protectionBackground(),normalBackground);
   await go('request-protection');
   await sizeProtection.check();
   await go('compression');
-  for(const id of ['auto-zstd-level','auto-image-zstd-level']){
-    await settings.locator(`label[for="${id}"]`).hover();
-    assert.equal(await protectionBackground(),normalBackground,'Enabled Auto does not highlight size protection');
-  }
+  await autoLabel.hover();
+  assert.equal(await protectionBackground(),normalBackground,'Enabled Auto does not highlight size protection');
   await manual.press('ArrowLeft');
   assert.equal(await automatic.isChecked(),true);
   assert.equal(await dialogLevel.isDisabled(),true);
-  assert.equal(await imageManual.isChecked(),true);
-  assert.equal(await imageLevel.isDisabled(),false);
-  assert.equal(await settings.locator('#image-zstd-level-value').textContent(),'11级');
   assert.equal(await page.evaluate(()=>readSettingsDraft().auto_zstd_level_enabled),true);
-  assert.equal(await page.evaluate(()=>readSettingsDraft().auto_image_zstd_level_enabled),false);
+  assert.equal(await hint.textContent(),'按大小保护上限动态调整 zstd 压缩策略');
+  assert.equal(await imageLimit.inputValue(),'75');
   await automatic.press('ArrowRight');
-  await imageManual.press('ArrowLeft');
   assert.equal(await manual.isChecked(),true);
-  assert.equal(await imageAutomatic.isChecked(),true);
   assert.equal(await dialogLevel.isDisabled(),false);
-  assert.equal(await imageLevel.isDisabled(),true);
-  assert.equal(await settings.locator('#image-zstd-level-value').textContent(),'6级');
-  assert.deepEqual(await compressionHints.allTextContents(),['手动选择 zstd 压缩等级','按大小保护上限动态调整图片 zstd 压缩策略']);
+  assert.equal(await hint.textContent(),'手动选择 zstd 压缩等级');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
-  assert.deepEqual(await compressionHints.allTextContents(),['Manually select a zstd compression level','Adjusts zstd compression for images based on the size protection limit']);
+  assert.equal(await hint.textContent(),'Manually select a zstd compression level');
+  assert.match(await settings.locator('#image-lossy-hint').textContent(),/lossless WebP.*120%/);
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
   assert.equal(await page.evaluate(()=>readSettingsDraft().auto_zstd_level_enabled),false);
-  assert.equal(await page.evaluate(()=>readSettingsDraft().auto_image_zstd_level_enabled),true);
   await manual.press('ArrowLeft');
-  assert.deepEqual(await compressionHints.allTextContents(),['按大小保护上限动态调整对话 zstd 压缩策略','按大小保护上限动态调整图片 zstd 压缩策略']);
   await go('request-protection');
   await sizeProtection.uncheck();
   await go('compression');
   assert.equal(await manual.isChecked(),true);
-  assert.equal(await imageManual.isChecked(),true);
-  assert.equal(await imageLevel.isDisabled(),false);
-  assert.equal(await settings.locator('#image-zstd-level-value').textContent(),'11级');
-  assert.deepEqual(await compressionHints.allTextContents(),Array(2).fill('手动选择 zstd 压缩等级。开启大小保护后可切换为自动'));
+  assert.equal(await lossy.isChecked(),true);
+  assert.equal(await imageLimit.inputValue(),'75');
+  assert.equal(await hint.textContent(),'手动选择 zstd 压缩等级。开启大小保护后可切换为自动');
+  await lossy.uncheck();
+  assert(await imageLimit.isDisabled());
+  assert.equal(await imageLimit.inputValue(),'35');
+  assert.deepEqual(await page.evaluate(()=>changedSettings()),[]);
   cases++;
   const interactive='input:not([type=hidden]),select,button,a[href],[tabindex]';
   assert.deepEqual(await settings.locator('.settings-row').locator(interactive).evaluateAll(nodes=>
@@ -189,7 +183,7 @@ async function run(){
         if(target.closest(selector))settingInteractions.push([event,target.id]);
       });
     }
-    for(const id of ['auto-zstd-level','zstd-level-open','image-zstd-level-open'])$(id).disabled=false;
+    for(const id of ['auto-zstd-level','zstd-level-open'])$(id).disabled=false;
   },interactive);
   const panels=await settings.locator(':scope > section').evaluateAll(nodes=>nodes.map(node=>node.id.replace(/-settings$/,'')));
   for(const panel of panels){
@@ -215,10 +209,10 @@ async function run(){
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});renderContextPlaceholders();settingsLanguage=language;settingsBaseline=readSettingsDraft();},language);
     const names=await settings.locator('.settings-key').allTextContents();
     assert.deepEqual(await settings.locator('.settings-subkey').allTextContents(),language==='zh'
-      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','窗口大小','触发用量','代理地址']
-      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Window size','Token threshold','Proxy address']);
+      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','单图目标大小','窗口大小','触发用量','代理地址']
+      :['Size limit','Retry count','Wait time','Retry count','Compression level','Target per image','Window size','Token threshold','Proxy address']);
     if(language==='zh'){
-      assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),[],'Every Chinese setting name has four characters');
+      assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),['图片有损压缩'],'Only the image compression switch uses the longer label');
     }else{
       assert.deepEqual(names.filter(name=>/\p{Script=Han}/u.test(name)),[],'Setting names are translated');
     }
@@ -255,9 +249,9 @@ async function run(){
       await page.setViewportSize({width,height:900});
       await go('compression');
       assert(await settings.locator('#compression-settings .settings-row').evaluateAll(groups=>groups.length===2&&groups.every(group=>{
-        const [mode,level]=[group.querySelector('fieldset'),group.querySelector('button')].map(node=>node.getBoundingClientRect());
+        const [mode,level]=[group.querySelector('fieldset,input[switch]'),group.querySelector('button,.settings-value-unit')].map(node=>node.getBoundingClientRect());
         return mode.bottom<level.top&&Math.abs(mode.right-level.right)<1;
-      })),`Compression levels follow their mode selectors at ${width}px in ${language}`);
+      })),`Compression controls align with their dependent fields at ${width}px in ${language}`);
       const hintOffsets=await measureAcrossPanels('.settings-caption > .settings-note:not([hidden])',notes=>
         notes.filter(note=>note.textContent.trim()).map(note=>{
           const text=document.createRange();
@@ -366,7 +360,7 @@ async function run(){
           &&Math.abs(box.right-suffix.right-border-parseFloat(style.paddingRight))<1;
         return {id,width,height,segmented,unitIsInside};
       }));
-      assert.equal(controls.filter(field=>'unitIsInside' in field).length,8);
+      assert.equal(controls.filter(field=>'unitIsInside' in field).length,9);
       for(const {id,width:controlWidth,height,segmented,unitIsInside} of controls){
         assert.equal(height,30,id+' matches the height of the other settings controls');
         if(width>=1120)assert.equal(controlWidth,segmented?140:96,id+' shares its control column width');
