@@ -930,19 +930,18 @@
     </div>
     <p id="context-defaults-message" class="muted help" data-feedback-inline hidden></p>
   </dialog>
-  <dialog id="webp-details-dialog" closedby="any" aria-labelledby="webp-details-title" aria-describedby="webp-details-note">
+  <dialog id="webp-details-dialog" closedby="any" aria-labelledby="webp-details-title">
     <div class="dialog-heading">
       <h2 id="webp-details-title">WebP 无损压缩效果</h2>
       <form method="dialog"><button type="submit" aria-label="关闭压缩效果" autofocus>✕</button></form>
     </div>
     <div id="webp-details-scroll" role="region" aria-labelledby="webp-details-title" tabindex="0">
       <table>
-        <caption class="sr-only">各类图片使用无损 WebP 后的平均节省比例</caption>
-        <thead><tr><th scope="col">图片类型</th><th scope="col">平均节省比例</th></tr></thead>
+        <caption class="sr-only">各类图片经 WebP 无损压缩后的平均压缩率</caption>
+        <thead><tr><th scope="col">图片类型</th><th scope="col">平均压缩率</th></tr></thead>
         <tbody id="webp-details-rows"></tbody>
       </table>
     </div>
-    <p id="webp-details-note" class="muted">实测 60 张模拟 PNG，每类在 720p、1080p 和 1440p 下各 5 张，按每张图片的节省比例取平均。</p>
   </dialog>
   <dialog id="zstd-level-dialog" aria-labelledby="zstd-level-title" aria-describedby="zstd-level-note">
     <div class="dialog-heading"><h2 id="zstd-level-title">选择压缩等级</h2><button id="zstd-level-close" type="button" aria-label="关闭等级选择">✕</button></div>

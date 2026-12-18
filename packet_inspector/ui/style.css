@@ -1433,12 +1433,12 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 }
 #webp-details-open svg{flex:none;color:var(--accent)}
 #webp-details-dialog{inline-size:min(420px,calc(100vw - 24px))}
-#webp-details-note{margin:0;font-size:calc(12rem / 14);line-height:1.55}
 #webp-details-scroll{
   container:webp-details / inline-size;font-variant-numeric:tabular-nums;
   & thead{background:var(--surface-subtle,#f6f8fb)}
   & thead th:first-child{inline-size:32%}
-  & thead th:last-child,& td{text-align:end}
+  & thead th:last-child{text-align:center}
+  & td{text-align:end}
   & tbody th{position:sticky;inset-inline-start:0;background:var(--panel);color:var(--ink)}
   & tbody :is(th,td){padding-block:10px;vertical-align:middle;border-bottom:1px solid var(--line-subtle,#edf0f5)}
   & tbody tr:last-child :is(th,td){border-bottom:0}

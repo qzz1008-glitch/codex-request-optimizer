@@ -274,11 +274,13 @@ async function run(){
       await settings.locator('#webp-details-open').click();
       assert.equal(await details.locator('h2').innerText(),language==='zh'?'WebP 无损压缩效果':'Lossless WebP results');
       assert.deepEqual(await details.locator('thead th[scope="col"]').allTextContents(),
-        language==='zh'?['图片类型','平均节省比例']:['Image type','Average savings']);
+        language==='zh'?['图片类型','平均压缩率']:['Image type','Average compression']);
       assert.deepEqual(await details.locator('tbody th[scope="row"]').allTextContents(),
         language==='zh'?['代码截图','数据表格','折线图','渐变纹理']:['Code','Data tables','Line charts','Textures']);
       assert.deepEqual(await details.locator('tbody td').allTextContents(),['83.2%','72.5%','51.5%','43.6%']);
-      assert.match(await details.locator('#webp-details-scroll + #webp-details-note').innerText(),/60.*720p.*1080p.*1440p/);
+      assert.equal(await details.locator('p').count(),0);
+      assert.equal(await details.getAttribute('aria-describedby'),null);
+      assert.equal(await details.locator('thead th').last().evaluate(th=>getComputedStyle(th).textAlign),'center');
       assert(await details.evaluate(node=>[node,node.querySelector('#webp-details-scroll'),...node.querySelectorAll('th,td')].every(
         part=>part.scrollWidth<=part.clientWidth+1)),language+' WebP results fit at '+width);
       assert.equal(await details.evaluate(node=>getComputedStyle(node).colorScheme),dark?'dark':'light');
