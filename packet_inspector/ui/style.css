@@ -804,9 +804,10 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   background:var(--soft);
 }
 .request-message[data-role="agent"]>.request-message-meta{color:var(--accent);overflow-wrap:anywhere}
+.request-event[data-added]>.request-event-heading{border-radius:6px}
 .request-message[data-reply]>.request-message-text,
-.request-event[data-reply]>.request-event-heading,
-.request-event[data-reply]>.request-tool-details{
+.request-event[data-added]>.request-event-heading,
+.request-event[data-added]>.request-tool-details{
   background:var(--surface-success,#eaf7f3);
   border-color:color-mix(in srgb,var(--line),var(--green) 22%);
 }
