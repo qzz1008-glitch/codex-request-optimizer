@@ -777,7 +777,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
 }
 .request-body-text>*+*{margin-block-start:8px}
 .request-body-text>.request-event+.request-event{margin-block-start:4px}
-.request-body-text>[data-kind="tool-call"]+[data-kind="tool-call"]{margin-block-start:0}
+.request-body-text>[data-kind="tool-call"]+[data-kind="tool-call"]:not([data-reply]){margin-block-start:0}
 .request-body-text>.request-message[data-role="user"]{margin-inline-start:auto;align-items:flex-end}
 .request-message-meta{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px;margin-block-end:3px;font-size:.9em}
 .request-message[data-role="user"]>.request-message-meta{justify-content:flex-end}
@@ -804,7 +804,14 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   background:var(--soft);
 }
 .request-message[data-role="agent"]>.request-message-meta{color:var(--accent);overflow-wrap:anywhere}
-.request-message[data-reply]>.request-message-text{
+.request-event[data-reply]>.request-event-heading{
+  padding-block:4px;
+  border:1px solid;
+  border-radius:7px;
+  color:var(--ink);
+}
+.request-message[data-reply]>.request-message-text,
+.request-event[data-reply]>.request-event-heading{
   background:var(--surface-success,#eaf7f3);
   border-color:color-mix(in srgb,var(--line),var(--green) 22%);
 }
@@ -842,6 +849,7 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
   white-space:nowrap;
   text-overflow:ellipsis;
 }
+.request-event[data-reply] .request-event-preview{white-space:normal}
 .request-event-heading>.request-message-time{
   flex:none;
   margin-inline-start:auto;

@@ -3902,22 +3902,21 @@ function renderRequestEntryTime(created) {
   return time;
 }
 function renderRequestTextEntry(entry) {
+  const expandable=Boolean(entry.parts?.length);
+  const row=el(expandable?"details":"div",entry.role?"request-message":"request-event");
+  if(entry.reply)row.dataset.reply="true";
   if(entry.role) {
-    const message=el("div","request-message");
-    message.dataset.role=entry.role;
-    if(entry.reply)message.dataset.reply="true";
+    row.dataset.role=entry.role;
     const meta=el("div","request-message-meta");
     meta.append(el("strong","request-message-author",requestEntryLabel(entry)),renderRequestEntryTime(entry.created));
-    message.append(meta);
-    if(entry.text)message.append(el("p","request-message-text",entry.text));
-    return message;
+    row.append(meta);
+    if(entry.text)row.append(el("p","request-message-text",entry.text));
+    return row;
   }
-  const expandable=Boolean(entry.parts?.length);
-  const event=el(expandable?"details":"div","request-event");
-  event.dataset.kind=entry.kind;
+  row.dataset.kind=entry.kind;
   const heading=el(expandable?"summary":"div","request-event-heading");
   heading.append(el("span","request-event-preview",entry.preview||entry.type),renderRequestEntryTime(entry.created));
-  event.append(heading);
+  row.append(heading);
   if(expandable) {
     const panel=el("div","request-tool-details");
     let previous=null;
@@ -3941,9 +3940,9 @@ function renderRequestTextEntry(entry) {
       }
       previous=part;
     }
-    event.append(panel);
+    row.append(panel);
   }
-  return event;
+  return row;
 }
 function scrollRequestTextOnFirstShow() {
   const view=requestBodyView;
@@ -3954,28 +3953,41 @@ function scrollRequestTextOnFirstShow() {
   root.scrollTop=root.scrollHeight;
   view.textScrollInitialized=true;
 }
-function requestReplyEntry(m) {
-  if(!m||m.details_evicted)return null;
+function requestReplyEntries(m) {
+  if(!m||m.details_evicted)return [];
   const summary=m.response_summary;
   const reply=m.response_detail??summary;
-  if(typeof reply?.text!=="string"||!reply.text.trim())return null;
-  const incomplete=["failed","cancelled","incomplete","interrupted"].includes(summary?.status);
   const created=Number.isFinite(m.created)&&Number.isFinite(m.duration_ms)?m.created+m.duration_ms/1000:null;
-  return {role:"assistant",reply:true,created,text:reply.text,
-    name:reply.text_truncated?t("已截断"):incomplete?t("未完成"):""};
+  const entries=[];
+  // The summary stores distinct tool names, not arguments or results from later requests.
+  const tools=Array.isArray(summary?.tools)?summary.tools.filter(name=>typeof name==="string"&&name.trim()):[];
+  for(const tool of tools) {
+    const label=Object.hasOwn(requestToolLabels,tool)&&requestToolLabels[tool];
+    entries.push({kind:"tool-call",label:t("工具调用"),name:label?t(label):tool,parts:[]});
+  }
+  if(summary?.tools_truncated) {
+    if(entries.length)entries.at(-1).name+=" · "+t("工具列表已截断");
+    else entries.push({kind:"tool-call",label:t("工具列表已截断"),parts:[]});
+  }
+  for(const entry of entries)entry.preview=requestEntryLabel(entry);
+  if(typeof reply?.text==="string"&&reply.text.trim()) {
+    const incomplete=["failed","cancelled","incomplete","interrupted"].includes(summary?.status);
+    entries.push({role:"assistant",text:reply.text,name:reply.text_truncated?t("已截断"):incomplete?t("未完成"):""});
+  }
+  return entries.map(entry=>({...entry,reply:true,created}));
 }
 function appendRequestReply(m) {
   const view=requestBodyView;
   if(!view?.messages||view.id!==m.id||view.id!==state.selected||view.messages.at(-1)?.reply)return;
-  const reply=requestReplyEntry(m);
-  if(!reply)return;
+  const entries=requestReplyEntries(m);
+  if(!entries.length)return;
   const root=$("request-body-text"),query=$("tree-query").value.trim();
   const follow=root.clientHeight>0&&!query&&root.scrollHeight-root.scrollTop-root.clientHeight<=3&&!hasTextSelectionWithin(root);
-  const node=renderRequestTextEntry(reply);
+  const nodes=entries.map(renderRequestTextEntry);
   // Leave selected text and expanded tool calls intact when the response finishes.
-  if(view.messages.length)root.append(node);
-  else root.replaceChildren(node);
-  view.messages.push(reply);
+  if(view.messages.length)root.append(...nodes);
+  else root.replaceChildren(...nodes);
+  view.messages.push(...entries);
   if(!requestBodyTextMode)return;
   view.output=null;
   setRequestBodyActions(view,true);
@@ -3988,8 +4000,7 @@ function setRequestBodyTextMode(enabled) {
   const showText=enabled&&available;
   if(showText&&!view.messages) {
     view.messages=requestTextMessages(view.body,view.sourceSizes);
-    const reply=state.detail?.id===view.id?requestReplyEntry(state.detail):null;
-    if(reply)view.messages.push(reply);
+    if(state.detail?.id===view.id)view.messages.push(...requestReplyEntries(state.detail));
     const fragment=document.createDocumentFragment();
     for(const entry of view.messages)fragment.append(renderRequestTextEntry(entry));
     if(!fragment.firstChild)fragment.append(el("p","muted",t("没有可显示的消息或活动。")));
