@@ -407,11 +407,12 @@ globalThis.InspectorRestartNotice = {
   },
   create({status, request, busy=()=>false, openLogs=()=>{}}) {
     const $=id=>document.getElementById(id), labels={connection:"Codex 接入",context_tokens:"窗口上限",
-      compact_tokens:"压缩阈值",capacity_retry:"容量重试",image_analysis_mode:"恢复原生图片查看",
+      compact_tokens:"压缩阈值",capacity_retry:"容量重试",image_analysis_mode:"图片解析工具",
       entry_port:"中转入口",sharing:"共享额度来源",storage_dir:"数据目录"};
     const notice=$("restart-notice"),badge=$("restart-notice-open");
     const dialog=$("settings-dialog");
     let ledger={revision:0,items:[]},scope="",details=null,working=false,error="",backendError="",renderKey="";
+    let imageRestartShown=false;
     function indicator(group) {
       const anchor=$(group+"-restart"),dot=$(group+"-restart-dot"),panel=$(group+"-restart-panel");
       const control=anchor.firstElementChild,title=$(group+"-restart-title"),body=title.nextElementSibling;
@@ -433,10 +434,12 @@ globalThis.InspectorRestartNotice = {
       }
       function show(){
         clearTimeout(timer);
-        if(dot.hidden||open()||document.querySelector("dialog[open]"))return;
+        if(dot.hidden||document.querySelector("dialog[open]"))return false;
+        if(open())return true;
         globalThis.InspectorConnectionControls?.hide();
         if(native)panel.showPopover({source:dot});
         else {panel.hidden=false;place();sync();}
+        return true;
       }
       if(native){
         panel.hidden=false;
@@ -466,7 +469,7 @@ globalThis.InspectorRestartNotice = {
       dot.addEventListener("focus",()=>{if(dot.matches(":focus-visible"))show();});
       control.addEventListener("click",hide);
       clear?.addEventListener("click",()=>acknowledge(group));
-      return (heading,description)=>{
+      function update(heading,description){
         const active=!!description;
         const label=active?heading:"";
         dot.hidden=!active;
@@ -482,9 +485,22 @@ globalThis.InspectorRestartNotice = {
         }
         if(open())place();
         if(group==="settings")renderSettingsIndicator(control,label);
-      };
+      }
+      return {update,show};
     }
     const connectionIndicator=indicator("connection"),settingsIndicator=indicator("settings");
+    function imageToolRestored() {
+      // A hot-reloaded UI can still be connected to a backend with the old mode selector.
+      const s=status();
+      return s&&!s.image_analysis_mode&&!s.image_migration_error&&
+        ledger.items.some(row=>row.group==="settings"&&row.key==="image_analysis_mode");
+    }
+    function offerImageRestart() {
+      if(imageRestartShown||document.hidden||document.body.dataset.desktopStartup||!imageToolRestored())return;
+      imageRestartShown=settingsIndicator.show();
+    }
+    document.addEventListener("visibilitychange",offerImageRestart);
+    document.addEventListener("close",offerImageRestart,true);
     function adopt(value) {
       if(value&&Array.isArray(value.items)&&Number.isInteger(value.revision)&&value.revision>=ledger.revision) {
         ledger={revision:value.revision,items:value.items.filter(row=>row&&Object.hasOwn(labels,row.key)&&row.target==="chatgpt")};
@@ -498,6 +514,7 @@ globalThis.InspectorRestartNotice = {
       const key=JSON.stringify([s.data_dir,s.profile?.config_path]);
       if(key!==scope) {
         scope=key;ledger={revision:0,items:[]};details=null;error="";backendError="";renderKey="";
+        imageRestartShown=false;
       }
       adopt(s.restart_notice);
     }
@@ -520,9 +537,10 @@ globalThis.InspectorRestartNotice = {
       const portPending=!!s?.entry_port?.pending,problems=InspectorRestartNotice.connectionProblems(s,details),warning=problems.length>0;
       const log=s?.active_log_dir||s?.log_dir||s?.data_dir||"";
       const failure=error||backendError,active=items.length>0||!!failure;
+      const restored=imageToolRestored();
       const pendingFields=new Set(items.map(row=>row.field||row.key));
       const nextKey=JSON.stringify([
-        ledger.revision,connectionItems,items,[...pendingFields],details,s?.provider_warnings,s?.profile?.active,
+        ledger.revision,connectionItems,items,restored,[...pendingFields],details,s?.provider_warnings,s?.profile?.active,
         s?.connection_resume,portPending,problems,log,failure,working,!!busy(),uiI18n.language
       ]);
       if(nextKey===renderKey)return;renderKey=nextKey;
@@ -531,13 +549,17 @@ globalThis.InspectorRestartNotice = {
         portPending?"先重启本软件，再重启 ChatGPT":
         both?"重启本软件与 ChatGPT 后生效":
         optimizer?"重启本软件后生效":
+        restored?"请完全退出并重新打开 ChatGPT":
         chatgpt?"部分配置将在重启 ChatGPT 后生效":"");
       const settingsLines=items.map(row=>{
         const target=both?" · "+(row.target==="optimizer"?t("本软件"):"ChatGPT"):"";
-        return "• "+pendingLabel(row)+target;
+        const label=restored&&row.key==="image_analysis_mode"?t("图片解析已改用 Codex 原生工具"):pendingLabel(row);
+        return "• "+label+target;
       });
-      connectionIndicator(t("ChatGPT 待重启"),connectionItems.map(pendingLabel).join(uiI18n.language==="en"?", ":"、"));
-      settingsIndicator(requirement,settingsLines.join("\n"));
+      connectionIndicator.update(t("ChatGPT 待重启"),connectionItems.map(pendingLabel).join(uiI18n.language==="en"?", ":"、"));
+      settingsIndicator.update(requirement,settingsLines.join("\n"));
+      if(restored)offerImageRestart();
+      else imageRestartShown=false;
       // Keep diagnostics accessible even when one or both restart dots are visible.
       badge.dataset.visible=String(warning||!!failure);badge.tabIndex=warning||failure?0:-1;
       badge.dataset.state=warning||failure?"error":"ready";
@@ -577,7 +599,7 @@ globalThis.InspectorRestartNotice = {
       badgeSizeObserver.observe(element);
     }
     globalThis.addEventListener("pagehide", () => badgeSizeObserver.disconnect(), {once:true});
-    return {ingest,adopt,connection,sharing,render,acknowledge};
+    return {ingest,adopt,connection,sharing,render,acknowledge,offerImageRestart};
   }
 };
 
@@ -5921,6 +5943,7 @@ async function initializePage() {
       if(progress)progress.hidden=true;
       delete document.body.dataset.desktopStartup;
       for(const control of controls)control.inert=false;
+      restartNotices.offerImageRestart();
     }
     finishPoll();
   }

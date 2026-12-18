@@ -402,8 +402,44 @@ async function run() {
   await page.evaluate(()=>$('settings-dialog').close());
   assert.deepEqual(await page.evaluate(()=>calls.map(call=>call[1].target)),['connection','settings']);cases++;
 
-  await load(page,{data_dir:'automatic-restart',connection_reload_required:true,restart_notice:{revision:1,auto_detect_supported:true,
-    items:[{key:'image_analysis_mode',target:'chatgpt',group:'settings',scope:''},{key:'wsl',target:'wsl',scope:'Ubuntu'}]}});
+  const imageMigration={revision:1,auto_detect_supported:true,
+    items:[{key:'image_analysis_mode',target:'chatgpt',group:'settings',scope:''},{key:'wsl',target:'wsl',scope:'Ubuntu'}]};
+  await load(page,{image_analysis_mode:'optimized',restart_notice:imageMigration});
+  assert(await settingsPanel.isHidden(),'a hot-reloaded UI must not announce restoration on an older backend');
+  await page.evaluate(()=>{delete statusData.image_analysis_mode;statusData.image_migration_error='deferred';notice.ingest();});
+  assert(await settingsPanel.isHidden(),'a deferred migration must not claim success');
+  await page.evaluate(()=>{$('settings-dialog').showModal();statusData.image_migration_error='';notice.ingest();});
+  assert(await settingsPanel.isHidden(),'a pending settings dialog takes priority');
+  await page.evaluate(()=>$('settings-dialog').close());
+  await settingsPanel.waitFor({state:'visible',timeout:2000});
+  await page.evaluate(()=>report());
+  assert(await settingsPanel.isHidden()&&await settingsDot.isHidden(),'automatic restart detection closes an open reminder');
+  cases++;
+
+  await load(page,{},true);
+  await page.evaluate(()=>{
+    document.body.dataset.desktopStartup='service';
+    report('image_analysis_mode');
+  });
+  assert(await settingsPanel.isHidden(),'the startup overlay must finish first');
+  await page.evaluate(()=>{
+    delete document.body.dataset.desktopStartup;
+    Object.defineProperty(document,'hidden',{value:true,configurable:true});
+    notice.offerImageRestart();
+  });
+  assert(await settingsPanel.isHidden(),'tray startup must wait for the home page to be visible');
+  await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+  assert(await settingsPanel.isVisible(),'the fallback popover opens when the app becomes visible');
+  cases++;
+
+  await load(page,{data_dir:'automatic-restart',connection_reload_required:true,restart_notice:imageMigration});
+  assert(await settingsPanel.isVisible(),'the home page shows the reason without a hover');
+  assert.match(await settingsPanel.innerText(),/请完全退出并重新打开 ChatGPT[\s\S]*图片解析已改用 Codex 原生工具/);
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>{notice.ingest();document.dispatchEvent(new Event('visibilitychange'));});
+  assert(await settingsPanel.isHidden()&&await settingsDot.isVisible(),'dismissing leaves the dot without prompting again');
+  assert.equal(await page.evaluate(()=>calls.length),0);
+  cases++;
   await page.locator('#settings-open').click();
   await go('request-protection');
   const footer=page.locator('#settings-dialog > .settings-footer');
@@ -415,8 +451,8 @@ async function run() {
       document.getElementById('settings-message').textContent=t('有未保存的修改');
     },language);
     assert.equal(await page.locator('[data-settings-field="image_analysis_mode"]').count(),0);
-    assert.equal(await settingsItems.textContent(),language==='zh'?'• 恢复原生图片查看':'• Restore native image viewing');
-    assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'?'部分配置将在重启 ChatGPT 后生效':'Settings pending a ChatGPT restart');
+    assert.equal(await settingsItems.textContent(),language==='zh'?'• 图片解析已改用 Codex 原生工具':'• Image analysis now uses the built-in Codex tool');
+    assert.equal(await page.locator('#restart-notice-title').textContent(),language==='zh'?'请完全退出并重新打开 ChatGPT':'Quit and reopen ChatGPT');
     assert.equal(await inlineConfirmation.textContent(),language==='zh'?'已重启':'Restarted');
     assert.equal(await inlineConfirmation.getAttribute('aria-label'),language==='zh'?'ChatGPT 已重启':'Restarted ChatGPT');
     assert.deepEqual(await pendingPanels(),[],'A one-time migration does not mark the live image target as pending');

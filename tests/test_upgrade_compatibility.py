@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+import time
 import tomllib
 import unittest
 from unittest.mock import patch
@@ -76,10 +77,16 @@ class ConfigurationUpgradeTests(unittest.TestCase):
             self.assertEqual(doc["tools"],{"web_search":False})
             self.assertNotIn("mcp_servers",doc)
             self.assertFalse(self.notices.snapshot()["items"])
-        self.assertTrue(any(row["key"]=="image_analysis_mode" for row in self.notices.snapshot()["items"]))
+        notice = candidate.restart_notices.snapshot()
+        self.assertEqual(notice["items"], [
+            {"key":"image_analysis_mode", "target":"chatgpt", "group":"settings", "scope":""}
+        ])
         self.assertEqual(len(list(self.root.glob("config.toml.inspector-backup-*"))),1)
+        with patch("packet_inspector.restart_notice.desktop_started_at_ns", return_value=time.time_ns()):
+            self.assertFalse(candidate.restart_notices.snapshot(port_pending=False, force_detection=True)["items"])
         with configuration_upgrade(self.data,self.config) as result:
             self.assertFalse(result["image_tools"]["changed"])
+        self.assertFalse(self.notices.snapshot()["items"])
         self.assertEqual(len(list(self.root.glob("config.toml.inspector-backup-*"))),1)
 
     def test_standby_reports_a_deferred_migration_without_editing_shared_files(self):
@@ -105,6 +112,7 @@ class ConfigurationUpgradeTests(unittest.TestCase):
         self.assertNotIn("isolated_vision",self.config.read_text())
         self.assertNotIn("view_image",self.config.read_text())
         self.assertNotIn("image_isolation_enabled",json.loads(self.settings.read_text()))
+        self.assertIn("image_analysis_mode", {row["key"] for row in server.restart_notices.snapshot()["items"]})
 
     def test_handover_failure_restores_exact_bytes(self):
         self.legacy()
@@ -141,6 +149,7 @@ class ConfigurationUpgradeTests(unittest.TestCase):
         with configuration_upgrade(self.data,self.config) as result:
             self.assertEqual(result["image_tools"]["state"],"deferred")
         self.assertEqual(self.state.read_bytes(),raw)
+        self.assertFalse(self.notices.snapshot()["items"])
 
     def test_cleanup_waits_for_restart_and_respects_file_ownership(self):
         self.legacy()
