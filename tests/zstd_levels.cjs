@@ -137,7 +137,7 @@ for(const label of ['原始请求＜1.5 MB','原始请求≥1.5 MB','手动','�
   assert(dictionary[label]);
 }
 assert(dictionary[autoHint]&&dictionary[manualHint]);
-for(const label of ['请求压缩','图片有损压缩']) {
+for(const label of ['请求压缩','图片压缩']) {
   assert(html.includes(`class="settings-key">${label}</span>`));
   assert(dictionary[label]);
 }

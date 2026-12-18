@@ -2153,6 +2153,33 @@ function fillImageTarget() {
   migration.textContent=t(s.image_migration_error||"");
 }
 $("image-lossy-compression").addEventListener("change",fillImageTarget);
+function openWebpDetails() {
+  const dialog=$("webp-details-dialog"),rows=$("webp-details-rows"),scroll=$("webp-details-scroll");
+  if(!$("settings-dialog").open||dialog.open)return;
+  // python -m scripts.benchmark_webp. Mean PNG KB, WebP KB and per-image savings (%).
+  const samples=[
+    ["代码截图",[181.4,35.1,80.6],[364.7,58.3,84.0],[605.0,90.2,85.1]],
+    ["数据表格",[83.8,22.0,73.7],[155.6,42.5,72.7],[236.6,68.8,70.9]],
+    ["折线图",[25.1,12.9,48.7],[41.0,20.2,50.8],[58.8,26.3,55.2]],
+    ["渐变纹理",[1439.5,810.7,43.7],[3249.2,1829.3,43.7],[5773.5,3271.8,43.3]]
+  ];
+  const headings=scroll.querySelectorAll("thead th");
+  rows.replaceChildren(...samples.map(([name,...sizes])=>{
+    const row=el("tr"),label=el("th","",t(name));
+    label.scope="row";row.append(label);
+    sizes.forEach(([original,webp,saved],index)=>{
+      const cell=el("td"),saving=el("div","webp-saving"),bar=el("meter");
+      cell.dataset.resolution=headings[index+1].textContent;
+      bar.max=100;bar.value=saved;bar.setAttribute("aria-hidden","true");
+      saving.append(bar,el("strong","",saved.toFixed(1)+"%"));
+      cell.append(saving,el("span","webp-sizes",original.toFixed(1)+" → "+webp.toFixed(1)));
+      row.append(cell);
+    });
+    return row;
+  }));
+  dialog.showModal();scroll.scrollTop=0;
+}
+$("webp-details-open").addEventListener("click",openWebpDetails);
 function fillZstdLevel() {
   const s=state.status,input=$("zstd-level");
   const selected=settingsEditing?Number(input.value):(s.zstd_level??3);
@@ -4634,6 +4661,7 @@ action("server-detect",()=>detectServers());
 $("settings-dialog").addEventListener("cancel",event=>{event.preventDefault();closeSettings();});
 $("settings-dialog").addEventListener("close",()=>{
   if(!$("settings-dialog").open){
+    if($("webp-details-dialog").open)$("webp-details-dialog").close();
     syncUpdatePolling();
     clearUpdateConfirmation();
     serverList?.request?.abort();serverList=null;

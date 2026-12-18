@@ -1410,26 +1410,69 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #image-preview-status{margin:0;color:var(--muted);font-size:13px;text-align:center;overflow-wrap:anywhere}
 /* Keep the screen-reader instructions inside the dialog. */
 #image-preview-gestures{inset-block-start:0;inset-inline-start:0}
-#context-defaults-dialog{
+:is(#context-defaults-dialog,#webp-details-dialog){
   inline-size:min(580px,calc(100vw - 32px));max-block-size:min(580px,calc(100dvh - 40px));
   padding:16px 20px;overflow:hidden
 }
-#context-defaults-dialog[open]{display:flex;flex-direction:column;gap:10px}
-#context-defaults-dialog:modal,#context-defaults-dialog::backdrop{overscroll-behavior:contain}
-#context-defaults-dialog::backdrop{overflow:hidden}
-#context-defaults-dialog .dialog-heading{flex:none;align-items:center;gap:12px}
-#context-defaults-title{margin:0;font-size:calc(18rem / 14);line-height:1.4}
-#context-defaults-dialog .dialog-heading button{min-inline-size:28px;min-block-size:28px;padding:0;border:0}
+:is(#context-defaults-dialog,#webp-details-dialog)[open]{display:flex;flex-direction:column;gap:10px}
+:is(#context-defaults-dialog,#webp-details-dialog):modal,:is(#context-defaults-dialog,#webp-details-dialog)::backdrop{overscroll-behavior:contain}
+:is(#context-defaults-dialog,#webp-details-dialog)::backdrop{overflow:hidden}
+:is(#context-defaults-dialog,#webp-details-dialog) .dialog-heading{flex:none;align-items:center;gap:12px}
+:is(#context-defaults-title,#webp-details-title){margin:0;font-size:calc(18rem / 14);line-height:1.4}
+:is(#context-defaults-dialog,#webp-details-dialog) .dialog-heading button{min-inline-size:28px;min-block-size:28px;padding:0;border:0}
 #context-defaults-message{margin:0;overflow-wrap:anywhere}
-#context-defaults-scroll{
+:is(#context-defaults-scroll,#webp-details-scroll){
   min-block-size:0;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:8px
 }
-#context-defaults-scroll table{table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:calc(13rem / 14)}
-#context-defaults-scroll thead{position:sticky;inset-block-start:0;z-index:1;background:var(--panel)}
+:is(#context-defaults-scroll,#webp-details-scroll) table{table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:calc(13rem / 14)}
+:is(#context-defaults-scroll,#webp-details-scroll) thead{position:sticky;inset-block-start:0;z-index:1;background:var(--panel)}
 #context-defaults-scroll thead th:first-child{inline-size:42%}
-#context-defaults-scroll :is(th,td){padding:7px 10px;overflow-wrap:anywhere;white-space:normal}
-#context-defaults-scroll tbody th{font-weight:500}
+:is(#context-defaults-scroll,#webp-details-scroll) :is(th,td){padding:7px 10px;overflow-wrap:anywhere;white-space:normal}
+:is(#context-defaults-scroll,#webp-details-scroll) tbody th{font-weight:500}
 #context-defaults-scroll .num{text-align:end;font-variant-numeric:tabular-nums}
+#settings-dialog #webp-details-open{
+  min-inline-size:var(--settings-number-width);gap:6px;padding-inline:var(--settings-control-inset);
+  justify-content:space-between;line-height:1.25;overflow-wrap:anywhere
+}
+#webp-details-open svg{flex:none;color:var(--accent)}
+#webp-details-dialog{inline-size:min(640px,calc(100vw - 24px))}
+#webp-details-note{margin:0;font-size:calc(12rem / 14);line-height:1.55}
+#webp-details-scroll{
+  container:webp-details / inline-size;font-variant-numeric:tabular-nums;
+  & thead{background:var(--surface-subtle,#f6f8fb)}
+  & thead th:first-child{inline-size:20%}
+  & thead th:not(:first-child),& td{text-align:center;white-space:nowrap}
+  & tbody th{position:sticky;inset-inline-start:0;background:var(--panel);color:var(--ink)}
+  & tbody :is(th,td){padding-block:12px;vertical-align:middle;border-bottom:1px solid var(--line-subtle,#edf0f5)}
+  & tbody tr:last-child :is(th,td){border-bottom:0}
+}
+.webp-saving{display:flex;align-items:center;justify-content:center;gap:8px}
+.webp-saving strong{font-weight:600}
+.webp-saving meter{
+  appearance:none;inline-size:52px;block-size:5px;border:0;border-radius:5px;overflow:hidden;
+  background:var(--line-subtle,#edf0f5)
+}
+.webp-saving meter::-webkit-meter-bar{background:transparent;border:0}
+.webp-saving meter::-webkit-meter-optimum-value{background:var(--accent);border-radius:5px}
+.webp-saving meter::-moz-meter-bar{background:var(--accent);border-radius:5px}
+.webp-sizes{display:block;margin-block-start:4px;color:var(--muted);font-size:calc(12rem / 14)}
+@container webp-details (max-width:540px){
+  #webp-details-scroll{
+    & table,& tbody,& tr{display:block}
+    & thead{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+    & tbody th{display:block;inset-block-start:0;z-index:1;padding-block:6px;background:var(--surface-subtle,#f6f8fb)}
+    & tbody td{
+      display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:2px 12px;
+      padding-block:7px;text-align:end
+    }
+    & tbody td::before{content:attr(data-resolution);text-align:start}
+    & .webp-sizes{margin:0;min-inline-size:16ch}
+  }
+}
+@container webp-details (max-width:375px){
+  #webp-details-scroll tbody td{grid-template-columns:1fr auto}
+  .webp-sizes{grid-column:1/-1}
+}
 #settings-dialog .record-limit-value{
   display:flex;align-items:center;gap:4px;inline-size:176px;max-inline-size:100%;
   font-variant-numeric:tabular-nums

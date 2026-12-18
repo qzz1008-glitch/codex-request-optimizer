@@ -112,8 +112,8 @@ async function run(){
   const compressionMode=settings.getByRole('group',{name:'请求压缩'});
   const manual=compressionMode.getByRole('radio',{name:'手动'});
   const automatic=compressionMode.getByRole('radio',{name:'自动'});
-  const lossy=settings.getByRole('switch',{name:'图片有损压缩'});
-  const imageLimit=settings.getByRole('spinbutton',{name:'单图大小上限'});
+  const lossy=settings.getByRole('switch',{name:'有损压缩'});
+  const imageLimit=settings.getByRole('spinbutton',{name:'大小阈值'});
   const sizeProtection=settings.locator('#packet-size-protection');
   const protectionRow=page.locator('.settings-nav [data-panel="request-protection-settings"]');
   const protectionBackground=()=>protectionRow.evaluate(row=>getComputedStyle(row).backgroundColor);
@@ -125,6 +125,17 @@ async function run(){
   assert.equal(await automatic.isDisabled(),true);
   assert.equal(await lossy.isChecked(),false);
   assert.equal(await imageLimit.isDisabled(),true);
+  const webp=settings.getByRole('button',{name:'WebP 压缩'}),details=page.locator('#webp-details-dialog');
+  assert.equal(await settings.getByRole('group',{name:'图片压缩'}).getByRole('radio').count(),0);
+  assert.match(await settings.locator('#image-lossy-hint').innerText(),/固定使用 WebP 无损压缩/);
+  await webp.press('Enter');
+  assert(await details.isVisible());
+  assert.equal(await details.locator('button').count(),1);
+  assert.equal(await details.locator('input,select').count(),0);
+  await page.keyboard.press('Escape');
+  assert(await details.isHidden());
+  assert(await webp.evaluate(el=>el===document.activeElement));
+  assert(await imageLimit.isDisabled());
   await lossy.press('Space');
   assert(await imageLimit.isEnabled(),'Lossy compression works independently of size protection');
   await imageLimit.fill('75');
@@ -147,13 +158,17 @@ async function run(){
   assert.equal(await page.evaluate(()=>readSettingsDraft().auto_zstd_level_enabled),true);
   assert.equal(await hint.textContent(),'按大小保护上限动态调整 zstd 压缩策略');
   assert.equal(await imageLimit.inputValue(),'75');
+  const unsaved=await page.evaluate(()=>readSettingsDraft());
+  await webp.click();
+  await details.getByRole('button',{name:'关闭压缩效果'}).click();
+  assert.deepEqual(await page.evaluate(()=>readSettingsDraft()),unsaved,'Inspecting WebP savings preserves edits');
   await automatic.press('ArrowRight');
   assert.equal(await manual.isChecked(),true);
   assert.equal(await dialogLevel.isDisabled(),false);
   assert.equal(await hint.textContent(),'手动选择 zstd 压缩等级');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
   assert.equal(await hint.textContent(),'Manually select a zstd compression level');
-  assert.match(await settings.locator('#image-lossy-hint').textContent(),/Limits each chat image.*lossless WebP/);
+  assert.match(await settings.locator('#image-lossy-hint').textContent(),/lossless WebP.*limits each image/);
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
   assert.equal(await page.evaluate(()=>readSettingsDraft().auto_zstd_level_enabled),false);
   await manual.press('ArrowLeft');
@@ -209,10 +224,10 @@ async function run(){
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});renderContextPlaceholders();settingsLanguage=language;settingsBaseline=readSettingsDraft();},language);
     const names=await settings.locator('.settings-key').allTextContents();
     assert.deepEqual(await settings.locator('.settings-subkey').allTextContents(),language==='zh'
-      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','单图大小上限','窗口大小','触发用量','代理地址']
-      :['Size limit','Retry count','Wait time','Retry count','Compression level','Per-image limit','Window size','Token threshold','Proxy address']);
+      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','有损压缩','大小阈值','窗口大小','触发用量','代理地址']
+      :['Size limit','Retry count','Wait time','Retry count','Compression level','Lossy compression','Size threshold','Window size','Token threshold','Proxy address']);
     if(language==='zh'){
-      assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),['图片有损压缩'],'Only the image compression switch uses the longer label');
+      assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),[],'Settings keep four-character titles');
     }else{
       assert.deepEqual(names.filter(name=>/\p{Script=Han}/u.test(name)),[],'Setting names are translated');
     }
@@ -249,9 +264,33 @@ async function run(){
       await page.setViewportSize({width,height:900});
       await go('compression');
       assert(await settings.locator('#compression-settings .settings-row').evaluateAll(groups=>groups.length===2&&groups.every(group=>{
-        const [mode,level]=[group.querySelector('fieldset,input[switch]'),group.querySelector('button,.settings-value-unit')].map(node=>node.getBoundingClientRect());
-        return mode.bottom<level.top&&Math.abs(mode.right-level.right)<1;
+        const [primary,...items]=[...group.querySelectorAll('.settings-controls')].map(node=>node.getBoundingClientRect());
+        return items.length===(group.id==='image-compression-row'?2:1)&&items.every((item,i)=>
+          (i?items[i-1]:primary).bottom<item.top&&Math.abs(primary.right-item.right)<1);
       })),`Compression controls align with their dependent fields at ${width}px in ${language}`);
+      const dark=width===540||width===1120;
+      const scheme=page.locator('meta[name="color-scheme"]');
+      await scheme.evaluate((meta,dark)=>{meta.content=dark?'dark':'light';},dark);
+      await settings.locator('#webp-details-open').click();
+      assert.equal(await details.locator('h2').innerText(),language==='zh'?'WebP 无损压缩效果':'Lossless WebP results');
+      assert.equal(await details.locator('tbody th').first().innerText(),language==='zh'?'代码截图':'Code');
+      assert.equal(await details.locator('tbody td').count(),12);
+      assert.equal(await details.locator('tbody td strong').nth(1).innerText(),'84.0%');
+      assert.equal(await details.locator('tbody td .webp-sizes').nth(1).innerText(),'364.7 → 58.3');
+      assert(await details.evaluate(node=>[node,node.querySelector('#webp-details-scroll'),...node.querySelectorAll('td')].every(
+        part=>part.scrollWidth<=part.clientWidth+1)),language+' WebP results fit at '+width);
+      assert.equal(await details.evaluate(node=>getComputedStyle(node).colorScheme),dark?'dark':'light');
+      assert(await details.evaluate(node=>{
+        const cells=[...node.querySelectorAll('td')],styles=getComputedStyle(node);
+        return cells.every(cell=>{
+          const bar=cell.querySelector('meter');
+          return Math.abs(bar.value-parseFloat(cell.querySelector('strong').textContent))<.01&&
+            bar.clientWidth>0&&getComputedStyle(cell.querySelector('.webp-sizes')).color!==styles.backgroundColor;
+        });
+      }),'Savings and sizes remain legible in both themes');
+      await details.locator('button').click();
+      await scheme.evaluate(meta=>{meta.content='light';});
+      cases++;
       const hintOffsets=await measureAcrossPanels('.settings-caption > .settings-note:not([hidden])',notes=>
         notes.filter(note=>note.textContent.trim()).map(note=>{
           const text=document.createRange();
@@ -264,12 +303,12 @@ async function run(){
         const names=caption.getBoundingClientRect(),values=controls.getBoundingClientRect();
         const label=key.getBoundingClientRect(),hint=row.querySelector('.settings-note:not([hidden])')?.getBoundingClientRect();
         const centered=(a,b)=>Math.abs((a.top+a.bottom)-(b.top+b.bottom))<2;
-        const primary=controls.querySelector('input[switch],.settings-value-unit,.image-mode-pills,.language-toggle,input[type=number]');
+        const primary=controls.querySelector('input[switch],.settings-value-unit,.image-mode-pills,.language-toggle,input[type=number],#webp-details-open');
         const hasDivider=node=>getComputedStyle(node,'::before').height==='1px';
         const divider=hasDivider(row)||(row===row.parentElement.firstElementChild&&hasDivider(row.parentElement));
         const subrows=[...row.querySelectorAll('.settings-subrow')].map((sub,i,siblings)=>{
           const text=sub.querySelector('.settings-subkey').getBoundingClientRect();
-          const field=sub.querySelector('.settings-value-unit,button').getBoundingClientRect();
+          const field=sub.querySelector('.settings-value-unit,.settings-switch,button').getBoundingClientRect();
           const rule=getComputedStyle(sub,'::before'),box=sub.getBoundingClientRect();
           const above=i?box.top-siblings[i-1].getBoundingClientRect().bottom:-parseFloat(rule.top)-parseFloat(rule.borderTopWidth);
           const next=nodes[index+1];
