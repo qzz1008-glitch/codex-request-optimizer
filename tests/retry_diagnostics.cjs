@@ -233,7 +233,7 @@ assert.deepEqual(basicFacts(),{'模型':'example','结果':'完成 · HTTP 200',
 assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','2,806.1 KB','↓ 66.0%','954.7 KB']);
 assert.equal(forwardingPart('forwarding-parts'),undefined);
 assert.equal(compressionMethod(),'zstd · 16 级');
-assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','1,932.0 KB','↓ 50.6%','954.7 KB']);
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['整包压缩','1,932.0 KB','↓ 50.6%','954.7 KB']);
 assert.deepEqual(overviewTitles(),['基本信息','转发处理','请求保护']);
 const list=rendered.children[0].children[1];
 assert.equal(list.tag,'dl');
@@ -255,7 +255,7 @@ assert.equal(summary.children[1].dataset.hint,'1,032.489 KB');
 assert.equal(summary.children[3].dataset.hint,'40.886 KB');
 assert.deepEqual(comparisonRows(),[['图 1','551.4 KB','↓ 97.6%','13.0 KB','对比视图'],['图 2','481.1 KB','↓ 94.2%','27.9 KB','对比视图']]);
 const zstd=forwardingPart('forwarding-transport').children[0];
-assert.deepEqual(sizeRow(zstd),['普通压缩','1,802.4 KB','↓ 46.5%','965.1 KB']);
+assert.deepEqual(sizeRow(zstd),['整包压缩','1,802.4 KB','↓ 46.5%','965.1 KB']);
 assert.equal(forwardingPart('forwarding-percent',zstd).dataset.hint,'-837.267 KB');
 assert.equal(zstd.children[1].dataset.hint,'1,802.35 KB');
 assert.deepEqual(descendants(forwardingPart('forwarding-table')).filter(n=>n.className==='forwarding-method').map(n=>n.text),
@@ -300,10 +300,10 @@ const resizedAndCompacted={decoded_bytes:2000000,inline_image_bytes:800000,image
   transport_content_encoding:'zstd',transport_input_bytes:1200000,transport_wire_bytes:600000,
   outbound_wire_bytes:100000,overflow_original_wire_bytes:600000,overflow_cache_hit:true};
 context.renderHeaders(resizedAndCompacted);
-assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','1,200.0 KB','↓ 50.0%','600.0 KB'],
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['整包压缩','1,200.0 KB','↓ 50.0%','600.0 KB'],
   'Use only the measured transport stage');
 context.renderHeaders({...resizedAndCompacted,transport_input_bytes:undefined});
-assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','—','—','600.0 KB'],
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['整包压缩','—','—','600.0 KB'],
   'A resize with no before-size cannot use the original request size');
 context.renderHeaders({relay_content_encoding:'zstd'});
 assert.equal(compressionMethod(),'zstd','A missing level must not hide a known compression method');

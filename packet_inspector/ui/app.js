@@ -3562,7 +3562,7 @@ function requestForwardingPanel(m) {
     // Image rewriting changes the input. Only an unmodified request can use its original size.
     const before=measured(m.transport_input_bytes)?m.transport_input_bytes:m.image_upload_optimized?null:original;
     const group=el("tbody","forwarding-transport");
-    group.append(forwardingRow(t("普通压缩"),before,compressed,{method:compression}));
+    group.append(forwardingRow(t("整包压缩"),before,compressed,{method:compression}));
     table.append(group);
   }
   section.append(table);

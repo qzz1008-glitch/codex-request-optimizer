@@ -100,6 +100,7 @@ async function run(){
         titleGap:tableBox.top-section.querySelector('h2').getBoundingClientRect().bottom,
         factsGap:referenceRow.top-tableBox.bottom,
         formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.textContent),
+        compressionLabel:section.querySelector('.forwarding-transport th').textContent,
         encoding:section.querySelector('.forwarding-transport .forwarding-method').textContent,
         headings:Array.from(table.tHead.rows[0].cells,cell=>cell.innerText.trim())};
     };
@@ -122,6 +123,7 @@ async function run(){
       assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
     }
     assert.deepEqual(layout.formats,['PNG','WebP']);
+    assert.equal(layout.compressionLabel,lang==='en'?'Body compression':'整包压缩');
     assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
     assert.deepEqual(layout.headings,lang==='en'?['','Before','','After']:['','处理前','','处理后']);
     assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Percentage change',null]:['字段',null,'变化百分比',null]);
