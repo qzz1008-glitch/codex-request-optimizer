@@ -66,7 +66,7 @@ for(const fields of [{image_paths:['C:\\image.png']},
   {upstream_usage:{input_tokens:123},reported_usage:{input_tokens:500000}},
   {configured_retry_delay_ms:30000},{upstream_retry_delay_ms:355000},{overflow_round_sizes:[300000,200000,null]},
   {overflow_round_durations_ms:[2300]},{overflow_round_started_ms:1700000000000},
-  {inline_image_bytes:123},{transport_input_bytes:1000},{transport_wire_bytes:500},
+  {decoded_bytes:345},{inline_image_bytes:123},{transport_input_bytes:1000},{transport_wire_bytes:500},
   {overflow_cache_hit:true,relay_wire_bytes:1000},{image_upload_before_bytes:1200000},{image_upload_images:[{width:1600,height:900}]}])
   assert.notEqual(context.packetDetailVersion({...waitingPacket,...fields}),context.packetDetailVersion(waitingPacket),
     'Protection details must refresh even if request status has not changed');
@@ -96,8 +96,17 @@ function overviewTitles(){return rendered.children.map(section=>{
 });}
 function basicFacts(){return fields(rendered.children[0]);}
 function forwardedFacts(){return fields(rendered.children[1]);}
+function forwardingPart(cls,root=rendered.children[1]){return descendants(root).find(node=>node.className===cls);}
+function compressionMethod(){
+  const transport=forwardingPart('forwarding-transport');
+  return transport&&forwardingPart('forwarding-method',transport)?.text;
+}
+function sizeRow(row){
+  const [label,before,ratio,after]=row.children;
+  return [label.text,before.children[0].lastChild.text,ratio.children[0].children[0].text,after.children[0].lastChild.text];
+}
 function comparisonRows(){return descendants(rendered.children[1]).filter(child=>child.className==='image-comparison-row')
-  .map(row=>row.children.map(cell=>cell.tag==='button'?cell.dataset.hint:cell.text));}
+  .map(row=>[...sizeRow(row),forwardingPart('image-compare-button',row).dataset.hint]);}
 function protectionFacts(){return Object.fromEntries(headings().map(row=>[row.label,row.value]));}
 const mechanisms=['predictive','overflow','retry'];
 for(let mask=0;mask<2**mechanisms.length;mask++) {
@@ -174,14 +183,14 @@ const interrupted={source:'live',state:'relay_error',status:200,
   overflow_compaction_calls:1,overflow_original_wire_bytes:1004951,
   usage_override_request_bytes:1004951,usage_override_trigger_bytes:950000};
 context.renderHeaders(interrupted);
-assert.equal(forwardedFacts()['请求压缩'],'-');
+assert.equal(forwardingPart('forwarding-transport'),undefined);
 assert.equal(protectionFacts()['大小预测'],'—');
 assert.equal(protectionFacts()['超限压缩'],'✓');
 assert.deepEqual(roundFacts(),[],'A missing original result cannot prove that a round completed');
 context.renderHeaders({...interrupted,transport_content_encoding:'zstd',transport_zstd_level:17});
-assert.equal(forwardedFacts()['请求压缩'],'zstd · 17 级');
+assert.equal(compressionMethod(),'zstd · 17 级');
 context.renderHeaders({...interrupted,transport_content_encoding:'zstd',transport_zstd_level:22});
-assert.equal(forwardedFacts()['请求压缩'],'zstd · 22 级');
+assert.equal(compressionMethod(),'zstd · 22 级');
 context.renderHeaders({...interrupted,state:'streaming'});
 assert.equal(protectionFacts()['大小预测'],'—');
 context.renderHeaders({...interrupted,state:'complete',usage_override_applied:true,
@@ -205,51 +214,81 @@ context.renderHeaders({...interrupted,state:'complete',usage_override_applied:fa
 assert.equal(protectionFacts()['大小预测'],'—');
 assert.equal(details('predictive'),undefined);
 context.renderHeaders({source:'live',relay_content_encoding:'zstd',relay_zstd_level:1});
-assert.equal(forwardedFacts()['请求压缩'],'zstd · 1 级');
+assert.equal(compressionMethod(),'zstd · 1 级');
 assert.equal(forwardedFacts()['文本压缩'],undefined);
 assert.equal(forwardedFacts()['压缩方式'],undefined);
 assert.equal(forwardedFacts()['压缩等级'],undefined);
 for(const meta of [{},{relay_zstd_level:1}]) {
   context.renderHeaders(meta);
-  assert.equal(forwardedFacts()['请求压缩'],'-','Missing encoding must remain unknown');
+  assert.equal(forwardingPart('forwarding-transport'),undefined,'Missing encoding must remain unknown');
 }
 context.renderHeaders({relay_content_encoding:'identity',relay_zstd_level:1});
-assert.equal(forwardedFacts()['请求压缩'],'-');
+assert.equal(forwardingPart('forwarding-transport'),undefined);
 context.renderHeaders({relay_content_encoding:'gzip'});
-assert.equal(forwardedFacts()['请求压缩'],'gzip');
+assert.equal(compressionMethod(),'gzip');
 const historicalImageRequest={source:'live',model:'example',state:'complete',status:200,duration_ms:1300,response_summary:{status:'completed'},
   decoded_bytes:2806092,transport_input_bytes:1931967,inline_image_bytes:874125,
   transport_content_encoding:'zstd',transport_zstd_level:16,overflow_original_wire_bytes:954743};
 context.renderHeaders(historicalImageRequest);
 assert.deepEqual(basicFacts(),{'模型':'example','结果':'完成 · HTTP 200','总耗时':'1.3 秒'});
-assert.deepEqual(Object.entries(forwardedFacts()),[
-  ['原始请求','2806092'],['转发请求','954743'],['请求压缩','zstd · 16 级'],['压缩比例','49.4%'],['图片大小','874125']]);
+assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','2.81 MB','34.0%','954.7 KB']);
+assert.deepEqual(forwardingPart('forwarding-parts').children.map(row=>[row.children[0].text,row.children[1].dataset.hint]),
+  [['普通内容','1931967'],['内嵌图片','874125']]);
+assert.equal(compressionMethod(),'zstd · 16 级');
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','1.93 MB','49.4%','954.7 KB']);
 assert.deepEqual(overviewTitles(),['基本信息','转发处理','请求保护']);
-for(const section of rendered.children.slice(0,2)) {
-  const list=section.children[1];
-  assert.equal(list.tag,'dl');
-  assert(list.children.every(row=>row.children[0].tag==='dt'&&row.children[1].tag==='dd'));
-}
+const list=rendered.children[0].children[1];
+assert.equal(list.tag,'dl');
+assert(list.children.every(row=>row.children[0].tag==='dt'&&row.children[1].tag==='dd'));
+assert.equal(forwardingPart('forwarding-table').tag,'table');
+// The original JSON, both image files and the input to zstd have different byte counts.
+const twoImages={source:'live',decoded_bytes:3124488,inline_image_bytes:1376700,transport_content_encoding:'zstd',
+  transport_zstd_level:16,transport_input_bytes:1802350,transport_wire_bytes:965083,image_upload_optimized:true,
+  image_upload_images:[{original_bytes:551366,bytes:13032,original_format:'PNG',format:'WEBP'},
+                       {original_bytes:481123,bytes:27854,original_format:'PNG',format:'WEBP'}]};
+context.renderHeaders(twoImages);
+assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','3.12 MB','30.9%','965.1 KB']);
+assert.equal(forwardingPart('forwarding-change smaller').lastChild.text,'69.1%');
+assert.deepEqual(forwardingPart('forwarding-parts').children.map(row=>row.children[1].dataset.hint),['1747788','1376700']);
+const summary=forwardingPart('forwarding-images').children[0];
+assert.deepEqual(sizeRow(summary),['图片转换','1.03 MB','4.0%','40.9 KB']);
+assert.equal(summary.children[1].dataset.hint,'1032489');
+assert.equal(summary.children[3].dataset.hint,'40886');
+assert.deepEqual(comparisonRows(),[['图 1','551.4 KB','2.4%','13.0 KB','对比视图'],['图 2','481.1 KB','5.8%','27.9 KB','对比视图']]);
+const zstd=forwardingPart('forwarding-transport').children[0];
+assert.deepEqual(sizeRow(zstd),['普通压缩','1.80 MB','53.5%','965.1 KB']);
+assert.equal(zstd.children[1].dataset.hint,'1802350');
+assert.deepEqual(descendants(forwardingPart('forwarding-table')).filter(n=>n.className==='forwarding-method').map(n=>n.text),
+  ['PNG','WebP','PNG','WebP','zstd · 16 级']);
+context.renderHeaders({...twoImages,image_upload_images:[null,twoImages.image_upload_images[1]]});
+assert.equal(forwardingPart('image-comparison-row').dataset.renderKey,'image:1');
+assert.deepEqual(sizeRow(forwardingPart('forwarding-images').children[0]),['图片转换','—','—','—'],'Never show a partial sum');
+context.renderHeaders({decoded_bytes:500,outbound_wire_bytes:530,relay_content_encoding:'identity'});
+assert.equal(forwardingPart('forwarding-change larger').lastChild.text,'6.0%');
+assert.equal(forwardingPart('forwarding-images'),undefined);
+assert.equal(forwardingPart('forwarding-parts'),undefined);
+assert.equal(forwardingPart('forwarding-transport'),undefined);
 context.renderHeaders({source:'history',details_evicted:true,state:'relay_error',network_error:{message:'Test network failure'}});
 assert.equal(basicFacts()['数据来源'],'历史重建（大小为估算）');
 assert.equal(basicFacts()['请求详情'],'已回收');
 assert.equal(basicFacts()['错误原因'],'Test network failure');
 assert.equal(forwardedFacts()['错误原因'],undefined);
 context.renderHeaders({...historicalImageRequest,transport_content_encoding:'identity'});
-assert.equal(forwardedFacts()['请求压缩'],'-');
-assert.equal(forwardedFacts()['压缩比例'],undefined,'Image-to-path size changes alone do not qualify as compression');
+assert.equal(forwardingPart('forwarding-transport'),undefined,'Image-to-path size changes alone do not qualify as compression');
 const resizedAndCompacted={decoded_bytes:2000000,inline_image_bytes:800000,image_upload_optimized:true,
   transport_content_encoding:'zstd',transport_input_bytes:1200000,transport_wire_bytes:600000,
   outbound_wire_bytes:100000,overflow_original_wire_bytes:600000,overflow_cache_hit:true};
 context.renderHeaders(resizedAndCompacted);
-assert.equal(forwardedFacts()['图片大小'],'800000');
-assert.equal(forwardedFacts()['压缩比例'],'50.0%','Use only the measured transport stage');
+assert.equal(forwardingPart('forwarding-parts').children[1].children[1].dataset.hint,'800000');
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','1.20 MB','50.0%','600.0 KB'],
+  'Use only the measured transport stage');
 context.renderHeaders({...resizedAndCompacted,transport_input_bytes:undefined});
-assert.equal(forwardedFacts()['压缩比例'],undefined,'A resize with no before-size cannot use the original request size');
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','—','—','600.0 KB'],
+  'A resize with no before-size cannot use the original request size');
 context.renderHeaders({relay_content_encoding:'zstd'});
-assert.equal(forwardedFacts()['请求压缩'],'zstd','A missing level must not hide a known compression method');
+assert.equal(compressionMethod(),'zstd','A missing level must not hide a known compression method');
 context.renderHeaders({...interrupted,overflow_compaction_calls:0,overflow_cache_hit:true});
-assert.equal(forwardedFacts()['请求压缩'],'-');
+assert.equal(forwardingPart('forwarding-transport'),undefined);
 context.renderHeaders({source:'live',relay_error:'overflow_invalid_json',overflow_original_wire_bytes:1234567});
 assert.equal(protectionFacts()['超限压缩'],'✓');
 assert.deepEqual(roundFacts(),[]);
@@ -333,15 +372,15 @@ context.renderHeaders({source:'live',image_upload_optimized:true,image_upload_be
 assert.equal(protectionFacts()['缩图保护'],undefined);
 assert.equal(details('resize'),undefined);
 assert.equal(rendered.children.length,3,'Resolution details belong inside forwarding, without a separate card');
-assert.deepEqual(comparisonRows(),[['图1','2560×1440','→','1600×900','对比视图'],['编辑蒙版','1000×1000','→','800×800','对比视图']]);
-assert.equal(descendants(rendered).some(child=>child.tag==='h4'),false,'Image compression belongs in a fact row');
+assert.deepEqual(comparisonRows(),[['图 1','2560×1440','—','1600×900','对比视图'],['编辑蒙版','1000×1000','—','800×800','对比视图']]);
+assert.deepEqual(sizeRow(forwardingPart('forwarding-images').children[0]),['图片转换','—','—','—']);
 context.renderHeaders({source:'live',image_upload_optimized:true});
-assert.equal(forwardedFacts()['图片压缩'],undefined,'Missing resolutions must not add an empty row');
+assert.equal(forwardingPart('forwarding-images'),undefined,'Missing resolutions must not add an empty row');
 context.renderHeaders({image_upload_optimized:true,image_upload_images:[null,{},
   {original_width:2560,original_height:1440,width:0,height:900}]});
-assert.equal(forwardedFacts()['图片压缩'],undefined,'Invalid dimensions must not be shown');
+assert.equal(forwardingPart('forwarding-images'),undefined,'Invalid dimensions must not be shown');
 context.renderHeaders({source:'live',image_upload_optimized:false,image_upload_images:[{original_width:2560,original_height:1440,width:2560,height:1440}]});
-assert.equal(forwardedFacts()['图片压缩'],undefined,'Unmodified images must not show an image compression row');
+assert.equal(forwardingPart('forwarding-images'),undefined,'Unmodified images must not show an image compression row');
 // Direct WebP viewing is independent of request-size protection.
 const direct={image_direct_count:1,image_direct_bytes:50000,image_upload_optimized:true,
   image_upload_images:[{bytes:50000,original_bytes:100000}]};
@@ -350,7 +389,7 @@ for(const cached of [true,false]) {
   assert.equal(context.renderProtectionMarkers(context.packetProtection(meta)),null);
   context.renderHeaders({source:'live',...meta});
   assert.equal(forwardedFacts()['直传图片'],undefined);
-  assert.deepEqual(comparisonRows(),[['图1','100.0 KB','→','50.0 KB','对比视图']]);
+  assert.deepEqual(comparisonRows(),[['图 1','100.0 KB','50.0%','50.0 KB','对比视图']]);
   assert.deepEqual(Array.from(headings(),row=>row.label),labels);
 }
 context.state.status.packet_size_protection_enabled=false;context.state.status.capacity_retry_enabled=false;
@@ -359,15 +398,15 @@ assert.equal(rows()[0].classList.contains('protection-inactive'),true);
 english=true;
 context.renderHeaders({source:'live',transport_content_encoding:'zstd',transport_zstd_level:1,image_upload_optimized:true,image_upload_before_bytes:1200000,
   image_upload_images:[{original_width:2560,original_height:1440,width:1600,height:900}]});
-assert.equal(forwardedFacts()['Request compression'],'zstd · Level 1');
-assert.deepEqual(comparisonRows(),[['Image 1','2560×1440','→','1600×900','Compare']]);
+assert.equal(compressionMethod(),'zstd · Level 1');
+assert.deepEqual(comparisonRows(),[['Image 1','2560×1440','—','1600×900','Compare']]);
 assert.deepEqual(overviewTitles(),['Basic information','Forwarding','Request protection']);
 context.renderHeaders({source:'live',request_kind:'image_analysis',thread_id:'image-session',image_paths:[image]});
 assert.deepEqual(overviewTitles(),['Basic information','Forwarding','Request protection']);
 assert.equal(basicFacts()['Independent session name'],'示例会话');
 assert.equal(basicFacts()['Independent session ID'],'image-session');
 context.renderHeaders({transport_content_encoding:'identity'});
-assert.equal(forwardedFacts()['Request compression'],'-');
+assert.equal(forwardingPart('forwarding-transport'),undefined);
 context.renderHeaders(interrupted);
 assert.equal(protectionFacts()['Size prediction'],'—');
 context.renderHeaders({...interrupted,state:'streaming'});

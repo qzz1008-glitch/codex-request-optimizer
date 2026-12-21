@@ -9,8 +9,8 @@ const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',na
 const source=read('app.js'),html=read('index.html');
 const chunk=(start,end)=>source.slice(source.indexOf('function '+start+'('),source.indexOf('function '+end+'('));
 const dialog=html.match(/<dialog id="image-preview-dialog"[\s\S]*?<\/dialog>/)[0];
-const common=source.split(/\r?\n/).filter(line=>/^function (bytes|compact|el)\(/.test(line)).join('\n');
-const fixture='<div class="detail-content" id="headers-content"><dl class="request-overview-facts"></dl></div>';
+const common=source.split(/\r?\n/).filter(line=>/^function (bytes|compact|el|originalBytes|compressedBytes|overflowApplied)\(/.test(line)).join('\n');
+const fixture='<div class="detail-content" id="headers-content"></div>';
 let browser;
 async function run(){
   browser=await chromium.launch({executablePath,headless:true});
@@ -40,64 +40,70 @@ async function run(){
   await page.addStyleTag({content:read('style.css')});
   await page.addScriptTag({content:read('i18n.js')});
   await page.addScriptTag({content:'const $=id=>document.getElementById(id), nf=new Intl.NumberFormat("en-US");\n'+
-    common+chunk('showLoading','setText')+chunk('fact','showTab')+chunk('imageComparisonRows','requestForwardingPanel')+
-    chunk('imageComparisonFields','imagePathAction')+'const openImagePreview=bindImagePreview($("image-preview-dialog"));'});
+    common+chunk('showLoading','setText')+chunk('renderNodeKey','bindSelectableRow')+chunk('panel','table')+chunk('fact','showTab')+
+    chunk('forwardingHeader','renderRetryTime')+chunk('imageFileFormat','imagePathAction')+
+    'const openImagePreview=bindImagePreview($("image-preview-dialog"));'});
   assert.deepEqual(errors,[]);
   await page.evaluate(()=>{
     const image={original_format:'PNG',format:'WEBP',original_width:1076,original_height:1012,
       width:622,height:585,original_bytes:551366,bytes:7254,lossless:false,palette_colors:16,comparison_id:'sample'};
     const items=[image,{...image,width:1076,height:1012,original_bytes:603,bytes:305,lossless:true,palette_colors:null,comparison_id:'unchanged'},
       {...image,original_bytes:1000123,bytes:100234,quality:66,palette_colors:null},{...image,comparison_id:null}];
-    window.render=(width,lang)=>{
+    window.render=(width,lang,dark=false)=>{
       uiI18n.setLanguage(lang,{persist:false});
-      const facts=document.querySelector('dl');
-      facts.replaceChildren();facts.style.width=width+'px';
-      fact(facts,'Original','2 MB');
-      fact(facts,'Forwarded','1 MB');
-      imageComparisonRows(facts,{id:'a'.repeat(32),image_upload_optimized:true,image_upload_images:items});
-      fact(facts,'Token','123');
-      const bounds=facts.getBoundingClientRect();
-      return Array.from(document.querySelectorAll('.image-comparison-row'),row=>Array.from(row.children,child=>{
-        const box=child.getBoundingClientRect();
-        return [Math.round(box.right),box.left>=bounds.left&&box.right<=bounds.right+1,box.height];
-      }));
+      document.documentElement.toggleAttribute('data-system-dark',dark);
+      const next=requestForwardingPanel({id:'a'.repeat(32),image_upload_optimized:true,image_upload_images:items,
+        decoded_bytes:6124488,inline_image_bytes:3376700,transport_content_encoding:'zstd',
+        transport_zstd_level:16,transport_input_bytes:2962350,transport_wire_bytes:965083});
+      next.style.width=width+'px';
+      reconcileContent($('headers-content'),next);
+      const section=$('headers-content').firstElementChild;
+      const table=section.querySelector('table'),bounds=section.getBoundingClientRect();
+      const files=Array.from(table.querySelectorAll('.image-comparison-row'));
+      const outside=Array.from(table.querySelectorAll('td,th,.forwarding-measure,.forwarding-pair')).filter(node=>{
+        const box=node.getBoundingClientRect();
+        return box.left<bounds.left-1||box.right>bounds.right+1||node.scrollWidth>node.clientWidth+1;
+      }).map(node=>node.tagName+':'+node.innerText.slice(0,16)+':'+(node.scrollWidth-node.clientWidth));
+      return {outside,scheme:getComputedStyle(table).colorScheme,
+        columns:files.map(row=>Array.from(row.cells,c=>Math.round(c.getBoundingClientRect().right))),
+        heights:files.map(row=>row.getBoundingClientRect().height),
+        formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.textContent),
+        encoding:section.querySelector('.forwarding-transport .forwarding-method').textContent,
+        headings:Array.from(table.tHead.rows[0].cells,cell=>cell.innerText.trim())};
     };
   });
-  for(const lang of ['en','zh'])for(const width of [258,320,390,560]){
-    const rows=await page.evaluate(([width,lang])=>window.render(width,lang),[width,lang]);
-    assert.equal(rows.length,4);
-    const spacing=await page.locator('.image-compression-row').evaluate(group=>{
-      const center=node=>{const {top,height}=node.getBoundingClientRect();return top+height/2;};
-      const before=group.previousElementSibling,after=group.nextElementSibling;
-      const pitch=center(before)-center(before.previousElementSibling);
-      const label=center(group.querySelector('dt'));
-      const images=Array.from(group.querySelectorAll('.image-comparison-row>span:first-child'),center);
-      const stacked=getComputedStyle(group).display==='grid';
-      const lines=[center(before),...(stacked?[label]:[]),...images,center(after)];
-      return {pitch,offset:images[0]-label,stacked,steps:lines.slice(1).map((y,i)=>y-lines[i])};
-    });
-    assert(spacing.stacked||Math.abs(spacing.offset)<1,'Align the label with the first image');
-    assert(spacing.steps.every(step=>Math.abs(step-spacing.pitch)<1),
-      'Match adjacent field spacing: '+lang+' '+width+' '+JSON.stringify(spacing));
+  for(const dark of [true,false])for(const lang of ['en','zh'])for(const width of [258,320,330,365,390,425,448,560]){
+    const layout=await page.evaluate(args=>window.render(...args),[width,lang,dark]);
+    assert.equal(layout.scheme==='dark',dark);
+    assert.deepEqual(layout.outside,[],lang+' '+width+' '+JSON.stringify(layout.outside));
+    assert.equal(layout.columns.length,4);
+    for(const columns of layout.columns)assert.deepEqual(columns,layout.columns[0],'Aligned comparison columns');
+    assert(layout.heights.every(h=>h>0&&h<=(width>=390?28:45)),lang+' '+width+' '+layout.heights);
+    assert.deepEqual(layout.formats,['PNG','WebP']);
+    assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
+    assert.deepEqual(layout.headings,lang==='en'?['Field','Before','Ratio','After']:['字段','处理前','压缩率','处理后']);
     const compare=page.locator('.image-compare-button');
     const hint=lang==='en'?'Compare':'对比视图';
-    assert.equal(await compare.locator('svg[aria-hidden="true"] path').count(),rows.length);
-    assert.deepEqual(await compare.allTextContents(),rows.map(()=>''));
+    assert.equal(await compare.locator('svg[aria-hidden="true"] path').count(),4);
+    assert.deepEqual(await compare.allTextContents(),['','','','']);
     assert.equal(await compare.first().getAttribute('data-hint'),hint);
-    assert.equal(await compare.first().getAttribute('aria-label'),(lang==='en'?'Image 1':'图1')+' · '+hint);
+    assert.equal(await compare.first().getAttribute('aria-label'),(lang==='en'?'Image 1':'图 1')+' · '+hint);
     const aligned=await compare.first().evaluate(button=>{
       const hit=button.getBoundingClientRect(),icon=button.querySelector('svg').getBoundingClientRect();
-      const size=button.previousElementSibling.getBoundingClientRect();
+      const ratio=button.previousElementSibling.getBoundingClientRect();
       const center=box=>box.top+box.height/2;
-      return hit.width>=24&&hit.height>=24&&icon.height>0&&icon.height<=size.height-2&&
-        Math.abs(center(icon)-center(size))<=1;
+      return hit.width>=24&&hit.height>=24&&icon.height>0&&icon.height<=ratio.height-2&&
+        Math.abs(center(icon)-center(ratio))<=1;
     });
-    assert(aligned,'Compact icon aligned with file size, preserving its click target: '+lang+' '+width);
-    for(const row of rows){
-      assert.deepEqual(row,rows[0],'aligned columns');
-      assert(row.every(([,inside,height])=>inside&&height<30),lang+' '+width+' '+JSON.stringify(row));
-    }
+    assert(aligned,'Align compare control to the ratio, preserving its click target: '+lang+' '+width);
   }
+  const formula=page.locator('.forwarding-formula'),info=page.locator('.forwarding-info');
+  await info.click();
+  assert(await formula.isVisible());
+  await page.evaluate(()=>window.render(560,'zh'));
+  assert(await formula.isVisible(),'Live data refresh must not close the active explanation');
+  await page.keyboard.press('Escape');
+  assert(await formula.isHidden());
   const buttons=page.locator('.image-compare-button'),modal=page.locator('dialog'),images=modal.locator('img:visible');
   const close=async()=>{await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});};
   const captions=modal.locator('figcaption');
@@ -116,7 +122,7 @@ async function run(){
   await images.first().waitFor();
   await counted();
   assert.equal(await spinners.count(),0);
-  assert.equal(await modal.locator('#image-preview-title').textContent(),'图1 · 对比视图');
+  assert.equal(await modal.locator('#image-preview-title').textContent(),'图 1 · 对比视图');
   assert.equal(await modal.locator('#image-preview-params').count(),0);
   assert.deepEqual(await captions.locator('strong').allTextContents(),['处理前','处理后']);
   assert.deepEqual(await captions.first().locator('dt').allTextContents(),['格式','大小','分辨率','色数']);
