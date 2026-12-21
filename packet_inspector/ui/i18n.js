@@ -1326,7 +1326,7 @@ const uiI18n = (() => {
     "基本信息":"Basic information",
     "转发处理":"Forwarding",
     "图片转换":"Image conversion",
-    "普通压缩":"Compression",
+    "整包压缩":"Body compression",
     "独立会话名称":"Independent session name",
     "独立会话 ID":"Independent session ID",
     "结果":"Result",

@@ -100,6 +100,7 @@ async function run(){
         titleGap:tableBox.top-section.querySelector('h2').getBoundingClientRect().bottom,
         factsGap:referenceRow.top-tableBox.bottom,
         formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.textContent),
+        compressionLabel:section.querySelector('.forwarding-transport th').textContent,
         encoding:section.querySelector('.forwarding-transport .forwarding-method').textContent,
         headings:Array.from(table.tHead.rows[0].cells,cell=>cell.innerText.trim())};
     };
@@ -122,6 +123,7 @@ async function run(){
       assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
     }
     assert.deepEqual(layout.formats,['PNG','WebP']);
+    assert.equal(layout.compressionLabel,lang==='en'?'Body compression':'整包压缩');
     assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
     assert.deepEqual(layout.headings,lang==='en'?['','Before','','After']:['','处理前','','处理后']);
     assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Percentage change',null]:['字段',null,'变化百分比',null]);
@@ -156,6 +158,29 @@ async function run(){
     });
     assert(aligned,'Align the comparison control without overlapping the change: '+lang+' '+width);
   }
+  // Switch the live panel from converted images to a plain request, then back.
+  for(const lang of ['en','zh'])for(const width of [258,390,448,560]){
+    const plain=await page.evaluate(({lang,width})=>{
+      uiI18n.setLanguage(lang,{persist:false});
+      const next=requestForwardingPanel({decoded_bytes:1119700,transport_input_bytes:1119700,
+        transport_wire_bytes:503100,transport_content_encoding:'zstd',transport_zstd_level:16});
+      next.style.width=width+'px';
+      reconcileContent($('headers-content'),next);
+      const table=$('headers-content').querySelector('table');
+      const output=table.querySelector('.forwarding-total td:last-child');
+      const method=output.querySelector('.forwarding-method').getBoundingClientRect();
+      const value=output.querySelector('.forwarding-value').getBoundingClientRect();
+      return {rows:table.querySelectorAll('tbody tr').length,height:output.offsetHeight,
+        labels:Array.from(output.querySelector('.forwarding-measure').children,node=>node.textContent),
+        fits:output.scrollWidth<=output.clientWidth+1&&(method.right<value.left||method.bottom<=value.top)};
+    },{lang,width});
+    assert.equal(plain.rows,1);
+    assert.deepEqual(plain.labels,[lang==='en'?'zstd · Level 16':'zstd · 16 级','503.1 KB']);
+    assert(plain.fits,'Keep the compression label separate from the final size');
+    if(width>=448)assert.equal(plain.height,26);
+  }
+  await page.evaluate(()=>window.render(560,'zh',false,true));
+  assert.equal(await page.locator('.forwarding-total .forwarding-method').count(),0);
   await page.evaluate(()=>window.render(560,'zh'));
   const legacyLabel=page.locator('.image-comparison-row th').nth(1);
   assert.equal(await legacyLabel.textContent(),'图 2');

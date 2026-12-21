@@ -97,7 +97,7 @@ function basicFacts(){return fields(rendered.children[0]);}
 function forwardedFacts(){return fields(rendered.children[1]);}
 function forwardingPart(cls,root=rendered.children[1]){return descendants(root).find(node=>node.className===cls);}
 function compressionMethod(){
-  const transport=forwardingPart('forwarding-transport');
+  const transport=forwardingPart('forwarding-transport')||forwardingPart('forwarding-total');
   return transport&&forwardingPart('forwarding-method',transport)?.text;
 }
 function sizeRow(row){
@@ -220,11 +220,24 @@ assert.equal(forwardedFacts()['压缩等级'],undefined);
 for(const meta of [{},{relay_zstd_level:1}]) {
   context.renderHeaders(meta);
   assert.equal(forwardingPart('forwarding-transport'),undefined,'Missing encoding must remain unknown');
+  assert.equal(compressionMethod(),undefined);
 }
 context.renderHeaders({relay_content_encoding:'identity',relay_zstd_level:1});
 assert.equal(forwardingPart('forwarding-transport'),undefined);
+assert.equal(compressionMethod(),undefined);
 context.renderHeaders({relay_content_encoding:'gzip'});
 assert.equal(compressionMethod(),'gzip');
+const plainRequest={decoded_bytes:1119700,transport_wire_bytes:503100,transport_content_encoding:'zstd',transport_zstd_level:16};
+for(const transport_input_bytes of [1119700,undefined]){
+  context.renderHeaders({...plainRequest,transport_input_bytes});
+  const total=forwardingPart('forwarding-total');
+  assert.deepEqual(sizeRow(total),['请求大小','1,119.7 KB','↓ 55.1%','503.1 KB']);
+  assert.equal(forwardingPart('forwarding-method',total.children[3]).text,'zstd · 16 级');
+  assert.equal(forwardingPart('forwarding-transport'),undefined,'Do not repeat the total for a single compression step');
+}
+context.renderHeaders({...plainRequest,transport_input_bytes:1119699});
+assert.equal(forwardingPart('forwarding-method',forwardingPart('forwarding-total')),undefined);
+assert.equal(compressionMethod(),'zstd · 16 级','Retain a distinct compression input even when rounded sizes match');
 const historicalImageRequest={source:'live',model:'example',state:'complete',status:200,duration_ms:1300,response_summary:{status:'completed'},
   decoded_bytes:2806092,transport_input_bytes:1931967,inline_image_bytes:874125,
   transport_content_encoding:'zstd',transport_zstd_level:16,overflow_original_wire_bytes:954743};
@@ -233,7 +246,7 @@ assert.deepEqual(basicFacts(),{'模型':'example','结果':'完成 · HTTP 200',
 assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','2,806.1 KB','↓ 66.0%','954.7 KB']);
 assert.equal(forwardingPart('forwarding-parts'),undefined);
 assert.equal(compressionMethod(),'zstd · 16 级');
-assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','1,932.0 KB','↓ 50.6%','954.7 KB']);
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['整包压缩','1,932.0 KB','↓ 50.6%','954.7 KB']);
 assert.deepEqual(overviewTitles(),['基本信息','转发处理','请求保护']);
 const list=rendered.children[0].children[1];
 assert.equal(list.tag,'dl');
@@ -246,6 +259,7 @@ const twoImages={source:'live',decoded_bytes:3124488,inline_image_bytes:1376700,
                        {original_bytes:481123,bytes:27854,original_format:'PNG',format:'WEBP'}]};
 context.renderHeaders(twoImages);
 assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','3,124.5 KB','↓ 69.1%','965.1 KB']);
+assert.equal(forwardingPart('forwarding-method',forwardingPart('forwarding-total')),undefined);
 assert.equal(forwardingPart('forwarding-change smaller'),undefined);
 assert.equal(forwardingPart('forwarding-percent').dataset.hint,'-2,159.405 KB');
 assert.equal(forwardingPart('forwarding-parts'),undefined);
@@ -255,11 +269,13 @@ assert.equal(summary.children[1].dataset.hint,'1,032.489 KB');
 assert.equal(summary.children[3].dataset.hint,'40.886 KB');
 assert.deepEqual(comparisonRows(),[['图 1','551.4 KB','↓ 97.6%','13.0 KB','对比视图'],['图 2','481.1 KB','↓ 94.2%','27.9 KB','对比视图']]);
 const zstd=forwardingPart('forwarding-transport').children[0];
-assert.deepEqual(sizeRow(zstd),['普通压缩','1,802.4 KB','↓ 46.5%','965.1 KB']);
+assert.deepEqual(sizeRow(zstd),['整包压缩','1,802.4 KB','↓ 46.5%','965.1 KB']);
 assert.equal(forwardingPart('forwarding-percent',zstd).dataset.hint,'-837.267 KB');
 assert.equal(zstd.children[1].dataset.hint,'1,802.35 KB');
 assert.deepEqual(descendants(forwardingPart('forwarding-table')).filter(n=>n.className==='forwarding-method').map(n=>n.text),
   ['PNG','WebP','PNG','WebP','zstd · 16 级']);
+context.renderHeaders({...twoImages,transport_input_bytes:twoImages.decoded_bytes});
+assert(forwardingPart('forwarding-transport'),'Keep conversion and compression distinct even when image rewriting preserves size');
 context.renderHeaders({...twoImages,image_upload_images:[null,twoImages.image_upload_images[1]]});
 assert.equal(forwardingPart('image-comparison-row').dataset.renderKey,'image:1');
 assert.deepEqual(sizeRow(forwardingPart('forwarding-images').children[0]),['图片转换','—','—','—'],'Never show a partial sum');
@@ -300,10 +316,10 @@ const resizedAndCompacted={decoded_bytes:2000000,inline_image_bytes:800000,image
   transport_content_encoding:'zstd',transport_input_bytes:1200000,transport_wire_bytes:600000,
   outbound_wire_bytes:100000,overflow_original_wire_bytes:600000,overflow_cache_hit:true};
 context.renderHeaders(resizedAndCompacted);
-assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','1,200.0 KB','↓ 50.0%','600.0 KB'],
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['整包压缩','1,200.0 KB','↓ 50.0%','600.0 KB'],
   'Use only the measured transport stage');
 context.renderHeaders({...resizedAndCompacted,transport_input_bytes:undefined});
-assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','—','—','600.0 KB'],
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['整包压缩','—','—','600.0 KB'],
   'A resize with no before-size cannot use the original request size');
 context.renderHeaders({relay_content_encoding:'zstd'});
 assert.equal(compressionMethod(),'zstd','A missing level must not hide a known compression method');
