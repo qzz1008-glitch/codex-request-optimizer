@@ -650,22 +650,24 @@
             <button id="webp-level-open" class="zstd-level-trigger" type="button" data-settings-field="webp_level" aria-labelledby="image-compression-label webp-level-key webp-level-value" aria-haspopup="dialog" aria-controls="webp-level-dialog" aria-expanded="false" disabled><span id="webp-level-value">4级</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
         </div>
-        <div class="settings-subrow">
-          <div class="settings-caption">
-            <span id="image-lossy-label" class="settings-subkey">有损压缩</span>
-            <p id="image-lossy-hint" class="settings-note">尽量将单张图片压缩到设定上限以内，可能损失细节。</p>
+        <div class="settings-subgroup" role="group" aria-labelledby="image-lossy-label">
+          <div class="settings-subrow">
+            <div class="settings-caption">
+              <span id="image-lossy-label" class="settings-subkey">有损压缩</span>
+              <p id="image-lossy-hint" class="settings-note">尽量将单张图片压缩到设定上限以内，可能损失细节。</p>
+            </div>
+            <div class="settings-controls">
+              <div class="settings-switch" data-settings-field="image_lossy_compression_enabled"><input id="image-lossy-compression" type="checkbox" checked switch role="switch" aria-labelledby="image-lossy-label" aria-controls="image-direct-limit" aria-describedby="image-lossy-hint"></div>
+            </div>
           </div>
-          <div class="settings-controls">
-            <div class="settings-switch" data-settings-field="image_lossy_compression_enabled"><input id="image-lossy-compression" type="checkbox" checked switch role="switch" aria-labelledby="image-lossy-label" aria-controls="image-direct-limit" aria-describedby="image-lossy-hint"></div>
-          </div>
-        </div>
-        <div class="settings-subrow">
-          <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">图片大小上限</label>
-          <div class="settings-controls" data-settings-field="image_direct_limit_bytes">
-            <label class="settings-value-unit">
-              <input id="image-direct-limit" type="number" min="0.001" max="52428.8" step="0.001" value="50" aria-labelledby="image-direct-limit-label" aria-describedby="image-direct-limit-unit image-lossy-hint" required>
-              <span id="image-direct-limit-unit">KB</span>
-            </label>
+          <div class="settings-subrow">
+            <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">大小上限</label>
+            <div class="settings-controls" data-settings-field="image_direct_limit_bytes">
+              <label class="settings-value-unit">
+                <input id="image-direct-limit" type="number" min="0.001" max="52428.8" step="0.001" value="50" aria-labelledby="image-direct-limit-label" aria-describedby="image-direct-limit-unit image-lossy-hint" required>
+                <span id="image-direct-limit-unit">KB</span>
+              </label>
+            </div>
           </div>
         </div>
       </div>

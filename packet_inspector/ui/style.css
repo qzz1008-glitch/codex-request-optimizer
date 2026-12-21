@@ -1147,17 +1147,21 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   content:"";position:absolute;inset-inline:0;inset-block-start:calc(var(--settings-row-gap) / -2);
   block-size:1px;background:var(--settings-divider);pointer-events:none
 }
-#settings-dialog .settings-subrow{
+#settings-dialog :is(.settings-subrow,.settings-subgroup){
   --settings-subrow-indent:18px;
   position:relative;grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;min-inline-size:0;
-  /* Reserve a full divider gap only before the first dependent field. */
-  &:nth-child(1 of .settings-subrow:not([hidden])){
-    margin-block-start:calc(2 * var(--settings-detail-space) - var(--settings-subrow-gap));
-    &::before{
-      content:"";position:absolute;inset-inline:var(--settings-subrow-indent) 0;
-      inset-block-start:calc(-1 * var(--settings-detail-space) - 1px);
-      border-block-start:1px dashed var(--settings-divider);pointer-events:none
-    }
+}
+#settings-dialog .settings-subgroup{
+  row-gap:var(--settings-subrow-gap);
+  &>.settings-subrow+.settings-subrow{margin-inline-start:var(--settings-subrow-indent)}
+}
+/* Reserve a full divider gap only before the first dependent field. */
+#settings-dialog .settings-row>.settings-subrow:nth-child(1 of .settings-subrow:not([hidden])){
+  margin-block-start:calc(2 * var(--settings-detail-space) - var(--settings-subrow-gap));
+  &::before{
+    content:"";position:absolute;inset-inline:var(--settings-subrow-indent) 0;
+    inset-block-start:calc(-1 * var(--settings-detail-space) - 1px);
+    border-block-start:1px dashed var(--settings-divider);pointer-events:none
   }
 }
 #settings-dialog .settings-subkey{

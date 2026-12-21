@@ -111,8 +111,9 @@ async function run(){
   assert.equal(await settings.getByRole('checkbox',{includeHidden:true}).count(),0);
   await go('compression');
   const zstd=settings.getByRole('switch',{name:'请求压缩'});
-  const lossy=settings.getByRole('switch',{name:'有损压缩'});
-  const imageLimit=settings.getByRole('spinbutton',{name:'图片大小上限',exact:true});
+  const lossyGroup=settings.getByRole('group',{name:'有损压缩',exact:true});
+  const lossy=lossyGroup.getByRole('switch',{name:'有损压缩'});
+  const imageLimit=lossyGroup.getByRole('spinbutton',{name:'大小上限',exact:true});
   const sizeProtection=settings.locator('#packet-size-protection');
   const dialogLevel=settings.locator('#zstd-level-open');
   const hint=settings.locator('#zstd-hint');
@@ -237,8 +238,8 @@ async function run(){
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});renderContextPlaceholders();settingsLanguage=language;settingsBaseline=readSettingsDraft();},language);
     const names=await settings.locator('.settings-key').allTextContents();
     assert.deepEqual(await settings.locator('.settings-subkey').allTextContents(),language==='zh'
-      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','有损压缩','图片大小上限','窗口大小','触发用量','代理地址']
-      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Lossy compression','Image size limit','Window size','Token threshold','Proxy address']);
+      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','有损压缩','大小上限','窗口大小','触发用量','代理地址']
+      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Lossy compression','Size limit','Window size','Token threshold','Proxy address']);
     if(language==='zh'){
       assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),[],'Settings keep four-character titles');
     }else{
@@ -281,6 +282,17 @@ async function run(){
         return items.length===(group.id==='image-compression-row'?3:1)&&items.every((item,i)=>
           (i?items[i-1]:primary).bottom<item.top&&Math.abs(primary.right-item.right)<1);
       })),`Compression controls align with their dependent fields at ${width}px in ${language}`);
+      assert(await settings.locator('#image-direct-limit').evaluate(input=>{
+        const field=input.closest('[data-settings-field]'),row=field.closest('.settings-subrow');
+        const dirty=field.classList.contains('settings-dirty');
+        field.classList.add('settings-dirty');
+        const frame=getComputedStyle(row,'::after'),box=row.getBoundingClientRect();
+        const left=box.left+parseFloat(frame.left),right=left+parseFloat(frame.width);
+        const aligned=input.labels[0].getBoundingClientRect().left-left===6&&right-box.right===6;
+        const parentUnmarked=getComputedStyle(row.previousElementSibling,'::after').content==='none';
+        field.classList.toggle('settings-dirty',dirty);
+        return aligned&&parentUnmarked;
+      }),`The edit outline follows the nested size limit at ${width}px in ${language}`);
       const dark=width===540||width===1120;
       const scheme=page.locator('meta[name="color-scheme"]');
       await scheme.evaluate((meta,dark)=>{meta.content=dark?'dark':'light';},dark);
@@ -316,7 +328,7 @@ async function run(){
         const hasDivider=node=>getComputedStyle(node,'::before').height==='1px';
         const divider=hasDivider(row)||(row===row.parentElement.firstElementChild&&hasDivider(row.parentElement));
         const subrows=[...row.querySelectorAll('.settings-subrow')].map((sub,i,siblings)=>{
-          const text=sub.querySelector('.settings-subkey').getBoundingClientRect();
+          const key=sub.querySelector('.settings-subkey'),text=key.getBoundingClientRect();
           const field=sub.querySelector('.settings-value-unit,.settings-switch,button').getBoundingClientRect();
           const rule=getComputedStyle(sub,'::before'),box=sub.getBoundingClientRect();
           const above=i?box.top-siblings[i-1].getBoundingClientRect().bottom:-parseFloat(rule.top)-parseFloat(rule.borderTopWidth);
@@ -325,7 +337,7 @@ async function run(){
             next?next.getBoundingClientRect().top+parseFloat(getComputedStyle(next,'::before').top):
             row.closest('section').getBoundingClientRect().bottom;
           const caption=sub.querySelector('.settings-caption')?.getBoundingClientRect()||text;
-          return {indent:text.left-label.left,right:field.right-values.right,centered:centered(caption,field),
+          return {id:key.id,indent:text.left-label.left,right:field.right-values.right,centered:centered(caption,field),
             below:text.top>=Math.max(names.bottom,values.bottom),divider:rule.content!=='none',
             above,after:end-box.bottom,
             insetDash:rule.borderBlockStartStyle==='dashed'&&rule.borderBlockStartWidth==='1px'&&
@@ -353,7 +365,9 @@ async function run(){
           assert(Math.abs(before-after)<=1,name+' balances space outside the dependent fields');
         }
         for(const [index,sub] of subrows.entries()){
-          assert(sub.below&&sub.indent===indent&&indent>0,name+' groups and indents secondary fields');
+          const depth=sub.id==='image-direct-limit-label'?2:1;
+          assert(sub.below&&sub.indent===depth*indent&&indent>0,name+' indents fields by their nesting level');
+          if(depth===2)assert.equal(subrows[index-1].id,'image-lossy-label');
           assert.equal(sub.divider,index===0,name+' separates the primary control from its dependent fields only once');
           if(index===0)assert(sub.insetDash,name+' uses a dashed divider aligned to the secondary label inside the gap');
           else assert.equal(sub.above,8,name+' leaves 4px between adjacent status frames');

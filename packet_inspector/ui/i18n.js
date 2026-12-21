@@ -944,7 +944,6 @@ const uiI18n = (() => {
     "旧版图片工具配置尚未恢复。请检查 Codex 配置和读写权限后重启中转服务。":"The previous image tool settings could not be restored. Check the Codex configuration and permissions, then restart the relay.",
     "旧版图片工具属于其他配置，已保留。":"The older image tool belongs to a different configuration and has been preserved.",
     "图片配置已变化，已保留当前修改。":"The image configuration changed. Your edits have been preserved.",
-    "图片大小上限":"Image size limit",
     "有损压缩":"Lossy compression",
     "无损压缩":"Lossless",
     "对图片进行无损压缩。":"for lossless image compression.",
