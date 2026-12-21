@@ -86,8 +86,7 @@ async function run(){
         mainLabels:Array.from(table.querySelectorAll('.forwarding-total th,.forwarding-aggregate th'),labelStyle),
         childLabels:files.map(row=>labelStyle(row.cells[0])),
         names:files.map(row=>row.cells[0].textContent),
-        sourceHint:files[0].querySelector('.image-comparison-label').dataset.hint,
-        locationHint:files[3].querySelector('.image-comparison-label').dataset.hint,
+        labelHasHint:files.some(row=>row.querySelector('.image-comparison-label').closest('[data-hint],[data-hint-overflow],[title]')),
         backgrounds,changeWidth:table.tHead.rows[0].cells[2].offsetWidth,
         hasDividers:Array.from(table.querySelectorAll('th,td')).some(cell=>{
           const css=getComputedStyle(cell);
@@ -152,8 +151,7 @@ async function run(){
     assert.deepEqual(await compare.allTextContents(),['','','','']);
     assert.equal(await compare.first().getAttribute('data-hint'),hint);
     assert.deepEqual(layout.names,['#A3F82C','#A3F82C','#7B21D5','@629.0']);
-    assert.equal(layout.sourceHint,(lang==='en'?'Original image ID':'原图 ID')+' · a3f82c'+'1'.repeat(26));
-    assert.equal(layout.locationHint,(lang==='en'?'Position in request':'请求内位置')+' · /input/629/output/0/image_url');
+    assert.equal(layout.labelHasHint,false,'Image IDs and positions should have no hover hint');
     assert.equal(await compare.first().getAttribute('aria-label'),'#A3F82C · '+hint);
     const aligned=await compare.evaluateAll(buttons=>buttons.every(button=>{
       const row=button.closest('tr'),label=button.previousElementSibling;
@@ -194,8 +192,7 @@ async function run(){
   await page.evaluate(()=>window.render(560,'zh'));
   const legacyLabel=page.locator('.image-comparison-label').nth(1);
   assert.equal(await legacyLabel.textContent(),'@28.2');
-  assert.equal(await legacyLabel.getAttribute('data-hint'),'请求内位置 · /input/28/content/2/image_url',
-    'A reused row must not retain the previous source ID');
+  assert.equal(await legacyLabel.getAttribute('data-hint'),null,'A reused row must not show an image position hint');
   assert.equal(await page.locator('.image-comparison-row .forwarding-percent').nth(1).textContent(),'↓ 49.4%');
   assert.deepEqual(await page.locator('.image-comparison-row').nth(1).locator('.forwarding-value').allTextContents(),['603 B','305 B']);
   assert.deepEqual(await page.locator('.image-comparison-row').nth(2).locator('.forwarding-value').allTextContents(),['1,000.1 KB','100.2 KB']);

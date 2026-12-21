@@ -3480,13 +3480,13 @@ function forwardingSize(size,formatSize,{format="",width,height,lossless}={}) {
   cell.append(value);
   return cell;
 }
-function forwardingRow(label,before,after,{total=false,method="",image,button,labelHint}={}) {
+function forwardingRow(label,before,after,{total=false,method="",image,button,identifier}={}) {
   const row=el("tr",image?"image-comparison-row":total?"forwarding-total":"forwarding-aggregate");
   const key=el("th","",button?"":label);
   key.scope="row";
   if(button) {
     const group=el("span","image-comparison-key"),name=el("span","image-comparison-label",label);
-    if(labelHint)name.dataset.hint=labelHint;
+    if(identifier)name.classList.add("image-identifier");
     group.append(name,button);
     key.append(group);
   }
@@ -3523,20 +3523,15 @@ function imageCompareButton(item,items) {
   button.onclick=()=>openImagePreview(item.packet.id,null,item,items);
   return button;
 }
-function imageComparisonLabel(image,index) {
+function imageComparisonIdentifier(image,index) {
   // A comparison_id identifies a pair, not the original across different encodings.
   const id=image.comparison_source;
-  if(typeof id==="string"&&/^[0-9a-f]{32}$/i.test(id))
-    return {name:"#"+id.slice(0,6).toUpperCase(),labelHint:t("原图 ID")+" · "+id};
+  if(typeof id==="string"&&/^[0-9a-f]{32}$/i.test(id))return "#"+id.slice(0,6).toUpperCase();
   // Older captures only identify a location. Keep the zero-based request indices.
   const field=typeof image.field==="string"?image.field:"";
   const location=/^\/(?:input|images)\/(\d+)(?:\/(?:content|output)\/(\d+))?(?:\/(?:image_url|url))*$/.exec(field);
-  if(location) {
-    const position=location[1]+(location[2]?"."+location[2]:"");
-    return {name:"@"+position,labelHint:t("请求内位置")+" · "+field};
-  }
-  if(image.mask)return {name:t("编辑蒙版")};
-  return {name:"@"+index,labelHint:t("图片列表位置")+" · image_upload_images["+index+"]"};
+  if(location)return "@"+location[1]+(location[2]?"."+location[2]:"");
+  return image.mask?null:"@"+index;
 }
 function imageComparisonRows(table,packet) {
   if(!packet.image_upload_optimized||!Array.isArray(packet.image_upload_images))return;
@@ -3548,12 +3543,12 @@ function imageComparisonRows(table,packet) {
     else complete=false;
     const resolution=[image?.original_width,image?.original_height,image?.width,image?.height].every(valid);
     if(!sizes&&!resolution)continue;
-    const {name,labelHint}=imageComparisonLabel(image,index);
+    const identifier=imageComparisonIdentifier(image,index),name=identifier??t("编辑蒙版");
     // Page through visible rows in order, retaining each original packet index for both images.
-    const item={packet,image,index,name:image.mask&&labelHint?t("编辑蒙版")+" "+name:name};
+    const item={packet,image,index,name:image.mask&&identifier?t("编辑蒙版")+" "+name:name};
     items.push(item);
     const button=imageCompareButton(item,items);
-    const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?image.bytes:null,{image,button,labelHint});
+    const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?image.bytes:null,{image,button,identifier});
     row.dataset.renderKey="image:"+index;
     rows.push(row);
   }

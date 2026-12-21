@@ -1975,7 +1975,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .image-comparison-key{display:flex;align-items:center}
 .image-comparison-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.image-comparison-label[data-hint]{font-family:Consolas,"Cascadia Mono",monospace}
+.image-comparison-label.image-identifier{font-family:Consolas,"Cascadia Mono",monospace}
 .image-comparison-row th::before,.image-comparison-row th::after{
   content:"";position:absolute;inset-inline-start:var(--detail-subgroup-indent);inset-block-start:0;height:100%;border-inline-start:1px solid var(--line-control,#ccd9e6)
 }
