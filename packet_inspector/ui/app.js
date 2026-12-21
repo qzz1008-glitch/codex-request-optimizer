@@ -3482,10 +3482,15 @@ function forwardingSize(size,formatSize,{format="",width,height,lossless}={}) {
 }
 function forwardingRow(label,before,after,{total=false,method="",image,button,labelHint}={}) {
   const row=el("tr",image?"image-comparison-row":total?"forwarding-total":"forwarding-aggregate");
-  const key=el("th","",label);
+  const key=el("th","",button?"":label);
   key.scope="row";
-  if(labelHint)key.dataset.hint=labelHint;
-  const cell=el("td","forwarding-delta"),pair=el("span","forwarding-pair");
+  if(button) {
+    const group=el("span","image-comparison-key"),name=el("span","image-comparison-label",label);
+    if(labelHint)name.dataset.hint=labelHint;
+    group.append(name,button);
+    key.append(group);
+  }
+  const cell=el("td","forwarding-delta");
   const formatSize=comparisonSizeFormatter(before,after);
   const change=el("span","forwarding-percent",forwardingPercent(before,after));
   if(before!=null&&after!=null) {
@@ -3496,9 +3501,7 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,la
       change.classList.add(delta<0?"bar-delta-decrease":"bar-delta-increase");
     }
   }
-  pair.append(change);
-  if(button)pair.append(button);
-  cell.append(pair);
+  cell.append(change);
   const input=forwardingSize(before,formatSize,{format:imageFileFormat(image?.original_format),
     width:image?.original_width,height:image?.original_height});
   const output=forwardingSize(after,formatSize,{format:method||imageFileFormat(image?.format),

@@ -102,10 +102,11 @@ function compressionMethod(){
 }
 function sizeRow(row){
   const [label,before,delta,after]=row.children;
-  return [label.text,before.children[0].lastChild.text,delta.children[0].children[0].textContent,after.children[0].lastChild.text];
+  return [label.text||forwardingPart('image-comparison-label',label).text,before.children[0].lastChild.text,
+    delta.children[0].textContent,after.children[0].lastChild.text];
 }
 function comparisonRows(){return descendants(rendered.children[1]).filter(child=>child.className==='image-comparison-row')
-  .map(row=>[...sizeRow(row),forwardingPart('image-compare-button',row).dataset.hint]);}
+  .map(row=>[...sizeRow(row),forwardingPart('image-compare-button',row.children[0]).dataset.hint]);}
 function protectionFacts(){return Object.fromEntries(headings().map(row=>[row.label,row.value]));}
 const mechanisms=['predictive','overflow','retry'];
 for(let mask=0;mask<2**mechanisms.length;mask++) {

@@ -69,7 +69,7 @@ async function run(){
       const referenceRow=section.querySelector('.fact-row').getBoundingClientRect();
       const tableBox=table.getBoundingClientRect();
       const files=Array.from(table.querySelectorAll('.image-comparison-row'));
-      const outside=Array.from(table.querySelectorAll('td,th,.forwarding-measure,.forwarding-pair,.forwarding-percent')).filter(node=>{
+      const outside=Array.from(table.querySelectorAll('td,th,.forwarding-measure,.image-comparison-key,.image-comparison-label,.forwarding-percent')).filter(node=>{
         const box=node.getBoundingClientRect();
         return box.left<bounds.left-1||box.right>bounds.right+1||node.scrollWidth>node.clientWidth+1;
       }).map(node=>node.tagName+':'+node.innerText.slice(0,16)+':'+(node.scrollWidth-node.clientWidth));
@@ -86,8 +86,8 @@ async function run(){
         mainLabels:Array.from(table.querySelectorAll('.forwarding-total th,.forwarding-aggregate th'),labelStyle),
         childLabels:files.map(row=>labelStyle(row.cells[0])),
         names:files.map(row=>row.cells[0].textContent),
-        sourceHint:files[0].cells[0].dataset.hint,
-        locationHint:files[3].cells[0].dataset.hint,
+        sourceHint:files[0].querySelector('.image-comparison-label').dataset.hint,
+        locationHint:files[3].querySelector('.image-comparison-label').dataset.hint,
         backgrounds,changeWidth:table.tHead.rows[0].cells[2].offsetWidth,
         hasDividers:Array.from(table.querySelectorAll('th,td')).some(cell=>{
           const css=getComputedStyle(cell);
@@ -108,7 +108,7 @@ async function run(){
         headings:Array.from(table.tHead.rows[0].cells,cell=>cell.innerText.trim())};
     };
   });
-  for(const dark of [true,false])for(const lang of ['en','zh'])for(const width of [258,320,330,365,390,425,448,560]){
+  for(const dark of [true,false])for(const lang of ['en','zh'])for(const width of [258,290,320,330,365,390,425,448,560]){
     const layout=await page.evaluate(args=>window.render(...args),[width,lang,dark,true]);
     assert.equal(layout.scheme==='dark',dark);
     assert.deepEqual(layout.outside,[],lang+' '+width+' '+JSON.stringify(layout.outside));
@@ -134,7 +134,7 @@ async function run(){
     assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
     assert.deepEqual(layout.headings,lang==='en'?['','Before','','After']:['','处理前','','处理后']);
     assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Percentage change',null]:['字段',null,'变化百分比',null]);
-    assert(layout.changeWidth<=76,'Keep the percentage column compact');
+    assert(layout.changeWidth<=62,'Keep the percentage column compact');
     assert.equal(layout.hasDividers,false);
     assert.notEqual(layout.backgrounds[0][0],layout.backgrounds[0][1]);
     for(const pair of layout.backgrounds){
@@ -155,16 +155,18 @@ async function run(){
     assert.equal(layout.sourceHint,(lang==='en'?'Original image ID':'原图 ID')+' · a3f82c'+'1'.repeat(26));
     assert.equal(layout.locationHint,(lang==='en'?'Position in request':'请求内位置')+' · /input/629/output/0/image_url');
     assert.equal(await compare.first().getAttribute('aria-label'),'#A3F82C · '+hint);
-    const aligned=await compare.first().evaluate(button=>{
+    const aligned=await compare.evaluateAll(buttons=>buttons.every(button=>{
+      const row=button.closest('tr'),label=button.previousElementSibling;
+      if(!row.cells[0].contains(button)||!label?.matches('.image-comparison-label'))return false;
       const hit=button.getBoundingClientRect(),icon=button.querySelector('svg').getBoundingClientRect();
-      const delta=button.previousElementSibling.getBoundingClientRect();
-      const center=box=>box.top+box.height/2;
-      const stacked=hit.top>=delta.bottom-1;
-      return hit.width>=24&&hit.height>=24&&icon.height>0&&icon.height<=delta.height-2&&
-        (stacked?Math.abs(hit.left+hit.width/2-delta.left-delta.width/2)<1:
-          hit.left>=delta.right-1&&Math.abs(center(icon)-center(delta))<=1);
-    });
-    assert(aligned,'Align the comparison control without overlapping the change: '+lang+' '+width);
+      const name=label.getBoundingClientRect(),delta=row.querySelector('.forwarding-percent').getBoundingClientRect();
+      const column=row.cells[2].getBoundingClientRect();
+      return hit.width>=24&&hit.height>=24&&icon.height>0&&icon.height<=name.height-2&&
+        hit.left>=name.right-1&&hit.left<=name.right+4&&hit.right<=row.cells[0].getBoundingClientRect().right&&
+        Math.abs(icon.top+icon.height/2-name.top-name.height/2)<=1&&
+        Math.abs(delta.left+delta.width/2-column.left-column.width/2)<=1;
+    }));
+    assert(aligned,'Keep Compare beside the image ID and center the percentage: '+lang+' '+width);
   }
   // Switch the live panel from converted images to a plain request, then back.
   for(const lang of ['en','zh'])for(const width of [258,390,448,560]){
@@ -190,7 +192,7 @@ async function run(){
   await page.evaluate(()=>window.render(560,'zh',false,true));
   assert.equal(await page.locator('.forwarding-total .forwarding-method').count(),0);
   await page.evaluate(()=>window.render(560,'zh'));
-  const legacyLabel=page.locator('.image-comparison-row th').nth(1);
+  const legacyLabel=page.locator('.image-comparison-label').nth(1);
   assert.equal(await legacyLabel.textContent(),'@28.2');
   assert.equal(await legacyLabel.getAttribute('data-hint'),'请求内位置 · /input/28/content/2/image_url',
     'A reused row must not retain the previous source ID');
