@@ -1938,9 +1938,10 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-change strong{font-weight:600}
 .request-forwarding>.request-overview-facts{grid-column:1/-1;margin-top:4px}
 .forwarding-table{
-  grid-column:1/-1;margin-top:9px;position:relative;table-layout:fixed;border-collapse:separate;border-spacing:0;
+  grid-column:1/-1;margin-top:9px;table-layout:fixed;border-collapse:separate;border-spacing:0;
   line-height:18px;font-variant-numeric:tabular-nums
 }
+.forwarding-table:has(.image-comparison-row){--forward-delta-width:76px}
 .forwarding-table :is(th,td){
   height:26px;padding:0 8px;border:0;vertical-align:middle;font-weight:400;color:var(--ink);text-align:end
 }
@@ -1948,19 +1949,20 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-table tr> :not(:first-child){border-inline-start:1px solid var(--line-subtle,var(--line))}
 .forwarding-table thead th{height:31px;font-weight:500}
 .forwarding-table thead th:first-child{width:22%}
-.forwarding-table thead th:nth-child(2){color:var(--forward-blue);background:color-mix(in srgb,var(--accent) 8%,var(--panel))}
-.forwarding-table thead th:last-child{color:var(--forward-green);background:color-mix(in srgb,var(--green) 9%,var(--panel))}
-.forwarding-table thead th:nth-child(3){width:max(88px,22%)}
+.forwarding-table tr>:nth-child(2){
+  color:var(--forward-blue);background:color-mix(in srgb,var(--accent) 8%,var(--forward-row,var(--panel)))
+}
+.forwarding-table tr>:last-child{
+  color:var(--forward-green);background:color-mix(in srgb,var(--green) 9%,var(--forward-row,var(--panel)))
+}
+.forwarding-table thead th:nth-child(3){width:var(--forward-delta-width,62px)}
 .forwarding-table .forwarding-delta{text-align:center;padding:0}
 .forwarding-table .forwarding-total>*{height:36px}
 .forwarding-table :is(.forwarding-total,.forwarding-aggregate)>th,.forwarding-total .forwarding-size{font-weight:600}
-.forwarding-total .forwarding-size:nth-child(2){color:var(--forward-blue)}
-.forwarding-total .forwarding-size:last-child{color:var(--forward-green)}
 .forwarding-measure{
   display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-end;column-gap:4px;white-space:nowrap
 }
 .forwarding-method{font-size:10.5px;line-height:15px;margin-inline-end:auto;color:var(--forward-muted)}
-.forwarding-full+.forwarding-short{display:none}
 .forwarding-table .image-comparison-row th{color:var(--forward-muted)}
 .forwarding-table .forwarding-aggregate>*{height:34px}
 .forwarding-table .image-comparison-row th{position:relative;padding-inline-start:26px}
@@ -1969,26 +1971,22 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .image-comparison-row:last-child th::before{height:50%}
 .image-comparison-row th::after{top:50%;height:0;width:7px;border-top:1px solid var(--line-control,#ccd9e6)}
-.forwarding-pair{display:inline-flex;align-items:center;color:var(--forward-muted);white-space:nowrap}
+.forwarding-pair{display:inline-flex;align-items:center;color:var(--forward-muted);font-size:11px;white-space:nowrap}
 .forwarding-table:has(.image-comparison-row) .forwarding-pair{
-  display:inline-grid;grid-template-columns:minmax(0,1fr) 24px;width:min(100%,98px);text-align:end
+  display:grid;grid-template-columns:minmax(0,1fr) 24px;text-align:end
 }
-.forwarding-table tbody tr:hover>*{background:var(--forward-surface)}
+.forwarding-table tbody tr:hover{--forward-row:var(--forward-surface);background:var(--forward-row)}
 .image-compare-button{color:var(--accent)}
 .image-compare-button svg{width:1.25em;height:1.25em;margin-block-start:1px;pointer-events:none}
 @container forwarding (width < 425px){
   .forwarding-table :is(th,td){padding-inline:4px}
-  .forwarding-pair{font-size:11px}
 }
 @container forwarding (width < 400px){
   .forwarding-table{font-size:11px}
-  .forwarding-table thead th:nth-child(3){width:84px}
   .forwarding-method{font-size:10px}
 }
 @container forwarding (width < 365px){
   .forwarding-table :is(th,td){padding-inline:2px}
-  .forwarding-full{display:none}
-  .forwarding-full+.forwarding-short{display:inline}
   .forwarding-table .image-comparison-row th{padding-inline-start:16px}
   .image-comparison-row th::before,.image-comparison-row th::after{inset-inline-start:6px}
 }
@@ -1998,7 +1996,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 @container forwarding (width < 330px){
   .forwarding-table thead th:first-child{width:23%}
-  .forwarding-table thead th:nth-child(3){width:23%}
+  .forwarding-table thead th:nth-child(3){width:52px}
   .forwarding-table:has(.image-comparison-row) .forwarding-pair{
     display:inline-flex;flex-direction:column;font-size:10px
   }

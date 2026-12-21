@@ -3438,23 +3438,37 @@ function requestBasicsPanel(m) {
 }
 function forwardingHeader() {
   const head=el("thead"),row=el("tr");
-  for(const label of ["字段","处理前","变化值","处理后"]) {
+  for(const label of ["字段","处理前","变化百分比","处理后"]) {
     const cell=el("th");
     cell.scope="col";
-    if(label==="字段"||label==="变化值")cell.setAttribute("aria-label",t(label));
+    if(label==="字段"||label==="变化百分比")cell.setAttribute("aria-label",t(label));
     else cell.textContent=t(label);
     row.append(cell);
   }
   head.append(row);
   return head;
 }
-function forwardingSize(size,{format="",width,height,exact=false}={}) {
+const forwardingKBFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
+function comparisonSizeFormatter(before,after) {
+  const kb=size=>forwardingKBFormat.format(size/1000)+" KB";
+  // Choose once for the pair so a small size or a rounded-away change uses bytes on both sides.
+  if([before,after].some(size=>size!=null&&size<1000)||
+     (before!=null&&after!=null&&before!==after&&kb(before)===kb(after)))return bytes;
+  return (size,exact=false)=>exact?nf.format(size/1000)+" KB":kb(size);
+}
+function forwardingPercent(before,after) {
+  if(before==null||after==null)return "—";
+  if(before===after)return "0%";
+  if(!before)return "—";
+  const percentage=Math.abs(after-before)*100/before;
+  return percentage<0.1?"<0.1%":percentage.toFixed(1)+"%";
+}
+function forwardingSize(size,formatSize,{format="",width,height}={}) {
   const cell=el("td","forwarding-size"),value=el("span","forwarding-measure");
   const resolution=[width,height].every(n=>Number.isSafeInteger(n)&&n>0)?width+"×"+height:"";
   if(format)value.append(el("span","forwarding-method",format));
-  if(exact)value.append(el("span","forwarding-full",bytes(size)));
-  value.append(el("span","forwarding-short",size==null?resolution||"—":compact(size)));
-  cell.dataset.hint=[size!=null&&bytes(size),resolution].filter(Boolean).join(" · ");
+  value.append(el("span","forwarding-value",size==null?resolution||"—":formatSize(size)));
+  cell.dataset.hint=[size!=null&&formatSize(size,true),resolution].filter(Boolean).join(" · ");
   cell.append(value);
   return cell;
 }
@@ -3463,20 +3477,22 @@ function forwardingRow(label,before,after,{total=false,method="",image,button}={
   const key=el("th","",label);
   key.scope="row";
   const cell=el("td","forwarding-delta"),pair=el("span","forwarding-pair");
-  const change=el("span","forwarding-amount","—");
+  const formatSize=comparisonSizeFormatter(before,after);
+  const change=el("span","forwarding-percent",forwardingPercent(before,after));
   if(before!=null&&after!=null) {
     const delta=after-before;
-    const arrow=delta<0?"↓ ":delta>0?"↑ ":"";
-    change.textContent=arrow+compact(Math.abs(delta));
-    change.dataset.hint=signed(delta);
-    if(delta!==0)change.classList.add(delta<0?"bar-delta-decrease":"bar-delta-increase");
+    change.dataset.hint=(delta>0?"+":"")+formatSize(delta,true);
+    if(before>0&&delta!==0) {
+      change.textContent=(delta<0?"↓ ":"↑ ")+change.textContent;
+      change.classList.add(delta<0?"bar-delta-decrease":"bar-delta-increase");
+    }
   }
   pair.append(change);
   if(button)pair.append(button);
   cell.append(pair);
-  const input=forwardingSize(before,{exact:total,format:imageFileFormat(image?.original_format),
+  const input=forwardingSize(before,formatSize,{format:imageFileFormat(image?.original_format),
     width:image?.original_width,height:image?.original_height});
-  const output=forwardingSize(after,{exact:total,format:method||imageFileFormat(image?.format),
+  const output=forwardingSize(after,formatSize,{format:method||imageFileFormat(image?.format),
     width:image?.width,height:image?.height});
   row.append(key,input,cell,output);
   return row;
@@ -3532,8 +3548,9 @@ function requestForwardingPanel(m) {
   if(original>0&&compressed!=null&&compressed!==original) {
     const smaller=compressed<original;
     const change=el("span","forwarding-change "+(smaller?"smaller":"larger"),t(smaller?"整体减小":"整体增加"));
-    change.append(el("strong","",(100*Math.abs(original-compressed)/original).toFixed(1)+"%"));
-    change.dataset.hint=bytes(Math.abs(original-compressed));
+    change.append(el("strong","",forwardingPercent(original,compressed)));
+    const formatSize=comparisonSizeFormatter(original,compressed);
+    change.dataset.hint=formatSize(Math.abs(original-compressed),true);
     section.append(change);
   }
   const table=el("table","forwarding-table"),totals=el("tbody");
@@ -4511,8 +4528,7 @@ function imageComparisonFields(image,measured=[]) {
   const colors=side=>Number.isSafeInteger(measured[side]?.colors)?nf.format(measured[side].colors):"";
   const sizes=[image.original_bytes,image.bytes].map(n=>valid(n)?n:null);
   const sizeChanged=sizes.every(valid)&&sizes[0]!==sizes[1];
-  // A change of a few bytes can disappear when both sides round to the same KB.
-  const sizeLabel=sizeChanged&&compact(sizes[0])===compact(sizes[1])?bytes:compact;
+  const formatSize=comparisonSizeFormatter(...sizes);
   const fields=[];
   function add(key,label,before,after,change,hints=[]) {
     fields.push({key,label,values:[before,after],hints,
@@ -4522,8 +4538,8 @@ function imageComparisonFields(image,measured=[]) {
   const before=imageFileFormat(image.original_format),after=imageFileFormat(image.format);
   const level=after==="WebP"&&Number.isInteger(image.webp_level)?t("{level}级").replace("{level}",image.webp_level):"";
   add("format",t("格式"),before,level?"webP · "+level:after,before&&after&&before!==after?"changed":"",["",mode]);
-  add("size",t("大小"),...sizes.map(n=>n?sizeLabel(n):""),
-    sizeChanged?(sizes[1]<sizes[0]?"smaller":"larger"):"",sizes.map(n=>n?bytes(n):""));
+  add("size",t("大小"),...sizes.map(n=>n?formatSize(n):""),
+    sizeChanged?(sizes[1]<sizes[0]?"smaller":"larger"):"",sizes.map(n=>n?formatSize(n,true):""));
   add("resolution",t("分辨率"),resolution(image.original_width,image.original_height,0),resolution(image.width,image.height,1));
   add("colors",t("色数"),colors(0),colors(1));
   if(valid(image.quality))add("quality",t("编码质量"),"",String(image.quality),"added");

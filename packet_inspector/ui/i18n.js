@@ -788,6 +788,7 @@ const uiI18n = (() => {
     "暂无可比较的条目。":"No entries available for comparison.",
     " 条":" requests",
     "变化值":"Size change",
+    "变化百分比":"Percentage change",
     "条目":"Item",
     "条目大小":"Item size",
     "变化":"Change",
