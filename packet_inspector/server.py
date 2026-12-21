@@ -1801,9 +1801,12 @@ class Handler(BaseHTTPRequestHandler):
                             return self.server.remote_relays.image_target(ssh_origin)
                         return self.server.image_cache
 
-                    if protection_enabled and not wsl_origin and (connected or ssh_origin or shared_client):
-                        image_history = CompactImages(self.server.image_windows, upstream, ssh_origin or "local",
-                                                      suffix, budget, image_target)
+                    # Per-session WebP settings are independent of size protection.
+                    # Only an eligible protected request may write attachment files.
+                    allow_paths = protection_enabled and not wsl_origin and (connected or ssh_origin or shared_client)
+                    image_history = CompactImages(self.server.image_windows, upstream,
+                                                  ssh_origin or wsl_origin or "local", suffix, budget,
+                                                  image_target if allow_paths else None)
                     rewritten = self.server.direct_images.rewrite(
                         body, headers, direct_limit, level=webp_level,
                         comparisons=self.server.image_comparisons if packet_id else None,

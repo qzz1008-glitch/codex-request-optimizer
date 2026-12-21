@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from io import BytesIO
 import json
@@ -16,6 +17,7 @@ from packet_inspector.compact_images import CompactImages, ImageWindows
 from packet_inspector.image_cache import ATTACHMENT_TTL, ImageCache
 from packet_inspector.image_names import compact_image_name
 from packet_inspector.image_routing import DirectImages
+from packet_inspector.image_webp import DEFAULT_WEBP_LEVEL
 from packet_inspector.linux_image_control import linux_image_control
 from packet_inspector.linux_images import LinuxImageTarget
 from packet_inspector.storage import Store
@@ -51,13 +53,76 @@ class CompactImageTests(unittest.TestCase):
         self.target = self.cache
         # Isolate the cumulative budget from encoder changes. All original images are real PNGs.
         encoder = patch("packet_inspector.image_routing.compress", return_value=(bytes(40000), (8, 8), 1))
-        encoder.start()
+        self.encoder = encoder.start()
         self.addCleanup(encoder.stop)
 
-    def run_turn(self, items, *, budget=1_000_000, session="s", origin="local", path="/responses", **kwargs):
+    def run_turn(self, items, *, budget=1_000_000, session="s", origin="local", path="/responses",
+                 level=DEFAULT_WEBP_LEVEL, limit=None, headers=None, **kwargs):
         plan = CompactImages(self.windows, "test", origin, path, budget, lambda: self.target)
-        raw, meta = self.direct.rewrite(make_body(items, **kwargs), {"session_id": session}, history=plan)
+        raw, meta = self.direct.rewrite(make_body(items, **kwargs), {"session_id": session, **(headers or {})},
+                                        limit, level=level, history=plan)
         return json.loads(raw)["input"], meta, plan
+
+    def test_user_and_tool_settings_survive_eviction_restart_and_budget_edits(self):
+        tool = {"type": "function_call_output", "call_id": "call", "output": [photo(2)]}
+        items = [turn(1), tool]
+        self.run_turn(items, level=0, limit=50_000)
+        items.append(turn(3))
+        self.run_turn(items, level=0, limit=20_000)
+        # With no in-memory WebP results, each occurrence still has its original parameters.
+        self.direct, self.windows = DirectImages(), ImageWindows(self.store)
+        self.encoder.reset_mock()
+        items.append({**tool, "call_id": "next"})
+        _, meta, _ = self.run_turn(items, budget=200_000, level=5, limit=None)
+        self.assertEqual([i["webp_level"] for i in meta["image_upload_images"]], [0, 0, 0, 5])
+        self.assertEqual([c.args[1] for c in self.encoder.call_args_list], [50_000, 50_000, 20_000, None])
+        _, meta, _ = self.run_turn(items, level=6, limit=90_000)
+        self.assertTrue(all(i.get("cached") for i in meta["image_upload_images"]))
+        self.assertEqual(self.encoder.call_count, 4)
+
+    def test_compact_retries_keep_live_tail_and_wait_for_adopted_checkpoint(self):
+        items = [turn(1), checkpoint_item("old"), turn(2)]
+        self.run_turn(items, level=1)
+        for success in (False, True):
+            _, meta, compact = self.run_turn(items[:-1], level=4, path="/responses/compact")
+            self.assertEqual(meta["image_upload_images"][0]["webp_level"], 1)
+            self.assertTrue(compact.observe())
+            compact.finish(success)
+            _, meta, _ = self.run_turn(items, level=4)
+            self.assertEqual([i["webp_level"] for i in meta["image_upload_images"]], [1, 1])
+        # Use the latest setting at adoption, even if it changed during compact.
+        _, meta, _ = self.run_turn([*items, checkpoint_item("new")], level=6)
+        self.assertEqual([i["webp_level"] for i in meta["image_upload_images"]], [6, 6])
+
+    def test_scope_isolated_by_session_origin_and_account_and_skips_unidentified_requests(self):
+        def level_for(setting, **scope):
+            _, meta, _ = self.run_turn([turn(1)], level=setting, **scope)
+            return meta["image_upload_images"][0]["webp_level"]
+
+        self.assertEqual(level_for(1), 1)
+        self.assertEqual(level_for(2, session="another"), 2)
+        self.assertEqual(level_for(3, origin="wsl"), 3)
+        self.assertEqual(level_for(4, headers={"ChatGPT-Account-ID": "elsewhere"}), 4)
+        self.assertEqual(level_for(2, session=""), 2)
+        self.assertEqual(level_for(5, session=""), 5)
+        self.assertEqual(level_for(6, client_metadata={"request_kind": "prewarm"}), 6)
+        self.assertEqual(level_for(6), 1)
+        self.assertEqual(level_for(6, session="another"), 2)
+
+    def test_concurrent_first_use_selects_one_profile_per_session(self):
+        barrier = threading.Barrier(4)
+
+        def send(level):
+            barrier.wait(timeout=5)
+            _, meta, _ = self.run_turn([turn(1)], session=str(level % 2), level=level)
+            return meta["image_upload_images"][0]["webp_level"]
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            levels = list(pool.map(send, range(4)))
+        self.assertEqual(levels[:2], levels[2:])
+        self.assertIn(levels[0], (0, 2))
+        self.assertIn(levels[1], (1, 3))
+        self.assertEqual(self.encoder.call_count, 2)
 
     def test_twenty_images_retain_latest_twelve_and_protect_live_tail_and_text(self):
         prior = [turn(i) for i in range(20)]
@@ -248,7 +313,7 @@ class CompactImageRelayTests(unittest.TestCase):
         def compress(item, target, **kwargs):
             return hashlib.shake_256(item.image.tobytes()).digest(7000), (8, 8), 1
         self.encoder = patch("packet_inspector.image_routing.compress", side_effect=compress)
-        self.encoder.start()
+        self.encoder_mock = self.encoder.start()
         self.addCleanup(self.encoder.stop)
 
     def count_paths(self):
@@ -266,6 +331,22 @@ class CompactImageRelayTests(unittest.TestCase):
         self.server.settings["packet_size_protection_enabled"] = False
         self.assertEqual(self.post(self.images + [checkpoint_item()])[0], 200)
         self.assertEqual(self.count_paths(), 0)
+
+    def test_markerless_compact_needs_completed_stream_and_rebuilt_history_without_protection(self):
+        self.server.settings.update(capture_enabled=False, packet_size_protection_enabled=False, webp_level=2)
+        items = [overflow.message(1, 100), turn(1)]
+        self.assertEqual(self.post(items)[0], 200)
+        self.server.settings.update(webp_level=5)
+        native = json.loads(overflow.native_body(items))
+        for failed in (True, False):
+            self.up.fail = failed
+            self.assertEqual(self.post(native["input"], client_metadata=native["client_metadata"])[0], 200)
+            self.assertEqual(self.post(items)[0], 200)
+            self.assertEqual(self.post([*items, overflow.message(2, 100)])[0], 200)
+            self.assertEqual(self.encoder_mock.call_count, 1)
+            self.assertEqual(self.post([turn(1)])[0], 200)
+            self.assertEqual(self.encoder_mock.call_count, 1 if failed else 2)
+        self.assertEqual([call.kwargs["level"] for call in self.encoder_mock.call_args_list], [2, 5])
 
     def test_near_limit_request_keeps_images_across_fixed_zstd_levels(self):
         for level in (3, 16):

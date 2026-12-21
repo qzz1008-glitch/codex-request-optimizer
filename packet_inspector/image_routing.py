@@ -52,10 +52,14 @@ class DirectImages:
         with self.lock:
             self._prune(time.monotonic())
 
-    def _encode(self, uri, target, level):
+    @staticmethod
+    def _fingerprint(uri):
         if len(uri) > (MAX_IMAGE_BYTES + 2) // 3 * 4 + 4096:
             raise ImagePreparationError("image_too_large", "图片过大，原请求未发送。", 413)
-        key = (hashlib.sha256(uri.encode()).digest(), target, level)
+        return hashlib.sha256(uri.encode()).digest()
+
+    def _encode(self, uri, fingerprint, target, level):
+        key = (fingerprint, target, level)
         # Do not occupy an encoder slot while waiting for the same image.
         with self.lock:
             self.lock.wait_for(lambda: key not in self.pending)
@@ -64,7 +68,7 @@ class DirectImages:
             if key in self.cache:
                 _, value, info, reference = self.cache.pop(key)
                 self.cache[key] = (now, value, info, reference)
-                return value, {**info, "cached": True}, reference, key[0]
+                return value, {**info, "cached": True}, reference
             self.pending.add(key)
         try:
             with self.slots:
@@ -74,7 +78,7 @@ class DirectImages:
                 self.cache[key] = (now, value, info, reference)
                 self.size += len(value)
                 self._prune(now)
-            return value, info, reference, key[0]
+            return value, info, reference
         finally:
             with self.lock:
                 self.pending.remove(key)
@@ -113,22 +117,25 @@ class DirectImages:
         if not isinstance(body, dict):
             return None
         started = time.monotonic()
-        parts = []
-        replacements = {}
-        fingerprints = {}
-        for path, uri in _inline_parts(body.get("input"), "/input"):
-            encoded, info, reference, fingerprint = self._encode(uri, target, level)
-            if history is not None:
-                fingerprints[path] = fingerprint
+        replacements = dict(_inline_parts(body.get("input"), "/input"))
+        if not replacements:
+            return None
+        parts = [{"field": path} for path in replacements]
+        fingerprints = {path: self._fingerprint(uri) for path, uri in replacements.items()}
+        # Resolve per-occurrence settings before looking up the shared WebP bytes.
+        settings = {}
+        if history is not None:
+            settings = history.begin(body, headers, parts, fingerprints, level, target) or {}
+        for part in parts:
+            path = part["field"]
+            uri = replacements[path]
+            effective_level, limit = settings.get(path, (level, target))
+            encoded, info, reference = self._encode(uri, fingerprints[path], limit, effective_level)
             replacements[path] = encoded
-            part = {"field": path, **info}
+            part.update(info)
             if comparisons is not None:
                 part.update(comparisons.remember(uri, encoded, reference))
-            parts.append(part)
-        if not parts:
-            return None
         if history is not None:
-            history.begin(body, headers, parts, fingerprints)
             history.apply(replacements)
         changed = replace_strings(decoded, parsed.index, replacements)
         return changed, {"image_direct_count": len(parts), "image_direct_bytes": sum(p["bytes"] for p in parts),

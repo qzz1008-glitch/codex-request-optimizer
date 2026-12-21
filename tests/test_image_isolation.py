@@ -409,7 +409,7 @@ class ImageRelayTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(status["image_lossy_compression_enabled"])
         self.assertEqual(status["image_direct_limit_bytes"], 35000)
-        self.assertEqual(self.relay(raw)[0], 200)
+        self.assertEqual(self.relay(raw, headers={"session_id": "switch-on"})[0], 200)
         self.assertEqual([item["webp_level"] for item in self.latest()[0]["image_upload_images"]], [0, 0])
 
     def test_limit_setting_is_live_and_never_changes_native_configuration(self):
@@ -457,6 +457,35 @@ class ImageRelayTests(unittest.TestCase):
                     data = self.server.image_comparisons.read(meta, index, side)
                     self.assertTrue(data == base64.b64decode(uri.split(",")[1]))
 
+    def test_changed_settings_only_affect_new_attachments_until_next_checkpoint(self):
+        from tests.test_image_upload import image_uri
+        body = request_body()
+        attachment = body["input"][-1]
+        attachment["content"][-1]["image_url"] = image_uri()
+        self.server.settings["packet_size_protection_enabled"] = False
+
+        def send():
+            self.assertEqual(self.relay(encode(body), headers={"session_id": "old-and-new"})[0], 200)
+            req = self.up.requests[-1]
+            sent = json.loads(decode_body(req["body"], req["headers"].get("Content-Encoding", "identity")))
+            info = self.latest()[0]["image_upload_images"]
+            return [msg["content"][-1]["image_url"] for msg in sent["input"][2:]], info
+
+        self.assertEqual(self.api("/api/settings", {"webp_level": 0, "image_lossy_compression_enabled": False})[0], 200)
+        first, _ = send()
+        self.assertEqual(self.api("/api/settings", {"webp_level": 3, "image_lossy_compression_enabled": True,
+                                                    "image_direct_limit_bytes": 25_000})[0], 200)
+        body["input"].append(attachment)
+        mixed, info = send()
+        self.assertEqual([p["webp_level"] for p in info], [0, 3])
+        self.assertTrue(info[0]["cached"] and info[0]["lossless"])
+        self.assertFalse(info[1]["lossless"])
+        self.assertTrue(mixed[0] == first[0] and mixed[1] != first[0])
+        body["input"][1]["encrypted_content"] = "adopted-next-window"
+        rebuilt, info = send()
+        self.assertEqual([p["webp_level"] for p in info], [3, 3])
+        self.assertTrue(rebuilt == [mixed[1], mixed[1]])
+
     def test_switching_modes_reuses_only_matching_webp_and_keeps_request_compression(self):
         from tests.test_image_upload import image_uri
         body = request_body()
@@ -470,7 +499,8 @@ class ImageRelayTests(unittest.TestCase):
                 opts["image_direct_limit_bytes"] = 35_000
             self.assertEqual(self.api("/api/settings", opts)[0], 200)
             with patch.dict(self.server.settings, {"auto_detect_providers": True}):
-                self.assertEqual(self.relay(raw)[0], 200)
+                # A first attachment in another session uses the current settings.
+                self.assertEqual(self.relay(raw, headers={"session_id": f"mode-{enabled}-{cached}"})[0], 200)
             meta, _ = self.latest()
             self.assertEqual(meta["transport_zstd_level"], self.server.settings["zstd_level"])
             image = meta["image_upload_images"][0]
@@ -493,7 +523,7 @@ class ImageRelayTests(unittest.TestCase):
             code, status = self.api("/api/settings", {"image_lossy_compression_enabled": enabled})
             self.assertEqual(code, 200)
             self.assertEqual(status["image_direct_limit_bytes"], 1)
-            self.assertEqual(self.relay(raw)[0], 200)
+            self.assertEqual(self.relay(raw, headers={"session_id": f"oversized-{enabled}"})[0], 200)
             req = self.up.requests[-1]
             body = json.loads(decode_body(req["body"], req["headers"].get("Content-Encoding", "identity")))
             uri = body["input"][-1]["content"][-1]["image_url"]

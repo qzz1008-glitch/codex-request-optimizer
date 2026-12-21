@@ -1,6 +1,7 @@
-"""Keep a stable, bounded set of inline user attachments after compaction."""
+"""Keep image encoding stable within a conversation window and bound retained attachments."""
 import base64
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -12,8 +13,9 @@ import time
 
 from .analyzer import classify_request, encode, thread_identity
 from .compression_policy import is_main_request
-from .image_cache import ATTACHMENT_TTL
+from .image_cache import ATTACHMENT_TTL, MAX_IMAGE_BYTES
 from .image_names import compact_image_name
+from .image_webp import WEBP_LEVELS
 from .request_context import request_session_context
 from .size_thresholds import thresholds_for
 
@@ -23,7 +25,7 @@ def _digest(value):
 
 
 class ImageWindows:
-    """Persist only fingerprints, never the picture, request, account or path."""
+    """Bounded fingerprints and settings, never the picture, request, account or path."""
 
     def __init__(self, store):
         self.store = store
@@ -33,10 +35,21 @@ class ImageWindows:
             db.execute("""CREATE TABLE IF NOT EXISTS compact_image_windows (
                 scope TEXT PRIMARY KEY, state TEXT NOT NULL, touched REAL NOT NULL)""")
 
-    def load(self, key):
-        # A new turn can arrive while the relay is finishing the last SSE event.
+    @contextmanager
+    def edit(self, key, *, wait=False):
+        # Serialize first use without blocking unrelated packet writes or
+        # holding a lock across image encoding or network I/O.
         with self.condition:
-            self.condition.wait_for(lambda: not self.inflight[key], timeout=2)
+            if wait:
+                # A new turn can arrive while the relay finishes the last SSE event.
+                self.condition.wait_for(lambda: not self.inflight[key], timeout=2)
+            previous, touched = self.load(key)
+            state = previous.copy()
+            yield state
+            if state != previous or (state and time.time() - touched >= 3600):
+                self.save(key, state)
+
+    def load(self, key):
         try:
             with self.store.connect() as db:
                 row = db.execute("SELECT state,touched FROM compact_image_windows WHERE scope=? AND touched>?",
@@ -83,15 +96,19 @@ class CompactImages:
         self.photos = []
         self.native = self.watching = False
         self.key = None
+        self.before = self.epoch = None
         self.failed = self.reuse_checkpoint = False
 
-    def begin(self, body, headers, parts, fingerprints):
+    def begin(self, body, headers, parts, fingerprints, level, limit):
         items = body.get("input")
         if not isinstance(items, list) or body.get("previous_response_id") or body.get("conversation"):
             return
         dispatch = classify_request(body, headers, self.path)
         self.native = dispatch["is_compaction"]
         if not self.native and not is_main_request({**dispatch, **request_session_context(body, headers)}):
+            return
+        thread = thread_identity(headers, body)
+        if not thread and self.target is None:
             return
         counts = Counter()
         for info in parts:
@@ -115,17 +132,28 @@ class CompactImages:
                          and isinstance(items[i].get("encrypted_content"), str)
                          and items[i]["encrypted_content"].strip()), None)
         marker = _digest(items[boundary]["encrypted_content"]) if boundary is not None else None
-        thread = thread_identity(headers, body)
         if not thread and not marker:
             return
         account = next((v for k, v in headers.items() if k.lower() == "chatgpt-account-id"), "")
         self.key = _digest([*self.scope, account, thread or marker])
-        self.state, self.touched = self.windows.load(self.key)
+        self.marker = marker
+        if thread and self.native and marker is None:
+            # A legacy compact may rebuild the input without an encrypted
+            # checkpoint. Exclude the active trigger from the replay check.
+            end = len(items)
+            if isinstance(items[-1], dict) and items[-1].get("type") in ("compaction_trigger", "context_compaction"):
+                end -= 1
+            self.before = [end, _digest(items[:end])]
+        with self.windows.edit(self.key, wait=True) as stored:
+            self.state = {k: v for k, v in stored.items() if k != "webp"}
+            settings = self._bind_settings(stored, items, level, limit) if thread else {}
+        if self.target is None:
+            self.release_sources()
+            return settings
         # Earlier decisions also depended on text and transport sizes.
         same_limit = self.state.get("image_limit") == self.image_limit
         self.forced = set(self.state.get("paths", [])) if same_limit else set()
         previous = set(self.state.get("pending", []))
-        self.marker = marker
         # The V2 checkpoint is the exact boundary. Older clients may send a
         # rebuilt history without one, so intersect it with a successful compact.
         self.retained = [p for p in self.photos if (p.index < boundary if boundary is not None
@@ -136,6 +164,36 @@ class CompactImages:
             self.forced.intersection_update(p.key for p in self.retained)
         elif self.state.get("marker") and not marker:
             self.forced.clear()
+        return settings
+
+    def _bind_settings(self, stored, items, level, limit):
+        """Pin the effective level and target (None means lossless) for each occurrence."""
+        window = stored.get("webp", {})
+        previous = window.get("images", {})
+        pending = window.get("pending")
+        self.epoch = window.get("marker", self.marker)
+        # A new encrypted checkpoint in a normal turn proves the client adopted
+        # a compacted window. A compact request, retry or budget edit does not.
+        if not self.native:
+            changed = self.marker is not None and self.marker != self.epoch
+            if self.marker is None and pending:
+                count, digest = pending
+                changed = len(items) < count or _digest(items[:count]) != digest
+            if changed:
+                self.epoch, previous, pending = self.marker, {}, None
+        # A compact may only cover part of the window. Do not drop bindings for
+        # the live tail if that request fails or is retried.
+        bindings = previous.copy() if self.native else {}
+        settings = {}
+        for photo in self.photos:
+            pair = previous.get(photo.key)
+            if not (isinstance(pair, list) and len(pair) == 2 and type(pair[0]) is int
+                    and pair[0] in WEBP_LEVELS and
+                    (pair[1] is None or type(pair[1]) is int and 0 < pair[1] <= MAX_IMAGE_BYTES)):
+                pair = [level, limit]
+            bindings[photo.key] = settings[photo.info["field"]] = pair
+        stored["webp"] = {"marker": self.epoch, "images": bindings, "pending": pending}
+        return settings
 
     def observe(self):
         if self.key and self.native:
@@ -154,7 +212,11 @@ class CompactImages:
             return
         try:
             if success:
-                self.windows.save(self.key, {**self.state, "pending": [p.key for p in self.photos]})
+                with self.windows.edit(self.key) as stored:
+                    if self.target is not None:
+                        stored["pending"] = [p.key for p in self.photos]
+                    if self.before and "webp" in stored and stored["webp"]["marker"] == self.epoch:
+                        stored["webp"] = {**stored["webp"], "pending": self.before}
         finally:
             with self.windows.condition:
                 self.watching = False
@@ -168,8 +230,11 @@ class CompactImages:
             return
         state = {"marker": self.marker, "image_limit": self.image_limit, "checkpoint": self.reuse_checkpoint,
                  "paths": [p.key for p in self.photos if p.path]}
-        if state != self.state or time.time() - self.touched >= 3600:
-            self.windows.save(self.key, state)
+        if state != self.state:
+            with self.windows.edit(self.key) as stored:
+                for key in stored.keys() - {"webp"}:
+                    del stored[key]
+                stored.update(state)
             self.state = state
 
     def _retain(self, photos):
@@ -205,7 +270,7 @@ class CompactImages:
         return []
 
     def apply(self, replacements):
-        if not self.key:
+        if not self.key or self.target is None:
             return
         selected = (self._oldest_over_limit(self.retained) if self.fresh
                     else [p for p in self.photos if p.key in self.forced])
@@ -221,7 +286,7 @@ class CompactImages:
 
     def after_checkpoint(self, items, retained):
         """Only charge items carried into a completed relay checkpoint, never the live tail."""
-        if not self.key or self.failed:
+        if not self.key or self.target is None or self.failed:
             return
         kept = {id(item) for item in retained}
         eligible = [p for p in self.photos if not p.path and id(items[p.index]) in kept]
