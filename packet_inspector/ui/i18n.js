@@ -946,7 +946,7 @@ const uiI18n = (() => {
     "有损压缩":"Lossy compression",
     "无损压缩":"Lossless",
     "压缩对话图片。关闭后按原格式发送。":"to compress chat images. When off, images keep their original format.",
-    "按单张图片的大小阈值调整画质和分辨率，可能损失细节。关闭后仅使用无损压缩。":"Adjust quality and resolution to target the size threshold for each image. Some detail may be lost. Turn off for lossless compression.",
+    "按单张图片的大小阈值调整画质和分辨率，可能损失细节。":"Adjust quality and resolution to target the size threshold for each image. Some detail may be lost.",
     "选择 WebP 压缩等级":"Choose WebP compression level",
     "基于 60 张模拟 PNG 图片。压缩率为相对原图的平均体积降幅，负值表示体积增大。耗时取单张压缩的中位数。":"Based on 60 synthetic PNGs. Compression shows average size reduction from the original. Negative values mean larger files. Time is the median per image.",
     "请先升级优化器后台，再保存图片压缩开关或 WebP 等级。":"Update the optimizer backend before saving the image compression switch or WebP level.",
