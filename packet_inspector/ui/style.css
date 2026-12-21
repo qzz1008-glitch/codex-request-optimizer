@@ -630,7 +630,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   overscroll-behavior:contain;
 }
 .detail-content .detail-section{min-width:0}
-.detail-content .fact-row{margin:0;padding-block:4px;gap:12px;align-items:baseline;line-height:1.5}
+.detail-content .fact-row,.forwarding-table :is(th,td){padding-block:4px}
+.detail-content .fact-row{margin:0;gap:12px;align-items:baseline;line-height:1.5}
 .detail-content .fact-row>:last-child{min-width:0;text-align:end;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 #headers-content{
   --detail-subgroup-indent:12px;
@@ -1927,21 +1928,19 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   --forward-surface:var(--surface-raised,#f3f6fa);
   --forward-muted:color-mix(in srgb,var(--muted) 80%,var(--ink))
 }
-.detail-content .request-forwarding>h2{margin:0;line-height:20px}
-.request-forwarding>.request-overview-facts{margin-top:4px}
 .forwarding-table{
-  margin-top:9px;table-layout:fixed;border-collapse:separate;border-spacing:0;
+  table-layout:fixed;border-collapse:separate;border-spacing:0;
   line-height:18px;font-variant-numeric:tabular-nums
 }
 .forwarding-table:has(.image-comparison-row){--forward-delta-width:76px}
 .forwarding-table :is(th,td){
-  height:26px;padding:0 8px;border:0;vertical-align:middle;font-weight:400;color:var(--ink);text-align:end
+  padding-inline:8px;border:0;vertical-align:middle;font-weight:400;color:var(--ink);text-align:end
 }
 .forwarding-table tbody th{text-align:start;padding-inline:var(--detail-subgroup-indent) 3px}
 .forwarding-table tr> :not(:first-child){border-inline-start:1px solid var(--line-subtle,var(--line))}
-.forwarding-table thead th{height:31px;font-weight:500}
+.forwarding-table thead th{font-weight:500}
 .forwarding-table thead th:first-child{width:max(22cqi,72px)}
-.forwarding-table:lang(en) thead th:first-child{width:max(22cqi,86px)}
+.forwarding-table:lang(en) thead th:first-child{width:max(22cqi,110px)}
 .forwarding-table tr>:nth-child(2){
   color:var(--forward-blue);background:color-mix(in srgb,var(--accent) 8%,var(--forward-row,var(--panel)))
 }
@@ -1950,13 +1949,11 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .forwarding-table thead th:nth-child(3){width:var(--forward-delta-width,62px)}
 .forwarding-table .forwarding-delta{text-align:center;padding:0}
-.forwarding-table .forwarding-total>*{height:36px}
 .forwarding-total .forwarding-size{font-weight:600}
 .forwarding-measure{
   display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-end;column-gap:4px;white-space:nowrap
 }
 .forwarding-method{font-size:10.5px;line-height:15px;margin-inline-end:auto;color:var(--forward-muted)}
-.forwarding-table .forwarding-aggregate>*{height:34px}
 .forwarding-table .image-comparison-row th{
   position:relative;padding-inline-start:calc(2 * var(--detail-subgroup-indent));font-size:11px
 }
@@ -1972,6 +1969,9 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-table tbody tr:hover{--forward-row:var(--forward-surface);background:var(--forward-row)}
 .image-compare-button{color:var(--accent)}
 .image-compare-button svg{width:1.25em;height:1.25em;margin-block-start:1px;pointer-events:none}
+@container forwarding (425px <= width < 460px){
+  .forwarding-table:lang(en) .forwarding-size{padding-inline:4px}
+}
 @container forwarding (width < 425px){
   .forwarding-table :is(th,td){padding-inline:4px}
 }
@@ -1983,15 +1983,15 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   .forwarding-table :is(th,td){padding-inline:2px}
 }
 @container forwarding (width < 390px){
+  .forwarding-table:lang(en) thead th:first-child{width:86px}
   .forwarding-transport .forwarding-method{margin-inline-end:0}
-  .forwarding-transport .forwarding-measure{padding-block:3px}
 }
 @container forwarding (width < 330px){
   .forwarding-table thead th:nth-child(3){width:52px}
   .forwarding-table:has(.image-comparison-row) .forwarding-pair{
     display:inline-flex;flex-direction:column;font-size:10px
   }
-  .image-comparison-row .forwarding-measure{flex-direction:column;align-items:flex-end;padding-block:3px}
+  .image-comparison-row .forwarding-measure{flex-direction:column;align-items:flex-end}
   .forwarding-method{margin-inline-end:0}
   .image-compare-button svg{margin-block-start:0}
 }

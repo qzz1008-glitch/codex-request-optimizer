@@ -63,6 +63,8 @@ async function run(){
       reconcileContent($('headers-content'),next);
       const section=$('headers-content').firstElementChild;
       const table=section.querySelector('table'),bounds=section.getBoundingClientRect();
+      const referenceRow=section.querySelector('.fact-row').getBoundingClientRect();
+      const tableBox=table.getBoundingClientRect();
       const files=Array.from(table.querySelectorAll('.image-comparison-row'));
       const outside=Array.from(table.querySelectorAll('td,th,.forwarding-measure,.forwarding-pair,.forwarding-percent')).filter(node=>{
         const box=node.getBoundingClientRect();
@@ -85,7 +87,9 @@ async function run(){
         deltas:changes.map(n=>n.textContent),colors:changes.map(n=>getComputedStyle(n).color),
         firstHint:changes[0].dataset.hint,labels:Array.from(table.tHead.rows[0].cells,c=>c.getAttribute('aria-label')),
         columns:files.map(row=>Array.from(row.cells,c=>Math.round(c.getBoundingClientRect().right))),
-        heights:files.map(row=>row.getBoundingClientRect().height),
+        referenceHeight:referenceRow.height,heights:Array.from(table.rows,row=>row.getBoundingClientRect().height),
+        titleGap:tableBox.top-section.querySelector('h2').getBoundingClientRect().bottom,
+        factsGap:referenceRow.top-tableBox.bottom,
         formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.textContent),
         encoding:section.querySelector('.forwarding-transport .forwarding-method').textContent,
         headings:Array.from(table.tHead.rows[0].cells,cell=>cell.innerText.trim())};
@@ -100,7 +104,14 @@ async function run(){
     for(const label of layout.childLabels)assert.equal(label.indent,layout.reference.indent*2,'Indent image rows one extra level');
     assert.equal(layout.columns.length,4);
     for(const columns of layout.columns)assert.deepEqual(columns,layout.columns[0],'Aligned comparison columns');
-    assert(layout.heights.every(h=>h>0&&h<=(width>=390?28:45)),lang+' '+width+' '+layout.heights);
+    assert.equal(layout.titleGap,6);
+    assert.equal(layout.factsGap,0);
+    assert.equal(layout.referenceHeight,26);
+    assert(layout.heights.every(h=>h>=layout.referenceHeight&&h<=45),lang+' '+width+' '+layout.heights);
+    assert.deepEqual(layout.heights.slice(0,2),[layout.referenceHeight,layout.referenceHeight]);
+    if(width>=(lang==='en'?448:365)){
+      assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
+    }
     assert.deepEqual(layout.formats,['PNG','WebP']);
     assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
     assert.deepEqual(layout.headings,lang==='en'?['','Before','','After']:['','处理前','','处理后']);
