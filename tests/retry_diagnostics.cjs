@@ -48,12 +48,11 @@ Object.assign(context, {
     open_directory_supported:true,open_image_supported:true,reveal_image_supported:true}},
   document:{createDocumentFragment:()=>node('fragment'),createElementNS:(_,tag)=>node(tag)},
   el:(tag,cls,text)=>Object.assign(node(tag,text),{className:cls||''}),
-  bytes:value=>value==null?'—':String(value),
   $:id=>id==='packet-protection-panel'?rendered?.children.find(child=>child.id===id):null,
   reconcileContent:(_,root)=>{rendered=root;},api:async(route,data)=>{opened.push([route,data.path]);return {opened:true};},
   fail:error=>{throw error;}
 });
-vm.runInContext(source.split(/\r?\n/).filter(line=>/^function (originalBytes|compressedBytes|auxiliarySessionKind|sessionTitle|compact|signed)\(|^const (states|auxiliaryLabels)\b/.test(line)).join('\n'),context);
+vm.runInContext(source.split(/\r?\n/).filter(line=>/^function (originalBytes|compressedBytes|auxiliarySessionKind|sessionTitle|compact|bytes|signed)\(|^const (states|auxiliaryLabels)\b/.test(line)).join('\n'),context);
 vm.runInContext(source.slice(source.indexOf('function panel('),source.indexOf('function table(')),context);
 vm.runInContext(source.slice(source.indexOf('function fact('),source.indexOf('function showTab(')),context);
 vm.runInContext(source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('const dateFormat =')),context);
@@ -205,7 +204,7 @@ assert.equal(protectionFacts()['大小预测'],'✓');
 assert.deepEqual(fields(details('predictive')),{'上下文占用':'19,643 Token'});
 assert.deepEqual(roundFacts(),[['第1轮','complete','1.00 MB → 95.0 KB']]);
 assert.deepEqual(roundTimes(),[undefined],'No synthetic timing for old packets');
-assert.equal(details('overflow').children[0].lastChild.dataset.hint,'1004951 → 95000');
+assert.equal(details('overflow').children[0].lastChild.dataset.hint,'1,004,951 B → 95,000 B');
 context.renderHeaders({...interrupted,overflow_compaction_calls:4,overflow_final_wire_bytes:95000});
 assert.deepEqual(roundFacts(),[['共 4 轮','complete','1.00 MB → 95.0 KB']],'Do not invent individual rounds for historical totals');
 context.renderHeaders({...interrupted,usage_override_applied:true});
@@ -231,10 +230,10 @@ const historicalImageRequest={source:'live',model:'example',state:'complete',sta
   transport_content_encoding:'zstd',transport_zstd_level:16,overflow_original_wire_bytes:954743};
 context.renderHeaders(historicalImageRequest);
 assert.deepEqual(basicFacts(),{'模型':'example','结果':'完成 · HTTP 200','总耗时':'1.3 秒'});
-assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','2.81 MB','↓ 1.85 MB','954.7 KB']);
+assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','2,806.1 KB','↓ 66.0%','954.7 KB']);
 assert.equal(forwardingPart('forwarding-parts'),undefined);
 assert.equal(compressionMethod(),'zstd · 16 级');
-assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','1.93 MB','↓ 977.2 KB','954.7 KB']);
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','1,932.0 KB','↓ 50.6%','954.7 KB']);
 assert.deepEqual(overviewTitles(),['基本信息','转发处理','请求保护']);
 const list=rendered.children[0].children[1];
 assert.equal(list.tag,'dl');
@@ -246,34 +245,48 @@ const twoImages={source:'live',decoded_bytes:3124488,inline_image_bytes:1376700,
   image_upload_images:[{original_bytes:551366,bytes:13032,original_format:'PNG',format:'WEBP'},
                        {original_bytes:481123,bytes:27854,original_format:'PNG',format:'WEBP'}]};
 context.renderHeaders(twoImages);
-assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','3.12 MB','↓ 2.16 MB','965.1 KB']);
-assert.equal(forwardingPart('forwarding-change smaller').lastChild.text,'69.1%');
+assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','3,124.5 KB','↓ 69.1%','965.1 KB']);
+assert.equal(forwardingPart('forwarding-change smaller'),undefined);
+assert.equal(forwardingPart('forwarding-percent').dataset.hint,'-2,159.405 KB');
 assert.equal(forwardingPart('forwarding-parts'),undefined);
 const summary=forwardingPart('forwarding-images').children[0];
-assert.deepEqual(sizeRow(summary),['图片转换','1.03 MB','↓ 991.6 KB','40.9 KB']);
-assert.equal(summary.children[1].dataset.hint,'1032489');
-assert.equal(summary.children[3].dataset.hint,'40886');
-assert.deepEqual(comparisonRows(),[['图 1','551.4 KB','↓ 538.3 KB','13.0 KB','对比视图'],['图 2','481.1 KB','↓ 453.3 KB','27.9 KB','对比视图']]);
+assert.deepEqual(sizeRow(summary),['图片转换','1,032.5 KB','↓ 96.0%','40.9 KB']);
+assert.equal(summary.children[1].dataset.hint,'1,032.489 KB');
+assert.equal(summary.children[3].dataset.hint,'40.886 KB');
+assert.deepEqual(comparisonRows(),[['图 1','551.4 KB','↓ 97.6%','13.0 KB','对比视图'],['图 2','481.1 KB','↓ 94.2%','27.9 KB','对比视图']]);
 const zstd=forwardingPart('forwarding-transport').children[0];
-assert.deepEqual(sizeRow(zstd),['普通压缩','1.80 MB','↓ 837.3 KB','965.1 KB']);
-assert.equal(forwardingPart('forwarding-amount',zstd).dataset.hint,'-837267');
-assert.equal(zstd.children[1].dataset.hint,'1802350');
+assert.deepEqual(sizeRow(zstd),['普通压缩','1,802.4 KB','↓ 46.5%','965.1 KB']);
+assert.equal(forwardingPart('forwarding-percent',zstd).dataset.hint,'-837.267 KB');
+assert.equal(zstd.children[1].dataset.hint,'1,802.35 KB');
 assert.deepEqual(descendants(forwardingPart('forwarding-table')).filter(n=>n.className==='forwarding-method').map(n=>n.text),
   ['PNG','WebP','PNG','WebP','zstd · 16 级']);
 context.renderHeaders({...twoImages,image_upload_images:[null,twoImages.image_upload_images[1]]});
 assert.equal(forwardingPart('image-comparison-row').dataset.renderKey,'image:1');
 assert.deepEqual(sizeRow(forwardingPart('forwarding-images').children[0]),['图片转换','—','—','—'],'Never show a partial sum');
 context.renderHeaders({decoded_bytes:500,outbound_wire_bytes:530,relay_content_encoding:'identity'});
-assert.equal(forwardingPart('forwarding-change larger').lastChild.text,'6.0%');
-assert.equal(sizeRow(forwardingPart('forwarding-total'))[2],'↑ 30 B');
-assert.equal(forwardingPart('forwarding-amount').dataset.hint,'+30');
+assert.equal(forwardingPart('forwarding-change larger'),undefined);
+assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','500 B','↑ 6.0%','530 B']);
+assert.equal(forwardingPart('forwarding-percent').dataset.hint,'+30 B');
 assert.equal(forwardingPart('forwarding-images'),undefined);
 assert.equal(forwardingPart('forwarding-parts'),undefined);
 assert.equal(forwardingPart('forwarding-transport'),undefined);
 context.renderHeaders({decoded_bytes:500,outbound_wire_bytes:500});
-assert.equal(sizeRow(forwardingPart('forwarding-total'))[2],'0 B');
+assert.equal(sizeRow(forwardingPart('forwarding-total'))[2],'0%');
 context.renderHeaders({decoded_bytes:0,outbound_wire_bytes:30});
-assert.equal(sizeRow(forwardingPart('forwarding-total'))[2],'↑ 30 B');
+assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','0 B','—','30 B']);
+context.renderHeaders({decoded_bytes:2000,outbound_wire_bytes:500});
+assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','2,000 B','↓ 75.0%','500 B']);
+assert.equal(forwardingPart('forwarding-percent').dataset.hint,'-1,500 B');
+context.renderHeaders({decoded_bytes:999,outbound_wire_bytes:1000});
+assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','999 B','↑ 0.1%','1,000 B']);
+context.renderHeaders({decoded_bytes:1000,outbound_wire_bytes:1100});
+assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','1.0 KB','↑ 10.0%','1.1 KB']);
+assert.equal(forwardingPart('forwarding-percent').dataset.hint,'+0.1 KB');
+context.renderHeaders({decoded_bytes:2000000,outbound_wire_bytes:1999999});
+assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','2,000,000 B','↓ <0.1%','1,999,999 B']);
+assert.equal(forwardingPart('forwarding-percent').dataset.hint,'-1 B');
+context.renderHeaders({decoded_bytes:2000,outbound_wire_bytes:0});
+assert.equal(sizeRow(forwardingPart('forwarding-total'))[2],'↓ 100.0%');
 context.renderHeaders({decoded_bytes:500});
 assert.equal(sizeRow(forwardingPart('forwarding-total'))[2],'—');
 context.renderHeaders({source:'history',details_evicted:true,state:'relay_error',network_error:{message:'Test network failure'}});
@@ -287,7 +300,7 @@ const resizedAndCompacted={decoded_bytes:2000000,inline_image_bytes:800000,image
   transport_content_encoding:'zstd',transport_input_bytes:1200000,transport_wire_bytes:600000,
   outbound_wire_bytes:100000,overflow_original_wire_bytes:600000,overflow_cache_hit:true};
 context.renderHeaders(resizedAndCompacted);
-assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','1.20 MB','↓ 600.0 KB','600.0 KB'],
+assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','1,200.0 KB','↓ 50.0%','600.0 KB'],
   'Use only the measured transport stage');
 context.renderHeaders({...resizedAndCompacted,transport_input_bytes:undefined});
 assert.deepEqual(sizeRow(forwardingPart('forwarding-transport').children[0]),['普通压缩','—','—','600.0 KB'],
@@ -396,7 +409,7 @@ for(const cached of [true,false]) {
   assert.equal(context.renderProtectionMarkers(context.packetProtection(meta)),null);
   context.renderHeaders({source:'live',...meta});
   assert.equal(forwardedFacts()['直传图片'],undefined);
-  assert.deepEqual(comparisonRows(),[['图 1','100.0 KB','↓ 50.0 KB','50.0 KB','对比视图']]);
+  assert.deepEqual(comparisonRows(),[['图 1','100.0 KB','↓ 50.0%','50.0 KB','对比视图']]);
   assert.deepEqual(Array.from(headings(),row=>row.label),labels);
 }
 context.state.status.packet_size_protection_enabled=false;context.state.status.capacity_retry_enabled=false;

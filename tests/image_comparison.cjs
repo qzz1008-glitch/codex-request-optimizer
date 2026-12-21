@@ -56,21 +56,40 @@ async function run(){
       const next=requestForwardingPanel({id:'a'.repeat(32),image_upload_optimized:true,image_upload_images:filesInPacket,
         decoded_bytes:6124488,inline_image_bytes:3376700,transport_content_encoding:'zstd',
         transport_zstd_level:16,transport_input_bytes:2962350,transport_wire_bytes:965083});
+      const facts=el('dl','request-overview-facts');
+      fact(facts,t('模型'),'example');
+      next.append(facts);
       next.style.width=width+'px';
       reconcileContent($('headers-content'),next);
       const section=$('headers-content').firstElementChild;
       const table=section.querySelector('table'),bounds=section.getBoundingClientRect();
+      const referenceRow=section.querySelector('.fact-row').getBoundingClientRect();
+      const tableBox=table.getBoundingClientRect();
       const files=Array.from(table.querySelectorAll('.image-comparison-row'));
-      const outside=Array.from(table.querySelectorAll('td,th,.forwarding-measure,.forwarding-pair,.forwarding-amount')).filter(node=>{
+      const outside=Array.from(table.querySelectorAll('td,th,.forwarding-measure,.forwarding-pair,.forwarding-percent')).filter(node=>{
         const box=node.getBoundingClientRect();
         return box.left<bounds.left-1||box.right>bounds.right+1||node.scrollWidth>node.clientWidth+1;
       }).map(node=>node.tagName+':'+node.innerText.slice(0,16)+':'+(node.scrollWidth-node.clientWidth));
-      const changes=files.map(row=>row.querySelector('.forwarding-amount'));
+      const changes=files.map(row=>row.querySelector('.forwarding-percent'));
+      const backgrounds=Array.from(table.rows,row=>[1,3].map(index=>getComputedStyle(row.cells[index]).backgroundColor));
+      const labelStyle=node=>{
+        const css=getComputedStyle(node),range=document.createRange();
+        range.selectNodeContents(node);
+        return {indent:range.getBoundingClientRect().left-bounds.left,color:css.color,
+          font:css.fontFamily,size:css.fontSize,weight:css.fontWeight};
+      };
       return {outside,scheme:getComputedStyle(table).colorScheme,
+        reference:labelStyle(section.querySelector('dt')),
+        mainLabels:Array.from(table.querySelectorAll('.forwarding-total th,.forwarding-aggregate th'),labelStyle),
+        childLabels:files.map(row=>labelStyle(row.cells[0])),
+        backgrounds,changeWidth:table.tHead.rows[0].cells[2].offsetWidth,
+        sizes:Array.from(table.querySelectorAll('.forwarding-value'),el=>el.textContent),
         deltas:changes.map(n=>n.textContent),colors:changes.map(n=>getComputedStyle(n).color),
         firstHint:changes[0].dataset.hint,labels:Array.from(table.tHead.rows[0].cells,c=>c.getAttribute('aria-label')),
         columns:files.map(row=>Array.from(row.cells,c=>Math.round(c.getBoundingClientRect().right))),
-        heights:files.map(row=>row.getBoundingClientRect().height),
+        referenceHeight:referenceRow.height,heights:Array.from(table.rows,row=>row.getBoundingClientRect().height),
+        titleGap:tableBox.top-section.querySelector('h2').getBoundingClientRect().bottom,
+        factsGap:referenceRow.top-tableBox.bottom,
         formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.textContent),
         encoding:section.querySelector('.forwarding-transport .forwarding-method').textContent,
         headings:Array.from(table.tHead.rows[0].cells,cell=>cell.innerText.trim())};
@@ -80,16 +99,34 @@ async function run(){
     const layout=await page.evaluate(args=>window.render(...args),[width,lang,dark,true]);
     assert.equal(layout.scheme==='dark',dark);
     assert.deepEqual(layout.outside,[],lang+' '+width+' '+JSON.stringify(layout.outside));
+    assert.equal(layout.mainLabels.length,3);
+    for(const label of layout.mainLabels)assert.deepEqual(label,layout.reference,'Align the first column with the overview fields');
+    for(const label of layout.childLabels)assert.equal(label.indent,layout.reference.indent*2,'Indent image rows one extra level');
     assert.equal(layout.columns.length,4);
     for(const columns of layout.columns)assert.deepEqual(columns,layout.columns[0],'Aligned comparison columns');
-    assert(layout.heights.every(h=>h>0&&h<=(width>=390?28:45)),lang+' '+width+' '+layout.heights);
+    assert.equal(layout.titleGap,6);
+    assert.equal(layout.factsGap,0);
+    assert.equal(layout.referenceHeight,26);
+    assert(layout.heights.every(h=>h>=layout.referenceHeight&&h<=45),lang+' '+width+' '+layout.heights);
+    assert.deepEqual(layout.heights.slice(0,2),[layout.referenceHeight,layout.referenceHeight]);
+    if(width>=(lang==='en'?448:365)){
+      assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
+    }
     assert.deepEqual(layout.formats,['PNG','WebP']);
     assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
     assert.deepEqual(layout.headings,lang==='en'?['','Before','','After']:['','处理前','','处理后']);
-    assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Size change',null]:['字段',null,'变化值',null]);
-    assert.deepEqual(layout.deltas,['↓ 544.1 KB','0 B','↑ 1000.0 KB','↑ 30.00 MB']);
+    assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Percentage change',null]:['字段',null,'变化百分比',null]);
+    assert(layout.changeWidth<=76,'Keep the percentage column compact');
+    assert.notEqual(layout.backgrounds[0][0],layout.backgrounds[0][1]);
+    for(const pair of layout.backgrounds){
+      assert.deepEqual(pair,layout.backgrounds[0],'Tint the full before and after columns');
+      assert(!pair.includes('rgba(0, 0, 0, 0)'));
+    }
+    assert(layout.sizes.every(size=>size.endsWith(' KB')));
+    assert.deepEqual(layout.sizes.slice(0,2),['6,124.5 KB','965.1 KB']);
+    assert.deepEqual(layout.deltas,['↓ 98.7%','0%','↑ 181.4%','↑ 5441.0%']);
     assert.equal(new Set(layout.colors).size,3,'Distinguish decreases, unchanged sizes and increases');
-    assert.equal(layout.firstHint,'-544,112 B');
+    assert.equal(layout.firstHint,'-544.112 KB');
     const compare=page.locator('.image-compare-button');
     const hint=lang==='en'?'Compare':'对比视图';
     assert.equal(await compare.locator('svg[aria-hidden="true"] path').count(),4);
@@ -108,7 +145,13 @@ async function run(){
     assert(aligned,'Align the comparison control without overlapping the change: '+lang+' '+width);
   }
   await page.evaluate(()=>window.render(560,'zh'));
-  assert.equal(await page.locator('.image-comparison-row .forwarding-amount').nth(1).textContent(),'↓ 298 B');
+  assert.equal(await page.locator('.image-comparison-row .forwarding-percent').nth(1).textContent(),'↓ 49.4%');
+  assert.deepEqual(await page.locator('.image-comparison-row').nth(1).locator('.forwarding-value').allTextContents(),['603 B','305 B']);
+  assert.deepEqual(await page.locator('.image-comparison-row').nth(2).locator('.forwarding-value').allTextContents(),['1,000.1 KB','100.2 KB']);
+  const hovered=page.locator('.image-comparison-row').first();
+  await hovered.hover();
+  const hoverColors=await hovered.evaluate(row=>Array.from(row.cells,cell=>getComputedStyle(cell).backgroundColor));
+  assert.notEqual(hoverColors[1],hoverColors[3],'Hover preserves the column colors');
   assert.equal(await page.locator('.forwarding-parts,.forwarding-info,.forwarding-formula').count(),0);
   const buttons=page.locator('.image-compare-button'),modal=page.locator('dialog'),images=modal.locator('img:visible');
   const close=async()=>{await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});};
@@ -180,7 +223,10 @@ async function run(){
   assert.deepEqual(await values(),[['PNG','551.4 KB','1076 × 1012','3'],['webP · 0级','22.2 KB','1076 × 1012','2']]);
   assert.deepEqual(await changes(),{format:'changed',size:'smaller',colors:'changed'});
   assert.equal(await modal.locator('[data-field="level"]').count(),0);
-  assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22,200 B');
+  assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22.2 KB');
+  await close();
+  await preview({original_bytes:1250,bytes:720});
+  assert.deepEqual((await values()).map(fields=>fields[1]),['1,250 B','720 B']);
   await close();
   await preview({original_format:'WebP',original_bytes:22201,bytes:22202,palette_colors:null,bilevel:true,webp_level:null});
   assert.deepEqual(await changes(),{size:'larger',colors:'changed'});
@@ -254,7 +300,7 @@ async function run(){
     await images.nth(1).waitFor();
     assert(await reference.isVisible());
     assert.deepEqual(await captions.locator('strong').allTextContents(),['处理前','同图参考']);
-    assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22,160 B');
+    assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22.16 KB');
     assert.equal(await captions.last().locator('[data-field="format"] dd').innerText(),'webP · 4级');
     await counted();
     assert.deepEqual(await captions.locator('[data-field="colors"] dd').allTextContents(),['3','2']);
@@ -267,7 +313,7 @@ async function run(){
     await modal.locator('#image-preview-note').waitFor();
     assert(await reference.isHidden());
     assert.equal(await images.count(),0);
-    assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22,154 B');
+    assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22.154 KB');
     await close();
   }
   await compare('wait');
