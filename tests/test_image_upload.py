@@ -246,7 +246,7 @@ class ImageUploadTests(unittest.TestCase):
                             self.assertNotIn(name, record)
                         self.assertIs(record["image_compression_enabled"], saved.get("image_compression_enabled", True))
                         level = saved.get("webp_level")
-                        self.assertEqual(record["webp_level"], level if type(level) is int and level in (0, 6) else 4)
+                        self.assertEqual(record["webp_level"], level if type(level) is int and level in (0, 6) else 3)
                         self.assertIs(record["image_lossy_compression_enabled"], expected)
                         self.assertEqual(record["image_direct_limit_bytes"], saved.get("image_direct_limit_bytes",50_000))
                         self.assertEqual(record["zstd_level"],saved.get("zstd_level",16))

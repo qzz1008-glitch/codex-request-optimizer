@@ -40,6 +40,7 @@ class InstallationSettingsTests(unittest.TestCase):
         self.assertIsNone(server.store.max_detail_count)
         self.assertNotIn("image_isolation_enabled", status)
         self.assertIs(status["image_lossy_compression_enabled"], True)
+        self.assertEqual(status["webp_level"], 3)
         self.assertEqual(status["image_direct_limit_bytes"], 50_000)
         for key in ("packet_size_protection_enabled",
                     "capacity_retry_enabled", "start_on_login"):
@@ -68,7 +69,7 @@ class InstallationSettingsTests(unittest.TestCase):
                 self.data.mkdir()
                 values = {"relay_token": "test-preserved-token", "request_compression": "off" if enabled else "zstd",
                           "packet_size_protection_enabled": enabled, "image_direct_limit_bytes": 50000 if enabled else 20000,
-                          "image_lossy_compression_enabled": not enabled,
+                          "image_lossy_compression_enabled": not enabled, "webp_level": 4 if enabled else 0,
                           "capacity_retry_enabled": enabled, "capacity_retry_max_retries": 7,
                           "start_on_login": enabled, "auto_detect_providers": False,
                           "budget_bytes": 777000, "max_storage_bytes": 102_000_000, "max_packets": 1234, "max_detail_packets": 321,

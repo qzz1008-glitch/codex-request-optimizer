@@ -137,14 +137,14 @@ async function run(){
   assert.equal(await page.locator('#webp-details-dialog').count(),0);
   assert.match(await settings.locator('#image-lossy-hint').innerText(),/尽量.*单张图片.*上限.*可能损失细节/);
   assert(await images.isChecked());
-  assert.equal(await webpLevel.innerText(),'4级');
+  assert.equal(await webpLevel.innerText(),'3级');
   await webpLevel.click();
   assert(await picker.isVisible());
   assert.deepEqual(await picker.locator('tbody tr').evaluateAll(rows=>rows.map(row=>row.dataset.level)),['0','1','2','3','4','5','6']);
   assert.equal(await picker.locator('tbody td.zstd-quality').count(),35);
-  assert.equal(await picker.locator('tr.selected').getAttribute('data-level'),'4');
+  assert.equal(await picker.locator('tr.selected').getAttribute('data-level'),'3');
   assert.deepEqual(await picker.locator('tr.selected td.zstd-quality').allTextContents(),
-    ['83.21%','72.45%','51.55%','43.57%','98.9 ms']);
+    ['83.21%','72.45%','53.61%','43.30%','99.0 ms']);
   assert(await picker.locator('tbody tr').evaluateAll(rows=>rows.every(row=>{
     const cells=[...row.querySelectorAll('td.zstd-quality')];
     return cells.length===5&&cells.every((cell,i)=>(i===4?/^\d+\.\d ms$/ : /^-?\d+\.\d{2}%$/).test(cell.textContent));
@@ -204,6 +204,9 @@ async function run(){
   await lossy.uncheck();
   assert(await imageLimit.isDisabled());
   assert.equal(await imageLimit.inputValue(),'35');
+  assert.deepEqual(await page.evaluate(()=>changedSettings()),['webp_level']);
+  await webpLevel.click();await picker.locator('tr[data-level="3"] td').last().click();
+  assert.equal(await webpLevel.innerText(),'3级');
   assert.deepEqual(await page.evaluate(()=>changedSettings()),[]);
   cases++;
   const interactive='input:not([type=hidden]),select,button,a[href],[tabindex]';

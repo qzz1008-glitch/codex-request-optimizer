@@ -1109,7 +1109,7 @@ const uiI18n = (() => {
     "不额外压缩，原样转发并分析请求。":"Forward and analyze requests without additional compression.",
     "zstd（推荐）":"zstd (recommended)",
     "压缩等级":"Compression level",
-    "4级":"Level 4",
+    "3级":"Level 3",
     "16级":"Level 16",
     "6级":"Level 6",
     "{level}级":"Level {level}",

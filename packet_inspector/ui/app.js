@@ -2160,7 +2160,7 @@ function fillImageTarget() {
   const lossy=$("image-lossy-compression"),imageLimit=$("image-direct-limit");
   if(!settingsEditing){
     toggle.checked=s.image_compression_enabled!==false;
-    input.value=String(s.webp_level??4);
+    input.value=String(s.webp_level??3);
     lossy.checked=s.image_lossy_compression_enabled!==false;
   }
   if(!settingsEditing||!toggle.checked||!lossy.checked)imageLimit.value=s.image_direct_limit_bytes>0?s.image_direct_limit_bytes/1000:imageLimit.defaultValue;
