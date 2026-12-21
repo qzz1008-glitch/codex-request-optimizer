@@ -3453,11 +3453,16 @@ function imageComparisonRows(facts,packet) {
       node.dataset.hint=[sizes&&bytes(size),resolution&&w+" × "+h].filter(Boolean).join(" · ");
       return node;
     };
-    const button=el("button","image-compare-button",t("对比视图"));
+    const button=el("button","image-compare-button");
     button.type="button";
-    button.setAttribute("aria-label",name+" · "+t("对比视图"));
+    button.dataset.hint=t("对比视图");
+    button.setAttribute("aria-label",name+" · "+button.dataset.hint);
     button.setAttribute("aria-haspopup","dialog");
     button.setAttribute("aria-controls","image-preview-dialog");
+    const icon=document.createElementNS("http://www.w3.org/2000/svg","svg"),shape=document.createElementNS(icon.namespaceURI,"path");
+    icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");icon.setAttribute("focusable","false");
+    shape.setAttribute("d","M12 2v20M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M3 16l4-4 2 2m6-2 2-2 4 5");
+    icon.append(shape);button.append(icon);
     button.onclick=()=>openImagePreview(packet.id,null,{image,index,name,packet});
     row.append(el("span","",name),measure(image.original_bytes,image.original_width,image.original_height),
       el("span","image-size-arrow","→"),measure(image.bytes,image.width,image.height),button);

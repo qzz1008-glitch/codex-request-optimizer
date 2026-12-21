@@ -63,6 +63,12 @@ async function run(){
   for(const lang of ['en','zh'])for(const width of [258,320,390,560]){
     const rows=await page.evaluate(([width,lang])=>window.render(width,lang),[width,lang]);
     assert.equal(rows.length,4);
+    const compare=page.locator('.image-compare-button');
+    const hint=lang==='en'?'Compare':'对比视图';
+    assert.equal(await compare.locator('svg[aria-hidden="true"] path').count(),rows.length);
+    assert.deepEqual(await compare.allTextContents(),rows.map(()=>''));
+    assert.equal(await compare.first().getAttribute('data-hint'),hint);
+    assert.equal(await compare.first().getAttribute('aria-label'),(lang==='en'?'Image 1':'图1')+' · '+hint);
     for(const row of rows){
       assert.deepEqual(row,rows[0],'aligned columns');
       assert(row.every(([,inside,height])=>inside&&height<30),lang+' '+width+' '+JSON.stringify(row));
@@ -78,7 +84,7 @@ async function run(){
     const counts=document.querySelectorAll('figcaption [data-field="colors"] dd');
     return counts.length===2&&Array.from(counts).every(dd=>dd.textContent!=='—');
   });
-  await buttons.first().click();
+  await buttons.first().press('Enter');
   const spinners=modal.locator('.image-preview-stage progress:indeterminate');
   assert.equal(await spinners.count(),2);
   releaseImages();

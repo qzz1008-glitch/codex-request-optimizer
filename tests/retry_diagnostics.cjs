@@ -97,7 +97,7 @@ function overviewTitles(){return rendered.children.map(section=>{
 function basicFacts(){return fields(rendered.children[0]);}
 function forwardedFacts(){return fields(rendered.children[1]);}
 function comparisonRows(){return descendants(rendered.children[1]).filter(child=>child.className==='image-comparison-row')
-  .map(row=>row.children.map(cell=>cell.text));}
+  .map(row=>row.children.map(cell=>cell.tag==='button'?cell.dataset.hint:cell.text));}
 function protectionFacts(){return Object.fromEntries(headings().map(row=>[row.label,row.value]));}
 const mechanisms=['predictive','overflow','retry'];
 for(let mask=0;mask<2**mechanisms.length;mask++) {

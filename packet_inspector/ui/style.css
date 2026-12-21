@@ -351,9 +351,9 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .image-path-directory-row{display:flex;align-items:flex-start;gap:6px;min-width:0;margin-bottom:4px}
 .image-path-directory{display:block;flex:1;min-width:0;color:var(--muted);font:11px/1.6 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
-.image-path-action{display:inline-flex;align-items:center;justify-content:center;flex:none;inline-size:24px;block-size:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);box-shadow:none;line-height:1}
-.image-path-action svg{display:block;width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.image-path-action:hover:not(:disabled){background:var(--soft);color:var(--accent)}
+.image-path-action,.image-compare-button{display:inline-flex;align-items:center;justify-content:center;flex:none;inline-size:24px;block-size:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);box-shadow:none;line-height:1}
+.image-path-action svg,.image-compare-button svg{display:block;width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.image-path-action:hover:not(:disabled),.image-compare-button:hover{background:var(--soft);color:var(--accent)}
 .image-path-list{list-style:none;margin:0;padding:0;min-width:0}
 .view-toggle{
   position:absolute;inset-block:0;left:50%;transform:translateX(-50%);
@@ -1927,18 +1927,14 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .image-comparison-row{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center}
 .image-comparison-row>span:first-child{text-align:start;color:var(--muted)}
 .image-size-arrow{color:var(--muted)}
-.image-compare-button{
-  font:inherit;font-size:11px;color:var(--accent);line-height:20px;padding:0 8px;
-  border:1px solid var(--detail-frame-line);border-radius:6px;background:var(--panel)
-}
-.image-compare-button:hover{background:var(--soft);border-color:currentColor}
+.image-compare-button{color:var(--accent)}
+.image-compare-button svg{width:18px;height:18px;pointer-events:none}
 @container forwarding (width < 370px){
   .detail-content .image-compression-row{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
   .image-compression-details{grid-template-columns:1fr repeat(4,max-content);column-gap:6px}
 }
 @container forwarding (width < 260px){
   .image-compression-details{font-size:11px;column-gap:4px}
-  .image-compare-button{padding-inline:4px}
 }
 
 .json-focused{background:var(--soft);box-shadow:inset 3px 0 var(--accent);border-radius:3px}
