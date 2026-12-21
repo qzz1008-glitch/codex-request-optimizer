@@ -101,13 +101,14 @@ async function run(){
         firstHint:changes[0].dataset.hint,labels:Array.from(table.tHead.rows[0].cells,c=>c.getAttribute('aria-label')),
         columns:files.map(row=>Array.from(row.cells,c=>Math.round(c.getBoundingClientRect().right))),
         referenceHeight:referenceRow.height,heights:Array.from(table.querySelectorAll('tbody tr'),row=>row.getBoundingClientRect().height),
-        titleGap:table.querySelector('.forwarding-total').getBoundingClientRect().top-section.querySelector('h2').getBoundingClientRect().bottom,
+        titleGap:tableBox.top-section.querySelector('h2').getBoundingClientRect().bottom,
         factsGap:referenceRow.top-tableBox.bottom,
         formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.firstChild.textContent.trim()),
         modes:files.map(row=>row.cells[3].querySelector('.forwarding-image-mode')?.textContent||null),
         modeColors:Array.from(table.querySelectorAll('.forwarding-image-mode'),el=>getComputedStyle(el).color),
         compressionLabel:section.querySelector('.forwarding-transport th').textContent,
         encoding:section.querySelector('.forwarding-transport .forwarding-method').textContent,
+        headings:Array.from(table.tHead.rows[0].cells,cell=>cell.innerText.trim()),
         headerHeight:table.tHead.getBoundingClientRect().height};
     };
   });
@@ -135,8 +136,9 @@ async function run(){
     assert.equal(layout.modeColors[1],layout.modeColors[2]);
     assert.equal(layout.compressionLabel,lang==='en'?'Body compression':'整包压缩');
     assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
-    assert.equal(layout.headerHeight,0,'Start with the request size without a visible heading row');
-    assert.deepEqual(layout.labels,lang==='en'?['Field','Before','Percentage change','After']:['字段','处理前','变化百分比','处理后']);
+    assert.deepEqual(layout.headings,lang==='en'?['','Original request','','Forwarded request']:['','原始请求','','转发请求']);
+    assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Percentage change',null]:['字段',null,'变化百分比',null]);
+    if(lang==='zh'||width>=425)assert.equal(layout.headerHeight,layout.referenceHeight);
     assert(layout.changeWidth<=62,'Keep the percentage column compact');
     assert.equal(layout.hasDividers,false);
     assert.equal(layout.dividerCells[0],4,'Separate the request total across all four columns');
@@ -193,7 +195,7 @@ async function run(){
     },{lang,width});
     assert.equal(plain.rows,1);
     assert.deepEqual(plain.dividerCells,[0],'A single request row needs no divider');
-    assert.equal(plain.headerHeight,0);
+    assert(plain.headerHeight>=26,'Keep the request headers visible even without image details');
     assert.deepEqual(plain.labels,[lang==='en'?'zstd · Level 16':'zstd · 16 级','503.1 KB']);
     assert(plain.fits,'Keep the compression label separate from the final size');
     if(width>=448)assert.equal(plain.height,26);
