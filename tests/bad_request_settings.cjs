@@ -184,9 +184,11 @@ async function run(){
   await zstd.check();
   assert.equal(await dialogLevel.isEnabled(),true);
   assert.equal(await dialogLevel.innerText(),'16级');
-  assert.equal(await hint.textContent(),'使用所选等级对请求进行 zstd 无损压缩。');
+  assert.equal(await hint.textContent(),'使用 zstd 对请求进行无损压缩。');
+  assert.equal(await hint.locator('strong').textContent(),'zstd');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
-  assert.equal(await hint.textContent(),'Compress requests losslessly with zstd at the selected level.');
+  assert.equal(await hint.textContent(),'Use zstd for lossless request compression.');
+  assert.equal(await hint.locator('strong').textContent(),'zstd');
   assert.equal(await settings.locator('#image-compression-hint').textContent(),'Use WebP for lossless image compression.');
   assert.match(await settings.locator('#image-lossy-hint').textContent(),/each image.*size limit when possible.*detail may be lost/);
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));

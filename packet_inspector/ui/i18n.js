@@ -908,7 +908,7 @@ const uiI18n = (() => {
     "向 Codex 报告的输入 Token":"Input tokens reported to Codex",
     "大小保护":"Request size protection",
     "通过大小预测、超限压缩等机制控制请求大小":"Predicts request size and compresses requests over the limit",
-    "使用所选等级对请求进行 zstd 无损压缩。":"Compress requests losslessly with zstd at the selected level.",
+    "对请求进行无损压缩。":"for lossless request compression.",
     "请先开启请求大小保护":"Enable request size protection first",
     "请求保护":"Request protection",
     "上下文占用":"Context usage",
