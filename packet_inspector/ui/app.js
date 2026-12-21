@@ -3343,7 +3343,7 @@ function packetDetailVersion(p) {
   return JSON.stringify([p.state,p.status,p.relay_error,transferVersion(p),p.overflow_round_sizes,p.overflow_round_durations_ms,
     p.overflow_round_started_ms,p.duration_ms,p.outbound_wire_bytes,p.outbound_content_encoding,
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
-    p.decoded_bytes,p.transport_input_bytes,p.transport_wire_bytes,p.inline_image_bytes,
+    p.decoded_bytes,p.transport_input_bytes,p.transport_wire_bytes,
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
     p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
     p.upstream_usage,p.reported_usage,p.response_summary?.status,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
@@ -3438,28 +3438,11 @@ function requestBasicsPanel(m) {
 }
 function forwardingHeader() {
   const head=el("thead"),row=el("tr");
-  for(const label of ["字段","处理前","压缩率","处理后"]) {
+  for(const label of ["字段","处理前","变化值","处理后"]) {
     const cell=el("th");
     cell.scope="col";
-    if(label==="压缩率") {
-      const button=el("button","forwarding-info",t(label));
-      button.type="button";
-      // Keep the focused explanation open when new measurements refresh this panel.
-      const active=document.activeElement;
-      const open=active?.getAttribute("aria-controls")==="forwarding-formula"&&active.getAttribute("aria-expanded")==="true";
-      button.setAttribute("aria-expanded",String(open));
-      button.setAttribute("aria-controls","forwarding-formula");
-      const note=el("span","forwarding-formula",t("压缩率 = 处理后大小 ÷ 处理前大小"));
-      note.id="forwarding-formula";
-      note.append(el("span","",t("图片转换按文件大小计算，内嵌图片还包含 Base64 编码开销和格式前缀。普通压缩作用于图片转换后的整个请求。")));
-      button.onclick=event=>{
-        const info=event.currentTarget;
-        info.setAttribute("aria-expanded",String(info.getAttribute("aria-expanded")!=="true"));
-      };
-      button.onblur=()=>button.setAttribute("aria-expanded","false");
-      button.onkeydown=event=>{if(event.key==="Escape")button.setAttribute("aria-expanded","false");};
-      cell.append(button,note);
-    } else cell.textContent=t(label);
+    if(label==="字段"||label==="变化值")cell.setAttribute("aria-label",t(label));
+    else cell.textContent=t(label);
     row.append(cell);
   }
   head.append(row);
@@ -3479,9 +3462,16 @@ function forwardingRow(label,before,after,{total=false,method="",image,button}={
   const row=el("tr",image?"image-comparison-row":total?"forwarding-total":"forwarding-aggregate");
   const key=el("th","",label);
   key.scope="row";
-  const ratio=before>0&&after!=null?(100*after/before).toFixed(1)+"%":"—";
-  const cell=el("td","forwarding-ratio"),pair=el("span","forwarding-pair");
-  pair.append(el("span","",ratio));
+  const cell=el("td","forwarding-delta"),pair=el("span","forwarding-pair");
+  const change=el("span","forwarding-amount","—");
+  if(before!=null&&after!=null) {
+    const delta=after-before;
+    const arrow=delta<0?"↓ ":delta>0?"↑ ":"";
+    change.textContent=arrow+compact(Math.abs(delta));
+    change.dataset.hint=signed(delta);
+    if(delta!==0)change.classList.add(delta<0?"bar-delta-decrease":"bar-delta-increase");
+  }
+  pair.append(change);
   if(button)pair.append(button);
   cell.append(pair);
   const input=forwardingSize(before,{exact:total,format:imageFileFormat(image?.original_format),
@@ -3490,19 +3480,6 @@ function forwardingRow(label,before,after,{total=false,method="",image,button}={
     width:image?.width,height:image?.height});
   row.append(key,input,cell,output);
   return row;
-}
-function forwardingComposition(table,original,inline,compressed) {
-  if(!Number.isSafeInteger(inline)||inline<=0)return;
-  const group=el("tbody","forwarding-parts"),text=el("tr"),images=el("tr");
-  const rest=original>=inline?original-inline:null;
-  const note=el("td","forwarding-unavailable",compressed?t("整包压缩后无法分项统计"):"—");
-  note.rowSpan=2;note.colSpan=2;
-  for(const [row,label,size] of [[text,"普通内容",rest],[images,"内嵌图片",inline]]) {
-    const key=el("th","",t(label));key.scope="row";
-    row.append(key,forwardingSize(size,{exact:true}));
-  }
-  text.append(note);
-  group.append(text,images);table.append(group);
 }
 function imageCompareButton(packet,image,index,name) {
   const button=el("button","image-compare-button");
@@ -3564,7 +3541,6 @@ function requestForwardingPanel(m) {
   table.setAttribute("aria-label",t("转发处理"));
   totals.append(forwardingRow(t("请求大小"),original,compressed,{total:true}));
   table.append(forwardingHeader(),totals);
-  forwardingComposition(table,original,m.inline_image_bytes,isCompressed);
   imageComparisonRows(table,m);
   if(isCompressed) {
     const compression=method==="zstd"&&Number.isInteger(level)&&level>=1&&level<=22

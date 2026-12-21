@@ -9,7 +9,7 @@ const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',na
 const source=read('app.js'),html=read('index.html');
 const chunk=(start,end)=>source.slice(source.indexOf('function '+start+'('),source.indexOf('function '+end+'('));
 const dialog=html.match(/<dialog id="image-preview-dialog"[\s\S]*?<\/dialog>/)[0];
-const common=source.split(/\r?\n/).filter(line=>/^function (bytes|compact|el|originalBytes|compressedBytes|overflowApplied)\(/.test(line)).join('\n');
+const common=source.split(/\r?\n/).filter(line=>/^function (bytes|compact|signed|el|originalBytes|compressedBytes|overflowApplied)\(/.test(line)).join('\n');
 const fixture='<div class="detail-content" id="headers-content"></div>';
 let browser;
 async function run(){
@@ -49,10 +49,11 @@ async function run(){
       width:622,height:585,original_bytes:551366,bytes:7254,lossless:false,palette_colors:16,comparison_id:'sample'};
     const items=[image,{...image,width:1076,height:1012,original_bytes:603,bytes:305,lossless:true,palette_colors:null,comparison_id:'unchanged'},
       {...image,original_bytes:1000123,bytes:100234,quality:66,palette_colors:null},{...image,comparison_id:null}];
-    window.render=(width,lang,dark=false)=>{
+    window.render=(width,lang,dark=false,mixed=false)=>{
       uiI18n.setLanguage(lang,{persist:false});
       document.documentElement.toggleAttribute('data-system-dark',dark);
-      const next=requestForwardingPanel({id:'a'.repeat(32),image_upload_optimized:true,image_upload_images:items,
+      const filesInPacket=mixed?[image,{...image,bytes:551366},{...image,bytes:1551365},{...image,bytes:30551366}]:items;
+      const next=requestForwardingPanel({id:'a'.repeat(32),image_upload_optimized:true,image_upload_images:filesInPacket,
         decoded_bytes:6124488,inline_image_bytes:3376700,transport_content_encoding:'zstd',
         transport_zstd_level:16,transport_input_bytes:2962350,transport_wire_bytes:965083});
       next.style.width=width+'px';
@@ -60,11 +61,14 @@ async function run(){
       const section=$('headers-content').firstElementChild;
       const table=section.querySelector('table'),bounds=section.getBoundingClientRect();
       const files=Array.from(table.querySelectorAll('.image-comparison-row'));
-      const outside=Array.from(table.querySelectorAll('td,th,.forwarding-measure,.forwarding-pair')).filter(node=>{
+      const outside=Array.from(table.querySelectorAll('td,th,.forwarding-measure,.forwarding-pair,.forwarding-amount')).filter(node=>{
         const box=node.getBoundingClientRect();
         return box.left<bounds.left-1||box.right>bounds.right+1||node.scrollWidth>node.clientWidth+1;
       }).map(node=>node.tagName+':'+node.innerText.slice(0,16)+':'+(node.scrollWidth-node.clientWidth));
+      const changes=files.map(row=>row.querySelector('.forwarding-amount'));
       return {outside,scheme:getComputedStyle(table).colorScheme,
+        deltas:changes.map(n=>n.textContent),colors:changes.map(n=>getComputedStyle(n).color),
+        firstHint:changes[0].dataset.hint,labels:Array.from(table.tHead.rows[0].cells,c=>c.getAttribute('aria-label')),
         columns:files.map(row=>Array.from(row.cells,c=>Math.round(c.getBoundingClientRect().right))),
         heights:files.map(row=>row.getBoundingClientRect().height),
         formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.textContent),
@@ -73,7 +77,7 @@ async function run(){
     };
   });
   for(const dark of [true,false])for(const lang of ['en','zh'])for(const width of [258,320,330,365,390,425,448,560]){
-    const layout=await page.evaluate(args=>window.render(...args),[width,lang,dark]);
+    const layout=await page.evaluate(args=>window.render(...args),[width,lang,dark,true]);
     assert.equal(layout.scheme==='dark',dark);
     assert.deepEqual(layout.outside,[],lang+' '+width+' '+JSON.stringify(layout.outside));
     assert.equal(layout.columns.length,4);
@@ -81,7 +85,11 @@ async function run(){
     assert(layout.heights.every(h=>h>0&&h<=(width>=390?28:45)),lang+' '+width+' '+layout.heights);
     assert.deepEqual(layout.formats,['PNG','WebP']);
     assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
-    assert.deepEqual(layout.headings,lang==='en'?['Field','Before','Ratio','After']:['字段','处理前','压缩率','处理后']);
+    assert.deepEqual(layout.headings,lang==='en'?['','Before','','After']:['','处理前','','处理后']);
+    assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Size change',null]:['字段',null,'变化值',null]);
+    assert.deepEqual(layout.deltas,['↓ 544.1 KB','0 B','↑ 1000.0 KB','↑ 30.00 MB']);
+    assert.equal(new Set(layout.colors).size,3,'Distinguish decreases, unchanged sizes and increases');
+    assert.equal(layout.firstHint,'-544,112 B');
     const compare=page.locator('.image-compare-button');
     const hint=lang==='en'?'Compare':'对比视图';
     assert.equal(await compare.locator('svg[aria-hidden="true"] path').count(),4);
@@ -90,20 +98,18 @@ async function run(){
     assert.equal(await compare.first().getAttribute('aria-label'),(lang==='en'?'Image 1':'图 1')+' · '+hint);
     const aligned=await compare.first().evaluate(button=>{
       const hit=button.getBoundingClientRect(),icon=button.querySelector('svg').getBoundingClientRect();
-      const ratio=button.previousElementSibling.getBoundingClientRect();
+      const delta=button.previousElementSibling.getBoundingClientRect();
       const center=box=>box.top+box.height/2;
-      return hit.width>=24&&hit.height>=24&&icon.height>0&&icon.height<=ratio.height-2&&
-        Math.abs(center(icon)-center(ratio))<=1;
+      const stacked=hit.top>=delta.bottom-1;
+      return hit.width>=24&&hit.height>=24&&icon.height>0&&icon.height<=delta.height-2&&
+        (stacked?Math.abs(hit.left+hit.width/2-delta.left-delta.width/2)<1:
+          hit.left>=delta.right-1&&Math.abs(center(icon)-center(delta))<=1);
     });
-    assert(aligned,'Align compare control to the ratio, preserving its click target: '+lang+' '+width);
+    assert(aligned,'Align the comparison control without overlapping the change: '+lang+' '+width);
   }
-  const formula=page.locator('.forwarding-formula'),info=page.locator('.forwarding-info');
-  await info.click();
-  assert(await formula.isVisible());
   await page.evaluate(()=>window.render(560,'zh'));
-  assert(await formula.isVisible(),'Live data refresh must not close the active explanation');
-  await page.keyboard.press('Escape');
-  assert(await formula.isHidden());
+  assert.equal(await page.locator('.image-comparison-row .forwarding-amount').nth(1).textContent(),'↓ 298 B');
+  assert.equal(await page.locator('.forwarding-parts,.forwarding-info,.forwarding-formula').count(),0);
   const buttons=page.locator('.image-compare-button'),modal=page.locator('dialog'),images=modal.locator('img:visible');
   const close=async()=>{await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});};
   const captions=modal.locator('figcaption');

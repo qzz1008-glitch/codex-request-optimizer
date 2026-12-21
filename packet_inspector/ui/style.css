@@ -1933,7 +1933,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   color:var(--forward-green);background:color-mix(in srgb,currentColor 9%,var(--panel))
 }
 .forwarding-change::before{content:"↓";font-size:14px}
-.forwarding-change.larger{color:var(--warn)}
+.forwarding-change.larger{color:var(--danger)}
 .forwarding-change.larger::before{content:"↑"}
 .forwarding-change strong{font-weight:600}
 .request-forwarding>.request-overview-facts{grid-column:1/-1;margin-top:4px}
@@ -1946,27 +1946,12 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .forwarding-table tr>:first-child{text-align:start;padding-inline-end:3px}
 .forwarding-table tr> :not(:first-child){border-inline-start:1px solid var(--line-subtle,var(--line))}
-.forwarding-table thead th{height:31px;color:var(--forward-muted);font-weight:500;background:var(--forward-surface)}
-.forwarding-table thead th:first-child{width:24%}
+.forwarding-table thead th{height:31px;font-weight:500}
+.forwarding-table thead th:first-child{width:22%}
 .forwarding-table thead th:nth-child(2){color:var(--forward-blue);background:color-mix(in srgb,var(--accent) 8%,var(--panel))}
 .forwarding-table thead th:last-child{color:var(--forward-green);background:color-mix(in srgb,var(--green) 9%,var(--panel))}
-.forwarding-table thead th:nth-child(3),.forwarding-table .forwarding-ratio{width:20%;text-align:center;padding:0}
-.forwarding-info{
-  display:inline-flex;align-items:center;gap:4px;background:transparent;border:0;min-height:24px;
-  color:inherit;padding:0 2px;border-radius:4px;cursor:help
-}
-.forwarding-info::after{
-  content:"i";display:grid;place-items:center;width:12px;height:12px;border:1px solid currentColor;
-  border-radius:50%;font:600 10px/1 "Segoe UI",sans-serif
-}
-.forwarding-info:hover,.forwarding-info[aria-expanded=true]{background:var(--soft);color:var(--accent)}
-.forwarding-formula{
-  display:none;position:absolute;inset:29px 0 auto;z-index:1;margin:auto;width:min(285px,92%);padding:9px 12px;
-  font-weight:400;line-height:1.65;text-align:start;color:var(--panel);background:var(--ink);
-  border-radius:7px;box-shadow:0 4px 12px #16274018
-}
-.forwarding-info[aria-expanded=true]+.forwarding-formula{display:block}
-.forwarding-formula span{display:block;margin-top:3px}
+.forwarding-table thead th:nth-child(3){width:max(88px,22%)}
+.forwarding-table .forwarding-delta{text-align:center;padding:0}
 .forwarding-table .forwarding-total>*{height:36px}
 .forwarding-table :is(.forwarding-total,.forwarding-aggregate)>th,.forwarding-total .forwarding-size{font-weight:600}
 .forwarding-total .forwarding-size:nth-child(2){color:var(--forward-blue)}
@@ -1976,14 +1961,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .forwarding-method{font-size:10.5px;line-height:15px;margin-inline-end:auto;color:var(--forward-muted)}
 .forwarding-full+.forwarding-short{display:none}
-.forwarding-table .forwarding-parts th,.forwarding-table .image-comparison-row th{color:var(--forward-muted)}
-.forwarding-parts th::before{
-  content:"";display:inline-block;vertical-align:2px;width:6px;height:6px;margin-inline:7px 5px;
-  background:var(--switch-on);border-radius:2px
-}
-.forwarding-parts tr:last-child th::before{background:var(--teal,#28b3a4)}
-.forwarding-parts td{font-size:11px}
-.forwarding-table .forwarding-unavailable{text-align:center;color:var(--forward-muted);background:var(--forward-surface)}
+.forwarding-table .image-comparison-row th{color:var(--forward-muted)}
 .forwarding-table .forwarding-aggregate>*{height:34px}
 .forwarding-table .image-comparison-row th{position:relative;padding-inline-start:26px}
 .image-comparison-row th::before,.image-comparison-row th::after{
@@ -1991,25 +1969,26 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .image-comparison-row:last-child th::before{height:50%}
 .image-comparison-row th::after{top:50%;height:0;width:7px;border-top:1px solid var(--line-control,#ccd9e6)}
-.forwarding-pair{display:inline-grid;grid-template-columns:minmax(36px,auto) 24px;align-items:center;gap:1px;text-align:end}
-.forwarding-table tbody:not(.forwarding-parts) tr:hover>*{background:var(--forward-surface)}
+.forwarding-pair{display:inline-flex;align-items:center;color:var(--forward-muted);white-space:nowrap}
+.forwarding-table:has(.image-comparison-row) .forwarding-pair{
+  display:inline-grid;grid-template-columns:minmax(0,1fr) 24px;width:min(100%,98px);text-align:end
+}
+.forwarding-table tbody tr:hover>*{background:var(--forward-surface)}
 .image-compare-button{color:var(--accent)}
 .image-compare-button svg{width:1.25em;height:1.25em;margin-block-start:1px;pointer-events:none}
 @container forwarding (width < 425px){
   .forwarding-table :is(th,td){padding-inline:4px}
-  .forwarding-parts th::before{margin-inline:2px 4px}
+  .forwarding-pair{font-size:11px}
 }
 @container forwarding (width < 400px){
   .forwarding-table{font-size:11px}
-  .forwarding-pair{grid-template-columns:minmax(33px,auto) 24px}
+  .forwarding-table thead th:nth-child(3){width:84px}
   .forwarding-method{font-size:10px}
 }
 @container forwarding (width < 365px){
   .forwarding-table :is(th,td){padding-inline:2px}
   .forwarding-full{display:none}
   .forwarding-full+.forwarding-short{display:inline}
-  .forwarding-info{gap:2px}
-  .forwarding-parts th::before{margin-inline:0 3px;width:4px;height:4px}
   .forwarding-table .image-comparison-row th{padding-inline-start:16px}
   .image-comparison-row th::before,.image-comparison-row th::after{inset-inline-start:6px}
 }
@@ -2020,8 +1999,9 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 @container forwarding (width < 330px){
   .forwarding-table thead th:first-child{width:23%}
   .forwarding-table thead th:nth-child(3){width:23%}
-  .forwarding-info::after,.forwarding-parts th::before{display:none}
-  .forwarding-pair{gap:0;font-size:10px;grid-template-columns:minmax(30px,auto) 24px}
+  .forwarding-table:has(.image-comparison-row) .forwarding-pair{
+    display:inline-flex;flex-direction:column;font-size:10px
+  }
   .image-comparison-row .forwarding-measure{flex-direction:column;align-items:flex-end;padding-block:3px}
   .forwarding-method{margin-inline-end:0}
   .image-compare-button svg{margin-block-start:0}
