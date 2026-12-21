@@ -953,9 +953,19 @@
     <div class="dialog-heading"><h2 id="webp-level-title">选择 WebP 压缩等级</h2><button id="webp-level-close" type="button" aria-label="关闭等级选择">✕</button></div>
     <div class="zstd-level-scroll">
       <table class="zstd-level-table">
-        <colgroup><col class="zstd-level-col"><col><col></colgroup>
+        <colgroup><col class="zstd-level-col"></colgroup>
+        <colgroup span="4"></colgroup>
+        <colgroup><col class="webp-time-col"></colgroup>
         <thead>
-          <tr><th scope="col">等级</th><th scope="col" class="num">平均压缩率</th><th scope="col" class="num">压缩耗时</th></tr>
+          <tr>
+            <th scope="col" rowspan="2">等级</th>
+            <th scope="colgroup" colspan="4">平均压缩率</th>
+            <th scope="col" rowspan="2">压缩耗时</th>
+          </tr>
+          <tr>
+            <th scope="col">代码截图</th><th scope="col">数据表格</th>
+            <th scope="col">折线图</th><th scope="col">渐变纹理</th>
+          </tr>
         </thead>
         <tbody id="webp-level-options"></tbody>
       </table>

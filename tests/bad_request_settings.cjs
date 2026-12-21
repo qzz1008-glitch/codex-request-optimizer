@@ -141,11 +141,13 @@ async function run(){
   await webpLevel.click();
   assert(await picker.isVisible());
   assert.deepEqual(await picker.locator('tbody tr').evaluateAll(rows=>rows.map(row=>row.dataset.level)),['0','1','2','3','4','5','6']);
-  assert.equal(await picker.locator('tbody td.zstd-quality').count(),14);
+  assert.equal(await picker.locator('tbody td.zstd-quality').count(),35);
   assert.equal(await picker.locator('tr.selected').getAttribute('data-level'),'4');
+  assert.deepEqual(await picker.locator('tr.selected td.zstd-quality').allTextContents(),
+    ['83.21%','72.45%','51.55%','43.57%','98.9 ms']);
   assert(await picker.locator('tbody tr').evaluateAll(rows=>rows.every(row=>{
     const cells=[...row.querySelectorAll('td.zstd-quality')];
-    return cells.length===2&&cells.every((cell,i)=>(i?/^\d+\.\d ms$/ : /^-?\d+\.\d{2}%$/).test(cell.textContent));
+    return cells.length===5&&cells.every((cell,i)=>(i===4?/^\d+\.\d ms$/ : /^-?\d+\.\d{2}%$/).test(cell.textContent));
   })));
   await page.keyboard.press('Home');await page.keyboard.press('Enter');
   assert(await picker.isHidden());
@@ -303,10 +305,22 @@ async function run(){
       await scheme.evaluate((meta,dark)=>{meta.content=dark?'dark':'light';},dark);
       await webpLevel.click();
       assert.equal(await picker.locator('h2').innerText(),language==='zh'?'选择 WebP 压缩等级':'Choose WebP compression level');
-      assert.deepEqual(await picker.locator('th').allTextContents(),
+      assert.deepEqual(await picker.locator('thead tr:first-child th').allTextContents(),
         language==='zh'?['等级','平均压缩率','压缩耗时']:['Level','Average compression','Compression time']);
+      assert.equal(await picker.locator('th[scope=colgroup]').getAttribute('colspan'),'4');
+      assert.deepEqual(await picker.locator('thead tr:last-child th').allTextContents(),
+        language==='zh'?['代码截图','数据表格','折线图','渐变纹理']:['Code','Data tables','Line charts','Textures']);
       assert.doesNotMatch(await picker.innerText(),/50 KB|有损|Lossy/);
       assert(await picker.evaluate(node=>{
+        const scroll=node.querySelector('.zstd-level-scroll');
+        if(window.innerWidth>=540&&scroll.scrollWidth>scroll.clientWidth+1)return false;
+        const labels=[...node.querySelectorAll('thead tr:last-child th')];
+        const [level,...values]=node.querySelector('tbody tr').cells;
+        const left=level.getBoundingClientRect().left;
+        scroll.scrollLeft=scroll.scrollWidth;
+        if(Math.abs(left-level.getBoundingClientRect().left)>1)return false;
+        scroll.scrollLeft=0;
+        if(!labels.every((th,i)=>Math.abs(th.getBoundingClientRect().left-values[i].getBoundingClientRect().left)<1))return false;
         const colors=new Set([...node.querySelectorAll('td.zstd-quality')].map(c=>getComputedStyle(c).backgroundColor));
         return colors.size>=7&&node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().width<=window.innerWidth&&
           [...node.querySelectorAll('th,td')].every(part=>part.scrollWidth<=part.clientWidth+1);

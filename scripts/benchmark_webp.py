@@ -75,7 +75,8 @@ def texture(size, rng):
 
 def measure():
     kinds = (code, grid, chart, texture)
-    samples = {level: [] for level in WEBP_LEVELS}
+    savings = {level: {kind: [] for kind in kinds} for level in WEBP_LEVELS}
+    timings = {level: [] for level in WEBP_LEVELS}
     for generate in kinds:
         for size in RESOLUTIONS:
             for seed in range(SAMPLES):
@@ -84,22 +85,22 @@ def measure():
                     source.save(png, format="PNG")
                     before = png.tell()
                     item = InputImage("", source, "PNG", before)
-                    order = list(samples)
+                    order = list(WEBP_LEVELS)
                     random.Random(seed + size[0]).shuffle(order)
                     for level in order:
                         start = perf_counter()
                         payload, dimensions, _ = compress(item, level=level)
                         elapsed = (perf_counter() - start) * 1000
-                        samples[level].append((100 * (1 - len(payload) / before), elapsed))
+                        savings[level][generate].append(100 * (1 - len(payload) / before))
+                        timings[level].append(elapsed)
                         with Image.open(BytesIO(payload)) as decoded:
                             assert dimensions == size and decoded.convert("RGB").tobytes() == source.tobytes()
         print(generate.__name__, "measured", flush=True)
-    for level, values in samples.items():
-        saved = round(fmean(rate for rate, _ in values), 2)
-        elapsed = round(median(ms for _, ms in values), 1)
-        print([level, saved, elapsed])
+    print("level, " + ", ".join(kind.__name__ + " saved %" for kind in kinds) + ", median ms")
+    for level in WEBP_LEVELS:
+        rates = [round(fmean(savings[level][kind]), 2) for kind in kinds]
+        print([level, *rates, round(median(timings[level]), 1)])
 
 
 if __name__ == "__main__":
-    print("level, lossless savings %, ms")
     measure()
