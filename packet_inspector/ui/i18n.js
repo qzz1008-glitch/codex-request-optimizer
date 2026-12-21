@@ -1324,8 +1324,6 @@ const uiI18n = (() => {
     "请求概况":"Overview",
     "基本信息":"Basic information",
     "转发处理":"Forwarding",
-    "整体减小":"Size saved",
-    "整体增加":"Size increase",
     "图片转换":"Image conversion",
     "普通压缩":"Compression",
     "独立会话名称":"Independent session name",

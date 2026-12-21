@@ -246,8 +246,8 @@ const twoImages={source:'live',decoded_bytes:3124488,inline_image_bytes:1376700,
                        {original_bytes:481123,bytes:27854,original_format:'PNG',format:'WEBP'}]};
 context.renderHeaders(twoImages);
 assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','3,124.5 KB','↓ 69.1%','965.1 KB']);
-assert.equal(forwardingPart('forwarding-change smaller').lastChild.text,'69.1%');
-assert.equal(forwardingPart('forwarding-change smaller').dataset.hint,'2,159.405 KB');
+assert.equal(forwardingPart('forwarding-change smaller'),undefined);
+assert.equal(forwardingPart('forwarding-percent').dataset.hint,'-2,159.405 KB');
 assert.equal(forwardingPart('forwarding-parts'),undefined);
 const summary=forwardingPart('forwarding-images').children[0];
 assert.deepEqual(sizeRow(summary),['图片转换','1,032.5 KB','↓ 96.0%','40.9 KB']);
@@ -264,7 +264,7 @@ context.renderHeaders({...twoImages,image_upload_images:[null,twoImages.image_up
 assert.equal(forwardingPart('image-comparison-row').dataset.renderKey,'image:1');
 assert.deepEqual(sizeRow(forwardingPart('forwarding-images').children[0]),['图片转换','—','—','—'],'Never show a partial sum');
 context.renderHeaders({decoded_bytes:500,outbound_wire_bytes:530,relay_content_encoding:'identity'});
-assert.equal(forwardingPart('forwarding-change larger').lastChild.text,'6.0%');
+assert.equal(forwardingPart('forwarding-change larger'),undefined);
 assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','500 B','↑ 6.0%','530 B']);
 assert.equal(forwardingPart('forwarding-percent').dataset.hint,'+30 B');
 assert.equal(forwardingPart('forwarding-images'),undefined);

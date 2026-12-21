@@ -3545,14 +3545,6 @@ function requestForwardingPanel(m) {
   const level=hasTransport?m.transport_zstd_level:summaryTriggered?null:m.relay_zstd_level;
   const method=typeof encoding==="string"?encoding.trim().toLowerCase():"";
   const isCompressed=!!method&&method!=="identity";
-  if(original>0&&compressed!=null&&compressed!==original) {
-    const smaller=compressed<original;
-    const change=el("span","forwarding-change "+(smaller?"smaller":"larger"),t(smaller?"整体减小":"整体增加"));
-    change.append(el("strong","",forwardingPercent(original,compressed)));
-    const formatSize=comparisonSizeFormatter(original,compressed);
-    change.dataset.hint=formatSize(Math.abs(original-compressed),true);
-    section.append(change);
-  }
   const table=el("table","forwarding-table"),totals=el("tbody");
   table.dataset.renderKey="forwarding";
   table.setAttribute("aria-label",t("转发处理"));
