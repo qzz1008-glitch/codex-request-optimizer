@@ -126,7 +126,7 @@ async function run(){
   const images=settings.getByRole('switch',{name:'图片压缩',exact:true});
   const webpLevel=settings.locator('#webp-level-open'),picker=page.locator('#webp-level-dialog');
   assert.equal(await settings.getByRole('group',{name:'图片压缩'}).getByRole('radio').count(),0);
-  assert.match(await settings.locator('#image-compression-hint').innerText(),/使用 WebP 压缩对话图片/);
+  assert.equal(await settings.locator('#image-compression-hint').innerText(),'使用 WebP 对图片进行无损压缩。');
   assert.match(await settings.locator('#image-lossy-hint').innerText(),/大小阈值.*可能损失细节/);
   assert(await images.isChecked());
   assert.equal(await webpLevel.innerText(),'4级');
@@ -187,7 +187,7 @@ async function run(){
   assert.equal(await hint.textContent(),'使用所选等级对请求进行 zstd 无损压缩。');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
   assert.equal(await hint.textContent(),'Compress requests losslessly with zstd at the selected level.');
-  assert.match(await settings.locator('#image-compression-hint').textContent(),/Use WebP to compress chat images/);
+  assert.equal(await settings.locator('#image-compression-hint').textContent(),'Use WebP for lossless image compression.');
   assert.match(await settings.locator('#image-lossy-hint').textContent(),/size threshold for each image/);
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
   assert.equal(await page.evaluate(()=>readSettingsDraft().zstd_enabled),true);
