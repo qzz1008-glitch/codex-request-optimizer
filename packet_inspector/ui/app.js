@@ -5178,10 +5178,18 @@ class TokenTrendView {
       const {tag,...attrs}=shape;icon.replaceChildren(this.svgNode(tag,{...attrs,class:"trend-event trend-event-"+key}));
     }
     this.eventLegend=["predictive","overflow","retry","compact"].map(key=>({key,button:$("trend-event-"+key)}));
+    this.selectEvent(null);
+    const highlight=()=>{this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.emphasis=null;this.renderFocus();};
     for(const {key,button} of this.eventLegend) {
-      const highlight=(field,value)=>{this[field]=value;this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.emphasis=null;this.renderFocus();};
-      button.onpointerenter=()=>highlight("hoverEvent",key);button.onpointerleave=()=>highlight("hoverEvent",null);
-      button.onfocus=()=>highlight("focusEvent",key);button.onblur=()=>highlight("focusEvent",null);
+      button.onpointerenter=()=>{this.hoverEvent=key;highlight();};
+      button.onpointerleave=()=>{this.hoverEvent=null;highlight();};
+      button.onfocus=()=>{this.focusEvent=key;highlight();};
+      button.onblur=()=>{this.focusEvent=null;highlight();};
+      button.onclick=()=>{
+        this.hoverEvent=null;this.focusEvent=null;
+        this.selectEvent(this.selectedEvent===key?null:key);
+        highlight();
+      };
     }
     this.range=$("trend-range-slider");
     this.statusRange();this.updateRange();
@@ -5527,6 +5535,7 @@ class TokenTrendView {
   setActive(active) {
     this.active=active;this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.hoverEvent=null;this.focusEvent=null;this.emphasis=null;this.focusSeries=null;
     if(!active){
+      this.selectEvent(null);
       this.seriesIndex=null;
       if(this.frame!==null){globalThis.cancelAnimationFrame?.(this.frame);this.frame=null;}
       this.panMotion=null;this.stopSessionSlide();this.cancelPending();this.highlightSidebar(null);
@@ -5779,7 +5788,11 @@ class TokenTrendView {
     const behavior=motionEnabled()?"smooth":"instant";
     list.scrollBy({top,behavior});
   }
-  eventKey() {return this.hoverEvent||this.focusEvent||null;}
+  selectEvent(key) {
+    this.selectedEvent=key;
+    for(const item of this.eventLegend)item.button.setAttribute("aria-pressed",String(item.key===key));
+  }
+  eventKey() {return this.hoverEvent||this.focusEvent||this.selectedEvent||null;}
   marker(point,layer) {
     const events=point.events.filter(value=>["overflow","compact","predictive","retry"].includes(value));
     const key=["overflow","compact","predictive","retry"].find(value=>events.includes(value)),shape=TokenTrendView.markerShape(key);

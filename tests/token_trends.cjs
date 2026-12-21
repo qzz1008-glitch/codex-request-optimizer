@@ -869,6 +869,25 @@ function eventRows(){return [
   for(const chart of result.charts){assert.ok(!chart.svg.attrs.class.includes('trend-event-filtering'));assert.ok(chart.eventNodes.every(node=>node.attrs.class==='trend-event-node'));}
   assert.equal(result.eventLegend.filter(({button})=>button.attrs.class.includes('highlighted')).length,0);
  });
+ await test('a clicked mechanism survives navigation and previews until toggled, replaced or deactivated',()=>{
+  const {result,ids,frames}=rendered(eventRows()),slider=ids.get('trend-range-slider');
+  const pressed=()=>result.eventLegend.filter(({button})=>button.attrs['aria-pressed']==='true').map(({key})=>key).join();
+  for(const {key,button} of result.eventLegend){
+   button.onpointerenter();button.onfocus();button.onclick();button.onpointerleave();button.onblur();
+   assert.equal(pressed(),key);
+   slider.value='.25';slider.oninput();while(frames.length)frames.shift()();
+   assert.equal(result.eventKey(),key);
+   result.setRange(2);result.seek(1);while(frames.length)frames.shift()();
+   const preview=ids.get(key==='retry'?'trend-event-predictive':'trend-event-retry');
+   preview.onpointerenter();assert.notEqual(result.eventKey(),key);assert.equal(pressed(),key);
+   preview.onpointerleave();assert.equal(result.eventKey(),key);
+   for(const node of result.charts[0].eventNodes)assert.equal(node.attrs.class.includes('highlighted'),node.dataset.events.split(' ').includes(key));
+  }
+  const compact=ids.get('trend-event-compact');
+  compact.onpointerenter();compact.onfocus();compact.onclick();
+  assert.equal(pressed(),'');assert.equal(result.eventKey(),null);
+  compact.onclick();result.setActive(false);assert.equal(pressed(),'');assert.equal(result.eventKey(),null);
+ });
  await test('mechanism highlights survive live SVG publication and missing usage without bright flashes',()=>{
   const {result,ids}=rendered([...eventRows(),packet(707,{usage_override_applied:true,outbound_wire_bytes:700000})]);
   ids.get('trend-event-predictive').onpointerenter();

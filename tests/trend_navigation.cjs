@@ -21,12 +21,13 @@ async function run(){
  await page.evaluate(()=>{
    const now=Date.now()/1000,thread='thread-a',other='thread-b';
    const rows=Array.from({length:330},(_,n)=>({
-     id:n.toString(16).padStart(32,'0'),created:now-30-n*10,thread_id:thread,method:'POST',state:'complete',status:200,
+     id:n.toString(16).padStart(32,'0'),created:now-30-n*15,thread_id:thread,method:'POST',state:'complete',status:200,
      is_compaction:n===180,path:n===180?'/responses/compact':'/responses',model:'test-'+n,details_evicted:n===180,
      usage_override_applied:n===22,
      decoded_bytes:900000,outbound_wire_bytes:n===180?850000:150000,upstream_usage:n===180?null:{input_tokens:n===22?87000:20000+n}
    }));
-   state.status={storage:{revision:1,oldest_created:now-3500,count:rows.length},budget_bytes:1000000,profile:{active:true}};
+   const oldest=rows.at(-1).created;
+   state.status={storage:{revision:1,oldest_created:oldest,count:rows.length},budget_bytes:1000000,profile:{active:true}};
    state.sessions=[thread,other];sessionMetadataAt=Date.now();
    sessionSummaries=[{thread_id:thread,title:'A',packet_count:rows.length,updated_at:now},{thread_id:other,title:'B',packet_count:1,updated_at:now}];
    state.filters.thread='thread:'+other;state.filters.kind='generation';
@@ -36,7 +37,7 @@ async function run(){
      const {pathname,searchParams:q}=new URL(path,location.href);
      if(pathname==='/api/tray-status'){
        fixture.summaryCalls++;
-       return {recorded_sessions:2,first_recorded_at:now-3500,last_recorded_at:now,
+       return {recorded_sessions:2,first_recorded_at:oldest,last_recorded_at:now,
          protected_requests:1234,compaction_samples:3,average_compact_input_tokens:146789.75};
      }
      if(pathname==='/api/packets'){
@@ -53,7 +54,7 @@ async function run(){
    };
    tokenTrendView.refresh=async()=>{};
    tokenTrendView.packets=new Map(rows.map(p=>[p.id,p]));
-   tokenTrendView.loadedBounds={since:now-3500,before:null};tokenTrendView.boundsReady=true;tokenTrendView.oldestCreated=now-3500;
+   tokenTrendView.loadedBounds={since:oldest-1,before:null};tokenTrendView.boundsReady=true;tokenTrendView.oldestCreated=oldest;
  });
  await page.evaluate(()=>refreshRecordScope(state.status.storage));
  const footer=page.locator('.record-summary:not([inert]):visible > span');
@@ -82,6 +83,19 @@ async function run(){
    await page.click('#view-trends');
    await checkTrendLayout();
    assert.deepEqual(await footer.allTextContents(),['保护次数 1,234','平均上下文 146,790 Token']);
+   const legend=page.locator('#trend-event-'+mechanism),slider=page.locator('#trend-range-slider');
+   await legend.click();
+   const box=await slider.boundingBox(),thumb=await slider.evaluate(el=>parseFloat(el.style.getPropertyValue('--trend-thumb-width')));
+   const center=box.x+box.width-thumb/2,mid=box.y+box.height/2;
+   await page.mouse.move(center,mid);
+   await page.mouse.down();
+   await page.mouse.move(center-25,mid,{steps:5});
+   await page.mouse.up();
+   assert.ok(Number(await slider.inputValue())<.9);
+   assert.equal(await page.evaluate(()=>tokenTrendView.eventKey()),mechanism);
+   assert.equal(await legend.getAttribute('aria-pressed'),'true');
+   await slider.press('End');
+   await page.waitForFunction(()=>tokenTrendView.windowEnd===null);
    const {x,y}=await page.evaluate(({key,n})=>{
      tokenTrendView.render();
      const chart=tokenTrendView.charts.find(c=>c.key===key),p=chart.points.find(p=>p.packet.id===fixture.rows[n].id);
@@ -89,7 +103,6 @@ async function run(){
      const r=chart.svg.getBoundingClientRect();
      return {x:r.left+p.x*r.width/chart.bounds.width,y:r.top+p.y*r.height/chart.bounds.height};
    },{key,n});
-   await page.click('#trend-event-'+mechanism);
    await page.mouse.move(x,y);
    assert.deepEqual(await page.evaluate(()=>({
      filter:tokenTrendView.eventKey(),
