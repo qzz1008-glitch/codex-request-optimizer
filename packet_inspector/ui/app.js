@@ -3437,12 +3437,12 @@ function requestBasicsPanel(m) {
   return section;
 }
 function forwardingHeader() {
+  // Keep the column widths and accessible names without a visible header row.
   const head=el("thead"),row=el("tr");
   for(const label of ["字段","处理前","变化百分比","处理后"]) {
     const cell=el("th");
     cell.scope="col";
-    if(label==="字段"||label==="变化百分比")cell.setAttribute("aria-label",t(label));
-    else cell.textContent=t(label);
+    cell.setAttribute("aria-label",t(label));
     row.append(cell);
   }
   head.append(row);

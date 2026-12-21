@@ -96,15 +96,15 @@ async function run(){
         deltas:changes.map(n=>n.textContent),colors:changes.map(n=>getComputedStyle(n).color),
         firstHint:changes[0].dataset.hint,labels:Array.from(table.tHead.rows[0].cells,c=>c.getAttribute('aria-label')),
         columns:files.map(row=>Array.from(row.cells,c=>Math.round(c.getBoundingClientRect().right))),
-        referenceHeight:referenceRow.height,heights:Array.from(table.rows,row=>row.getBoundingClientRect().height),
-        titleGap:tableBox.top-section.querySelector('h2').getBoundingClientRect().bottom,
+        referenceHeight:referenceRow.height,heights:Array.from(table.querySelectorAll('tbody tr'),row=>row.getBoundingClientRect().height),
+        titleGap:table.querySelector('.forwarding-total').getBoundingClientRect().top-section.querySelector('h2').getBoundingClientRect().bottom,
         factsGap:referenceRow.top-tableBox.bottom,
         formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.firstChild.textContent.trim()),
         modes:files.map(row=>row.cells[3].querySelector('.forwarding-image-mode')?.textContent||null),
         modeColors:Array.from(table.querySelectorAll('.forwarding-image-mode'),el=>getComputedStyle(el).color),
         compressionLabel:section.querySelector('.forwarding-transport th').textContent,
         encoding:section.querySelector('.forwarding-transport .forwarding-method').textContent,
-        headings:Array.from(table.tHead.rows[0].cells,cell=>cell.innerText.trim())};
+        headerHeight:table.tHead.getBoundingClientRect().height};
     };
   });
   for(const dark of [true,false])for(const lang of ['en','zh'])for(const width of [258,290,320,330,365,390,425,448,560]){
@@ -120,7 +120,7 @@ async function run(){
     assert.equal(layout.factsGap,0);
     assert.equal(layout.referenceHeight,26);
     assert(layout.heights.every(h=>h>=layout.referenceHeight&&h<=45),lang+' '+width+' '+layout.heights);
-    assert.deepEqual(layout.heights.slice(0,2),[layout.referenceHeight,layout.referenceHeight]);
+    assert.equal(layout.heights[0],layout.referenceHeight,'The request size stays on one line');
     if(width>=(lang==='en'?448:365)){
       assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
     }
@@ -131,8 +131,8 @@ async function run(){
     assert.equal(layout.modeColors[1],layout.modeColors[2]);
     assert.equal(layout.compressionLabel,lang==='en'?'Body compression':'整包压缩');
     assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
-    assert.deepEqual(layout.headings,lang==='en'?['','Before','','After']:['','处理前','','处理后']);
-    assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Percentage change',null]:['字段',null,'变化百分比',null]);
+    assert.equal(layout.headerHeight,0,'Start with the request size without a visible heading row');
+    assert.deepEqual(layout.labels,lang==='en'?['Field','Before','Percentage change','After']:['字段','处理前','变化百分比','处理后']);
     assert(layout.changeWidth<=62,'Keep the percentage column compact');
     assert.equal(layout.hasDividers,false);
     assert.notEqual(layout.backgrounds[0][0],layout.backgrounds[0][1]);
@@ -178,11 +178,12 @@ async function run(){
       const output=table.querySelector('.forwarding-total td:last-child');
       const method=output.querySelector('.forwarding-method').getBoundingClientRect();
       const value=output.querySelector('.forwarding-value').getBoundingClientRect();
-      return {rows:table.querySelectorAll('tbody tr').length,height:output.offsetHeight,
+      return {rows:table.querySelectorAll('tbody tr').length,height:output.offsetHeight,headerHeight:table.tHead.offsetHeight,
         labels:Array.from(output.querySelector('.forwarding-measure').children,node=>node.textContent),
         fits:output.scrollWidth<=output.clientWidth+1&&(method.right<value.left||method.bottom<=value.top)};
     },{lang,width});
     assert.equal(plain.rows,1);
+    assert.equal(plain.headerHeight,0);
     assert.deepEqual(plain.labels,[lang==='en'?'zstd · Level 16':'zstd · 16 级','503.1 KB']);
     assert(plain.fits,'Keep the compression label separate from the final size');
     if(width>=448)assert.equal(plain.height,26);
