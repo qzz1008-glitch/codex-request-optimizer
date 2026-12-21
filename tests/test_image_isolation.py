@@ -1,5 +1,6 @@
 """Native Responses image processing and legacy path previews."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 from io import BytesIO
 import json
@@ -7,6 +8,7 @@ import os
 from pathlib import Path
 import random
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -196,6 +198,37 @@ class DirectImagesTests(unittest.TestCase):
             images.MAX_BYTES = 1
             images.rewrite(body, {}, 20000)
             self.assertFalse(images.cache)
+
+    def test_concurrent_repeated_image_shares_one_encoding_and_releases_failed_keys(self):
+        images = DirectImages()
+        body = encode(request_body())
+        with patch("packet_inspector.image_routing.compress", side_effect=RuntimeError("encoder failure")):
+            with self.assertRaises(RuntimeError):
+                images.rewrite(body, {}, 20000)
+        self.assertFalse(images.pending)
+        started, waiting = threading.Event(), threading.Event()
+        wait = images.lock.wait
+
+        def block_first(*args, **kwargs):
+            started.set()
+            self.assertTrue(waiting.wait(3))
+            return compress(*args, **kwargs)
+
+        def notify_wait(*args, **kwargs):
+            waiting.set()
+            return wait(*args, **kwargs)
+
+        with patch.object(images.lock, "wait", side_effect=notify_wait), \
+                patch("packet_inspector.image_routing.compress", side_effect=block_first) as encoder, \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(images.rewrite, body, {}, 20000)
+            self.assertTrue(started.wait(3))
+            second = pool.submit(images.rewrite, body, {}, 20000)
+            original, _ = first.result(timeout=5)
+            repeated, meta = second.result(timeout=5)
+            self.assertTrue(original == repeated)
+            self.assertTrue(meta["image_upload_images"][0]["cached"])
+            self.assertEqual(encoder.call_count, 1)
 
     def test_generic_tool_mime_and_escaped_uris(self):
         images = DirectImages()

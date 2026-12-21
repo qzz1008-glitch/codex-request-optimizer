@@ -1,6 +1,8 @@
 """Read a recorded image for an in-app preview without creating a local copy."""
 import base64
 from collections import OrderedDict
+import hashlib
+import hmac
 from io import BytesIO
 import os
 from pathlib import Path
@@ -19,13 +21,24 @@ PREVIEW_TYPES = {
 }
 
 
+def comparison_fingerprints(before, after):
+    # Hash the encoded payload without the MIME label. Compute once per encode,
+    # not for every cache hit. Raw hashes remain in memory.
+    def digest(uri):
+        return hashlib.sha256(memoryview(uri.encode("ascii"))[uri.index(",") + 1:]).digest()
+    return digest(before), digest(after)
+
+
 class ImageComparisons:
     """Volatile pairs, independent of the forwarding cache and its eviction policy."""
     TTL = 3600
     MAX_BYTES = 64 * 1024 * 1024
     MAX_ENTRIES = 256
 
-    def __init__(self):
+    def __init__(self, secret=None):
+        # Scope opaque IDs to this installation. No image files or per-request
+        # identifiers need to be persisted outside the existing packet record.
+        self._key = hmac.digest(secret or secrets.token_bytes(32), b"image-comparison-v2", "sha256")
         self.pairs = OrderedDict()
         self.size = 0
         self.lock = threading.Lock()
@@ -43,12 +56,15 @@ class ImageComparisons:
         with self.lock:
             self._prune(time.monotonic())
 
-    def remember(self, before, after, key=None):
+    def remember(self, before, after, fingerprints=None):
         # Reuse the already validated ASCII data URIs. Decode only on a local
         # preview request. Neither URI nor a content hash goes into the record.
         if len(before) + len(after) > self.MAX_BYTES:
-            return None
-        key = key or secrets.token_hex(16)
+            return {"comparison_id": None}
+        source, result = fingerprints or comparison_fingerprints(before, after)
+        # Only an identical pair may stand in for the recorded result.
+        key = hmac.digest(self._key, source + result, "sha256")[:16].hex()
+        source_key = hmac.digest(self._key, source, "sha256")[:16].hex()
         with self.lock:
             now = time.monotonic()
             if key in self.pairs:
@@ -57,7 +73,7 @@ class ImageComparisons:
                 self.size += len(before) + len(after)
             self.pairs[key] = (now, before, after)
             self._prune(now)
-        return key
+        return {"comparison_id": key, "comparison_source": source_key}
 
     def read(self, meta, index, side):
         images = meta.get("image_upload_images")

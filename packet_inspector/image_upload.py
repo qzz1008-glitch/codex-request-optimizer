@@ -208,7 +208,7 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
             if comparisons is not None:
                 for info in details:
                     field = info["field"]
-                    info["comparison_id"] = comparisons.remember(originals[field], selected[field])
+                    info.update(comparisons.remember(originals[field], selected[field]))
         return best, metrics
     except UnsupportedImage as exc:
         metrics.update(image_upload_outcome=str(exc), image_upload_after_bytes=len(prepared.body))

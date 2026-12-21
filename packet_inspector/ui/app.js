@@ -3478,7 +3478,7 @@ function imageComparisonRows(facts,packet) {
     button.setAttribute("aria-label",name+" · "+t("对比视图"));
     button.setAttribute("aria-haspopup","dialog");
     button.setAttribute("aria-controls","image-preview-dialog");
-    button.onclick=()=>openImagePreview(packet.id,null,{image,index,name});
+    button.onclick=()=>openImagePreview(packet.id,null,{image,index,name,packet});
     row.append(el("span","",name),measure(image.original_bytes,image.original_width,image.original_height),
       el("span","image-size-arrow","→"),measure(image.bytes,image.width,image.height),button);
     rows.push(row);
@@ -4496,14 +4496,54 @@ function imageComparisonFields(image) {
   if(Number.isInteger(image.webp_level))add("level",t("压缩等级"),"",t("{level}级").replace("{level}",image.webp_level),"added");
   return fields;
 }
+function imageMessageKey(packet,image) {
+  // Older records only have a random pair ID. A whole input item's fingerprint
+  // plus the image's position inside it survives earlier items being compacted.
+  const match=/^\/input\/(\d+)\/(.+)$/.exec(image?.field||"");
+  if(!match||!Array.isArray(packet?.input_items))return "";
+  const hash=packet.input_items.find(item=>item?.index===Number(match[1]))?.fingerprint;
+  return /^[a-f0-9]{64}$/.test(hash||"")?hash+"/"+match[2]:"";
+}
+async function imageComparisonReference(packet,image,signal) {
+  const thread=packet?.thread_id,proof=imageMessageKey(packet,image);
+  if(!thread||(!image.comparison_source&&!proof))return null;
+  const recent=await api("/api/packets?"+new URLSearchParams({thread,limit:"50"}),undefined,signal);
+  const seen=new Set([image.comparison_id]);
+  let remaining=3;
+  for(const row of recent) {
+    if(row.thread_id!==thread||row.id===packet.id||!/^[a-f0-9]{32}$/.test(row.id)||!Array.isArray(row.image_upload_images))continue;
+    let detail;
+    for(const [index,part] of row.image_upload_images.entries()) {
+      if(!part?.comparison_id||seen.has(part.comparison_id))continue;
+      if(image.comparison_source&&part.comparison_source) {
+        if(part.comparison_source===image.comparison_source)return {id:row.id,index,image:part};
+        continue;
+      }
+      // Size only limits the metadata lookups. Never identify an image by size.
+      if(!proof||row.details_evicted||part.original_bytes!==image.original_bytes)continue;
+      if(!detail) {
+        if(!remaining)break;
+        remaining--;
+        try {detail=await api("/api/packets/"+row.id,undefined,signal);}
+        catch(error){if(signal.aborted)throw error;break;}
+        if(detail?.thread_id!==thread||detail.id!==row.id)break;
+      }
+      const candidate=detail.image_upload_images?.[index];
+      if(candidate?.comparison_id!==part.comparison_id)continue;
+      if(imageMessageKey(detail,candidate)===proof)return {id:row.id,index,image:candidate};
+      seen.add(part.comparison_id);
+    }
+  }
+  return null;
+}
 function bindImagePreview(dialog) {
-  const title=$("image-preview-title"),note=$("image-preview-note");
+  const title=$("image-preview-title"),note=$("image-preview-note"),reference=$("image-preview-reference");
   const panes=Array.from($("image-preview-panes").querySelectorAll("figure"),figure=>({
     figure,stage:figure.querySelector(".image-preview-stage"),status:figure.querySelector("p"),
     caption:figure.querySelector("figcaption"),image:null
   }));
   const maxZoom=8,panKeys={ArrowLeft:[48,0],ArrowRight:[-48,0],ArrowUp:[0,48],ArrowDown:[0,-48]};
-  let viewport=null,drag=null,zoom=1,panX=0,panY=0,failures=0;
+  let viewport=null,drag=null,zoom=1,panX=0,panY=0,failures=0,lookup=null;
 
   function moveTo(x,y) {
     const limitX=Math.max(0,(viewport.imageWidth*zoom-viewport.width)/2);
@@ -4551,6 +4591,8 @@ function bindImagePreview(dialog) {
     if(stage.hasPointerCapture(id))stage.releasePointerCapture(id);
   }
   function clear() {
+    lookup?.abort();lookup=null;
+    reference.hidden=true;
     stopDrag();
     for(const pane of panes) {
       const {image,stage}=pane;
@@ -4627,7 +4669,7 @@ function bindImagePreview(dialog) {
     });
   }
 
-  function load(pane,label,url,error) {
+  function load(pane,label,url,error,onMissing) {
     const {stage,status}=pane;
     status.hidden=false;showLoading(status,"正在加载图片…");
     const next=el("img");next.alt=label;next.hidden=true;next.draggable=false;
@@ -4635,7 +4677,7 @@ function bindImagePreview(dialog) {
       if(!dialog.open||pane.image!==next)return;
       status.hidden=!message;status.textContent=message;
       next.hidden=!!message;
-      if(message&&++failures===2) {note.textContent=message;note.hidden=false;}
+      if(message&&++failures===2)onMissing(message);
       if(!message) {
         stage.tabIndex=0;
         measureViewport();
@@ -4647,25 +4689,11 @@ function bindImagePreview(dialog) {
     stage.append(next);
     next.src=url;
   }
-  return (packetId,path,comparison=null)=>{
-    clear();
-    const first=panes[0];
-    const filename=comparison?comparison.name+" · "+t("对比视图"):path.split(/[\\/]/).at(-1);
-    title.textContent=filename;title.dataset.hintOverflow="";
-    dialog.toggleAttribute("data-comparison",!!comparison);
-    first.caption.hidden=panes[1].figure.hidden=!comparison;
-    first.stage.setAttribute("aria-label",comparison?t("处理前"):t("图片预览区"));
-    if(!dialog.open)dialog.showModal();
-    const base="/api/packets/"+packetId+"/image-preview?";
-    if(!comparison) {
-      load(first,filename,base+new URLSearchParams({path}),t("无法预览图片，请检查文件是否仍可访问。"));
-      return;
-    }
-    const {image,index}=comparison,fields=imageComparisonFields(image);
-    const available=image.comparison_id&&/^[a-f0-9]{32}$/.test(packetId);
-    if(!available) {note.textContent=t("此记录未保留对比图片。");note.hidden=false;}
+  function captions(image,isReference) {
+    const fields=imageComparisonFields(image);
+    reference.hidden=!isReference;
     for(const [i,pane] of panes.entries()) {
-      const label=i?t("处理后"):t("处理前"),list=el("dl","image-comparison-fields");
+      const label=i?(isReference?t("同图参考"):t("处理后")):t("处理前"),list=el("dl","image-comparison-fields");
       for(const {key,label:term,values,hints,change} of fields) {
         const field=el("div"),value=el("dd","",values[i]||"—");
         field.dataset.field=key;
@@ -4678,8 +4706,50 @@ function bindImagePreview(dialog) {
         list.append(field);
       }
       pane.caption.replaceChildren(el("strong","",label),list);
-      if(available)load(pane,label,base+new URLSearchParams({index,side:i?"after":"before"}),t("对比图片已过期或暂时无法加载。"));
+      pane.stage.setAttribute("aria-label",label);
     }
+  }
+  return (packetId,path,comparison=null)=>{
+    clear();
+    const first=panes[0];
+    const filename=comparison?comparison.name+" · "+t("对比视图"):path.split(/[\\/]/).at(-1);
+    title.textContent=filename;title.dataset.hintOverflow="";
+    dialog.toggleAttribute("data-comparison",!!comparison);
+    first.caption.hidden=panes[1].figure.hidden=!comparison;
+    first.stage.setAttribute("aria-label",comparison?t("处理前"):t("图片预览区"));
+    if(!dialog.open)dialog.showModal();
+    if(!comparison) {
+      const base="/api/packets/"+packetId+"/image-preview?";
+      load(first,filename,base+new URLSearchParams({path}),t("无法预览图片，请检查文件是否仍可访问。"));
+      return;
+    }
+    const {packet,image}=comparison;
+    function unavailable(message) {
+      if(!reference.hidden)captions(image,false);
+      note.textContent=message;note.hidden=false;
+    }
+    async function recover(message) {
+      const controller=lookup=new AbortController();
+      for(const {status} of panes) {
+        status.hidden=false;
+        showLoading(status,"正在加载图片…");
+      }
+      const match=await imageComparisonReference(packet,image,controller.signal).catch(()=>null);
+      if(!dialog.open||lookup!==controller||controller.signal.aborted)return;
+      if(!match)return unavailable(message);
+      clear();
+      showPair(match,true);
+    }
+    function showPair({id,index,image},isReference) {
+      captions(image,isReference);
+      if(!image.comparison_id||!/^[a-f0-9]{32}$/.test(id))return recover(t("此记录未保留对比图片。"));
+      for(const [i,pane] of panes.entries()) {
+        const query=new URLSearchParams({index,side:i?"after":"before"});
+        load(pane,pane.stage.getAttribute("aria-label"),"/api/packets/"+id+"/image-preview?"+query,
+          t("对比图片已过期或暂时无法加载。"),isReference?unavailable:recover);
+      }
+    }
+    showPair({id:packetId,index:comparison.index,image},false);
   };
 }
 function imagePathAction(kind,path,{packetId,remote}={}) {

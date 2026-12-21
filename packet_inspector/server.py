@@ -263,7 +263,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.upgrade_draining = False
         self.session_label_updates = SessionLabelUpdates()
         self.direct_images = DirectImages()
-        self.image_comparisons = ImageComparisons()
+        self.image_comparisons = ImageComparisons(self.settings["relay_token"].encode())
         self.token_windows = TokenWindows()
         self.cache_dir = resolve_directory(self.data_dir, self.settings["cache_dir"])
         self.log_dir = resolve_directory(self.data_dir, self.settings["log_dir"])

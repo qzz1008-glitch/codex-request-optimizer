@@ -151,8 +151,68 @@ async function run(){
     await close();
   }
   await page.setViewportSize({width:1120,height:730});
+  // Older packet IDs no longer resolve after a relay restart. The comparison
+  // may use a different request only when its source is independently verified.
+  await page.evaluate(()=>{
+    uiI18n.setLanguage('zh',{persist:false});
+    window.compareHistorical=(mode)=>{
+      const image={field:'/input/12/content/2/image_url',original_format:'PNG',format:'WEBP',
+        original_bytes:551366,bytes:22154,comparison_id:'old',palette_colors:64};
+      const packet={id:'a'.repeat(32),thread_id:'test',input_items:[{index:12,fingerprint:'1'.repeat(64)}]};
+      const stable=mode==='stable'||mode==='different-source';
+      if(stable)image.comparison_source='source';
+      const candidate={...image,field:'/input/1/content/2/image_url',bytes:22160,webp_level:4,comparison_id:'new'};
+      if(mode==='different-source')candidate.comparison_source='mismatch';
+      if(mode==='wrong-slot')candidate.field='/input/1/content/1/image_url';
+      const same={id:'b'.repeat(32),thread_id:'test',image_upload_images:mode==='cleared'?[null,null,candidate]:[candidate]};
+      const other={...same,id:'c'.repeat(32),image_upload_images:[{...candidate,comparison_id:'different',comparison_source:'wrong'}]};
+      window.lookups=[];
+      window.api=async (path,data,signal)=>{
+        window.lookups.push(path);
+        if(mode==='wait')return new Promise(resolve=>{window.pendingLookup={resolve,signal};});
+        if(path.startsWith('/api/packets?'))return [{...same,thread_id:'other'},other,same];
+        const selected=path.endsWith(same.id)?same:other;
+        const match=selected===same&&mode!=='wrong-item';
+        return {...selected,input_items:[{index:1,fingerprint:(match?'1':'2').repeat(64)}]};
+      };
+      openImagePreview(packet.id,null,{packet,image,index:mode==='exact'?0:2,name:'图1'});
+    };
+  });
+  const compare=mode=>page.evaluate(mode=>window.compareHistorical(mode),mode);
+  const reference=modal.locator('#image-preview-reference');
+  await compare('exact');
+  await images.nth(1).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.lookups),[]);
+  assert(await reference.isHidden());
+  await close();
+  for(const mode of ['legacy','stable']){
+    await compare(mode);
+    await images.nth(1).waitFor();
+    assert(await reference.isVisible());
+    assert.deepEqual(await captions.locator('strong').allTextContents(),['处理前','同图参考']);
+    assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22,160 B');
+    assert.equal(await captions.last().locator('[data-field="level"] dd').innerText(),'4级');
+    assert((await images.first().getAttribute('src')).includes('/'+'b'.repeat(32)+'/image-preview?'));
+    assert.equal(await page.evaluate(()=>window.lookups.length),mode==='legacy'?3:1);
+    await close();
+  }
+  for(const mode of ['wrong-item','wrong-slot','different-source','cleared']){
+    await compare(mode);
+    await modal.locator('#image-preview-note').waitFor();
+    assert(await reference.isHidden());
+    assert.equal(await images.count(),0);
+    assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22,154 B');
+    await close();
+  }
+  await compare('wait');
+  await page.waitForFunction(()=>window.pendingLookup);
+  await close();
+  await page.waitForFunction(()=>window.pendingLookup.signal.aborted);
+  await page.evaluate(()=>window.pendingLookup.resolve([]));
   await page.evaluate(()=>openImagePreview('a'.repeat(32),'legacy.png'));
   await images.first().waitFor();
+  assert(await reference.isHidden());
+  assert(await modal.locator('#image-preview-note').isHidden());
   assert.equal(await modal.locator('figure:visible').count(),1);
   assert.equal(requests.at(-1),'path=legacy.png');
   await modal.locator('button').click();await modal.waitFor({state:'hidden'});

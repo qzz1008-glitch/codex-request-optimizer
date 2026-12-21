@@ -20,6 +20,7 @@ from PIL import Image
 from packet_inspector.desktop_ui import DesktopUI
 from packet_inspector.image_preview import ImageComparisons
 from packet_inspector.image_routing import DirectImages
+from packet_inspector.image_webp import compress
 from packet_inspector.linux_images import LinuxImageTarget
 from packet_inspector.server import Handler
 from packet_inspector.storage import Store
@@ -118,7 +119,9 @@ class ImagePreviewTests(unittest.TestCase):
         self.assertEqual(len(pairs.pairs), 1)
         self.assertTrue(pairs.read(repeat, 0, "before") == self.image)
         pairs.MAX_ENTRIES = 1
-        direct.rewrite(raw, {}, 50_000, comparisons=pairs)
+        # Evict with a genuinely different pair, not a different target that
+        # can yield identical output on a tiny image.
+        pairs.remember(uri, uri)
         with self.assertRaises(KeyError):
             pairs.read(meta, 0, "after")
         pairs.MAX_BYTES = size - 1
@@ -128,6 +131,42 @@ class ImagePreviewTests(unittest.TestCase):
         self.assertTrue(output == cached)
         self.assertTrue(skipped["image_upload_images"][0]["cached"])
         self.assertIsNone(skipped["image_upload_images"][0]["comparison_id"])
+
+    def test_old_packet_recovers_only_when_the_same_pair_returns(self):
+        uri = "data:image/jpeg;base64," + base64.b64encode(self.image).decode()
+        raw = json.dumps({"input": [{"type": "input_image", "image_url": uri}]}).encode()
+        original = ImageComparisons(b"installation")
+        _, meta = DirectImages().rewrite(raw, {}, comparisons=original)
+        recorded = meta["image_upload_images"][0]
+        packet = self.store.add(meta)
+        query = {"index": 0, "side": "after"}
+        # A fresh service has only the recorded metadata, no image data.
+        fresh = self.backend.image_comparisons = ImageComparisons(b"installation")
+        self.assertEqual(self.request_image(packet, query)[0], 404)
+        different = fresh.remember(uri, uri)
+        self.assertEqual(different["comparison_source"], recorded["comparison_source"])
+        self.assertNotEqual(different["comparison_id"], recorded["comparison_id"])
+        self.assertEqual(self.request_image(packet, query)[0], 404)
+        with patch("packet_inspector.image_routing.compress", wraps=compress) as encoder:
+            direct = DirectImages()
+            _, other = direct.rewrite(raw, {}, comparisons=fresh)
+            self.assertEqual(other["image_upload_images"][0]["comparison_id"], recorded["comparison_id"])
+            with patch("packet_inspector.image_preview.time.monotonic", return_value=float("inf")):
+                fresh.maintenance()
+            self.assertEqual(self.request_image(packet, query)[0], 404)
+            _, repeat = direct.rewrite(raw, {}, comparisons=fresh)
+            self.assertTrue(repeat["image_upload_images"][0]["cached"])
+            for side in ("before", "after"):
+                status, data, _ = self.request_image(packet, {**query, "side": side})
+                self.assertEqual(status, 200)
+                self.assertTrue(data == original.read(meta, 0, side))
+            self.assertEqual(encoder.call_count, 1)
+        private = ImageComparisons(b"separate installation")
+        _, separate = direct.rewrite(raw, {}, comparisons=private)
+        for name in ("comparison_source", "comparison_id"):
+            self.assertNotEqual(separate["image_upload_images"][0][name], recorded[name])
+        with self.assertRaises(KeyError):
+            private.read(meta, 0, "before")
 
     def test_packet_details_never_look_up_legacy_files(self):
         packet = self.store.add({"image_isolation_applied": True, "image_paths": [str(self.root / "old.png")]})

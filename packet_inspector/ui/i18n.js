@@ -667,6 +667,8 @@ const uiI18n = (() => {
     "已变更":"Changed",
     "此记录未保留对比图片。":"No comparison images were retained for this request.",
     "对比图片已过期或暂时无法加载。":"The comparison image expired or could not be loaded.",
+    "同图参考":"Reference",
+    "原请求的对比图暂不可用，右侧显示同一原图在另一条请求中的压缩结果和参数。":"The original comparison is unavailable. The right pane shows the compressed image and settings from another request with the same source image.",
     "滚轮或加减键缩放，按住左键拖动或用方向键移动，双击或按 0 恢复适应窗口。":"Scroll or press plus or minus to zoom. Drag or use the arrow keys to pan. Double-click or press 0 to fit the image.",
     "正在加载图片…":"Loading image…",
     "无法预览图片，请检查文件是否仍可访问。":"Unable to preview this image. Check that the file is still accessible.",

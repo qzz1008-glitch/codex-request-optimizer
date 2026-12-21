@@ -2,12 +2,12 @@
 import base64
 from collections import OrderedDict
 import hashlib
-import secrets
 import threading
 import time
 
 from .analyzer import RequestJson, pointer
 from .image_cache import ImagePreparationError, MAX_IMAGE_BYTES
+from .image_preview import comparison_fingerprints
 from .image_upload import UnsupportedImage, read_image, replace_strings
 from .image_webp import DEFAULT_WEBP_LEVEL, compress
 
@@ -37,7 +37,8 @@ class DirectImages:
     def __init__(self):
         self.cache = OrderedDict()
         self.size = 0
-        self.lock = threading.Lock()
+        self.lock = threading.Condition()
+        self.pending = set()
         self.slots = threading.BoundedSemaphore(2)
 
     def _prune(self, now):
@@ -55,37 +56,49 @@ class DirectImages:
         if len(uri) > (MAX_IMAGE_BYTES + 2) // 3 * 4 + 4096:
             raise ImagePreparationError("image_too_large", "图片过大，原请求未发送。", 413)
         key = (hashlib.sha256(uri.encode()).digest(), target, level)
-        with self.slots:
+        # Do not occupy an encoder slot while waiting for the same image.
+        with self.lock:
+            self.lock.wait_for(lambda: key not in self.pending)
+            now = time.monotonic()
+            self._prune(now)
+            if key in self.cache:
+                _, value, info, reference = self.cache.pop(key)
+                self.cache[key] = (now, value, info, reference)
+                return value, {**info, "cached": True}, reference, key[0]
+            self.pending.add(key)
+        try:
+            with self.slots:
+                value, info, reference = self._compress(uri, target, level)
             with self.lock:
                 now = time.monotonic()
+                self.cache[key] = (now, value, info, reference)
+                self.size += len(value)
                 self._prune(now)
-                if key in self.cache:
-                    _, value, info, reference = self.cache.pop(key)
-                    self.cache[key] = (now, value, info, reference)
-                    return value, {**info, "cached": True}, reference, key[0]
-            try:
-                item = read_image(uri, "", allow_generic=True)
-            except UnsupportedImage as exc:
-                raise ImagePreparationError(str(exc), "无法安全压缩该图片，请使用静态 PNG、JPEG 或 WebP。") from None
-            try:
-                params = {}
-                payload, (width, height), passes = compress(item, target, level=level, details=params)
-                info = {"original_width": item.image.width, "original_height": item.image.height,
-                        "width": width, "height": height, "original_bytes": item.original_bytes,
-                        "bytes": len(payload), "format": "WEBP", "webp_level": level, "iterations": passes,
-                        "original_format": item.original_format, "lossless": not params and (width, height) == item.image.size,
-                        **params}
-            finally:
-                item.image.close()
-            value = "data:image/webp;base64," + base64.b64encode(payload).decode("ascii")
-            reference = secrets.token_hex(16)
-            with self.lock:
-                if key not in self.cache:
-                    now = time.monotonic()
-                    self.cache[key] = (now, value, info, reference)
-                    self.size += len(value)
-                    self._prune(now)
             return value, info, reference, key[0]
+        finally:
+            with self.lock:
+                self.pending.remove(key)
+                self.lock.notify_all()
+
+    @staticmethod
+    def _compress(uri, target, level):
+        try:
+            item = read_image(uri, "", allow_generic=True)
+        except UnsupportedImage as exc:
+            raise ImagePreparationError(str(exc), "无法安全压缩该图片，请使用静态 PNG、JPEG 或 WebP。") from None
+        try:
+            params = {}
+            payload, (width, height), passes = compress(item, target, level=level, details=params)
+            info = {"original_width": item.image.width, "original_height": item.image.height,
+                    "width": width, "height": height, "original_bytes": item.original_bytes,
+                    "bytes": len(payload), "format": "WEBP", "webp_level": level, "iterations": passes,
+                    "original_format": item.original_format, "lossless": not params and (width, height) == item.image.size,
+                    **params}
+        finally:
+            item.image.close()
+        value = "data:image/webp;base64," + base64.b64encode(payload).decode("ascii")
+        reference = comparison_fingerprints(uri, value)
+        return value, info, reference
 
     def rewrite(self, raw, headers, target=None, *, level=DEFAULT_WEBP_LEVEL, comparisons=None,
                 history=None, parsed=None):
@@ -110,7 +123,7 @@ class DirectImages:
             replacements[path] = encoded
             part = {"field": path, **info}
             if comparisons is not None:
-                part["comparison_id"] = comparisons.remember(uri, encoded, reference)
+                part.update(comparisons.remember(uri, encoded, reference))
             parts.append(part)
         if not parts:
             return None
