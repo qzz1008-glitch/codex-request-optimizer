@@ -135,11 +135,11 @@ async function run(){
   await webpLevel.click();
   assert(await picker.isVisible());
   assert.deepEqual(await picker.locator('tbody tr').evaluateAll(rows=>rows.map(row=>row.dataset.level)),['0','1','2','3','4','5','6']);
-  assert.equal(await picker.locator('tbody td.zstd-quality').count(),28);
+  assert.equal(await picker.locator('tbody td.zstd-quality').count(),14);
   assert.equal(await picker.locator('tr.selected').getAttribute('data-level'),'4');
   assert(await picker.locator('tbody tr').evaluateAll(rows=>rows.every(row=>{
     const cells=[...row.querySelectorAll('td.zstd-quality')];
-    return cells.length===4&&cells.every((cell,i)=>(i%2?/^\d+\.\d ms$/ : /^-?\d+\.\d{2}%$/).test(cell.textContent));
+    return cells.length===2&&cells.every((cell,i)=>(i?/^\d+\.\d ms$/ : /^-?\d+\.\d{2}%$/).test(cell.textContent));
   })));
   await page.keyboard.press('Home');await page.keyboard.press('Enter');
   assert(await picker.isHidden());
@@ -286,8 +286,10 @@ async function run(){
       await scheme.evaluate((meta,dark)=>{meta.content=dark?'dark':'light';},dark);
       await webpLevel.click();
       assert.equal(await picker.locator('h2').innerText(),language==='zh'?'选择 WebP 压缩等级':'Choose WebP compression level');
-      assert.deepEqual(await picker.locator('th[scope="colgroup"]').allTextContents(),
-        language==='zh'?['无损压缩','有损压缩（50 KB）']:['Lossless','Lossy (50 KB)']);
+      assert.deepEqual(await picker.locator('th').allTextContents(),
+        language==='zh'?['等级','平均压缩率','压缩耗时']:['Level','Average compression','Compression time']);
+      assert.match(await picker.locator('#webp-level-note').innerText(),language==='zh'?/无损压缩/:/Lossless/);
+      assert.doesNotMatch(await picker.innerText(),/50 KB|有损|Lossy/);
       assert(await picker.evaluate(node=>{
         const colors=new Set([...node.querySelectorAll('td.zstd-quality')].map(c=>getComputedStyle(c).backgroundColor));
         return colors.size>=7&&node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().width<=window.innerWidth&&

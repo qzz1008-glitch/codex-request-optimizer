@@ -2177,16 +2177,15 @@ function fillImageTarget() {
 }
 $("image-compression-enabled").addEventListener("change",fillImageTarget);
 $("image-lossy-compression").addEventListener("change",fillImageTarget);
-// python -m scripts.benchmark_webp: level, lossless (% saved, ms), lossy at
-// 50 KB (% saved, ms).
+// python -m scripts.benchmark_webp: level, lossless % saved, median ms.
 const webpLevelEstimates=[
-  [0, -8.01, 43.4, 74.43, 22.0],
-  [1, 62.37, 89.9, 79.82, 45.0],
-  [2, 62.91, 96.3, 80.04, 45.9],
-  [3, 63.14, 94.6, 80.29, 63.3],
-  [4, 62.69, 100.6, 79.81, 65.2],
-  [5, 63.66, 222.3, 80.3, 320.8],
-  [6, 63.07, 94.2, 79.82, 68.0],
+  [0, -8.01, 43.4],
+  [1, 62.37, 89.9],
+  [2, 62.91, 96.3],
+  [3, 63.14, 94.6],
+  [4, 62.69, 100.6],
+  [5, 63.66, 222.3],
+  [6, 63.07, 94.2],
 ];
 function fillZstdLevel() {
   const toggle=$("zstd-enabled"),input=$("zstd-level");
@@ -2203,11 +2202,11 @@ function fillZstdLevel() {
 }
 function renderLevelRows(codec) {
   const webp=codec==="webp",estimates=webp?webpLevelEstimates:zstdLevelEstimates;
-  const selected=Number($(codec+"-level").value),digits=webp?[2,1,2,1]:[2,2,3];
+  const selected=Number($(codec+"-level").value),digits=webp?[2,1]:[2,2,3];
   const rankedValues=digits.map((precision,column)=>
     [...new Set(estimates.map(row=>Number(row[column+1].toFixed(precision))))].sort((a,b)=>a-b));
   const estimateCell=(column,value)=>{
-    const time=webp?column%2===1:column===2,formatted=value.toFixed(digits[column]);
+    const time=column===digits.length-1,formatted=value.toFixed(digits[column]);
     const values=rankedValues[column],rank=values.indexOf(Number(formatted));
     // Spread displayed ranks across the palette; equal displayed values share a color.
     const ratio=values.length===1?0.5:rank/(values.length-1);

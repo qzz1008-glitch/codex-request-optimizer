@@ -12,7 +12,7 @@ from time import perf_counter
 from PIL import Image, ImageDraw, ImageFont
 
 from packet_inspector.image_upload import InputImage
-from packet_inspector.image_webp import DEFAULT_DIRECT_BYTES, WEBP_LEVELS, compress
+from packet_inspector.image_webp import WEBP_LEVELS, compress
 
 
 RESOLUTIONS = ((1280, 720), (1920, 1080), (2560, 1440))
@@ -75,7 +75,7 @@ def texture(size, rng):
 
 def measure():
     kinds = (code, grid, chart, texture)
-    samples = {(level, limit): [] for level in WEBP_LEVELS for limit in (None, DEFAULT_DIRECT_BYTES)}
+    samples = {level: [] for level in WEBP_LEVELS}
     for generate in kinds:
         for size in RESOLUTIONS:
             for seed in range(SAMPLES):
@@ -86,24 +86,20 @@ def measure():
                     item = InputImage("", source, "PNG", before)
                     order = list(samples)
                     random.Random(seed + size[0]).shuffle(order)
-                    for level, limit in order:
+                    for level in order:
                         start = perf_counter()
-                        payload, dimensions, _ = compress(item, limit, level=level)
+                        payload, dimensions, _ = compress(item, level=level)
                         elapsed = (perf_counter() - start) * 1000
-                        samples[level, limit].append((100 * (1 - len(payload) / before), elapsed))
-                        if limit is None:
-                            with Image.open(BytesIO(payload)) as decoded:
-                                assert dimensions == size and decoded.convert("RGB").tobytes() == source.tobytes()
+                        samples[level].append((100 * (1 - len(payload) / before), elapsed))
+                        with Image.open(BytesIO(payload)) as decoded:
+                            assert dimensions == size and decoded.convert("RGB").tobytes() == source.tobytes()
         print(generate.__name__, "measured", flush=True)
-    for level in WEBP_LEVELS:
-        metrics = []
-        for limit in (None, DEFAULT_DIRECT_BYTES):
-            values = samples[level, limit]
-            metrics.extend((round(fmean(rate for rate, _ in values), 2),
-                            round(median(elapsed for _, elapsed in values), 1)))
-        print([level, *metrics])
+    for level, values in samples.items():
+        saved = round(fmean(rate for rate, _ in values), 2)
+        elapsed = round(median(ms for _, ms in values), 1)
+        print([level, saved, elapsed])
 
 
 if __name__ == "__main__":
-    print("level, lossless savings %, ms, 50 KB savings %, ms")
+    print("level, lossless savings %, ms")
     measure()
