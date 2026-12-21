@@ -48,14 +48,14 @@ async function run(){
     const image={original_format:'PNG',format:'WEBP',original_width:1076,original_height:1012,
       width:622,height:585,original_bytes:551366,bytes:7254,lossless:false,palette_colors:16,comparison_id:'sample'};
     const original={...image,comparison_source:'a3f82c'+'1'.repeat(26)};
-    const items=[original,{...image,width:1076,height:1012,original_bytes:603,bytes:305,lossless:true,palette_colors:null,comparison_id:'unchanged'},
+    const items=[original,{...image,width:1076,height:1012,original_bytes:603,bytes:305,lossless:true,palette_colors:null,comparison_id:'unchanged',field:'/input/28/content/2/image_url'},
       {...image,original_bytes:1000123,bytes:100234,quality:66,palette_colors:null},{...image,comparison_id:null}];
     window.render=(width,lang,dark=false,mixed=false)=>{
       uiI18n.setLanguage(lang,{persist:false});
       document.documentElement.toggleAttribute('data-system-dark',dark);
       const filesInPacket=mixed?[original,{...original,bytes:551366,lossless:true,comparison_id:'another-result'},
-        {...image,bytes:1551365,lossless:undefined,comparison_source:'7b21d5'+'0'.repeat(26)},
-        {...image,bytes:30551366,lossless:true,comparison_id:'f'.repeat(32)}]:items;
+        {...image,bytes:1551365,lossless:undefined,comparison_id:null,comparison_source:'7b21d5'+'0'.repeat(26)},
+        {...image,bytes:30551366,lossless:true,field:'/input/629/output/0/image_url',comparison_id:'f'.repeat(32)}]:items;
       const next=requestForwardingPanel({id:'a'.repeat(32),image_upload_optimized:true,image_upload_images:filesInPacket,
         decoded_bytes:6124488,inline_image_bytes:3376700,transport_content_encoding:'zstd',
         transport_zstd_level:16,transport_input_bytes:2962350,transport_wire_bytes:965083});
@@ -87,6 +87,7 @@ async function run(){
         childLabels:files.map(row=>labelStyle(row.cells[0])),
         names:files.map(row=>row.cells[0].textContent),
         sourceHint:files[0].cells[0].dataset.hint,
+        locationHint:files[3].cells[0].dataset.hint,
         backgrounds,changeWidth:table.tHead.rows[0].cells[2].offsetWidth,
         hasDividers:Array.from(table.querySelectorAll('th,td')).some(cell=>{
           const css=getComputedStyle(cell);
@@ -150,8 +151,9 @@ async function run(){
     assert.equal(await compare.locator('svg[aria-hidden="true"] path').count(),4);
     assert.deepEqual(await compare.allTextContents(),['','','','']);
     assert.equal(await compare.first().getAttribute('data-hint'),hint);
-    assert.deepEqual(layout.names,['#A3F82C','#A3F82C','#7B21D5',lang==='en'?'Image 4':'图 4']);
+    assert.deepEqual(layout.names,['#A3F82C','#A3F82C','#7B21D5','@629.0']);
     assert.equal(layout.sourceHint,(lang==='en'?'Original image ID':'原图 ID')+' · a3f82c'+'1'.repeat(26));
+    assert.equal(layout.locationHint,(lang==='en'?'Position in request':'请求内位置')+' · /input/629/output/0/image_url');
     assert.equal(await compare.first().getAttribute('aria-label'),'#A3F82C · '+hint);
     const aligned=await compare.first().evaluate(button=>{
       const hit=button.getBoundingClientRect(),icon=button.querySelector('svg').getBoundingClientRect();
@@ -189,8 +191,9 @@ async function run(){
   assert.equal(await page.locator('.forwarding-total .forwarding-method').count(),0);
   await page.evaluate(()=>window.render(560,'zh'));
   const legacyLabel=page.locator('.image-comparison-row th').nth(1);
-  assert.equal(await legacyLabel.textContent(),'图 2');
-  assert.equal(await legacyLabel.getAttribute('data-hint'),null,'A reused row must not retain the previous source ID');
+  assert.equal(await legacyLabel.textContent(),'@28.2');
+  assert.equal(await legacyLabel.getAttribute('data-hint'),'请求内位置 · /input/28/content/2/image_url',
+    'A reused row must not retain the previous source ID');
   assert.equal(await page.locator('.image-comparison-row .forwarding-percent').nth(1).textContent(),'↓ 49.4%');
   assert.deepEqual(await page.locator('.image-comparison-row').nth(1).locator('.forwarding-value').allTextContents(),['603 B','305 B']);
   assert.deepEqual(await page.locator('.image-comparison-row').nth(2).locator('.forwarding-value').allTextContents(),['1,000.1 KB','100.2 KB']);

@@ -131,6 +131,16 @@ class ImagePreviewTests(unittest.TestCase):
         self.assertTrue(output == cached)
         self.assertTrue(skipped["image_upload_images"][0]["cached"])
         self.assertIsNone(skipped["image_upload_images"][0]["comparison_id"])
+        source_id = meta["image_upload_images"][0]["comparison_source"]
+        self.assertRegex(source_id, r"^[0-9a-f]{32}$")
+        self.assertEqual(skipped["image_upload_images"][0]["comparison_source"], source_id)
+        # The resize path supplies no precomputed fingerprints.
+        pairs.MAX_BYTES = 0
+        self.assertEqual(pairs.remember(uri, uri), {"comparison_id": None, "comparison_source": source_id})
+        self.assertEqual(pairs.size, 0)
+        self.assertFalse(pairs.pairs)
+        with self.assertRaises(KeyError):
+            pairs.read(skipped, 0, "after")
 
     def test_old_packet_recovers_only_when_the_same_pair_returns(self):
         uri = "data:image/jpeg;base64," + base64.b64encode(self.image).decode()

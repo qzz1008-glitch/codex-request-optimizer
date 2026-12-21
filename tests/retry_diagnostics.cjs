@@ -255,8 +255,8 @@ assert.equal(forwardingPart('forwarding-table').tag,'table');
 // The original JSON, both image files and the input to zstd have different byte counts.
 const twoImages={source:'live',decoded_bytes:3124488,inline_image_bytes:1376700,transport_content_encoding:'zstd',
   transport_zstd_level:16,transport_input_bytes:1802350,transport_wire_bytes:965083,image_upload_optimized:true,
-  image_upload_images:[{original_bytes:551366,bytes:13032,original_format:'PNG',format:'WEBP'},
-                       {original_bytes:481123,bytes:27854,original_format:'PNG',format:'WEBP'}]};
+  image_upload_images:[{original_bytes:551366,bytes:13032,original_format:'PNG',format:'WEBP',field:'/input/28/content/2/image_url'},
+                       {original_bytes:481123,bytes:27854,original_format:'PNG',format:'WEBP',field:'/input/28/content/3/image_url'}]};
 context.renderHeaders(twoImages);
 assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','3,124.5 KB','↓ 69.1%','965.1 KB']);
 assert.equal(forwardingPart('forwarding-method',forwardingPart('forwarding-total')),undefined);
@@ -267,7 +267,7 @@ const summary=forwardingPart('forwarding-images').children[0];
 assert.deepEqual(sizeRow(summary),['图片转换','1,032.5 KB','↓ 96.0%','40.9 KB']);
 assert.equal(summary.children[1].dataset.hint,'1,032.489 KB');
 assert.equal(summary.children[3].dataset.hint,'40.886 KB');
-assert.deepEqual(comparisonRows(),[['图 1','551.4 KB','↓ 97.6%','13.0 KB','对比视图'],['图 2','481.1 KB','↓ 94.2%','27.9 KB','对比视图']]);
+assert.deepEqual(comparisonRows(),[['@28.2','551.4 KB','↓ 97.6%','13.0 KB','对比视图'],['@28.3','481.1 KB','↓ 94.2%','27.9 KB','对比视图']]);
 const zstd=forwardingPart('forwarding-transport').children[0];
 assert.deepEqual(sizeRow(zstd),['整包压缩','1,802.4 KB','↓ 46.5%','965.1 KB']);
 assert.equal(forwardingPart('forwarding-percent',zstd).dataset.hint,'-837.267 KB');
@@ -403,12 +403,12 @@ assert.equal(basicFacts()['独立会话 ID'],undefined);
 assert.equal(basicFacts()['独立会话名称'],undefined);
 assert.deepEqual(Array.from(headings(),row=>row.label),labels);
 context.renderHeaders({source:'live',image_upload_optimized:true,image_upload_before_bytes:1200000,image_upload_images:[
-  {original_width:2560,original_height:1440,width:1600,height:900},
+  {original_width:2560,original_height:1440,width:1600,height:900,field:'/images/0/image_url'},
   {mask:true,original_width:1000,original_height:1000,width:800,height:800}]});
 assert.equal(protectionFacts()['缩图保护'],undefined);
 assert.equal(details('resize'),undefined);
 assert.equal(rendered.children.length,3,'Resolution details belong inside forwarding, without a separate card');
-assert.deepEqual(comparisonRows(),[['图 1','2560×1440','—','1600×900','对比视图'],['编辑蒙版','1000×1000','—','800×800','对比视图']]);
+assert.deepEqual(comparisonRows(),[['@0','2560×1440','—','1600×900','对比视图'],['编辑蒙版','1000×1000','—','800×800','对比视图']]);
 assert.deepEqual(sizeRow(forwardingPart('forwarding-images').children[0]),['图片转换','—','—','—']);
 context.renderHeaders({source:'live',image_upload_optimized:true});
 assert.equal(forwardingPart('forwarding-images'),undefined,'Missing resolutions must not add an empty row');
@@ -425,7 +425,7 @@ for(const cached of [true,false]) {
   assert.equal(context.renderProtectionMarkers(context.packetProtection(meta)),null);
   context.renderHeaders({source:'live',...meta});
   assert.equal(forwardedFacts()['直传图片'],undefined);
-  assert.deepEqual(comparisonRows(),[['图 1','100.0 KB','↓ 50.0%','50.0 KB','对比视图']]);
+  assert.deepEqual(comparisonRows(),[['@0','100.0 KB','↓ 50.0%','50.0 KB','对比视图']]);
   assert.deepEqual(Array.from(headings(),row=>row.label),labels);
 }
 context.state.status.packet_size_protection_enabled=false;context.state.status.capacity_retry_enabled=false;
@@ -435,7 +435,7 @@ english=true;
 context.renderHeaders({source:'live',transport_content_encoding:'zstd',transport_zstd_level:1,image_upload_optimized:true,image_upload_before_bytes:1200000,
   image_upload_images:[{original_width:2560,original_height:1440,width:1600,height:900}]});
 assert.equal(compressionMethod(),'zstd · Level 1');
-assert.deepEqual(comparisonRows(),[['Image 1','2560×1440','—','1600×900','Compare']]);
+assert.deepEqual(comparisonRows(),[['@0','2560×1440','—','1600×900','Compare']]);
 assert.deepEqual(overviewTitles(),['Basic information','Forwarding','Request protection']);
 context.renderHeaders({source:'live',request_kind:'image_analysis',thread_id:'image-session',image_paths:[image]});
 assert.deepEqual(overviewTitles(),['Basic information','Forwarding','Request protection']);

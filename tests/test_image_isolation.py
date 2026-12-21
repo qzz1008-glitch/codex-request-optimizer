@@ -518,6 +518,7 @@ class ImageRelayTests(unittest.TestCase):
             self.assertTrue(value["input"][-1]["output"][1]["image_url"].startswith("data:image/webp;"))
             self.assertEqual(self.latest()[0]["image_direct_count"], 2)
             for index, (position, field) in enumerate(((2, "content"), (-1, "output"))):
+                self.assertRegex(meta["image_upload_images"][index]["comparison_source"], r"^[0-9a-f]{32}$")
                 for side, message in (("before", body), ("after", value)):
                     uri = message["input"][position][field][1]["image_url"]
                     data = self.server.image_comparisons.read(meta, index, side)

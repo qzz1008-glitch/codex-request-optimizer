@@ -100,6 +100,8 @@ class ImageUploadTests(unittest.TestCase):
             self.assertEqual(image.getchannel("A").getextrema(), (128, 128))
             self.assertEqual(mask.getchannel("A").getextrema(), (0, 0))
         self.assertTrue(metrics["image_upload_images"][-1]["mask"])
+        for item in metrics["image_upload_images"]:
+            self.assertRegex(item["comparison_source"], r"^[0-9a-f]{32}$")
         for side, data in (("before", raw), ("after", decoded)):
             content = json.loads(data)
             for index, part in enumerate((content["images"][0], content["mask"])):
@@ -289,6 +291,8 @@ class ImageUploadRelayTests(unittest.TestCase):
             self.assertLessEqual(len(sent["body"]),BUDGET)
             meta,_ = self.latest()
             self.assertTrue(meta["image_upload_optimized"])
+            source_id = meta["image_upload_images"][0]["comparison_source"]
+            self.assertRegex(source_id, r"^[0-9a-f]{32}$")
             self.assertLessEqual(meta["image_upload_iterations"],2)
             self.assertEqual(meta["transport_zstd_level"],3)
             self.assertEqual(meta["relay_wire_bytes"],len(sent["body"]))
@@ -300,8 +304,12 @@ class ImageUploadRelayTests(unittest.TestCase):
             self.assertEqual(self.api("/api/settings",{"zstd_level":17})[0],200)
             original_wire = len(zstandard.ZstdCompressor(level=17).compress(raw))
             self.assertGreater(original_wire, BUDGET)
-            self.assertEqual(self.relay(raw,path=PATH)[0],200)
+            with patch.object(self.server.image_comparisons, "MAX_BYTES", 0):
+                self.assertEqual(self.relay(raw,path=PATH)[0],200)
             meta,_ = self.latest()
+            image = meta["image_upload_images"][0]
+            self.assertIsNone(image["comparison_id"])
+            self.assertEqual(image["comparison_source"], source_id)
             self.assertEqual(meta["image_upload_before_bytes"], original_wire)
             self.assertEqual(meta["transport_zstd_level"], 17)
             self.assertLessEqual(meta["transport_wire_bytes"], BUDGET)

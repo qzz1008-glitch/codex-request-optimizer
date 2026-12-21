@@ -21,12 +21,14 @@ PREVIEW_TYPES = {
 }
 
 
+def _comparison_fingerprint(uri):
+    # Exclude the MIME label. Raw hashes remain in memory.
+    return hashlib.sha256(memoryview(uri.encode("ascii"))[uri.index(",") + 1:]).digest()
+
+
 def comparison_fingerprints(before, after):
-    # Hash the encoded payload without the MIME label. Compute once per encode,
-    # not for every cache hit. Raw hashes remain in memory.
-    def digest(uri):
-        return hashlib.sha256(memoryview(uri.encode("ascii"))[uri.index(",") + 1:]).digest()
-    return digest(before), digest(after)
+    # Compute once per encode, not for every cache hit.
+    return _comparison_fingerprint(before), _comparison_fingerprint(after)
 
 
 class ImageComparisons:
@@ -59,12 +61,14 @@ class ImageComparisons:
     def remember(self, before, after, fingerprints=None):
         # Reuse the already validated ASCII data URIs. Decode only on a local
         # preview request. Neither URI nor a content hash goes into the record.
-        if len(before) + len(after) > self.MAX_BYTES:
-            return {"comparison_id": None}
-        source, result = fingerprints or comparison_fingerprints(before, after)
-        # Only an identical pair may stand in for the recorded result.
-        key = hmac.digest(self._key, source + result, "sha256")[:16].hex()
+        # Source identity belongs to the packet even when the preview cannot fit.
+        source = fingerprints[0] if fingerprints is not None else _comparison_fingerprint(before)
         source_key = hmac.digest(self._key, source, "sha256")[:16].hex()
+        if len(before) + len(after) > self.MAX_BYTES:
+            return {"comparison_id": None, "comparison_source": source_key}
+        # Only an identical pair may stand in for the recorded result.
+        result = fingerprints[1] if fingerprints is not None else _comparison_fingerprint(after)
+        key = hmac.digest(self._key, source + result, "sha256")[:16].hex()
         with self.lock:
             now = time.monotonic()
             if key in self.pairs:
