@@ -660,7 +660,7 @@ const uiI18n = (() => {
     "处理后":"After",
     "格式":"Format",
     "分辨率":"Resolution",
-    "颜色数量":"Color count",
+    "色数":"Color count",
     "编码质量":"Quality",
     "已变更":"Changed",
     "此记录未保留对比图片。":"No comparison images were retained for this request.",

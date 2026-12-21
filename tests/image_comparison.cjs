@@ -89,7 +89,7 @@ async function run(){
   assert.equal(await modal.locator('#image-preview-title').textContent(),'图1 · 对比视图');
   assert.equal(await modal.locator('#image-preview-params').count(),0);
   assert.deepEqual(await captions.locator('strong').allTextContents(),['处理前','处理后']);
-  assert.deepEqual(await captions.first().locator('dt').allTextContents(),['格式','大小','分辨率','颜色数量']);
+  assert.deepEqual(await captions.first().locator('dt').allTextContents(),['格式','大小','分辨率','色数']);
   assert.deepEqual(await values(),[['PNG','551.4 KB','1076 × 1012','3'],['WebP','7.3 KB','622 × 585','2']]);
   assert.equal(await captions.first().locator('dd[data-change]').count(),0);
   assert.deepEqual(await changes(),{format:'changed',size:'smaller',resolution:'changed',colors:'changed'});

@@ -4474,7 +4474,7 @@ function imageComparisonFields(image,measured=[]) {
   add("size",t("大小"),...sizes.map(n=>n?sizeLabel(n):""),
     sizeChanged?(sizes[1]<sizes[0]?"smaller":"larger"):"",sizes.map(n=>n?bytes(n):""));
   add("resolution",t("分辨率"),resolution(image.original_width,image.original_height,0),resolution(image.width,image.height,1));
-  add("colors",t("颜色数量"),colors(0),colors(1));
+  add("colors",t("色数"),colors(0),colors(1));
   if(valid(image.quality))add("quality",t("编码质量"),"",String(image.quality),"added");
   return fields;
 }
