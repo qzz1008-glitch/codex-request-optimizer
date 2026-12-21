@@ -69,6 +69,14 @@ async function run(){
     assert.deepEqual(await compare.allTextContents(),rows.map(()=>''));
     assert.equal(await compare.first().getAttribute('data-hint'),hint);
     assert.equal(await compare.first().getAttribute('aria-label'),(lang==='en'?'Image 1':'图1')+' · '+hint);
+    const aligned=await compare.first().evaluate(button=>{
+      const hit=button.getBoundingClientRect(),icon=button.querySelector('svg').getBoundingClientRect();
+      const size=button.previousElementSibling.getBoundingClientRect();
+      const center=box=>box.top+box.height/2;
+      return hit.width>=24&&hit.height>=24&&icon.height>0&&icon.height<=size.height-2&&
+        Math.abs(center(icon)-center(size))<=1;
+    });
+    assert(aligned,'Compact icon aligned with file size, preserving its click target: '+lang+' '+width);
     for(const row of rows){
       assert.deepEqual(row,rows[0],'aligned columns');
       assert(row.every(([,inside,height])=>inside&&height<30),lang+' '+width+' '+JSON.stringify(row));
