@@ -23,6 +23,15 @@ class _Plan:
     dark_text: bool | None = None
     level: int = DEFAULT_WEBP_LEVEL
 
+    def parameters(self):
+        if self.quality is not None:
+            return {"quality": self.quality}
+        if self.palette is not None:
+            return {"palette_colors": len(self.palette.getpalette()) // 3}
+        if self.dark_text is not None:
+            return {"bilevel": True}
+        return {}
+
 
 def _tiles(image, length, count=8):
     """Sample at native resolution, with fixed jitter to avoid hitting repeated grid lines."""
@@ -156,6 +165,31 @@ def _encode(im, plan):
     return buf.getvalue(), size
 
 
+def _refine(item, plan, length, limit, maximum):
+    """Spend measured spare bytes on resolution first, then color or quality."""
+    if length > limit * 1.05:
+        retry = replace(plan, scale=plan.scale * (.90 * limit / length) ** .65)
+    elif length < limit * .60:
+        # Photographic detail also costs more per pixel at higher resolutions.
+        exponent = 3 if plan.quality is not None else 2
+        room = .85 * limit / length
+        scale = min(maximum, plan.scale * room ** (1 / exponent))
+        retry = replace(plan, scale=scale)
+        if scale == maximum and plan.parameters():
+            # Reuse the content model with at most twice the estimated budget.
+            # The actual byte limit for accepting this second attempt never changes.
+            remaining = room * (plan.scale / scale) ** exponent
+            if remaining > 1:
+                richer = _plan(item, round(limit * min(2., remaining)))
+                retry = replace(richer, scale=scale, level=plan.level)
+    else:
+        return None
+    if (_dimensions(item.image, retry.scale) == _dimensions(item.image, plan.scale)
+            and retry.parameters() == plan.parameters()):
+        return None
+    return retry
+
+
 def compress(item, limit=None, *, level=DEFAULT_WEBP_LEVEL, details=None):
     """Encode from the original pixels each time. The byte target is advisory."""
     if type(level) is not int or level not in WEBP_LEVELS:
@@ -168,40 +202,20 @@ def compress(item, limit=None, *, level=DEFAULT_WEBP_LEVEL, details=None):
     elif type(limit) is not int or limit <= 0:
         raise ValueError("invalid image size limit")
 
-    plan = _Plan(level=level) if limit is None else replace(_plan(item, limit), level=level)
-    # Both attempts share these parameters. Only the dimensions vary, so use
-    # the selected payload's size (not the proposed scale) in the viewer.
-    if details is not None:
-        if plan.quality is not None:
-            details["quality"] = plan.quality
-        if plan.palette is not None:
-            details["palette_colors"] = len(plan.palette.getpalette()) // 3
-        if plan.dark_text is not None:
-            details["bilevel"] = True
+    plan = _Plan() if limit is None else _plan(item, limit)
     maximum = min(1., WEBP_MAX_SIDE / max(im.size))
-    scale = min(plan.scale, maximum)
-    payload, size = _encode(im, replace(plan, scale=scale))
-    length = len(payload)
-    if limit is None or limit <= _CONTAINER_ALLOWANCE:
-        return payload, size, 1
-    # A second encode is only worthwhile for a sizable overrun or when a
-    # downscaled image has enough room to recover meaningful detail.
-    ceiling = limit * 1.05
-    if length > ceiling:
-        adjusted = scale * (.90 * limit / length) ** .65
-    elif scale < maximum and length < limit * .60:
-        # Photographic detail also costs more per pixel at higher resolutions.
-        exponent = 1 / 3 if plan.quality is not None else .5
-        adjusted = min(maximum, scale * (.85 * limit / length) ** exponent)
-    else:
-        return payload, size, 1
-    if _dimensions(im, adjusted) == size:
-        return payload, size, 1
-
-    # Always resample the original. A smaller resolution can produce more
-    # bytes, so keep the first result when the adjustment doesn't help.
-    candidate, dimensions = _encode(im, replace(plan, scale=adjusted))
-    improved = len(candidate) < length if adjusted < scale else len(candidate) <= limit
-    if improved:
-        return candidate, dimensions, 2
-    return payload, size, 2
+    plan = replace(plan, scale=min(plan.scale, maximum), level=level)
+    payload, size = _encode(im, plan)
+    attempts = 1
+    if limit is not None and limit > _CONTAINER_ALLOWANCE:
+        retry = _refine(item, plan, len(payload), limit, maximum)
+        if retry is not None:
+            # Always re-encode from the original. Keep the first result when
+            # restoring detail overshoots or shrinking fails to reduce size.
+            candidate, dimensions = _encode(im, retry)
+            attempts = 2
+            if len(candidate) <= limit or len(candidate) < len(payload):
+                payload, size, plan = candidate, dimensions, retry
+    if details is not None:
+        details.update(plan.parameters())
+    return payload, size, attempts
