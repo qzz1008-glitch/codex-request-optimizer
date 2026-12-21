@@ -88,13 +88,24 @@ async function checkPacketProgress(page) {
   assert.equal(await height(),baseline);
   await refresh({...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
     usage_override_applied:true,upstream_usage:{input_tokens:9456}});
-  const alignment=await details.evaluate(root=>[...root.querySelectorAll('.protection-details .fact-row')].map(r=>{
-    const left=r.firstElementChild.getBoundingClientRect(),right=r.lastElementChild.getBoundingClientRect();
-    return [left.x,right.right,r.getBoundingClientRect().height,getComputedStyle(r.lastElementChild).fontSize,
-      left.right<right.left&&right.width>0&&right.height<=r.getBoundingClientRect().height];
-  }));
-  assert.equal(alignment.length,4);
-  assert.ok(alignment.every(a=>a.at(-1)&&a.every((n,i)=>n===alignment[0][i])),JSON.stringify(alignment));
+  for(const language of ['en','zh'])for(const reused of [true,false]){
+    const alignment=await details.evaluate((root,{lang,reused})=>{
+      uiI18n.setLanguage(lang,{persist:false});
+      const packet=reused?{...state.detail,overflow_compaction_calls:0,overflow_cache_hit:true,
+        overflow_round_sizes:null,overflow_original_wire_bytes:953650,overflow_final_wire_bytes:90000}:state.detail;
+      root.querySelector('#packet-protection-panel').replaceWith(requestProtectionPanel(packet));
+      return [...root.querySelectorAll('.protection-details .fact-row')].map(r=>{
+        const left=r.firstElementChild.getBoundingClientRect(),right=r.lastElementChild.getBoundingClientRect();
+        const text=document.createRange();
+        text.selectNodeContents(r.lastElementChild.firstChild);
+        const start=text.getBoundingClientRect().left;
+        return [left.x,start,right.right,r.getBoundingClientRect().height,getComputedStyle(r.lastElementChild).fontSize,
+          start-left.right===14&&right.width>0&&right.height<=r.getBoundingClientRect().height];
+      });
+    },{lang:language,reused});
+    assert.equal(alignment.length,reused?3:4);
+    assert.ok(alignment.every(a=>a.at(-1)&&a.every((n,i)=>n===alignment[0][i])),language+' '+JSON.stringify(alignment));
+  }
   const sizePositions=()=>rounds.evaluateAll(rows=>rows.map(r=>{
     const key=r.firstElementChild,value=r.lastElementChild,origin=r.getBoundingClientRect().left;
     const range=document.createRange();

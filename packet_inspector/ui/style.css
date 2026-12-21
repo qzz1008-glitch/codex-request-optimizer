@@ -1888,24 +1888,25 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .protection-status{display:inline-flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;font-size:14px;font-weight:600;line-height:1;color:var(--muted);cursor:help}
 .protection-item[data-triggered="true"]>.protection-heading>.protection-status{color:var(--protection-color)}
 .protection-details{
+  display:grid;
+  grid-template-columns:max-content minmax(0,1fr);
   min-inline-size:0;
   margin-block-end:4px;
   margin-inline-start:var(--detail-subgroup-indent);
   padding-inline-start:9px;
   border-inline-start:1px solid var(--detail-divider);
 }
-.detail-content .protection-details .fact-row{padding-block:2px;font-size:11px}
-.overflow-rounds{display:grid;grid-template-columns:max-content max-content max-content minmax(0,1fr)}
-.detail-content .overflow-rounds .fact-row{
+.detail-content .protection-details .fact-row{
   display:grid;grid-column:1/-1;grid-template-columns:subgrid;column-gap:0;
+  padding-block:2px;font-size:11px
 }
-.overflow-rounds .fact-row>:first-child{
-  min-inline-size:3.4em;margin-inline-end:14px;font-variant-numeric:tabular-nums;
+.protection-details .fact-row>:first-child{
+  min-inline-size:5em;margin-inline-end:14px;font-variant-numeric:tabular-nums;
 }
-.overflow-rounds:lang(en) .fact-row>:first-child{min-inline-size:4.4em}
-.detail-content .overflow-rounds .fact-row>:last-child{
-  display:grid;grid-column:2/-1;grid-template-columns:subgrid;text-align:start;
-}
+.protection-details:lang(en) .fact-row>:first-child{min-inline-size:8em}
+.detail-content .protection-details .fact-row>:last-child{grid-column:2/-1;text-align:start}
+.overflow-rounds{grid-template-columns:max-content max-content max-content minmax(0,1fr)}
+.overflow-rounds .fact-row>:last-child{display:grid;grid-template-columns:subgrid}
 .overflow-round-after{white-space:pre;min-inline-size:5.15em}
 .overflow-round-after[data-state="working"]{display:grid;grid-template-columns:max-content 1fr}
 .overflow-round-after[data-state="failed"]{color:var(--danger)}
