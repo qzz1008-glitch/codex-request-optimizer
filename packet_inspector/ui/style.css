@@ -1948,7 +1948,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .forwarding-table thead th:nth-child(3){width:var(--forward-delta-width,62px)}
 .forwarding-table .forwarding-delta{text-align:center;padding:0}
-.forwarding-total .forwarding-size{font-weight:600}
+.forwarding-total .forwarding-value{font-weight:600}
 .forwarding-measure{
   display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-end;column-gap:4px;white-space:nowrap
 }
@@ -1984,7 +1984,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 @container forwarding (width < 390px){
   .forwarding-table:lang(en) thead th:first-child{width:86px}
-  .forwarding-transport .forwarding-method{margin-inline-end:0}
+  :is(.forwarding-total,.forwarding-transport) .forwarding-method{margin-inline-end:0}
 }
 @container forwarding (width < 330px){
   .forwarding-table thead th:nth-child(3){width:52px}

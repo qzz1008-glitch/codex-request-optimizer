@@ -3549,20 +3549,20 @@ function requestForwardingPanel(m) {
   const encoding=hasTransport?m.transport_content_encoding:summaryTriggered?null:m.relay_content_encoding||m.outbound_content_encoding;
   const level=hasTransport?m.transport_zstd_level:summaryTriggered?null:m.relay_zstd_level;
   const method=typeof encoding==="string"?encoding.trim().toLowerCase():"";
-  const isCompressed=!!method&&method!=="identity";
+  const compression=method==="zstd"&&Number.isInteger(level)&&level>=1&&level<=22
+    ?t("zstd · {level} 级").replace("{level}",level):method==="identity"?"":method;
+  // Compare exact inputs. A converted image can change the content even if the byte count is unchanged.
+  const input=measured(m.transport_input_bytes)?m.transport_input_bytes:m.image_upload_optimized?null:original;
+  const singleStage=!m.image_upload_optimized&&input===original;
   const table=el("table","forwarding-table"),totals=el("tbody");
   table.dataset.renderKey="forwarding";
   table.setAttribute("aria-label",t("转发处理"));
-  totals.append(forwardingRow(t("请求大小"),original,compressed,{total:true}));
+  totals.append(forwardingRow(t("请求大小"),original,compressed,{total:true,method:singleStage?compression:""}));
   table.append(forwardingHeader(),totals);
   imageComparisonRows(table,m);
-  if(isCompressed) {
-    const compression=method==="zstd"&&Number.isInteger(level)&&level>=1&&level<=22
-      ?t("zstd · {level} 级").replace("{level}",level):method;
-    // Image rewriting changes the input. Only an unmodified request can use its original size.
-    const before=measured(m.transport_input_bytes)?m.transport_input_bytes:m.image_upload_optimized?null:original;
+  if(compression&&!singleStage) {
     const group=el("tbody","forwarding-transport");
-    group.append(forwardingRow(t("整包压缩"),before,compressed,{method:compression}));
+    group.append(forwardingRow(t("整包压缩"),input,compressed,{method:compression}));
     table.append(group);
   }
   section.append(table);
