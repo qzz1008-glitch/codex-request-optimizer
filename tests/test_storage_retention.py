@@ -219,6 +219,79 @@ class TieredRetentionTests(unittest.TestCase):
         reopened = Store(self.root, max_count=5, max_detail_count=0)
         self.assertEqual(reopened.compare(second), diff)
 
+    def record(self, store, items, path="/responses", **fields):
+        meta, _ = inspect_request(encode({"input": items}), {"session_id": "history"}, path)
+        meta.update(method="POST", path=path)
+        meta.update(fields)
+        self.clock += 1
+        with patch("packet_inspector.storage.time.time", return_value=self.clock):
+            return store.add(meta)
+
+    def test_tool_search_never_replaces_or_creates_a_history_baseline(self):
+        store = Store(self.root)
+        search = [{"type": "tool_search_call"}, {"type": "tool_search_output"}]
+        history = [{"type": "custom_tool_call", "name": "exec", "call_id": "old", "input": "old command"},
+                   {"type": "custom_tool_call_output", "call_id": "old", "output": "old result"}]
+        self.record(store, search, "/alpha/search")
+        first = self.record(store, history, request_kind="turn")
+        self.assertIsNone(store.compare(first))
+        self.record(store, search, "/v1/alpha/search/?q=test", request_kind=None)
+        self.record(store, search, request_kind="tool_search")
+        last_search = self.record(store, search, "/alpha/search")
+        self.assertIsNone(store.compare(last_search))
+        new = {"type": "custom_tool_call", "name": "exec", "call_id": "new", "input": "new command"}
+        current = self.record(store, history + [new], request_kind="turn")
+        diff = store.compare(current)
+        self.assertEqual(diff["previous_id"], first)
+        self.assertEqual([(item["path"], item["name"]) for item in diff["added"]], [("/input/2", "exec")])
+        self.assertEqual(diff["removed"], [])
+        self.assertEqual(diff["decoded_delta"], len(encode(new)) + 1)
+
+    def test_first_real_tool_batch_is_not_suppressed_after_search(self):
+        store = Store(self.root)
+        history = [{"role": "user", "content": "start"}]
+        first = self.record(store, history)
+        self.record(store, [{"type": "tool_search_call"}], "/alpha/search")
+        calls = [{"type": "function_call", "name": "read", "call_id": str(i)} for i in range(2)]
+        current = self.record(store, history + calls)
+        diff = store.compare(current)
+        self.assertEqual(diff["previous_id"], first)
+        self.assertEqual([item["index"] for item in diff["added"]], [1, 2])
+
+    def test_only_compatible_history_is_used_across_native_compaction(self):
+        store = Store(self.root)
+        history = [{"role": "user", "content": "original"}]
+        first = self.record(store, history, "/v1/responses", request_kind="turn")
+        auxiliary = [{"role": "user", "content": "separate task"}]
+        for metadata in ({"path": "/models", "method": "GET"}, {"path": "/images/generations"},
+                         {"path": "/responses/input_tokens"}, {"request_kind": "prewarm"},
+                         {"request_kind": "memory"}, {"request_kind": "next_message_suggestion"},
+                         {"request_purpose": "title_generation"}, {"session_kind": "image_analysis"},
+                         {"source": "elsewhere"}, {"thread_id": "another"}, {"inspection": "unavailable"}):
+            self.record(store, auxiliary, **metadata)
+        self.record(store, [])
+        compact = self.record(store, history + [{"type": "compaction_trigger"}], "/responses/compact")
+        self.assertEqual(store.compare(compact)["previous_id"], first)
+        current = self.record(store, history + [{"type": "function_call", "name": "read"}])
+        diff = store.compare(current)
+        self.assertEqual(diff["previous_id"], compact)
+        self.assertEqual([item["kind"] for item in diff["added"]], ["function_call"])
+
+    def test_interleaved_auxiliary_sessions_keep_their_own_comparison(self):
+        store = Store(self.root)
+        items = [{"role": "user", "content": "test"}]
+        first = self.record(store, items, session_kind="image_analysis")
+        turn = self.record(store, items, request_kind="turn")
+        self.assertIsNone(store.compare(turn))
+        image = self.record(store, items, request_purpose="image_analysis", request_kind="turn")
+        self.assertEqual(store.compare(image)["previous_id"], first)
+        store.update(turn, details_evicted=True, input_items=[])
+        after = self.record(store, items)
+        diff = store.compare(after)
+        self.assertEqual(diff["previous_id"], turn)
+        self.assertEqual(diff["state"], "summary_only")
+        self.assertNotIn("added", diff)
+
     def test_diff_uses_original_reasoning_bytes_for_an_existing_record(self):
         store = Store(self.root)
         before = br'{"input":[{"type":"reasoning","encrypted_content":"a\u0062", "summary":[]}]}'

@@ -159,6 +159,27 @@ def is_conversation_generation(meta):
             and temporary_kind_from_metadata(meta) is None)
 
 
+def comparison_group(meta):
+    """Identify requests that carry the same kind of history within a thread."""
+    if meta.get("method", "POST") != "POST" or meta.get("inspection") not in (None, "json"):
+        return None
+    path = meta.get("path") or ""
+    if not isinstance(path, str):
+        return None
+    endpoint = path.partition("?")[0].rstrip("/")
+    kind = meta.get("request_kind")
+    if kind == "tool_search" or endpoint.endswith("/alpha/search"):
+        return None
+    purpose = temporary_kind_from_metadata(meta)
+    if is_token_request(meta, include_compaction=True):
+        # Native compaction carries the turn history. Prewarm, memory and
+        # automated requests can share both its thread and its endpoint.
+        if kind in ("", "turn", "generation", "compaction") or kind == purpose:
+            kind = None
+        return "responses", purpose, kind
+    return endpoint, purpose, kind
+
+
 TREND_METADATA_FIELDS = (
     "id", "created", "thread_id", "method", "path", "state", "status", "duration_ms",
     "is_compaction", "request_kind", "request_purpose", "session_kind", "image_isolation_worker",

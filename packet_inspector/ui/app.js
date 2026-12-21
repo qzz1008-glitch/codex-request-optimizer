@@ -3627,7 +3627,7 @@ function bars(section, title, rows, total, bodyAvailable, detailsFor) {
     const renderDetails=value?detailsFor?.(r):null;
     const tone=r.delta>0?" bar-delta-increase":r.delta<0?" bar-delta-decrease":"";
     const delta=el(renderDetails?"button":"span","bar-value bar-delta"+tone,value);
-    if(value)delta.dataset.hint=t("相对上条请求");
+    if(value)delta.dataset.hint=t("相对上条可比请求");
     row.append(label,size,delta,progress,percentage);
     if(renderDetails) {
       const key=section+":"+r.key, expanded=expandedBreakdownRows.has(key);
@@ -4351,7 +4351,8 @@ async function loadReasoningChangeSizes(current,comparison) {
   renderOverview(state.detail);
 }
 function isPreviousComparisonPacket(previous,current) {
-  return !!previous&&previous.thread_id===current.thread_id&&previous.source===current.source&&previous.created<current.created;
+  return !!previous&&!isToolSearch(previous)&&(!previous.inspection||previous.inspection==="json")&&
+    previous.thread_id===current.thread_id&&previous.source===current.source&&previous.created<current.created;
 }
 async function loadBreakdownComparison(current) {
   if(breakdownComparison||current.inspection!=="json"||!current.thread_id||isToolSearch(current))return;
@@ -4360,29 +4361,25 @@ async function loadBreakdownComparison(current) {
   const active=()=>breakdownComparison===comparison&&state.selected===current.id;
   try {
     const data=await api("/api/packets/"+current.id+"/diff");
-    if(!active()||!data)return;
+    if(!active()||!data?.previous_id)return;
     const previousId=data.previous_id;
-    let previous=null;
-    if(previousId) {
-      try {previous=await api("/api/packets/"+previousId);}
-      catch(error) {if(error.status!==404)throw error;}
-      if(previous&&!isPreviousComparisonPacket(previous,current))previous=null;
-    }
-    if(!active())return;
+    let previous;
+    try {previous=await api("/api/packets/"+previousId);}
+    catch(error) {if(error.status===404)return;throw error;}
+    // Neither the field deltas nor the tool highlights are valid without the same baseline.
+    if(!active()||previous?.id!==previousId||!isPreviousComparisonPacket(previous,current))return;
     const {state:comparisonState,fields,fields_available,decoded_delta,compressed_delta}=data;
     comparison.data={state:comparisonState,fields,fields_available,decoded_delta,compressed_delta};
-    if(!current.details_evicted&&previous&&!previous.details_evicted) {
+    if(!current.details_evicted&&!previous.details_evicted) {
       const diff={added:data.added??[],removed:data.removed??[]};
       comparison.items=packetDiffItems(diff);
       if(comparison.items.some(item=>item.kind==="reasoning"&&!item.components))
         comparison.reasoningLookup={diff,previousId:previous.id,loading:false};
     }
-    if(previous) {
-      const {top_fields,input_groups,json_envelope_bytes,reasoning_encrypted_bytes,encrypted_content_bytes,decoded_bytes,
-        outbound_wire_bytes,usage_override_request_bytes,overflow_original_wire_bytes}=previous;
-      comparison.previous={top_fields,input_groups,json_envelope_bytes,reasoning_encrypted_bytes,encrypted_content_bytes,decoded_bytes,
-        outbound_wire_bytes,usage_override_request_bytes,overflow_original_wire_bytes};
-    }
+    const {top_fields,input_groups,json_envelope_bytes,reasoning_encrypted_bytes,encrypted_content_bytes,decoded_bytes,
+      outbound_wire_bytes,usage_override_request_bytes,overflow_original_wire_bytes}=previous;
+    comparison.previous={top_fields,input_groups,json_envelope_bytes,reasoning_encrypted_bytes,encrypted_content_bytes,decoded_bytes,
+      outbound_wire_bytes,usage_override_request_bytes,overflow_original_wire_bytes};
     if(state.tab==="tree")highlightAddedToolCalls();
     renderOverview(state.detail);
   } catch(error) {

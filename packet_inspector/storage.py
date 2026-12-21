@@ -14,9 +14,9 @@ import zlib
 
 from .analyzer import CLASSIFICATION_VERSION, classify_request, compare_packets, encode, reasoning_ciphertext_bytes
 from .maintenance import SQLiteReclaimer
-from .request_context import (AUTOMATED_REQUEST_KINDS, input_title_from_labels, is_conversation_generation,
-                              packet_metadata, request_input_title, request_session_context, temporary_request_kind,
-                              trend_packet_metadata)
+from .request_context import (AUTOMATED_REQUEST_KINDS, comparison_group, input_title_from_labels,
+                              is_conversation_generation, packet_metadata, request_input_title, request_session_context,
+                              temporary_request_kind, trend_packet_metadata)
 from .response_usage import compact_packet_usage, packet_usage
 from .token_estimate import SOURCE, request_basis, calibrate, overflow_applied, unavailable
 from .token_window import is_token_request
@@ -579,16 +579,37 @@ class Store:
             if size is not None and size <= total:
                 item["reasoning_encrypted_bytes"] = size
 
+    @staticmethod
+    def _previous_for_comparison(c, current):
+        group = comparison_group(current)
+        if not current.get("thread_id") or not current.get("source") or group is None:
+            return None
+        # Walk the thread index lazily. Skip auxiliary traffic without loading
+        # its full input list, even when several searches interrupt one turn.
+        candidates = c.execute("""SELECT id,meta FROM packet_summaries
+            WHERE thread=? AND created<? AND json_extract(meta,'$.source')=?
+            ORDER BY created DESC,id DESC""", (current["thread_id"], current["created"], current["source"]))
+        for summary in candidates:
+            if comparison_group(json.loads(summary["meta"])) != group:
+                continue
+            row = c.execute("SELECT meta FROM packets WHERE id=?", (summary["id"],)).fetchone()
+            if row is None:
+                continue
+            previous = json.loads(row["meta"])
+            # Older records may identify an automated request only by its input.
+            if comparison_group(previous) != group:
+                continue
+            if current.get("input_items") and not previous.get("input_items") and not previous.get("details_evicted"):
+                continue
+            return previous
+        return None
+
     def compare(self, packet_id):
         current, _ = self.get(packet_id)
-        if not current.get("thread_id"):
-            return None  # Avoid inventing a same-chat comparison for unidentified requests.
         with self.connect() as c:
-            row = c.execute("SELECT meta FROM packets WHERE thread=? AND created<? AND json_extract(meta,'$.source')=? ORDER BY created DESC LIMIT 1",
-                            (current.get("thread_id", ""), current["created"], current["source"])).fetchone()
-            if row is None:
+            previous = self._previous_for_comparison(c, current)
+            if previous is None:
                 return None
-            previous = json.loads(row["meta"])
             if not (previous.get("details_evicted") or current.get("details_evicted")):
                 self._restore_reasoning_sizes(c, previous)
                 self._restore_reasoning_sizes(c, current)

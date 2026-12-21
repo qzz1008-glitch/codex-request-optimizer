@@ -67,7 +67,7 @@ const view = {
 
 const context = {
   state: { selected: id, detail: { id } }, $,
-  breakdownComparison: null, isToolSearch: () => false, renderOverview() {},
+  breakdownComparison: null, renderOverview() {},
   requestBodyView: null, requestBodyCache: null, requestBodySequence: 0, requestBodyTextMode: true,
   requestBodyExportUrl: '', requestBodyHighlight: null, treeQueryTimer: null,
   t: label => label, bytes: value => `${value} B`, uiI18n: { language: 'zh' },
@@ -87,6 +87,7 @@ const context = {
 
 vm.createContext(context);
 const source = fs.readFileSync('packet_inspector/ui/app.js', 'utf8');
+vm.runInContext(source.slice(source.indexOf('function isToolSearch('), source.indexOf('function requestKind(')), context);
 vm.runInContext(source.slice(source.indexOf('function showLoading('), source.indexOf('function setText(')), context);
 const first = source.indexOf('function requestTextMessages(');
 const last = source.indexOf('function localImagePath(', first);
@@ -309,4 +310,20 @@ async function checkAddedTools() {
   await context.loadTree('');
   assert.deepEqual($('request-body-text').children.map(row => row.dataset.added), [undefined, 'true', 'true']);
   assert.equal(comparisons, 1, 'Rebuilding chat reuses the size comparison');
+
+  // A stale or invalid baseline must not leak into either the chat or field totals.
+  for (const invalid of [{ request_kind: 'tool_search' }, { path: '/v1/alpha/search/?q=test' },
+    { inspection: 'unavailable' }, { source: 'other' }, { thread_id: 'different' }, { id: 'wrong' }]) {
+    context.breakdownComparison = context.requestBodyView = null;
+    context.api = async route => {
+      if (route.endsWith('/diff')) return { ...diff, fields: [{ name: 'input', before: 0, after: 200 }] };
+      if (route.endsWith('/before')) return { ...previous, ...invalid };
+      throw new Error('Unexpected request: ' + route);
+    };
+    await context.loadBreakdownComparison(current);
+    await context.loadTree('');
+    assert.equal(context.breakdownComparison.data, null);
+    assert.equal(context.breakdownComparison.previous, null);
+    assert($('request-body-text').children.every(row => !row.dataset.added));
+  }
 }

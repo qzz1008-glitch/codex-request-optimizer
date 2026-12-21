@@ -1313,7 +1313,7 @@ const uiI18n = (() => {
     "找到 ":"Found ",
     " 项（最多 60 项）":" matches (up to 60)",
     "还没有可比较的上一条同会话记录。会话 ID 未识别时不自动配对。":"No previous request for this session. Requests without a session ID are not paired automatically.",
-    "相对上条请求":"Compared with the previous request",
+    "相对上条可比请求":"Change from the previous matching request",
     "网关上传正文变化":"Uploaded body change",
     "未压缩 JSON 变化":"Uncompressed JSON change",
     "字段":"Field",
