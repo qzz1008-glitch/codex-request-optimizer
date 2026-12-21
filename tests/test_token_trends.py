@@ -13,7 +13,7 @@ class TokenTrendContracts(unittest.TestCase):
         result = subprocess.run([shutil.which("node"), "tests/token_trends.cjs"], cwd=root,
                                 capture_output=True, text=True, encoding="utf8", timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["passed"], 93)
+        self.assertEqual(json.loads(result.stdout)["passed"], 94)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed for browser contracts")
     def test_points_open_the_exact_request_across_pages_and_sorts(self):

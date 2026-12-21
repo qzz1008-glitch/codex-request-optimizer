@@ -23,6 +23,7 @@ async function run(){
    const rows=Array.from({length:330},(_,n)=>({
      id:n.toString(16).padStart(32,'0'),created:now-30-n*10,thread_id:thread,method:'POST',state:'complete',status:200,
      is_compaction:n===180,path:n===180?'/responses/compact':'/responses',model:'test-'+n,details_evicted:n===180,
+     usage_override_applied:n===22,
      decoded_bytes:900000,outbound_wire_bytes:n===180?850000:150000,upstream_usage:n===180?null:{input_tokens:n===22?87000:20000+n}
    }));
    state.status={storage:{revision:1,oldest_created:now-3500,count:rows.length},budget_bytes:1000000,profile:{active:true}};
@@ -77,7 +78,7 @@ async function run(){
    });
    assert.deepEqual(layout,{flat:true,fullWidth:true,aboveCharts:true,sameLine:true,insetDivider:true});
  }
- async function clickPoint(key,n){
+ async function clickPoint(key,n,mechanism){
    await page.click('#view-trends');
    await checkTrendLayout();
    assert.deepEqual(await footer.allTextContents(),['保护次数 1,234','平均上下文 146,790 Token']);
@@ -88,6 +89,15 @@ async function run(){
      const r=chart.svg.getBoundingClientRect();
      return {x:r.left+p.x*r.width/chart.bounds.width,y:r.top+p.y*r.height/chart.bounds.height};
    },{key,n});
+   await page.click('#trend-event-'+mechanism);
+   await page.mouse.move(x,y);
+   assert.deepEqual(await page.evaluate(()=>({
+     filter:tokenTrendView.eventKey(),
+     hovered:tokenTrendView.charts.filter(c=>c.svg.querySelector('.trend-hover-node.highlighted')).map(c=>c.key),
+     curves:tokenTrendView.charts.every(c=>getComputedStyle(c.svg.querySelector('.emphasized .trend-curve')).opacity==='1'),
+     guide:!!$('trend-focus').querySelector('.trend-focus-line'),
+     callouts:[...tokenTrendView.charts.map(c=>c.tooltip),$('trend-time-tooltip')].every(el=>!el.hidden)
+   })),{filter:mechanism,hovered:key==='size'?['size']:['size','token'],curves:true,guide:true,callouts:true});
    await page.mouse.click(x,y);
    await page.waitForFunction(n=>workspaceView==='records'&&state.detail?.id===fixture.rows[n].id&&!state.listController,n);
    assert.deepEqual(await footer.allTextContents(),recordsFooter);
@@ -97,7 +107,7 @@ async function run(){
        $('session-list').querySelector('.session-item.selected')?.dataset.session,document.activeElement===row.querySelector('.packet-open')];
    }),[true,true,true,'thread:thread-a',true]);
  }
- await clickPoint('size',180);
+ await clickPoint('size',180,'compact');
  assert.deepEqual(await page.evaluate(()=>[state.filters.kind,$('filter-kind').value,state.packets.length,state.canLoadPrevious,fixture.queries.length]),['','',100,true,2]);
  await page.evaluate(()=>{$('packet-list').scrollTop=0;});
  await page.waitForFunction(()=>!state.listController&&state.packets.length===200);
@@ -108,7 +118,7 @@ async function run(){
    state.sort='input_tokens';state.direction='asc';
    $('filter-kind').value='generation';syncPacketFilter($('filter-kind'));
  });
- await clickPoint('token',22);
+ await clickPoint('token',22,'predictive');
  assert.deepEqual(await page.evaluate(()=>[state.filters.kind,state.sort,state.packets.at(-1).id===state.selected,requestBodyView?.body.model]),['generation','input_tokens',true,'test-22']);
  await page.evaluate(()=>{$('packet-list').scrollTop=0;});
  await page.waitForFunction(()=>!state.listController&&state.packets.length===151);

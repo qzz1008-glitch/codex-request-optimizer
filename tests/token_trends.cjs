@@ -829,6 +829,38 @@ function eventRows(){return [
    for(const chart of result.charts){assert.ok(!chart.svg.attrs.class.includes('trend-event-filtering'));assert.ok(chart.eventNodes.every(node=>node.attrs.class==='trend-event-node'));}
   }
  });
+ await test('a focused legend keeps linked hover on matching markers even over a different series',()=>{
+  const rows=eventRows();
+  rows[4].outbound_wire_bytes=rows[2].outbound_wire_bytes;
+  const {result,ids}=rendered(rows),[size,token]=result.charts;
+  for(const [key,n] of Object.entries({predictive:701,overflow:702,retry:702,compact:704})){
+   const button=ids.get('trend-event-'+key),point=size.points.find(p=>p.packet.id===id(n));
+   button.onfocus();button.onpointerleave();
+   const highlighted=()=>chartNodes(size,'highlighted').map(node=>node.dataset.packet);
+   const matches=highlighted();
+   size.svg.onpointermove({clientX:point.x,clientY:point.y});
+   assert.equal(result.hover,id(n));assert.equal(result.eventKey(),key);
+   assert.equal(result.highlightedSeries,point.series.id);
+   assert.equal(focusLines(result).length,1);assert.equal(result.timeTooltip.hidden,false);
+   assert.equal(size.tooltip.hidden,false);assert.equal(token.tooltip.hidden,false);
+   if(key==='compact')assert.equal(token.tooltip.children[1].textContent,'—');
+   result.render();
+   assert.equal(chartNodes(size,'trend-hover-node')[0].dataset.packet,id(n));
+   assert.deepEqual(highlighted(),matches);
+   assert.ok(size.svg.querySelectorAll('[data-series]').every(line=>!line.attrs.class.includes('dimmed')));
+   size.svg.onpointerleave();assert.equal(result.timeTooltip.hidden,true);assert.equal(result.eventKey(),key);
+   button.onblur();
+  }
+  const selected=size.points.find(p=>p.packet.id===id(703)),other=size.points.find(p=>p.packet.id===id(705));
+  const retry=ids.get('trend-event-retry'),pointer={clientX:other.x,clientY:other.y};
+  retry.onfocus();
+  size.svg.onpointermove(pointer);
+  assert.equal(result.hover,selected.packet.id);
+  const opened=[];result.services.openRecord=packet=>opened.push(packet.id);
+  size.svg.onpointerdown(pointer);retry.onblur();size.svg.onclick(pointer);
+  assert.deepEqual(opened,[selected.packet.id]);
+  size.svg.onpointermove(pointer);assert.equal(result.hover,other.packet.id);
+ });
  await test('keyboard focus highlights mechanisms and switching views resets highlight state',()=>{
   const {result,ids}=rendered(eventRows()),predictive=ids.get('trend-event-predictive'),retry=ids.get('trend-event-retry');
   predictive.onfocus();assert.equal(result.eventKey(),'predictive');retry.onpointerenter();assert.equal(result.eventKey(),'retry');

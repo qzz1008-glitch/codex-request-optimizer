@@ -464,7 +464,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .trend-series-line{transition:opacity .14s}.trend-series-line.dimmed{opacity:.13}
 .trend-series-line.emphasized .trend-curve{stroke-width:3}
 .trend-event{fill:none;stroke-width:1.5;vector-effect:non-scaling-stroke}.trend-legend-marker .trend-event{stroke:currentColor}
-.trend-event-filtering .trend-curve,.trend-event-filtering .trend-sample,.trend-event-node.dimmed{opacity:.13}
+.trend-event-filtering .trend-series-line:not(.emphasized) .trend-curve,.trend-event-filtering .trend-sample,.trend-event-node.dimmed{opacity:.13}
 .trend-event-node.highlighted .trend-event{stroke-width:2.8}
 .trend-event-count{font:9px "Segoe UI",sans-serif;paint-order:stroke;stroke:var(--panel);stroke-width:3px}
 .trend-focus-line{stroke:var(--chart-guide,#9baabd);stroke-dasharray:4 4;stroke-width:1;pointer-events:none}

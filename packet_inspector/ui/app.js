@@ -5200,14 +5200,15 @@ class TokenTrendView {
     this.resize=new ResizeObserver(()=>this.resizeCharts());
     for(const chart of this.charts) {
       this.resize.observe(chart.plot);
-      chart.svg.onpointerdown=event=>{chart.press={x:event.clientX,y:event.clientY};};
+      // Pointer down can blur the focused legend before click picks the request.
+      chart.svg.onpointerdown=event=>{chart.press={x:event.clientX,y:event.clientY,filter:this.eventKey()};};
       chart.svg.onpointercancel=()=>{chart.press=null;};
       chart.svg.onpointermove=event=>this.pointAt(event,chart);
       chart.svg.onpointerleave=()=>{this.hover=null;this.hoverChart=null;this.hoverSeries=null;this.renderFocus();};
       chart.svg.onclick=event=>{
         const press=chart.press;chart.press=null;
         if(!this.active||press&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>5)return;
-        this.pointAt(event,chart,true);
+        this.pointAt(event,chart,true,press?.filter);
       };
     }
     // SVG redraws can drop pointerleave when the hovered child is replaced.
@@ -6030,7 +6031,7 @@ class TokenTrendView {
     }
     reconcileContent(this.timeAxis,root);
   }
-  pointAt(event,chart,activate=false) {
+  pointAt(event,chart,activate=false,filter=this.eventKey()) {
     if(!chart.bounds||this.holding||this.panMotion)return;
     const rect=chart.svg.getBoundingClientRect();if(!rect.width||!rect.height)return;
     const x=event.clientX-rect.left,y=event.clientY-rect.top,scaleX=rect.width/chart.bounds.width,scaleY=rect.height/chart.bounds.height;
@@ -6040,8 +6041,11 @@ class TokenTrendView {
     }
     let nearest=null,distance=28*28,line=null,lineDistance=8*8,previous=null,lastX=0,lastY=0;
     for(const point of chart.linePoints) {
+      if(filter&&!point.events.includes(filter))continue;
       const px=point.x*scaleX,py=point.y*scaleY,value=(px-x)**2+(py-y)**2;
       if(point.inView&&value<distance){nearest=point;distance=value;}
+      // A legend filter selects individual markers, never the segments between them.
+      if(filter)continue;
       // Match the rendered segments, including connections across missing values.
       if(previous?.series.id===point.series.id) {
         const dx=px-lastX,dy=py-lastY,length=dx*dx+dy*dy;
@@ -6066,7 +6070,9 @@ class TokenTrendView {
   }
   renderFocus() {
     if(!this.active)return;
-    const event=this.eventKey(),anchor=event?null:this.charts.map(chart=>chart.points.find(value=>value.packet.id===this.hover)).find(Boolean),emphasis=event?null:this.emphasis||this.hoverSeries||anchor?.series.id||this.focusSeries;
+    const event=this.eventKey();
+    const anchor=this.hover?this.charts.map(chart=>chart.points.find(value=>value.packet.id===this.hover)).find(Boolean):null;
+    const emphasis=this.emphasis||this.hoverSeries||anchor?.series.id||this.focusSeries;
     for(const {key,button} of this.eventLegend)button.classList.toggle("highlighted",key===event);
     this.highlightSidebar(emphasis||null);
     this.guide.replaceChildren();
@@ -6097,7 +6103,7 @@ class TokenTrendView {
         chart.eventKey=event;
       }
       for(const line of chart.svg.querySelectorAll("[data-series]")) {
-        line.classList.toggle("dimmed",!!emphasis&&line.dataset.series!==emphasis);
+        line.classList.toggle("dimmed",!event&&!!emphasis&&line.dataset.series!==emphasis);
         line.classList.toggle("emphasized",line.dataset.series===emphasis);
       }
       chart.hoverNode?.classList.toggle("trend-hover-node",false);chart.hoverNode=null;
