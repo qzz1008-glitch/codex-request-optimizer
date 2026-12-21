@@ -56,6 +56,9 @@ async function run(){
       const next=requestForwardingPanel({id:'a'.repeat(32),image_upload_optimized:true,image_upload_images:filesInPacket,
         decoded_bytes:6124488,inline_image_bytes:3376700,transport_content_encoding:'zstd',
         transport_zstd_level:16,transport_input_bytes:2962350,transport_wire_bytes:965083});
+      const facts=el('dl','request-overview-facts');
+      fact(facts,t('模型'),'example');
+      next.append(facts);
       next.style.width=width+'px';
       reconcileContent($('headers-content'),next);
       const section=$('headers-content').firstElementChild;
@@ -67,7 +70,16 @@ async function run(){
       }).map(node=>node.tagName+':'+node.innerText.slice(0,16)+':'+(node.scrollWidth-node.clientWidth));
       const changes=files.map(row=>row.querySelector('.forwarding-percent'));
       const backgrounds=Array.from(table.rows,row=>[1,3].map(index=>getComputedStyle(row.cells[index]).backgroundColor));
+      const labelStyle=node=>{
+        const css=getComputedStyle(node),range=document.createRange();
+        range.selectNodeContents(node);
+        return {indent:range.getBoundingClientRect().left-bounds.left,color:css.color,
+          font:css.fontFamily,size:css.fontSize,weight:css.fontWeight};
+      };
       return {outside,scheme:getComputedStyle(table).colorScheme,
+        reference:labelStyle(section.querySelector('dt')),
+        mainLabels:Array.from(table.querySelectorAll('.forwarding-total th,.forwarding-aggregate th'),labelStyle),
+        childLabels:files.map(row=>labelStyle(row.cells[0])),
         backgrounds,changeWidth:table.tHead.rows[0].cells[2].offsetWidth,
         sizes:Array.from(table.querySelectorAll('.forwarding-value'),el=>el.textContent),
         deltas:changes.map(n=>n.textContent),colors:changes.map(n=>getComputedStyle(n).color),
@@ -83,6 +95,9 @@ async function run(){
     const layout=await page.evaluate(args=>window.render(...args),[width,lang,dark,true]);
     assert.equal(layout.scheme==='dark',dark);
     assert.deepEqual(layout.outside,[],lang+' '+width+' '+JSON.stringify(layout.outside));
+    assert.equal(layout.mainLabels.length,3);
+    for(const label of layout.mainLabels)assert.deepEqual(label,layout.reference,'Align the first column with the overview fields');
+    for(const label of layout.childLabels)assert.equal(label.indent,layout.reference.indent*2,'Indent image rows one extra level');
     assert.equal(layout.columns.length,4);
     for(const columns of layout.columns)assert.deepEqual(columns,layout.columns[0],'Aligned comparison columns');
     assert(layout.heights.every(h=>h>0&&h<=(width>=390?28:45)),lang+' '+width+' '+layout.heights);
