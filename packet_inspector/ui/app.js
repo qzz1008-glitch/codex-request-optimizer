@@ -4446,35 +4446,66 @@ function imagePathGroups(paths) {
   return [...groups.values()];
 }
 const imagePathOpening=new Set();
-function imageComparisonFields(image) {
+function imageComparisonFields(image,measured=[]) {
   const valid=n=>Number.isSafeInteger(n)&&n>0;
   const format=value=>{
     const name=typeof value==="string"?value.trim().toUpperCase():"";
     return name==="WEBP"?"WebP":name==="JPG"?"JPEG":name;
   };
-  const resolution=(w,h)=>valid(w)&&valid(h)?w+" × "+h:"";
+  const resolution=(w,h,side)=>{
+    if(valid(w)&&valid(h))return w+" × "+h;
+    const actual=measured[side];
+    return actual?actual.width+" × "+actual.height:"";
+  };
+  const colors=side=>Number.isSafeInteger(measured[side]?.colors)?nf.format(measured[side].colors):"";
   const sizes=[image.original_bytes,image.bytes].map(n=>valid(n)?n:null);
   const sizeChanged=sizes.every(valid)&&sizes[0]!==sizes[1];
   // A change of a few bytes can disappear when both sides round to the same KB.
   const sizeLabel=sizeChanged&&compact(sizes[0])===compact(sizes[1])?bytes:compact;
   const fields=[];
   function add(key,label,before,after,change,hints=[]) {
-    if(!before&&!after)return;
     fields.push({key,label,values:[before,after],hints,
       change:change??(before&&after&&before!==after?"changed":"")});
   }
   const mode=typeof image.lossless==="boolean"?t(image.lossless?"无损压缩":"有损压缩"):"";
-  add("format",t("格式"),format(image.original_format),format(image.format),null,["",mode]);
+  const before=format(image.original_format),after=format(image.format);
+  const level=after==="WebP"&&Number.isInteger(image.webp_level)?t("{level}级").replace("{level}",image.webp_level):"";
+  add("format",t("格式"),before,level?"webP · "+level:after,before&&after&&before!==after?"changed":"",["",mode]);
   add("size",t("大小"),...sizes.map(n=>n?sizeLabel(n):""),
     sizeChanged?(sizes[1]<sizes[0]?"smaller":"larger"):"",sizes.map(n=>n?bytes(n):""));
-  add("resolution",t("分辨率"),resolution(image.original_width,image.original_height),resolution(image.width,image.height));
-  // These settings apply to the encoder. They do not measure the source image.
-  if(image.bilevel||valid(image.palette_colors)){
-    add("colors",t("颜色处理"),"",image.bilevel?t("黑白二值化"):t("最多 {count} 色").replace("{count}",image.palette_colors),"added");
-  }
+  add("resolution",t("分辨率"),resolution(image.original_width,image.original_height,0),resolution(image.width,image.height,1));
+  add("colors",t("颜色数量"),colors(0),colors(1));
   if(valid(image.quality))add("quality",t("编码质量"),"",String(image.quality),"added");
-  if(Number.isInteger(image.webp_level))add("level",t("压缩等级"),"",t("{level}级").replace("{level}",image.webp_level),"added");
   return fields;
+}
+async function countPreviewColors(image,current) {
+  // Count distinct visible RGB values at native resolution. Bound the color
+  // set to 2 MiB and read small tiles, even for large photos.
+  const width=image.naturalWidth,height=image.naturalHeight;
+  const canvas=document.createElement("canvas");
+  canvas.width=Math.min(width,1024);
+  canvas.height=Math.min(height,256);
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});
+  ctx.globalCompositeOperation="copy";
+  const seen=new Uint32Array((1<<24)/32);
+  let count=0,start=performance.now();
+  for(let y=0;y<height;y+=canvas.height)for(let x=0;x<width;x+=canvas.width) {
+    const w=Math.min(canvas.width,width-x),h=Math.min(canvas.height,height-y);
+    ctx.drawImage(image,x,y,w,h,0,0,w,h);
+    const pixels=ctx.getImageData(0,0,w,h).data;
+    for(let i=0;i<pixels.length;i+=4) {
+      if(!pixels[i+3])continue;
+      const rgb=(pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2];
+      const word=rgb>>>5,bit=1<<(rgb&31);
+      if(!(seen[word]&bit)) {seen[word]|=bit;count++;}
+    }
+    if(performance.now()-start>6) {
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(!current())return null;
+      start=performance.now();
+    }
+  }
+  return count;
 }
 function imageMessageKey(packet,image) {
   // Older records only have a random pair ID. A whole input item's fingerprint
@@ -4518,6 +4549,7 @@ async function imageComparisonReference(packet,image,signal) {
 }
 function bindImagePreview(dialog) {
   const title=$("image-preview-title"),note=$("image-preview-note"),reference=$("image-preview-reference");
+  const measurements=new Map();
   const panes=Array.from($("image-preview-panes").querySelectorAll("figure"),figure=>({
     figure,stage:figure.querySelector(".image-preview-stage"),status:figure.querySelector("p"),
     caption:figure.querySelector("figcaption"),image:null
@@ -4649,7 +4681,7 @@ function bindImagePreview(dialog) {
     });
   }
 
-  function load(pane,label,url,error,onMissing) {
+  function load(pane,label,url,error,onMissing,onLoaded) {
     const {stage,status}=pane;
     status.hidden=false;showLoading(status,"正在加载图片…");
     const next=el("img");next.alt=label;next.hidden=true;next.draggable=false;
@@ -4661,6 +4693,7 @@ function bindImagePreview(dialog) {
       if(!message) {
         stage.tabIndex=0;
         measureViewport();
+        onLoaded?.(next);
       }
     }
     next.onload=()=>showResult("");
@@ -4670,7 +4703,7 @@ function bindImagePreview(dialog) {
     next.src=url;
   }
   function captions(image,isReference) {
-    const fields=imageComparisonFields(image);
+    const fields=imageComparisonFields(image,measurements.get(image.comparison_id));
     reference.hidden=!isReference;
     for(const [i,pane] of panes.entries()) {
       const label=i?(isReference?t("同图参考"):t("处理后")):t("处理前"),list=el("dl","image-comparison-fields");
@@ -4723,10 +4756,21 @@ function bindImagePreview(dialog) {
     function showPair({id,index,image},isReference) {
       captions(image,isReference);
       if(!image.comparison_id||!/^[a-f0-9]{32}$/.test(id))return recover(t("此记录未保留对比图片。"));
+      const measured=measurements.get(image.comparison_id)||[];
+      async function measure(preview,side) {
+        if(measured[side]?.colors!=null)return;
+        const current=()=>dialog.open&&panes[side].image===preview;
+        const colors=await countPreviewColors(preview,current).catch(()=>null);
+        if(!current())return;
+        measured[side]={width:preview.naturalWidth,height:preview.naturalHeight,colors};
+        measurements.set(image.comparison_id,measured);
+        if(measurements.size>256)measurements.delete(measurements.keys().next().value);
+        captions(image,isReference);
+      }
       for(const [i,pane] of panes.entries()) {
         const query=new URLSearchParams({index,side:i?"after":"before"});
         load(pane,pane.stage.getAttribute("aria-label"),"/api/packets/"+id+"/image-preview?"+query,
-          t("对比图片已过期或暂时无法加载。"),isReference?unavailable:recover);
+          t("对比图片已过期或暂时无法加载。"),isReference?unavailable:recover,preview=>measure(preview,i));
       }
     }
     showPair({id:packetId,index:comparison.index,image},false);

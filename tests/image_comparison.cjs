@@ -27,8 +27,14 @@ async function run(){
     requests.push(query.toString());
     await pendingImages;
     if(query.get('index')==='2')return route.fulfill({status:404});
-    const [w,h]=query.get('side')==='after'?[622,585]:[1076,1012];
-    return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'"/>'});
+    const reduced=query.get('side')==='after'&&query.get('index')!=='1';
+    const [w,h]=reduced?[622,585]:[1076,1012];
+    // Include transparent pixels, a repeated color, and a unique color
+    // outside the first tile. The encoder's palette cap is deliberately higher.
+    const shapes='<rect fill="red" width="30" height="30"/><rect fill="blue" x="40" width="5" height="500"/>'+
+      '<rect fill="red" y="550" width="4" height="4"/>'+
+      (reduced?'':'<rect fill="green" x="1075" y="1011" width="1" height="1"/>');
+    return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'">'+shapes+'</svg>'});
   });
   await page.goto('http://images.test/');
   await page.addStyleTag({content:read('style.css')});
@@ -40,7 +46,7 @@ async function run(){
   await page.evaluate(()=>{
     const image={original_format:'PNG',format:'WEBP',original_width:1076,original_height:1012,
       width:622,height:585,original_bytes:551366,bytes:7254,lossless:false,palette_colors:16,comparison_id:'sample'};
-    const items=[image,{...image,width:1076,height:1012,original_bytes:603,bytes:305,lossless:true,palette_colors:null},
+    const items=[image,{...image,width:1076,height:1012,original_bytes:603,bytes:305,lossless:true,palette_colors:null,comparison_id:'unchanged'},
       {...image,original_bytes:1000123,bytes:100234,quality:66,palette_colors:null},{...image,comparison_id:null}];
     window.render=(width,lang)=>{
       uiI18n.setLanguage(lang,{persist:false});
@@ -68,20 +74,25 @@ async function run(){
   const values=()=>captions.evaluateAll(nodes=>nodes.map(node=>Array.from(node.querySelectorAll('dd'),dd=>dd.textContent)));
   const changes=()=>modal.locator('dd[data-change]').evaluateAll(nodes=>Object.fromEntries(
     nodes.map(node=>[node.parentNode.dataset.field,node.dataset.change])));
+  const counted=()=>page.waitForFunction(()=>{
+    const counts=document.querySelectorAll('figcaption [data-field="colors"] dd');
+    return counts.length===2&&Array.from(counts).every(dd=>dd.textContent!=='—');
+  });
   await buttons.first().click();
   const spinners=modal.locator('.image-preview-stage progress:indeterminate');
   assert.equal(await spinners.count(),2);
   releaseImages();
   await images.nth(1).waitFor();
   await images.first().waitFor();
+  await counted();
   assert.equal(await spinners.count(),0);
   assert.equal(await modal.locator('#image-preview-title').textContent(),'图1 · 对比视图');
   assert.equal(await modal.locator('#image-preview-params').count(),0);
   assert.deepEqual(await captions.locator('strong').allTextContents(),['处理前','处理后']);
-  assert.deepEqual(await captions.first().locator('dt').allTextContents(),['格式','大小','分辨率','颜色处理']);
-  assert.deepEqual(await values(),[['PNG','551.4 KB','1076 × 1012','—'],['WebP','7.3 KB','622 × 585','最多 16 色']]);
+  assert.deepEqual(await captions.first().locator('dt').allTextContents(),['格式','大小','分辨率','颜色数量']);
+  assert.deepEqual(await values(),[['PNG','551.4 KB','1076 × 1012','3'],['WebP','7.3 KB','622 × 585','2']]);
   assert.equal(await captions.first().locator('dd[data-change]').count(),0);
-  assert.deepEqual(await changes(),{format:'changed',size:'smaller',resolution:'changed',colors:'added'});
+  assert.deepEqual(await changes(),{format:'changed',size:'smaller',resolution:'changed',colors:'changed'});
   assert.deepEqual(requests.sort(),['index=0&side=after','index=0&side=before']);
   const [a,b]=await Promise.all([images.first().boundingBox(),images.last().boundingBox()]);
   assert(a.width>400&&a.x+a.width<b.x&&a.y===b.y&&a.width===b.width&&a.height===b.height);
@@ -95,8 +106,9 @@ async function run(){
   await close();
   assert(await buttons.first().evaluate(button=>document.activeElement===button));
   await buttons.nth(1).click();
+  await counted();
   assert.deepEqual(await changes(),{format:'changed',size:'smaller'});
-  assert.deepEqual(await values(),[['PNG','603 B','1076 × 1012'],['WebP','305 B','1076 × 1012']]);
+  assert.deepEqual(await values(),[['PNG','603 B','1076 × 1012','3'],['WebP','305 B','1076 × 1012','3']]);
   await close();
   await buttons.nth(2).click();
   await modal.locator('#image-preview-note').waitFor();
@@ -107,6 +119,7 @@ async function run(){
   await buttons.nth(3).click();
   assert.equal(await modal.locator('#image-preview-note').textContent(),'此记录未保留对比图片。');
   assert((await modal.boundingBox()).height<200);
+  assert.deepEqual(await captions.locator('[data-field="colors"] dd').allTextContents(),['—','—']);
   await close();
   const preview=(overrides={},lang='zh')=>page.evaluate(([overrides,lang])=>{
     uiI18n.setLanguage(lang,{persist:false});
@@ -114,18 +127,27 @@ async function run(){
       original_bytes:551366,bytes:22200,palette_colors:64,lossless:false,webp_level:0,comparison_id:'sample',...overrides};
     openImagePreview('a'.repeat(32),null,{image,index:0,name:'1'});
   },[overrides,lang]);
+  await page.evaluate(()=>{
+    const measure=countPreviewColors;
+    window.scans=0;
+    countPreviewColors=(...args)=>{window.scans++;return measure(...args);};
+  });
   await preview();
-  assert.deepEqual(await values(),[['PNG','551.4 KB','1076 × 1012','—','—'],['WebP','22.2 KB','1076 × 1012','最多 64 色','0级']]);
-  assert.deepEqual(await changes(),{format:'changed',size:'smaller',colors:'added',level:'added'});
+  await images.nth(1).waitFor();
+  assert.equal(await page.evaluate(()=>window.scans),0,'Reopening the same pair uses cached counts');
+  assert.deepEqual(await values(),[['PNG','551.4 KB','1076 × 1012','3'],['webP · 0级','22.2 KB','1076 × 1012','2']]);
+  assert.deepEqual(await changes(),{format:'changed',size:'smaller',colors:'changed'});
+  assert.equal(await modal.locator('[data-field="level"]').count(),0);
   assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22,200 B');
   await close();
   await preview({original_format:'WebP',original_bytes:22201,bytes:22202,palette_colors:null,bilevel:true,webp_level:null});
-  assert.deepEqual(await changes(),{size:'larger',colors:'added'});
+  assert.deepEqual(await changes(),{size:'larger',colors:'changed'});
   assert.match(await captions.last().locator('[data-field="size"] dd').evaluate(dd=>getComputedStyle(dd,'::after').content),/↑/);
-  assert.deepEqual(await values(),[['WebP','22,201 B','1076 × 1012','—'],['WebP','22,202 B','1076 × 1012','黑白二值化']]);
+  assert.deepEqual(await values(),[['WebP','22,201 B','1076 × 1012','3'],['WebP','22,202 B','1076 × 1012','2']]);
   await close();
-  await preview({original_format:null,original_bytes:22200,palette_colors:null,webp_level:null});
-  assert.deepEqual(await changes(),{});
+  await preview({original_format:null,original_bytes:22200,palette_colors:null,webp_level:null,original_width:null,width:null});
+  assert.deepEqual(await changes(),{resolution:'changed',colors:'changed'});
+  assert.deepEqual(await captions.locator('[data-field="resolution"] dd').allTextContents(),['1076 × 1012','622 × 585']);
   await close();
   for(const lang of ['en','zh'])for(const width of [1120,880,640,400]){
     await page.setViewportSize({width,height:730});
@@ -191,7 +213,9 @@ async function run(){
     assert(await reference.isVisible());
     assert.deepEqual(await captions.locator('strong').allTextContents(),['处理前','同图参考']);
     assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22,160 B');
-    assert.equal(await captions.last().locator('[data-field="level"] dd').innerText(),'4级');
+    assert.equal(await captions.last().locator('[data-field="format"] dd').innerText(),'webP · 4级');
+    await counted();
+    assert.deepEqual(await captions.locator('[data-field="colors"] dd').allTextContents(),['3','2']);
     assert((await images.first().getAttribute('src')).includes('/'+'b'.repeat(32)+'/image-preview?'));
     assert.equal(await page.evaluate(()=>window.lookups.length),mode==='legacy'?3:1);
     await close();
