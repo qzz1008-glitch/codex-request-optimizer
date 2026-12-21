@@ -1961,7 +1961,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-table thead th:nth-child(3){width:62px}
 .forwarding-table .forwarding-delta{text-align:center;padding:0;color:var(--forward-muted);font-size:11px;white-space:nowrap}
 .forwarding-percent{display:inline-block}
-.forwarding-total .forwarding-value{font-weight:600}
+.forwarding-total :is(.forwarding-value,.forwarding-percent){font-weight:600}
 .forwarding-measure{
   display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-end;column-gap:4px;white-space:nowrap
 }

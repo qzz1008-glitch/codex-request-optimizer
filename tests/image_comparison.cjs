@@ -93,6 +93,8 @@ async function run(){
           return css.borderInlineStartWidth!=='0px'||css.borderInlineEndWidth!=='0px';
         }),
         sizes:Array.from(table.querySelectorAll('.forwarding-value'),el=>el.textContent),
+        totalWeights:Array.from(table.querySelectorAll('.forwarding-total :is(.forwarding-value,.forwarding-percent)'),el=>getComputedStyle(el).fontWeight),
+        detailWeights:changes.map(el=>getComputedStyle(el).fontWeight),
         deltas:changes.map(n=>n.textContent),colors:changes.map(n=>getComputedStyle(n).color),
         firstHint:changes[0].dataset.hint,labels:Array.from(table.tHead.rows[0].cells,c=>c.getAttribute('aria-label')),
         columns:files.map(row=>Array.from(row.cells,c=>Math.round(c.getBoundingClientRect().right))),
@@ -143,6 +145,8 @@ async function run(){
     assert(layout.sizes.every(size=>size.endsWith(' KB')));
     assert.deepEqual(layout.sizes.slice(0,2),['6,124.5 KB','965.1 KB']);
     assert.deepEqual(layout.deltas,['↓ 98.7%','0%','↑ 181.4%','↑ 5441.0%']);
+    assert.deepEqual(layout.totalWeights,['600','600','600']);
+    assert(layout.detailWeights.every(weight=>weight==='400'));
     assert.equal(new Set(layout.colors).size,3,'Distinguish decreases, unchanged sizes and increases');
     assert.equal(layout.firstHint,'-544.112 KB');
     const compare=page.locator('.image-compare-button');
