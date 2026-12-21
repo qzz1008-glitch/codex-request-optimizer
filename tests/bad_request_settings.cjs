@@ -121,6 +121,11 @@ async function run(){
   assert.equal(await dialogLevel.isEnabled(),true);
   assert.equal(await dialogLevel.innerText(),'16级');
   assert.equal(await settings.locator('#zstd-level-mode').count(),0);
+  for(const codec of ['zstd','webp']){
+    const dialog=page.locator('#'+codec+'-level-dialog');
+    assert.equal(await dialog.getAttribute('aria-describedby'),null);
+    assert.equal(await dialog.locator('.dialog-heading + .zstd-level-scroll').count(),1);
+  }
   assert.equal(await lossy.isChecked(),false);
   assert.equal(await imageLimit.isDisabled(),true);
   const imageHint=settings.locator('#image-compression-hint');
@@ -300,7 +305,6 @@ async function run(){
       assert.equal(await picker.locator('h2').innerText(),language==='zh'?'选择 WebP 压缩等级':'Choose WebP compression level');
       assert.deepEqual(await picker.locator('th').allTextContents(),
         language==='zh'?['等级','平均压缩率','压缩耗时']:['Level','Average compression','Compression time']);
-      assert.match(await picker.locator('#webp-level-note').innerText(),language==='zh'?/无损压缩/:/Lossless/);
       assert.doesNotMatch(await picker.innerText(),/50 KB|有损|Lossy/);
       assert(await picker.evaluate(node=>{
         const colors=new Set([...node.querySelectorAll('td.zstd-quality')].map(c=>getComputedStyle(c).backgroundColor));

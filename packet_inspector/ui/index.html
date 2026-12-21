@@ -949,9 +949,8 @@
     </div>
     <p id="context-defaults-message" class="muted help" data-feedback-inline hidden></p>
   </dialog>
-  <dialog id="webp-level-dialog" aria-labelledby="webp-level-title" aria-describedby="webp-level-note">
+  <dialog id="webp-level-dialog" aria-labelledby="webp-level-title">
     <div class="dialog-heading"><h2 id="webp-level-title">选择 WebP 压缩等级</h2><button id="webp-level-close" type="button" aria-label="关闭等级选择">✕</button></div>
-    <p id="webp-level-note" class="help muted">基于 60 张模拟 PNG 图片的无损压缩测试。压缩率为相对原图的平均体积降幅，负值表示体积增大。耗时取单张压缩的中位数。</p>
     <div class="zstd-level-scroll">
       <table class="zstd-level-table">
         <colgroup><col class="zstd-level-col"><col><col></colgroup>
@@ -962,9 +961,8 @@
       </table>
     </div>
   </dialog>
-  <dialog id="zstd-level-dialog" aria-labelledby="zstd-level-title" aria-describedby="zstd-level-note">
+  <dialog id="zstd-level-dialog" aria-labelledby="zstd-level-title">
     <div class="dialog-heading"><h2 id="zstd-level-title">选择压缩等级</h2><button id="zstd-level-close" type="button" aria-label="关闭等级选择">✕</button></div>
-    <p id="zstd-level-note" class="help muted">基于120条请求、每级3轮测试估算，大小相对原始未压缩包，耗时为单次压缩中位数。</p>
     <div class="zstd-level-scroll"><table class="zstd-level-table"><colgroup><col class="zstd-level-col"><col><col><col class="zstd-time-col"></colgroup><thead><tr><th scope="col" rowspan="2">等级</th><th scope="colgroup" colspan="2" class="zstd-size-heading">请求大小变化</th><th scope="col" rowspan="2" class="num">压缩耗时</th></tr><tr><th scope="col" class="num">原始请求＜1.5 MB</th><th scope="col" class="num">原始请求≥1.5 MB</th></tr></thead><tbody id="zstd-level-options"></tbody></table></div>
   </dialog>
   </div>
