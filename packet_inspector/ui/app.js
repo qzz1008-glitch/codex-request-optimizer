@@ -3472,10 +3472,11 @@ function forwardingSize(size,formatSize,{format="",width,height}={}) {
   cell.append(value);
   return cell;
 }
-function forwardingRow(label,before,after,{total=false,method="",image,button}={}) {
+function forwardingRow(label,before,after,{total=false,method="",image,button,sourceId}={}) {
   const row=el("tr",image?"image-comparison-row":total?"forwarding-total":"forwarding-aggregate");
   const key=el("th","",label);
   key.scope="row";
+  if(sourceId)key.dataset.hint=t("原图 ID")+" · "+sourceId;
   const cell=el("td","forwarding-delta"),pair=el("span","forwarding-pair");
   const formatSize=comparisonSizeFormatter(before,after);
   const change=el("span","forwarding-percent",forwardingPercent(before,after));
@@ -3521,9 +3522,13 @@ function imageComparisonRows(table,packet) {
     else complete=false;
     const resolution=[image?.original_width,image?.original_height,image?.width,image?.height].every(valid);
     if(!sizes&&!resolution)continue;
-    const name=image.mask?t("编辑蒙版"):t("图 {index}").replace("{index}",index+1);
-    const button=imageCompareButton(packet,image,index,name);
-    const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?image.bytes:null,{image,button});
+    // comparison_id also depends on the encoded result. Only the source identifies the original.
+    const sourceId=typeof image.comparison_source==="string"&&/^[0-9a-f]{32}$/i.test(image.comparison_source)
+      ?image.comparison_source:null;
+    const name=sourceId?"#"+sourceId.slice(0,6).toUpperCase()
+      :image.mask?t("编辑蒙版"):t("图 {index}").replace("{index}",index+1);
+    const button=imageCompareButton(packet,image,index,image.mask&&sourceId?t("编辑蒙版")+" "+name:name);
+    const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?image.bytes:null,{image,button,sourceId});
     row.dataset.renderKey="image:"+index;
     rows.push(row);
   }

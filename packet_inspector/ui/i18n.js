@@ -656,6 +656,7 @@ const uiI18n = (() => {
     "图片预览区":"Image preview area",
     "对比视图":"Compare",
     "图 {index}":"Image {index}",
+    "原图 ID":"Original image ID",
     "处理前":"Before",
     "处理后":"After",
     "格式":"Format",

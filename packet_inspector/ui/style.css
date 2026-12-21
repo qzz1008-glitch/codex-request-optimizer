@@ -1956,6 +1956,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-table .image-comparison-row th{
   position:relative;padding-inline-start:calc(2 * var(--detail-subgroup-indent));font-size:11px
 }
+.image-comparison-row th[data-hint]{font-family:Consolas,"Cascadia Mono",monospace;white-space:nowrap}
 .image-comparison-row th::before,.image-comparison-row th::after{
   content:"";position:absolute;inset-inline-start:var(--detail-subgroup-indent);inset-block-start:0;height:100%;border-inline-start:1px solid var(--line-control,#ccd9e6)
 }
