@@ -622,7 +622,7 @@
       <div class="settings-row">
         <div class="settings-caption">
           <span id="zstd-level-label" class="settings-key">请求压缩</span>
-          <span id="zstd-hint" class="settings-note">使用所选等级对请求进行 zstd 无损压缩。</span>
+          <span id="zstd-hint" class="settings-note">使用 <strong>zstd</strong> 对请求进行无损压缩。</span>
         </div>
         <div class="settings-controls">
           <div class="settings-switch" data-settings-field="zstd_enabled"><input id="zstd-enabled" type="checkbox" checked switch role="switch" aria-labelledby="zstd-level-label" aria-controls="zstd-level-open" aria-describedby="zstd-hint" disabled></div>
@@ -638,7 +638,7 @@
       <div class="settings-row" id="image-compression-row" role="group" aria-labelledby="image-compression-label">
         <div class="settings-caption">
           <span id="image-compression-label" class="settings-key">图片压缩</span>
-          <p id="image-compression-hint" class="settings-note">使用 <button id="webp-details-open" type="button" aria-haspopup="dialog" aria-controls="webp-details-dialog" data-hint="查看 WebP 压缩效果">WebP</button> 压缩对话图片。关闭后按原格式发送。</p>
+          <p id="image-compression-hint" class="settings-note">使用 <strong>WebP</strong> 对图片进行无损压缩。</p>
         </div>
         <div class="settings-controls">
           <div class="settings-switch" data-settings-field="image_compression_enabled"><input id="image-compression-enabled" type="checkbox" checked switch role="switch" aria-labelledby="image-compression-label" aria-describedby="image-compression-hint" aria-controls="webp-level-open image-lossy-compression image-direct-limit" disabled></div>
@@ -653,14 +653,14 @@
         <div class="settings-subrow">
           <div class="settings-caption">
             <span id="image-lossy-label" class="settings-subkey">有损压缩</span>
-            <p id="image-lossy-hint" class="settings-note">按单张图片的大小阈值调整画质和分辨率，可能损失细节。关闭后仅使用无损压缩。</p>
+            <p id="image-lossy-hint" class="settings-note">尽量将单张图片压缩到设定上限以内，可能损失细节。</p>
           </div>
           <div class="settings-controls">
             <div class="settings-switch" data-settings-field="image_lossy_compression_enabled"><input id="image-lossy-compression" type="checkbox" checked switch role="switch" aria-labelledby="image-lossy-label" aria-controls="image-direct-limit" aria-describedby="image-lossy-hint"></div>
           </div>
         </div>
         <div class="settings-subrow">
-          <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">大小阈值</label>
+          <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">图片大小上限</label>
           <div class="settings-controls" data-settings-field="image_direct_limit_bytes">
             <label class="settings-value-unit">
               <input id="image-direct-limit" type="number" min="0.001" max="52428.8" step="0.001" value="50" aria-labelledby="image-direct-limit-label" aria-describedby="image-direct-limit-unit image-lossy-hint" required>
@@ -946,20 +946,6 @@
       </table>
     </div>
     <p id="context-defaults-message" class="muted help" data-feedback-inline hidden></p>
-  </dialog>
-  <dialog id="webp-details-dialog" closedby="any" aria-labelledby="webp-details-title">
-    <div class="dialog-heading">
-      <h2 id="webp-details-title">WebP 压缩效果</h2>
-      <form method="dialog"><button type="submit" aria-label="关闭压缩效果" autofocus>✕</button></form>
-    </div>
-    <div id="webp-details-mode" class="help muted"></div>
-    <div id="webp-details-scroll" role="region" aria-labelledby="webp-details-title webp-details-mode" tabindex="0">
-      <table>
-        <caption class="sr-only">各类图片经 WebP 无损压缩后的平均压缩率</caption>
-        <thead><tr><th scope="col">图片类型</th><th scope="col">平均压缩率</th></tr></thead>
-        <tbody id="webp-details-rows"></tbody>
-      </table>
-    </div>
   </dialog>
   <dialog id="webp-level-dialog" aria-labelledby="webp-level-title" aria-describedby="webp-level-note">
     <div class="dialog-heading"><h2 id="webp-level-title">选择 WebP 压缩等级</h2><button id="webp-level-close" type="button" aria-label="关闭等级选择">✕</button></div>

@@ -112,7 +112,7 @@ async function run(){
   await go('compression');
   const zstd=settings.getByRole('switch',{name:'请求压缩'});
   const lossy=settings.getByRole('switch',{name:'有损压缩'});
-  const imageLimit=settings.getByRole('spinbutton',{name:'大小阈值'});
+  const imageLimit=settings.getByRole('spinbutton',{name:'图片大小上限',exact:true});
   const sizeProtection=settings.locator('#packet-size-protection');
   const dialogLevel=settings.locator('#zstd-level-open');
   const hint=settings.locator('#zstd-hint');
@@ -122,12 +122,14 @@ async function run(){
   assert.equal(await settings.locator('#zstd-level-mode').count(),0);
   assert.equal(await lossy.isChecked(),false);
   assert.equal(await imageLimit.isDisabled(),true);
-  const webp=settings.getByRole('button',{name:'WebP',exact:true}),details=page.locator('#webp-details-dialog');
+  const imageHint=settings.locator('#image-compression-hint');
   const images=settings.getByRole('switch',{name:'图片压缩',exact:true});
   const webpLevel=settings.locator('#webp-level-open'),picker=page.locator('#webp-level-dialog');
   assert.equal(await settings.getByRole('group',{name:'图片压缩'}).getByRole('radio').count(),0);
-  assert.match(await settings.locator('#image-compression-hint').innerText(),/使用 WebP 压缩对话图片/);
-  assert.match(await settings.locator('#image-lossy-hint').innerText(),/大小阈值.*可能损失细节/);
+  assert.equal(await imageHint.innerText(),'使用 WebP 对图片进行无损压缩。');
+  assert.equal(await imageHint.locator('strong').textContent(),'WebP');
+  assert.equal(await page.locator('#webp-details-dialog').count(),0);
+  assert.match(await settings.locator('#image-lossy-hint').innerText(),/尽量.*单张图片.*上限.*可能损失细节/);
   assert(await images.isChecked());
   assert.equal(await webpLevel.innerText(),'4级');
   await webpLevel.click();
@@ -147,21 +149,11 @@ async function run(){
   await images.uncheck();
   assert(await webpLevel.isDisabled()&&await lossy.isDisabled()&&await imageLimit.isDisabled());
   assert(await dialogLevel.isEnabled());
-  await webp.click();
-  assert.equal(await details.locator('strong').first().innerText(),'39.7%');
-  await page.keyboard.press('Escape');
   await images.check();
   assert.equal(await webpLevel.innerText(),'0级');
   assert(await lossy.isEnabled()&&await imageLimit.isDisabled());
   await webpLevel.click();await picker.locator('tr[data-level="4"] td').last().click();
   assert.equal(await webpLevel.innerText(),'4级');
-  await webp.press('Enter');
-  assert(await details.isVisible());
-  assert.equal(await details.locator('button').count(),1);
-  assert.equal(await details.locator('input,select').count(),0);
-  await page.keyboard.press('Escape');
-  assert(await details.isHidden());
-  assert(await webp.evaluate(el=>el===document.activeElement));
   assert(await imageLimit.isDisabled());
   await lossy.press('Space');
   assert(await imageLimit.isEnabled(),'Lossy compression works independently of size protection');
@@ -178,17 +170,20 @@ async function run(){
   assert.equal(await dialogLevel.isDisabled(),true);
   assert.equal(await imageLimit.inputValue(),'75');
   const unsaved=await page.evaluate(()=>readSettingsDraft());
-  await webp.click();
-  await details.getByRole('button',{name:'关闭压缩效果'}).click();
-  assert.deepEqual(await page.evaluate(()=>readSettingsDraft()),unsaved,'Inspecting WebP savings preserves edits');
+  await imageHint.locator('strong').click();
+  assert.equal(await page.locator('dialog[open]:not(#settings-dialog)').count(),0);
+  assert.deepEqual(await page.evaluate(()=>readSettingsDraft()),unsaved,'Clicking the WebP text leaves settings unchanged');
   await zstd.check();
   assert.equal(await dialogLevel.isEnabled(),true);
   assert.equal(await dialogLevel.innerText(),'16级');
-  assert.equal(await hint.textContent(),'使用所选等级对请求进行 zstd 无损压缩。');
+  assert.equal(await hint.textContent(),'使用 zstd 对请求进行无损压缩。');
+  assert.equal(await hint.locator('strong').textContent(),'zstd');
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
-  assert.equal(await hint.textContent(),'Compress requests losslessly with zstd at the selected level.');
-  assert.match(await settings.locator('#image-compression-hint').textContent(),/Use WebP to compress chat images/);
-  assert.match(await settings.locator('#image-lossy-hint').textContent(),/size threshold for each image/);
+  assert.equal(await hint.textContent(),'Use zstd for lossless request compression.');
+  assert.equal(await hint.locator('strong').textContent(),'zstd');
+  assert.equal(await imageHint.textContent(),'Use WebP for lossless image compression.');
+  assert.equal(await imageHint.locator('strong').textContent(),'WebP');
+  assert.match(await settings.locator('#image-lossy-hint').textContent(),/each image.*size limit when possible.*detail may be lost/);
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
   assert.equal(await page.evaluate(()=>readSettingsDraft().zstd_enabled),true);
   await go('request-protection');
@@ -205,8 +200,8 @@ async function run(){
   cases++;
   const interactive='input:not([type=hidden]),select,button,a[href],[tabindex]';
   assert.deepEqual(await settings.locator('.settings-row').locator(interactive).evaluateAll(nodes=>
-    nodes.filter(node=>!node.closest('.settings-controls')).map(node=>node.id)),['updates-repository','webp-details-open','context-defaults-open'],
-    'Settings descriptions only contain the GitHub, WebP and model defaults links');
+    nodes.filter(node=>!node.closest('.settings-controls')).map(node=>node.id)),['updates-repository','context-defaults-open'],
+    'Settings descriptions only contain the GitHub and model defaults links');
   assert.deepEqual(await settings.locator('input[type="number"]').evaluateAll(inputs=>
     inputs.filter(input=>getComputedStyle(input).appearance!=='textfield').map(input=>input.id)),[],
   'Numeric settings use an appearance without spinner controls');
@@ -242,8 +237,8 @@ async function run(){
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});renderContextPlaceholders();settingsLanguage=language;settingsBaseline=readSettingsDraft();},language);
     const names=await settings.locator('.settings-key').allTextContents();
     assert.deepEqual(await settings.locator('.settings-subkey').allTextContents(),language==='zh'
-      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','有损压缩','大小阈值','窗口大小','触发用量','代理地址']
-      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Lossy compression','Size threshold','Window size','Token threshold','Proxy address']);
+      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','有损压缩','图片大小上限','窗口大小','触发用量','代理地址']
+      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Lossy compression','Image size limit','Window size','Token threshold','Proxy address']);
     if(language==='zh'){
       assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),[],'Settings keep four-character titles');
     }else{
@@ -298,35 +293,9 @@ async function run(){
         return colors.size>=7&&node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().width<=window.innerWidth&&
           [...node.querySelectorAll('th,td')].every(part=>part.scrollWidth<=part.clientWidth+1);
       }),language+' WebP estimates fit inside the scroll area at '+width);
+      assert.equal(await picker.evaluate(node=>getComputedStyle(node).colorScheme),dark?'dark':'light');
       await page.keyboard.press('Escape');
       assert(await picker.isHidden());
-      await settings.locator('#webp-details-open').click();
-      assert.equal(await details.locator('h2').innerText(),language==='zh'?'WebP 压缩效果':'WebP compression results');
-      assert.equal(await details.locator('#webp-details-mode').innerText(),language==='zh'?'无损压缩 · 4级':'Lossless · Level 4');
-      assert(await details.locator('h2').evaluate(title=>title.offsetHeight<=parseFloat(getComputedStyle(title).lineHeight)+1),
-        language+' WebP title fits on one line at '+width);
-      assert.deepEqual(await details.locator('thead th[scope="col"]').allTextContents(),
-        language==='zh'?['图片类型','平均压缩率']:['Image type','Average compression']);
-      assert.deepEqual(await details.locator('tbody th[scope="row"]').allTextContents(),
-        language==='zh'?['代码截图','数据表格','折线图','渐变纹理']:['Code','Data tables','Line charts','Textures']);
-      assert.deepEqual(await details.locator('tbody td').allTextContents(),['83.2%','72.5%','51.5%','43.6%']);
-      assert.equal(await details.locator('p').count(),0);
-      assert.equal(await details.getAttribute('aria-describedby'),null);
-      assert.equal(await details.locator('thead th').last().evaluate(th=>getComputedStyle(th).textAlign),'center');
-      assert(await details.evaluate(node=>[node,node.querySelector('#webp-details-scroll'),...node.querySelectorAll('th,td')].every(
-        part=>part.scrollWidth<=part.clientWidth+1)),language+' WebP results fit at '+width);
-      assert.equal(await details.evaluate(node=>getComputedStyle(node).colorScheme),dark?'dark':'light');
-      assert(await details.evaluate(node=>{
-        const cells=[...node.querySelectorAll('td')],first=node.querySelector('meter').getBoundingClientRect();
-        const rateWidth=cells[0].getBoundingClientRect().width;
-        return node.clientWidth<=344&&rateWidth<=184&&cells.every(cell=>{
-          const bar=cell.querySelector('meter'),label=cell.querySelector('strong'),box=bar.getBoundingClientRect();
-          return bar.max===100&&Math.abs(bar.value-parseFloat(label.textContent))<.01&&
-            box.width>40&&Math.abs(box.left-first.left)<1&&Math.abs(box.right-first.right)<1&&
-            box.right<label.getBoundingClientRect().left;
-        });
-      }),'Savings bars align and leave room for percentages in both themes');
-      await details.locator('button').click();
       await scheme.evaluate(meta=>{meta.content='light';});
       cases++;
       const hintOffsets=await measureAcrossPanels('.settings-caption > .settings-note:not([hidden])',notes=>
@@ -341,7 +310,7 @@ async function run(){
         const names=caption.getBoundingClientRect(),values=controls.getBoundingClientRect();
         const label=key.getBoundingClientRect(),hint=row.querySelector('.settings-note:not([hidden])')?.getBoundingClientRect();
         const centered=(a,b)=>Math.abs((a.top+a.bottom)-(b.top+b.bottom))<2;
-        const primary=controls.querySelector('input[switch],.settings-value-unit,.image-mode-pills,.language-toggle,input[type=number],#webp-details-open');
+        const primary=controls.querySelector('input[switch],.settings-value-unit,.image-mode-pills,.language-toggle,input[type=number]');
         const hasDivider=node=>getComputedStyle(node,'::before').height==='1px';
         const divider=hasDivider(row)||(row===row.parentElement.firstElementChild&&hasDivider(row.parentElement));
         const subrows=[...row.querySelectorAll('.settings-subrow')].map((sub,i,siblings)=>{

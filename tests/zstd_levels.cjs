@@ -35,7 +35,6 @@ const context={document,Event:class {constructor(type){this.type=type;}},
   el:(...args)=>new Element(...args),t:key=>key,
   uiI18n:{text:(node,value)=>{node.textContent=value;}},
   state:{status:{zstd_level:16,zstd_enabled:true}},settingsEditing:true,settingsSaving:false};
-const hint='使用所选等级对请求进行 zstd 无损压缩。';
 vm.createContext(context);
 const start=source.indexOf('const zstdLevelEstimates = [');
 vm.runInContext(source.slice(start,source.indexOf('\n];',start)+3),context);
@@ -132,7 +131,7 @@ assert(!html.includes('image-upload-optimization'));
 const translations=fs.readFileSync('packet_inspector/ui/i18n.js','utf8');
 const englishStart=translations.indexOf('const english = {');
 const dictionary=vm.runInNewContext(translations.slice(englishStart,translations.indexOf('\n  };',englishStart)+5)+'\nenglish;');
-for(const label of ['原始请求＜1.5 MB','原始请求≥1.5 MB',hint,'压缩耗时']) {
+for(const label of ['原始请求＜1.5 MB','原始请求≥1.5 MB','使用','对请求进行无损压缩。','压缩耗时']) {
   assert(html.includes(label));
   assert(dictionary[label]);
 }
