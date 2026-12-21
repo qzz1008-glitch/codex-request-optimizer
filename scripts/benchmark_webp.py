@@ -1,4 +1,4 @@
-"""Reproduce the WebP details table offline with synthetic PNG fixtures only.
+"""Reproduce the WebP level table offline with synthetic PNG fixtures only.
 
 Run python -m scripts.benchmark_webp from the repository root. No samples are saved.
 The displayed averages were measured with Pillow 12.3.0 and libwebp 1.6.0.
@@ -90,22 +90,20 @@ def measure():
                         start = perf_counter()
                         payload, dimensions, _ = compress(item, limit, level=level)
                         elapsed = (perf_counter() - start) * 1000
-                        samples[level, limit].append((generate, 100 * (1 - len(payload) / before), elapsed))
+                        samples[level, limit].append((100 * (1 - len(payload) / before), elapsed))
                         if limit is None:
                             with Image.open(BytesIO(payload)) as decoded:
                                 assert dimensions == size and decoded.convert("RGB").tobytes() == source.tobytes()
         print(generate.__name__, "measured", flush=True)
     for level in WEBP_LEVELS:
-        lossless = samples[level, None]
-        per_kind = [round(fmean(rate for kind, rate, _ in lossless if kind == fn), 1) for fn in kinds]
         metrics = []
         for limit in (None, DEFAULT_DIRECT_BYTES):
             values = samples[level, limit]
-            metrics.extend((round(fmean(rate for _, rate, _ in values), 2),
-                            round(median(elapsed for _, _, elapsed in values), 1)))
-        print([level, *metrics, per_kind])
+            metrics.extend((round(fmean(rate for rate, _ in values), 2),
+                            round(median(elapsed for _, elapsed in values), 1)))
+        print([level, *metrics])
 
 
 if __name__ == "__main__":
-    print("level, lossless savings %, ms, 50 KB savings %, ms, lossless savings by type")
+    print("level, lossless savings %, ms, 50 KB savings %, ms")
     measure()

@@ -2178,36 +2178,16 @@ function fillImageTarget() {
 $("image-compression-enabled").addEventListener("change",fillImageTarget);
 $("image-lossy-compression").addEventListener("change",fillImageTarget);
 // python -m scripts.benchmark_webp: level, lossless (% saved, ms), lossy at
-// 50 KB (% saved, ms), and lossless savings per image type in display order.
+// 50 KB (% saved, ms).
 const webpLevelEstimates=[
-  [0, -8.01, 43.4, 74.43, 22.0, [39.7, -89.3, 34.7, -17.1]],
-  [1, 62.37, 89.9, 79.82, 45.0, [83.2, 72.2, 51.6, 42.5]],
-  [2, 62.91, 96.3, 80.04, 45.9, [83.2, 72.5, 52.7, 43.3]],
-  [3, 63.14, 94.6, 80.29, 63.3, [83.2, 72.5, 53.6, 43.3]],
-  [4, 62.69, 100.6, 79.81, 65.2, [83.2, 72.5, 51.5, 43.6]],
-  [5, 63.66, 222.3, 80.3, 320.8, [83.2, 72.5, 53.9, 45.1]],
-  [6, 63.07, 94.2, 79.82, 68.0, [83.2, 72.5, 51.5, 45.1]],
+  [0, -8.01, 43.4, 74.43, 22.0],
+  [1, 62.37, 89.9, 79.82, 45.0],
+  [2, 62.91, 96.3, 80.04, 45.9],
+  [3, 63.14, 94.6, 80.29, 63.3],
+  [4, 62.69, 100.6, 79.81, 65.2],
+  [5, 63.66, 222.3, 80.3, 320.8],
+  [6, 63.07, 94.2, 79.82, 68.0],
 ];
-function openWebpDetails() {
-  const dialog=$("webp-details-dialog"),rows=$("webp-details-rows"),scroll=$("webp-details-scroll");
-  if(!$("settings-dialog").open||dialog.open)return;
-  const level=Number($("webp-level").value),rates=webpLevelEstimates[level][5];
-  $("webp-details-mode").textContent=t("无损压缩")+" · "+t("{level}级").replace("{level}",level);
-  const samples=["代码截图","数据表格","折线图","渐变纹理"];
-  rows.replaceChildren(...samples.map((name,i)=>{
-    const saved=rates[i];
-    const row=el("tr"),label=el("th","",t(name)),cell=el("td");
-    const saving=el("div","webp-saving"),bar=el("meter");
-    label.scope="row";
-    bar.max=100;bar.value=Math.max(0,saved);bar.setAttribute("aria-hidden","true");
-    saving.append(bar,el("strong","",saved.toFixed(1)+"%"));
-    cell.append(saving);
-    row.append(label,cell);
-    return row;
-  }));
-  dialog.showModal();scroll.scrollTop=0;
-}
-$("webp-details-open").addEventListener("click",openWebpDetails);
 function fillZstdLevel() {
   const toggle=$("zstd-enabled"),input=$("zstd-level");
   if(!settingsEditing){
@@ -4820,7 +4800,6 @@ action("server-detect",()=>detectServers());
 $("settings-dialog").addEventListener("cancel",event=>{event.preventDefault();closeSettings();});
 $("settings-dialog").addEventListener("close",()=>{
   if(!$("settings-dialog").open){
-    if($("webp-details-dialog").open)$("webp-details-dialog").close();
     syncUpdatePolling();
     clearUpdateConfirmation();
     serverList?.request?.abort();serverList=null;
