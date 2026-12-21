@@ -1937,7 +1937,6 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   padding-inline:8px;border:0;vertical-align:middle;font-weight:400;color:var(--ink);text-align:end
 }
 .forwarding-table tbody th{text-align:start;padding-inline:var(--detail-subgroup-indent) 3px}
-.forwarding-table tr> :not(:first-child){border-inline-start:1px solid var(--line-subtle,var(--line))}
 .forwarding-table thead th{font-weight:500}
 .forwarding-table thead th:first-child{width:max(22cqi,72px)}
 .forwarding-table:lang(en) thead th:first-child{width:max(22cqi,110px)}

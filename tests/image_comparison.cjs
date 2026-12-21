@@ -83,6 +83,10 @@ async function run(){
         mainLabels:Array.from(table.querySelectorAll('.forwarding-total th,.forwarding-aggregate th'),labelStyle),
         childLabels:files.map(row=>labelStyle(row.cells[0])),
         backgrounds,changeWidth:table.tHead.rows[0].cells[2].offsetWidth,
+        hasDividers:Array.from(table.querySelectorAll('th,td')).some(cell=>{
+          const css=getComputedStyle(cell);
+          return css.borderInlineStartWidth!=='0px'||css.borderInlineEndWidth!=='0px';
+        }),
         sizes:Array.from(table.querySelectorAll('.forwarding-value'),el=>el.textContent),
         deltas:changes.map(n=>n.textContent),colors:changes.map(n=>getComputedStyle(n).color),
         firstHint:changes[0].dataset.hint,labels:Array.from(table.tHead.rows[0].cells,c=>c.getAttribute('aria-label')),
@@ -117,6 +121,7 @@ async function run(){
     assert.deepEqual(layout.headings,lang==='en'?['','Before','','After']:['','处理前','','处理后']);
     assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Percentage change',null]:['字段',null,'变化百分比',null]);
     assert(layout.changeWidth<=76,'Keep the percentage column compact');
+    assert.equal(layout.hasDividers,false);
     assert.notEqual(layout.backgrounds[0][0],layout.backgrounds[0][1]);
     for(const pair of layout.backgrounds){
       assert.deepEqual(pair,layout.backgrounds[0],'Tint the full before and after columns');
