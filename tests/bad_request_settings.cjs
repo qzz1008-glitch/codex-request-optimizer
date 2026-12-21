@@ -245,8 +245,8 @@ async function run(){
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});renderContextPlaceholders();settingsLanguage=language;settingsBaseline=readSettingsDraft();},language);
     const names=await settings.locator('.settings-key').allTextContents();
     assert.deepEqual(await settings.locator('.settings-subkey').allTextContents(),language==='zh'
-      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','有损压缩','大小上限','窗口大小','触发用量','代理地址']
-      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Lossy compression','Size limit','Window size','Token threshold','Proxy address']);
+      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','有损压缩','大小上限','自定义值','自定义值','代理地址']
+      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Lossy compression','Size limit','Custom value','Custom value','Proxy address']);
     if(language==='zh'){
       assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),[],'Settings keep four-character titles');
     }else{
@@ -473,14 +473,20 @@ async function run(){
   const windowHelp=page.locator('#context-window-hint'),compactHelp=page.locator('#context-compact-hint');
   const defaultsTrigger=windowHelp.locator('#context-defaults-open'),defaultsDialog=page.locator('#context-defaults-dialog');
   for(const [language,width,windowText,compactText] of [
-    ['zh',1120,'单次请求可用的上下文上限，未设置时使用模型默认值','触发会话压缩的上下文阈值，未设置时为窗口上限的 90%'],
-    ['en',320,'Maximum usable context per request. If unset, uses Model defaults','Context threshold for automatic compaction. If unset, uses 90% of the context window limit'],
+    ['zh',1120,'模型一次可处理的 token 数量上限，未设置时使用模型默认值','上下文用量达到此值时自动压缩会话历史，未设置时使用模型默认值'],
+    ['en',320,'Maximum tokens the model can process at once. Leave unset to use Model defaults','Codex compacts the conversation at this token count. Leave unset to use the model default'],
   ]){
     await page.evaluate(language=>uiI18n.setLanguage(language,{persist:false}),language);
     await page.setViewportSize({width,height:900});
     const draft=await page.evaluate(()=>readSettingsDraft());
     assert.equal(await windowHelp.textContent(),windowText);
     assert.equal(await compactHelp.textContent(),compactText);
+    const customNames=language==='zh'?['窗口大小 自定义值','压缩阈值 自定义值']
+      :['Window size Custom value','Auto-compaction threshold Custom value'];
+    for(const [i,id] of ['context-tokens','compact-tokens'].entries()){
+      const field=page.getByRole('spinbutton',{name:customNames[i],exact:true});
+      assert.equal(await field.getAttribute('id'),id,'The shared custom value label includes its setting for screen readers');
+    }
     assert((await defaultsTrigger.boundingBox()).height>=24,'Model defaults retains its click target');
     await page.mouse.move(0,0);
     const protectionBackground=()=>page.locator('.settings-nav [data-panel="request-protection-settings"]')
@@ -500,6 +506,7 @@ async function run(){
       await page.keyboard.press('Enter');
     }
     assert(await defaultsDialog.evaluate(node=>node.matches(':modal')));
+    assert.equal(await defaultsDialog.locator('thead th').nth(1).textContent(),language==='zh'?'窗口大小（k）':'Window size (k)');
     assert.deepEqual(await defaultsDialog.locator('tbody tr').evaluateAll(rows=>rows.map(row=>
       Array.from(row.cells,cell=>cell.textContent))),[['fixture','475','450'],['partial','—','12.345']]);
     const close=defaultsDialog.locator('button');

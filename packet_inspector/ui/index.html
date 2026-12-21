@@ -677,8 +677,8 @@
       <div class="context-grid">
         <div class="settings-row" role="group" aria-labelledby="context-label" data-settings-field="context_tokens">
           <div class="settings-caption">
-            <span id="context-label" class="settings-key">窗口上限</span>
-            <p id="context-window-hint" class="settings-note">单次请求可用的上下文上限，未设置时使用<button id="context-defaults-open" type="button" aria-haspopup="dialog" aria-controls="context-defaults-dialog">模型默认值</button></p>
+            <span id="context-label" class="settings-key">窗口大小</span>
+            <p id="context-window-hint" class="settings-note">模型一次可处理的 token 数量上限，未设置时使用<button id="context-defaults-open" type="button" aria-haspopup="dialog" aria-controls="context-defaults-dialog">模型默认值</button></p>
           </div>
           <div class="settings-controls">
             <div class="settings-switch">
@@ -686,10 +686,10 @@
             </div>
           </div>
           <div class="settings-subrow">
-            <label id="context-tokens-label" class="settings-subkey" for="context-tokens">窗口大小</label>
+            <label id="context-tokens-label" class="settings-subkey" for="context-tokens">自定义值</label>
             <div class="settings-controls">
               <label class="context-value settings-value-unit">
-                <input id="context-tokens" type="number" min="4" max="10000" step="0.001" placeholder="默认" required aria-labelledby="context-tokens-label" aria-describedby="context-unit context-window-hint" disabled>
+                <input id="context-tokens" type="number" min="4" max="10000" step="0.001" placeholder="默认" required aria-labelledby="context-label context-tokens-label" aria-describedby="context-unit context-window-hint" disabled>
                 <span id="context-unit">k</span>
               </label>
             </div>
@@ -698,7 +698,7 @@
         <div class="settings-row" role="group" aria-labelledby="compact-label" data-settings-field="compact_tokens">
           <div class="settings-caption">
             <span id="compact-label" class="settings-key">压缩阈值</span>
-            <p id="context-compact-hint" class="settings-note">触发会话压缩的上下文阈值，未设置时为窗口上限的 90%</p>
+            <p id="context-compact-hint" class="settings-note">上下文用量达到此值时自动压缩会话历史，未设置时使用模型默认值</p>
           </div>
           <div class="settings-controls">
             <div class="settings-switch">
@@ -706,10 +706,10 @@
             </div>
           </div>
           <div class="settings-subrow">
-            <label id="compact-tokens-label" class="settings-subkey" for="compact-tokens">触发用量</label>
+            <label id="compact-tokens-label" class="settings-subkey" for="compact-tokens">自定义值</label>
             <div class="settings-controls">
               <label class="context-value settings-value-unit">
-                <input id="compact-tokens" type="number" min="1" max="10000" step="0.001" placeholder="默认" required aria-labelledby="compact-tokens-label" aria-describedby="compact-unit context-compact-hint" disabled>
+                <input id="compact-tokens" type="number" min="1" max="10000" step="0.001" placeholder="默认" required aria-labelledby="compact-label compact-tokens-label" aria-describedby="compact-unit context-compact-hint" disabled>
                 <span id="compact-unit">k</span>
               </label>
             </div>
@@ -943,7 +943,7 @@
     </div>
     <div id="context-defaults-scroll" role="region" aria-labelledby="context-defaults-title" tabindex="0" hidden>
       <table>
-        <thead><tr><th scope="col">模型</th><th scope="col" class="num">窗口上限（k）</th><th scope="col" class="num">压缩阈值（k）</th></tr></thead>
+        <thead><tr><th scope="col">模型</th><th scope="col" class="num">窗口大小（k）</th><th scope="col" class="num">压缩阈值（k）</th></tr></thead>
         <tbody id="context-defaults-rows"></tbody>
       </table>
     </div>

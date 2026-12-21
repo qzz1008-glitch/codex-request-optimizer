@@ -346,7 +346,7 @@ async function run() {
     }
     assert.match(await connectionPanel.textContent(),/Codex/);
     assert(!/Codex/.test(await settingsPanel.textContent()));
-    assert.equal(await settingsItems.textContent(),language==='zh'?'• 压缩阈值\n• 窗口上限':'• Auto-compaction threshold\n• Context window');
+    assert.equal(await settingsItems.textContent(),language==='zh'?'• 压缩阈值\n• 窗口大小':'• Auto-compaction threshold\n• Window size');
     assert.equal(await settingsPanel.locator('button').count(),0,'the settings hover is informational');
     assert.equal(await page.evaluate(()=>calls.length),0,'hover never acknowledges a reminder');
     await gear.click();await page.evaluate(()=>$('settings-dialog').close());

@@ -406,7 +406,7 @@ globalThis.InspectorRestartNotice = {
     return rows.slice(0,32);
   },
   create({status, request, busy=()=>false, openLogs=()=>{}}) {
-    const $=id=>document.getElementById(id), labels={connection:"Codex 接入",context_tokens:"窗口上限",
+    const $=id=>document.getElementById(id), labels={connection:"Codex 接入",context_tokens:"窗口大小",
       compact_tokens:"压缩阈值",capacity_retry:"容量重试",image_analysis_mode:"图片解析工具",
       entry_port:"中转入口",sharing:"共享额度来源",storage_dir:"数据目录"};
     const notice=$("restart-notice"),badge=$("restart-notice-open");
