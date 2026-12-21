@@ -57,7 +57,7 @@ let browser,cases=0;
     assert.equal(await directLimit.isDisabled(),false);
     assert.equal(await page.locator('#image-lossy-label').innerText(),lang==='zh'?'有损压缩':'Lossy compression');
     assert.equal(await directLimit.inputValue(),'50');
-    assert.equal(await page.locator('#image-direct-limit-label').innerText(),lang==='zh'?'大小阈值':'Size threshold');
+    assert.equal(await page.locator('#image-direct-limit-label').innerText(),lang==='zh'?'图片大小上限':'Image size limit');
     assert.match(await page.locator('#image-compression-hint').innerText(),/WebP/);
     cases++;
     await go('general');

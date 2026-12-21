@@ -112,7 +112,7 @@ async function run(){
   await go('compression');
   const zstd=settings.getByRole('switch',{name:'请求压缩'});
   const lossy=settings.getByRole('switch',{name:'有损压缩'});
-  const imageLimit=settings.getByRole('spinbutton',{name:'大小阈值'});
+  const imageLimit=settings.getByRole('spinbutton',{name:'图片大小上限',exact:true});
   const sizeProtection=settings.locator('#packet-size-protection');
   const dialogLevel=settings.locator('#zstd-level-open');
   const hint=settings.locator('#zstd-hint');
@@ -127,7 +127,7 @@ async function run(){
   const webpLevel=settings.locator('#webp-level-open'),picker=page.locator('#webp-level-dialog');
   assert.equal(await settings.getByRole('group',{name:'图片压缩'}).getByRole('radio').count(),0);
   assert.equal(await settings.locator('#image-compression-hint').innerText(),'使用 WebP 对图片进行无损压缩。');
-  assert.match(await settings.locator('#image-lossy-hint').innerText(),/大小阈值.*可能损失细节/);
+  assert.match(await settings.locator('#image-lossy-hint').innerText(),/尽量.*单张图片.*上限.*可能损失细节/);
   assert(await images.isChecked());
   assert.equal(await webpLevel.innerText(),'4级');
   await webpLevel.click();
@@ -188,7 +188,7 @@ async function run(){
   await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
   assert.equal(await hint.textContent(),'Compress requests losslessly with zstd at the selected level.');
   assert.equal(await settings.locator('#image-compression-hint').textContent(),'Use WebP for lossless image compression.');
-  assert.match(await settings.locator('#image-lossy-hint').textContent(),/size threshold for each image/);
+  assert.match(await settings.locator('#image-lossy-hint').textContent(),/each image.*size limit when possible.*detail may be lost/);
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
   assert.equal(await page.evaluate(()=>readSettingsDraft().zstd_enabled),true);
   await go('request-protection');
@@ -242,8 +242,8 @@ async function run(){
     await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});renderContextPlaceholders();settingsLanguage=language;settingsBaseline=readSettingsDraft();},language);
     const names=await settings.locator('.settings-key').allTextContents();
     assert.deepEqual(await settings.locator('.settings-subkey').allTextContents(),language==='zh'
-      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','有损压缩','大小阈值','窗口大小','触发用量','代理地址']
-      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Lossy compression','Size threshold','Window size','Token threshold','Proxy address']);
+      ?['大小上限','重试次数','等待时间','重试次数','压缩等级','压缩等级','有损压缩','图片大小上限','窗口大小','触发用量','代理地址']
+      :['Size limit','Retry count','Wait time','Retry count','Compression level','Compression level','Lossy compression','Image size limit','Window size','Token threshold','Proxy address']);
     if(language==='zh'){
       assert.deepEqual(names.filter(name=>!/^\p{Script=Han}{4}$/u.test(name)),[],'Settings keep four-character titles');
     }else{

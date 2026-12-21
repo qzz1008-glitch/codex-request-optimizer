@@ -653,14 +653,14 @@
         <div class="settings-subrow">
           <div class="settings-caption">
             <span id="image-lossy-label" class="settings-subkey">有损压缩</span>
-            <p id="image-lossy-hint" class="settings-note">按单张图片的大小阈值调整画质和分辨率，可能损失细节。</p>
+            <p id="image-lossy-hint" class="settings-note">尽量将单张图片压缩到设定上限以内，可能损失细节。</p>
           </div>
           <div class="settings-controls">
             <div class="settings-switch" data-settings-field="image_lossy_compression_enabled"><input id="image-lossy-compression" type="checkbox" checked switch role="switch" aria-labelledby="image-lossy-label" aria-controls="image-direct-limit" aria-describedby="image-lossy-hint"></div>
           </div>
         </div>
         <div class="settings-subrow">
-          <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">大小阈值</label>
+          <label class="settings-subkey" id="image-direct-limit-label" for="image-direct-limit">图片大小上限</label>
           <div class="settings-controls" data-settings-field="image_direct_limit_bytes">
             <label class="settings-value-unit">
               <input id="image-direct-limit" type="number" min="0.001" max="52428.8" step="0.001" value="50" aria-labelledby="image-direct-limit-label" aria-describedby="image-direct-limit-unit image-lossy-hint" required>

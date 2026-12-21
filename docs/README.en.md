@@ -11,7 +11,7 @@ A local request analysis and optimization tool for Codex on Windows x64 (64-bit)
 - **🗜️ Lossless compression**: reduce upload sizes for conversations, image generation, and image editing while retaining their content. Choose automatic compression or a manual level.
 - **🛡️ Size protection**: control request size with a configurable limit. Predictive protection triggers context compaction early; overflow protection condenses history before forwarding.
 - **🧠 Context settings**: adjust the context window and automatic compaction threshold, or restore model defaults.
-- **🖼️ Direct image uploads** send chat attachments and native `view_image` results as WebP by default, targeting 50 KB per image. You can choose the WebP level, change the threshold, use lossless compression only, or turn off image compression. With both image compression and size protection enabled, if images still take up too much space after context compaction, the optimizer saves older images on the device running the session so `view_image` can open them on demand.
+- **🖼️ Direct image uploads** send chat attachments and native `view_image` results as WebP by default, targeting 50 KB per image. You can choose the WebP level, adjust the per-image size limit, use lossless compression only, or turn off image compression. With both image compression and size protection enabled, if images still take up too much space after context compaction, the optimizer saves older images on the device running the session so `view_image` can open them on demand.
 - **🔁 Capacity retries**: let Codex wait and retry automatically when a model is at capacity. Set the retry count and delay.
 - **🔁 Request error retries**: the relay can retry a generic 400 containing only `Bad Request`. Set the limit from one to nine additional attempts, with a default of three on new installations. Field and parameter errors pass through unchanged.
 - **🔎 Analysis and trends** Inspect request sizes, token usage, and errors by session. Read conversations, expand tool calls, preview images, browse redacted JSON, and see trends and protection events.
@@ -65,7 +65,7 @@ The Linux server build is under validation on EulerOS 3.0 x86_64. It supports fo
 
 - **Connection and forwarding**: Codex's standard provider configuration routes requests through a local Python relay. Processed requests continue to the original upstream service. The optimizer backs up settings when connecting and syncs active connections in the background after an upgrade.
 - **Compression and protection**: zstd provides lossless transport compression. Actual upload size determines whether predictive or overflow protection is triggered to control request size.
-- **Image processing** applies only to the forwarded copy. Local originals stay intact. With lossy compression enabled, the relay chooses colors, quality and resolution based on the image and the target size, aiming to preserve small text and thin lines in screenshots.
+- **Image processing** applies only to the forwarded copy. Local originals stay intact. With lossy compression enabled, the relay chooses colors, quality and resolution based on the image and the per-image size limit, aiming to preserve small text and thin lines in screenshots.
 - **Interface and records**: WebView2 provides the desktop interface, while SQLite stores request records locally. Captured records omit authentication values; JSON views and downloads use redacted copies.
 
 ## 📄 License
