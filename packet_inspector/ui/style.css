@@ -1953,6 +1953,10 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-end;column-gap:4px;white-space:nowrap
 }
 .forwarding-method{font-size:10.5px;line-height:15px;margin-inline-end:auto;color:var(--forward-muted)}
+.forwarding-image-mode{font-weight:500}
+.forwarding-image-mode::before{content:"· ";color:var(--forward-muted)}
+.forwarding-image-mode[data-mode="lossless"]{color:var(--forward-green)}
+.forwarding-image-mode[data-mode="lossy"]{color:var(--warn)}
 .forwarding-table .image-comparison-row th{
   position:relative;padding-inline-start:calc(2 * var(--detail-subgroup-indent));font-size:11px
 }
@@ -1969,6 +1973,9 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-table tbody tr:hover{--forward-row:var(--forward-surface);background:var(--forward-row)}
 .image-compare-button{color:var(--accent)}
 .image-compare-button svg{width:1.25em;height:1.25em;margin-block-start:1px;pointer-events:none}
+@container forwarding (365px <= width < 520px){
+  .forwarding-table:has(.forwarding-image-mode) thead th:last-child{width:34.5%}
+}
 @container forwarding (425px <= width < 460px){
   .forwarding-table:lang(en) .forwarding-size{padding-inline:4px}
 }
@@ -1994,6 +2001,10 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   .image-comparison-row .forwarding-measure{flex-direction:column;align-items:flex-end}
   .forwarding-method{margin-inline-end:0}
   .image-compare-button svg{margin-block-start:0}
+}
+@container forwarding (width < 290px){
+  .forwarding-method:lang(en):has(.forwarding-image-mode){font-size:9px;letter-spacing:-.25px}
+  .forwarding-image-mode:lang(en)::before{content:none}
 }
 
 .json-focused{background:var(--soft);box-shadow:inset 3px 0 var(--accent);border-radius:3px}

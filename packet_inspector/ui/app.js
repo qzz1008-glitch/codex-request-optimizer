@@ -3463,10 +3463,18 @@ function forwardingPercent(before,after) {
   const percentage=Math.abs(after-before)*100/before;
   return percentage<0.1?"<0.1%":percentage.toFixed(1)+"%";
 }
-function forwardingSize(size,formatSize,{format="",width,height}={}) {
+function forwardingSize(size,formatSize,{format="",width,height,lossless}={}) {
   const cell=el("td","forwarding-size"),value=el("span","forwarding-measure");
   const resolution=[width,height].every(n=>Number.isSafeInteger(n)&&n>0)?width+"×"+height:"";
-  if(format)value.append(el("span","forwarding-method",format));
+  if(format) {
+    const method=el("span","forwarding-method",format);
+    if(format==="WebP"&&typeof lossless==="boolean") {
+      const mode=el("span","forwarding-image-mode",lossless?t("无损"):t("有损"));
+      mode.dataset.mode=lossless?"lossless":"lossy";
+      method.append(" ",mode);
+    }
+    value.append(method);
+  }
   value.append(el("span","forwarding-value",size==null?resolution||"—":formatSize(size)));
   cell.dataset.hint=[size!=null&&formatSize(size,true),resolution].filter(Boolean).join(" · ");
   cell.append(value);
@@ -3494,7 +3502,7 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,so
   const input=forwardingSize(before,formatSize,{format:imageFileFormat(image?.original_format),
     width:image?.original_width,height:image?.original_height});
   const output=forwardingSize(after,formatSize,{format:method||imageFileFormat(image?.format),
-    width:image?.width,height:image?.height});
+    width:image?.width,height:image?.height,lossless:image?.lossless});
   row.append(key,input,cell,output);
   return row;
 }

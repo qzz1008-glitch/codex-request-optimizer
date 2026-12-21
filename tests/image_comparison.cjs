@@ -53,9 +53,9 @@ async function run(){
     window.render=(width,lang,dark=false,mixed=false)=>{
       uiI18n.setLanguage(lang,{persist:false});
       document.documentElement.toggleAttribute('data-system-dark',dark);
-      const filesInPacket=mixed?[original,{...original,bytes:551366,comparison_id:'another-result'},
-        {...image,bytes:1551365,comparison_source:'7b21d5'+'0'.repeat(26)},
-        {...image,bytes:30551366,comparison_id:'f'.repeat(32)}]:items;
+      const filesInPacket=mixed?[original,{...original,bytes:551366,lossless:true,comparison_id:'another-result'},
+        {...image,bytes:1551365,lossless:undefined,comparison_source:'7b21d5'+'0'.repeat(26)},
+        {...image,bytes:30551366,lossless:true,comparison_id:'f'.repeat(32)}]:items;
       const next=requestForwardingPanel({id:'a'.repeat(32),image_upload_optimized:true,image_upload_images:filesInPacket,
         decoded_bytes:6124488,inline_image_bytes:3376700,transport_content_encoding:'zstd',
         transport_zstd_level:16,transport_input_bytes:2962350,transport_wire_bytes:965083});
@@ -99,7 +99,9 @@ async function run(){
         referenceHeight:referenceRow.height,heights:Array.from(table.rows,row=>row.getBoundingClientRect().height),
         titleGap:tableBox.top-section.querySelector('h2').getBoundingClientRect().bottom,
         factsGap:referenceRow.top-tableBox.bottom,
-        formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.textContent),
+        formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.firstChild.textContent.trim()),
+        modes:files.map(row=>row.cells[3].querySelector('.forwarding-image-mode')?.textContent||null),
+        modeColors:Array.from(table.querySelectorAll('.forwarding-image-mode'),el=>getComputedStyle(el).color),
         compressionLabel:section.querySelector('.forwarding-transport th').textContent,
         encoding:section.querySelector('.forwarding-transport .forwarding-method').textContent,
         headings:Array.from(table.tHead.rows[0].cells,cell=>cell.innerText.trim())};
@@ -123,6 +125,10 @@ async function run(){
       assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
     }
     assert.deepEqual(layout.formats,['PNG','WebP']);
+    assert.deepEqual(layout.modes,lang==='en'?['Lossy','Lossless',null,'Lossless']:['有损','无损',null,'无损']);
+    assert.equal(layout.modeColors.length,3,'Only label output formats with a known compression mode');
+    assert.notEqual(layout.modeColors[0],layout.modeColors[1]);
+    assert.equal(layout.modeColors[1],layout.modeColors[2]);
     assert.equal(layout.compressionLabel,lang==='en'?'Body compression':'整包压缩');
     assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
     assert.deepEqual(layout.headings,lang==='en'?['','Before','','After']:['','处理前','','处理后']);
