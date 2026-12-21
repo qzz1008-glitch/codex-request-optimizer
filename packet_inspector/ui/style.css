@@ -1920,9 +1920,11 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   .overflow-round-spinner{forced-color-adjust:none;background:conic-gradient(Canvas 0 22%,CanvasText 22% 100%)}
 }
 .request-overview-facts:has(.image-compression-row){container:forwarding / inline-size}
+/* Keep the 24px compare button inside the usual 18px line plus two 4px insets. */
+.detail-content .image-compression-row{padding-block:0;row-gap:0;line-height:26px}
 .image-compression-details{
   display:grid;grid-template-columns:repeat(5,max-content);align-items:center;justify-content:end;
-  gap:5px 9px;white-space:nowrap
+  column-gap:9px;white-space:nowrap
 }
 .image-comparison-row{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center}
 .image-comparison-row>span:first-child{text-align:start;color:var(--muted)}
@@ -1930,7 +1932,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .image-compare-button{color:var(--accent)}
 .image-compare-button svg{width:1.25em;height:1.25em;margin-block-start:1px;pointer-events:none}
 @container forwarding (width < 370px){
-  .detail-content .image-compression-row{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+  .detail-content .image-compression-row{display:grid;grid-template-columns:minmax(0,1fr)}
   .image-compression-details{grid-template-columns:1fr repeat(4,max-content);column-gap:6px}
 }
 @container forwarding (width < 260px){

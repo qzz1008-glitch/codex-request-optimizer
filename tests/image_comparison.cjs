@@ -52,7 +52,10 @@ async function run(){
       uiI18n.setLanguage(lang,{persist:false});
       const facts=document.querySelector('dl');
       facts.replaceChildren();facts.style.width=width+'px';
+      fact(facts,'Original','2 MB');
+      fact(facts,'Forwarded','1 MB');
       imageComparisonRows(facts,{id:'a'.repeat(32),image_upload_optimized:true,image_upload_images:items});
+      fact(facts,'Token','123');
       const bounds=facts.getBoundingClientRect();
       return Array.from(document.querySelectorAll('.image-comparison-row'),row=>Array.from(row.children,child=>{
         const box=child.getBoundingClientRect();
@@ -63,6 +66,19 @@ async function run(){
   for(const lang of ['en','zh'])for(const width of [258,320,390,560]){
     const rows=await page.evaluate(([width,lang])=>window.render(width,lang),[width,lang]);
     assert.equal(rows.length,4);
+    const spacing=await page.locator('.image-compression-row').evaluate(group=>{
+      const center=node=>{const {top,height}=node.getBoundingClientRect();return top+height/2;};
+      const before=group.previousElementSibling,after=group.nextElementSibling;
+      const pitch=center(before)-center(before.previousElementSibling);
+      const label=center(group.querySelector('dt'));
+      const images=Array.from(group.querySelectorAll('.image-comparison-row>span:first-child'),center);
+      const stacked=getComputedStyle(group).display==='grid';
+      const lines=[center(before),...(stacked?[label]:[]),...images,center(after)];
+      return {pitch,offset:images[0]-label,stacked,steps:lines.slice(1).map((y,i)=>y-lines[i])};
+    });
+    assert(spacing.stacked||Math.abs(spacing.offset)<1,'Align the label with the first image');
+    assert(spacing.steps.every(step=>Math.abs(step-spacing.pitch)<1),
+      'Match adjacent field spacing: '+lang+' '+width+' '+JSON.stringify(spacing));
     const compare=page.locator('.image-compare-button');
     const hint=lang==='en'?'Compare':'对比视图';
     assert.equal(await compare.locator('svg[aria-hidden="true"] path').count(),rows.length);
