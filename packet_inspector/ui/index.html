@@ -902,6 +902,15 @@
   <dialog id="image-preview-dialog" closedby="any" aria-labelledby="image-preview-title">
     <div class="dialog-heading">
       <h2 id="image-preview-title"></h2>
+      <div id="image-compare-nav" hidden>
+        <button id="image-compare-prev" type="button" aria-label="上一张" data-hint="上一张" aria-keyshortcuts="ArrowLeft">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.5 4.5-5.5 5.5 5.5 5.5"/></svg>
+        </button>
+        <span id="image-compare-position" role="status" aria-atomic="true"></span>
+        <button id="image-compare-next" type="button" aria-label="下一张" data-hint="下一张" aria-keyshortcuts="ArrowRight">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 4.5 5.5 5.5-5.5 5.5"/></svg>
+        </button>
+      </div>
       <form method="dialog"><button type="submit" aria-label="关闭图片预览" autofocus>✕</button></form>
     </div>
     <div id="image-preview-panes">
@@ -920,7 +929,7 @@
     </div>
     <p id="image-preview-note" role="status" hidden></p>
     <p id="image-preview-reference" role="status" hidden>原请求的对比图暂不可用，右侧显示同一原图在另一条请求中的压缩结果和参数。</p>
-    <p id="image-preview-gestures" class="sr-only">滚轮或加减键缩放，按住左键拖动或用方向键移动，双击或按 0 恢复适应窗口。</p>
+    <p id="image-preview-gestures" class="sr-only">多图对比时，用左右方向键切换图片。滚轮或加减键缩放，放大后可拖动或用方向键平移。双击或按 0 恢复适应窗口。</p>
   </dialog>
   <dialog id="updates-notes-dialog" aria-labelledby="updates-notes-title">
     <div class="dialog-heading">

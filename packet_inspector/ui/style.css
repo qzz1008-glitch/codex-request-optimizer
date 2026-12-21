@@ -1415,6 +1415,17 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #image-preview-dialog .dialog-heading{
   align-items:center;gap:12px;padding:8px 12px 8px 16px;border-block-end:1px solid var(--line)
 }
+#image-preview-dialog .dialog-heading:has(#image-compare-nav:not([hidden])){
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)
+}
+#image-preview-dialog .dialog-heading form{justify-self:end}
+#image-compare-nav{display:flex;align-items:center;gap:2px}
+#image-compare-nav button{display:grid;place-items:center}
+#image-compare-nav svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#image-compare-position{
+  min-inline-size:5ch;text-align:center;white-space:nowrap;font-size:12px;
+  font-variant-numeric:tabular-nums;color:var(--ink-secondary,var(--muted))
+}
 #image-preview-title{
   min-inline-size:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-size:14px;font-weight:600;letter-spacing:normal
@@ -1422,7 +1433,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 :is(#image-preview-dialog,#updates-notes-dialog) .dialog-heading button{
   inline-size:30px;block-size:30px;padding:0;border:0;background:transparent;color:var(--muted)
 }
-:is(#image-preview-dialog,#updates-notes-dialog) .dialog-heading button:hover{background:var(--soft);color:var(--ink)}
+:is(#image-preview-dialog,#updates-notes-dialog) .dialog-heading button:hover:not(:disabled){background:var(--soft);color:var(--ink)}
 #image-preview-panes figure{margin:0;min-inline-size:0;min-block-size:0}
 #image-preview-dialog[data-comparison]{
   inline-size:min(1280px,calc(100vw - 48px))

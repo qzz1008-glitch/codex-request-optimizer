@@ -22,7 +22,7 @@ async function run(){
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('http://images.test/**',async route=>{
     const url=new URL(route.request().url()),query=url.searchParams;
-    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><body>'+fixture+dialog+'</body></html>'});
+    if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="zh-CN"><body>'+fixture+dialog+'</body></html>'});
     if(!url.pathname.endsWith('/image-preview'))return route.fulfill({status:404});
     requests.push(query.toString());
     await pendingImages;
@@ -205,6 +205,8 @@ async function run(){
   assert.notEqual(hoverColors[1],hoverColors[3],'Hover preserves the column colors');
   assert.equal(await page.locator('.forwarding-parts,.forwarding-info,.forwarding-formula').count(),0);
   const buttons=page.locator('.image-compare-button'),modal=page.locator('dialog'),images=modal.locator('img:visible');
+  const nav=modal.locator('#image-compare-nav'),previous=nav.locator('#image-compare-prev'),next=nav.locator('#image-compare-next');
+  const position=nav.locator('#image-compare-position'),title=modal.locator('#image-preview-title');
   const close=async()=>{await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});};
   const captions=modal.locator('figcaption');
   const values=()=>captions.evaluateAll(nodes=>nodes.map(node=>Array.from(node.querySelectorAll('dd'),dd=>dd.textContent)));
@@ -215,6 +217,12 @@ async function run(){
     return counts.length===2&&Array.from(counts).every(dd=>dd.textContent!=='—');
   });
   await buttons.first().press('Enter');
+  assert(await nav.isVisible());
+  assert.equal(await position.textContent(),'1 / 4');
+  assert(await previous.isDisabled()&&await next.isEnabled());
+  assert.equal(await next.getAttribute('aria-label'),'下一张');
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await position.textContent(),'1 / 4');
   const spinners=modal.locator('.image-preview-stage progress:indeterminate');
   assert.equal(await spinners.count(),2);
   releaseImages();
@@ -238,7 +246,33 @@ async function run(){
   const transforms=()=>images.evaluateAll(nodes=>nodes.map(img=>img.style.transform));
   const zoom=await transforms();
   assert.equal(zoom[0],zoom[1]);assert.match(zoom[0],/-48px.*scale\(1.25\)/);
+  assert.equal(await position.textContent(),'1 / 4','Arrow keys pan at zoom');
   await stage.press('0');assert.match((await transforms())[0],/scale\(1\)/);
+  await stage.press('ArrowRight');
+  await images.nth(1).waitFor();
+  await counted();
+  assert.equal(await position.textContent(),'2 / 4');
+  assert.equal(await title.textContent(),'@28.2 · 对比视图');
+  assert.deepEqual(await values(),[['PNG','603 B','1076 × 1012','3'],['WebP','305 B','1076 × 1012','3']]);
+  await next.focus();
+  await stage.evaluate(node=>{
+    const {left,top,width,height}=node.getBoundingClientRect();
+    node.dispatchEvent(new WheelEvent('wheel',{deltaY:-140,clientX:left+width/2,clientY:top+height/2}));
+  });
+  const zoomed=await transforms();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await position.textContent(),'2 / 4','Wheel zoom preserves keyboard panning with toolbar focus');
+  const panned=await transforms();
+  assert.equal(panned.length,2);
+  assert.equal(panned[0],panned[1]);
+  assert.notEqual(panned[0],zoomed[0]);
+  await previous.click();
+  await images.nth(1).waitFor();
+  assert.equal(await position.textContent(),'1 / 4');
+  assert.equal(await title.textContent(),'#A3F82C · 对比视图');
+  assert((await transforms()).every(value=>value.includes('scale(1)')));
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await position.textContent(),'2 / 4','Keyboard navigation survives reaching the first image');
   await close();
   assert(await buttons.first().evaluate(button=>document.activeElement===button));
   await buttons.nth(1).click();
@@ -248,9 +282,20 @@ async function run(){
   await close();
   await buttons.nth(2).click();
   await modal.locator('#image-preview-note').waitFor();
+  assert.equal(await position.textContent(),'3 / 4');
   assert.equal(await modal.locator('#image-preview-note').textContent(),'对比图片已过期或暂时无法加载。');
   assert((await modal.boundingBox()).height<200);
   assert.equal(await modal.locator('[data-field="quality"] dd[data-change]').textContent(),'66');
+  await next.click();
+  assert.equal(await position.textContent(),'4 / 4');
+  assert(await next.isDisabled());
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await position.textContent(),'4 / 4');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await images.nth(1).waitFor();
+  assert.equal(await position.textContent(),'2 / 4');
+  assert(await modal.locator('#image-preview-note').isHidden());
   await close();
   await buttons.nth(3).click();
   assert.equal(await modal.locator('#image-preview-note').textContent(),'此记录未保留对比图片。');
@@ -270,6 +315,7 @@ async function run(){
   });
   await preview();
   await images.nth(1).waitFor();
+  assert(await nav.isHidden());
   assert.equal(await page.evaluate(()=>window.scans),0,'Reopening the same pair uses cached counts');
   assert.deepEqual(await values(),[['PNG','551.4 KB','1076 × 1012','3'],['webP · 0级','22.2 KB','1076 × 1012','2']]);
   assert.deepEqual(await changes(),{format:'changed',size:'smaller',colors:'changed'});
@@ -372,13 +418,44 @@ async function run(){
   await close();
   await page.waitForFunction(()=>window.pendingLookup.signal.aborted);
   await page.evaluate(()=>window.pendingLookup.resolve([]));
+  // Ignore non-renderable entries without renumbering the indices sent to the relay.
+  await page.setViewportSize({width:420,height:610});
+  await page.evaluate(()=>{
+    uiI18n.setLanguage('en',{persist:false});
+    const image={original_bytes:603,bytes:305,comparison_id:'unchanged'};
+    const files=[null,image,{},{...image,comparison_id:null,comparison_source:'b'.repeat(32)}];
+    window.api=async (path,data,signal)=>new Promise(resolve=>{window.slowLookup={resolve,signal};});
+    const panel=requestForwardingPanel({id:'a'.repeat(32),thread_id:'test',image_upload_optimized:true,image_upload_images:files});
+    reconcileContent($('headers-content'),panel);
+  });
+  await buttons.first().click();
+  assert.equal(await previous.getAttribute('aria-label'),'Previous image');
+  assert.equal(await position.textContent(),'1 / 2');
+  assert(await nav.evaluate(node=>{
+    const box=node.getBoundingClientRect(),heading=node.parentElement;
+    const title=heading.querySelector('h2').getBoundingClientRect(),close=heading.querySelector('form button').getBoundingClientRect();
+    return title.right<box.left&&box.right<close.left&&heading.scrollWidth<=heading.clientWidth;
+  }),'The title, image controls and close button fit on one line');
+  await next.click();
+  await page.waitForFunction(()=>window.slowLookup);
+  assert.equal(await position.textContent(),'2 / 2');
+  await previous.click();
+  await page.waitForFunction(()=>window.slowLookup.signal.aborted);
+  await page.evaluate(()=>window.slowLookup.resolve([]));
+  await images.nth(1).waitFor();
+  assert.equal(await position.textContent(),'1 / 2');
+  assert.deepEqual(await images.evaluateAll(nodes=>nodes.map(n=>new URL(n.src).search)),
+    ['?index=1&side=before','?index=1&side=after']);
+  assert(await modal.locator('#image-preview-note').isHidden());
+  await close();
   await page.evaluate(()=>openImagePreview('a'.repeat(32),'legacy.png'));
   await images.first().waitFor();
   assert(await reference.isHidden());
   assert(await modal.locator('#image-preview-note').isHidden());
   assert.equal(await modal.locator('figure:visible').count(),1);
+  assert(await nav.isHidden());
   assert.equal(requests.at(-1),'path=legacy.png');
-  await modal.locator('button').click();await modal.waitFor({state:'hidden'});
+  await modal.locator('form button').click();await modal.waitFor({state:'hidden'});
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({comparison:'passed'}));
 }

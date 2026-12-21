@@ -3509,18 +3509,18 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,la
   row.append(key,input,cell,output);
   return row;
 }
-function imageCompareButton(packet,image,index,name) {
+function imageCompareButton(item,items) {
   const button=el("button","image-compare-button");
   button.type="button";
   button.dataset.hint=t("对比视图");
-  button.setAttribute("aria-label",name+" · "+button.dataset.hint);
+  button.setAttribute("aria-label",item.name+" · "+button.dataset.hint);
   button.setAttribute("aria-haspopup","dialog");
   button.setAttribute("aria-controls","image-preview-dialog");
   const icon=document.createElementNS("http://www.w3.org/2000/svg","svg"),shape=document.createElementNS(icon.namespaceURI,"path");
   icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");icon.setAttribute("focusable","false");
   shape.setAttribute("d","M12 2v20M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M3 16l4-4 2 2m6-2 2-2 4 5");
   icon.append(shape);button.append(icon);
-  button.onclick=()=>openImagePreview(packet.id,null,{image,index,name,packet});
+  button.onclick=()=>openImagePreview(item.packet.id,null,item,items);
   return button;
 }
 function imageComparisonLabel(image,index) {
@@ -3540,7 +3540,7 @@ function imageComparisonLabel(image,index) {
 }
 function imageComparisonRows(table,packet) {
   if(!packet.image_upload_optimized||!Array.isArray(packet.image_upload_images))return;
-  const rows=[],valid=value=>Number.isSafeInteger(value)&&value>0;
+  const rows=[],items=[],valid=value=>Number.isSafeInteger(value)&&value>0;
   let before=0,after=0,complete=true;
   for(const [index,image] of packet.image_upload_images.entries()) {
     const sizes=[image?.original_bytes,image?.bytes].every(valid);
@@ -3549,7 +3549,10 @@ function imageComparisonRows(table,packet) {
     const resolution=[image?.original_width,image?.original_height,image?.width,image?.height].every(valid);
     if(!sizes&&!resolution)continue;
     const {name,labelHint}=imageComparisonLabel(image,index);
-    const button=imageCompareButton(packet,image,index,image.mask&&labelHint?t("编辑蒙版")+" "+name:name);
+    // Page through visible rows in order, retaining each original packet index for both images.
+    const item={packet,image,index,name:image.mask&&labelHint?t("编辑蒙版")+" "+name:name};
+    items.push(item);
+    const button=imageCompareButton(item,items);
     const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?image.bytes:null,{image,button,labelHint});
     row.dataset.renderKey="image:"+index;
     rows.push(row);
@@ -4635,6 +4638,7 @@ async function imageComparisonReference(packet,image,signal) {
 }
 function bindImagePreview(dialog) {
   const title=$("image-preview-title"),note=$("image-preview-note"),reference=$("image-preview-reference");
+  const nav=$("image-compare-nav"),previous=$("image-compare-prev"),next=$("image-compare-next"),counter=$("image-compare-position");
   const measurements=new Map();
   const panes=Array.from($("image-preview-panes").querySelectorAll("figure"),figure=>({
     figure,stage:figure.querySelector(".image-preview-stage"),status:figure.querySelector("p"),
@@ -4642,6 +4646,25 @@ function bindImagePreview(dialog) {
   }));
   const maxZoom=8,panKeys={ArrowLeft:[48,0],ArrowRight:[-48,0],ArrowUp:[0,48],ArrowDown:[0,-48]};
   let viewport=null,drag=null,zoom=1,panX=0,panY=0,failures=0,lookup=null;
+  let gallery=null,position=-1;
+
+  function setNavigation(items,current) {
+    gallery=items?.length>1?items:null;
+    position=gallery?gallery.indexOf(current):-1;
+    nav.hidden=!gallery;
+    if(!gallery)return;
+    counter.textContent=(position+1)+" / "+gallery.length;
+    const focused=document.activeElement;
+    previous.disabled=position===0;
+    next.disabled=position===gallery.length-1;
+    if((focused===previous&&previous.disabled)||(focused===next&&next.disabled))dialog.focus({preventScroll:true});
+  }
+  function navigate(step) {
+    const item=gallery?.[position+step];
+    if(item)openPreview(item.packet.id,null,item,gallery);
+  }
+  previous.onclick=()=>navigate(-1);
+  next.onclick=()=>navigate(1);
 
   function moveTo(x,y) {
     const limitX=Math.max(0,(viewport.imageWidth*zoom-viewport.width)/2);
@@ -4741,19 +4764,24 @@ function bindImagePreview(dialog) {
       if(drag?.id===event.pointerId)stopDrag();
     });
     stage.addEventListener("dblclick",()=>{if(viewport)zoomAt(1);});
-    stage.addEventListener("keydown",event=>{
-      if(!viewport||event.ctrlKey||event.altKey||event.metaKey)return;
-      if(event.key==="+"||event.key==="=")zoomAt(zoom*1.25);
-      else if(event.key==="-")zoomAt(zoom/1.25);
-      else if(event.key==="0")zoomAt(1);
-      else if(Object.hasOwn(panKeys,event.key)) {
-        const [dx,dy]=panKeys[event.key];
-        moveTo(panX+dx,panY+dy);
-      } else return;
-      event.preventDefault();
-    });
   }
-  dialog.addEventListener("close",()=>{if(!dialog.open)clear();});
+  dialog.addEventListener("keydown",event=>{
+    if(event.defaultPrevented||event.ctrlKey||event.altKey||event.metaKey)return;
+    if(!gallery&&!panes.some(pane=>pane.stage===event.target))return;
+    // Wheel zoom can leave focus on the toolbar. Use the same keys anywhere in the gallery.
+    if(gallery&&zoom===1&&(event.key==="ArrowLeft"||event.key==="ArrowRight")) {
+      navigate(event.key==="ArrowLeft"?-1:1);
+    } else if(!viewport)return;
+    else if(event.key==="+"||event.key==="=")zoomAt(zoom*1.25);
+    else if(event.key==="-")zoomAt(zoom/1.25);
+    else if(event.key==="0")zoomAt(1);
+    else if(Object.hasOwn(panKeys,event.key)) {
+      const [dx,dy]=panKeys[event.key];
+      moveTo(panX+dx,panY+dy);
+    } else return;
+    event.preventDefault();
+  });
+  dialog.addEventListener("close",()=>{if(!dialog.open){clear();setNavigation(null);}});
   if(!("closedBy" in dialog)) {
     const outside=event=>{
       const bounds=dialog.getBoundingClientRect();
@@ -4808,8 +4836,9 @@ function bindImagePreview(dialog) {
       pane.stage.setAttribute("aria-label",label);
     }
   }
-  return (packetId,path,comparison=null)=>{
+  function openPreview(packetId,path,comparison=null,items=null) {
     clear();
+    setNavigation(items,comparison);
     const first=panes[0];
     const filename=comparison?comparison.name+" · "+t("对比视图"):path.split(/[\\/]/).at(-1);
     title.textContent=filename;title.dataset.hintOverflow="";
@@ -4825,6 +4854,7 @@ function bindImagePreview(dialog) {
     const {packet,image}=comparison;
     function unavailable(message) {
       if(!reference.hidden)captions(image,false);
+      if(panes.some(pane=>pane.stage===document.activeElement))dialog.focus({preventScroll:true});
       note.textContent=message;note.hidden=false;
     }
     async function recover(message) {
@@ -4860,7 +4890,8 @@ function bindImagePreview(dialog) {
       }
     }
     showPair({id:packetId,index:comparison.index,image},false);
-  };
+  }
+  return openPreview;
 }
 function imagePathAction(kind,path,{packetId,remote}={}) {
   const directory=kind==="directory",reveal=kind==="reveal";
