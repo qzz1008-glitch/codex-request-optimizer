@@ -10,10 +10,34 @@ const html=read('index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').r
 const controls=source.slice(source.indexOf('function contextMessage('),source.indexOf('let updateStatus=null'));
 const protection=source.slice(source.indexOf('function fillPacketProtection()'),source.indexOf('async function applyLinkAction('));
 const compressionLevels=source.slice(source.indexOf('function fillImageTarget()'),source.indexOf('function renderLanguageSelection()'));
+const estimates=source.match(/const zstdLevelEstimates = \[[\s\S]*?\n\];/)[0];
 const draft=source.slice(source.indexOf('function readSettingsDraft()'),source.indexOf('function setSettingsMessage('));
 const formats=source.slice(source.indexOf('const nf = '),source.indexOf('let workspaceView='));
 const storage=source.slice(source.indexOf('function renderStorageInfo()'),source.indexOf('function signed('));
 let browser,cases=0;
+async function checkLevelRows(dialog,width) {
+  assert(await dialog.evaluate(node=>{
+    const heading=node.querySelector('th'),column=heading.getBoundingClientRect();
+    const title=document.createRange();title.selectNodeContents(heading);
+    const center=box=>(box.left+box.right)/2;
+    if(node.getBoundingClientRect().width>520||column.width>88)return false;
+    return [...node.querySelectorAll('.zstd-level-option')].every(button=>{
+      const check=button.firstChild.getBoundingClientRect(),label=button.lastChild.getBoundingClientRect();
+      return Math.abs(center(label)-center(title.getBoundingClientRect()))<1&&
+        check.left>=column.left&&check.right<label.left&&label.right<=column.right;
+    });
+  }),'Level labels align with their heading independently of the checkmark');
+  if(width<540)return;
+  const row=dialog.locator('tr.selected + tr');
+  const cells=()=>row.locator('td').evaluateAll(items=>items.map(cell=>{
+    const {x,y,width,height}=cell.getBoundingClientRect();
+    return [x,y,width,height,getComputedStyle(cell).backgroundColor];
+  }));
+  const before=await cells();
+  await row.locator('td:last-child').hover();
+  assert(await row.evaluate(node=>node.matches(':hover')&&getComputedStyle(node).outlineStyle==='solid'));
+  assert.deepEqual(await cells(),before,'Hover frames the row without resizing cells or replacing the heatmap');
+}
 async function run(){
   browser=await chromium.launch({executablePath,headless:true});
   const page=await browser.newPage({viewport:{width:1120,height:900}});
@@ -36,8 +60,9 @@ async function run(){
     window.el=(tag,cls,text='')=>Object.assign(document.createElement(tag),{className:cls||'',textContent:text});
     window.settingsBaseline=null;
   });
-  await page.addScriptTag({content:[controls,protection,compressionLevels,draft,formats,storage].join('\n')});
+  await page.addScriptTag({content:[controls,protection,estimates,compressionLevels,draft,formats,storage].join('\n')});
   await page.evaluate(()=>{
+    bindLevelPicker('zstd',fillZstdLevel);
     bindLevelPicker('webp',fillImageTarget);
     fillBadRequestRetry();fillCapacityRetry();fillPacketProtection();fillZstdLevel();fillImageTarget();
     fillContextSettings({context_tokens:null,compact_tokens:220000,max_context_tokens:500000,model_defaults:[
@@ -329,8 +354,12 @@ async function run(){
           [...node.querySelectorAll('th,td')].every(part=>part.scrollWidth<=part.clientWidth+1);
       }),language+' WebP estimates fit inside the scroll area at '+width);
       assert.equal(await picker.evaluate(node=>getComputedStyle(node).colorScheme),dark?'dark':'light');
+      await checkLevelRows(picker,width);
       await page.keyboard.press('Escape');
       assert(await picker.isHidden());
+      await dialogLevel.click();
+      await checkLevelRows(page.locator('#zstd-level-dialog'),width);
+      await page.keyboard.press('Escape');
       await scheme.evaluate(meta=>{meta.content='light';});
       cases++;
       const hintOffsets=await measureAcrossPanels('.settings-caption > .settings-note:not([hidden])',notes=>

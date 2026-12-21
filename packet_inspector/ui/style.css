@@ -1245,30 +1245,30 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   padding-inline:var(--settings-control-inset)
 }
 #settings-dialog .zstd-level-trigger:disabled{background:var(--bg);color:var(--muted);opacity:.65}
-:is(#zstd-level-dialog,#webp-level-dialog){width:min(640px,calc(100vw - 32px));max-height:min(640px,calc(100vh - 40px));padding:20px;overflow:hidden}
+:is(#zstd-level-dialog,#webp-level-dialog){width:min(512px,calc(100vw - 32px));max-height:min(640px,calc(100vh - 40px));padding:20px;overflow:hidden}
 :is(#zstd-level-dialog,#webp-level-dialog)[open]{display:flex;flex-direction:column}
 :is(#zstd-level-dialog,#webp-level-dialog) .dialog-heading{flex:none;align-items:center;gap:16px;margin-bottom:6px}
 :is(#zstd-level-title,#webp-level-title){font-size:18px;line-height:1.4;margin:0}
 :is(#zstd-level-close,#webp-level-close){border:0;padding:4px 7px}
-#webp-level-dialog .zstd-level-table{min-width:444px}
 #webp-level-dialog .webp-time-col{width:19%}
 #webp-level-dialog .zstd-level-table :is(th,td){padding-inline:4px;text-align:center}
-#webp-level-dialog .zstd-level-option{margin-inline:auto;flex-wrap:nowrap;white-space:nowrap}
-#webp-level-dialog thead tr:first-child th:first-child,
-#webp-level-dialog tbody td:first-child{position:sticky;left:0}
-#webp-level-dialog tbody tr:not(.selected,:hover,:focus-within) td:first-child{background:var(--panel)}
-.zstd-level-scroll{min-height:0;max-height:500px;overflow:auto;scrollbar-gutter:stable;border:1px solid var(--line);border-radius:8px}
-.zstd-level-table{table-layout:fixed;min-width:520px;font-size:13px}
-.zstd-level-table .zstd-level-col{width:18%}
+.zstd-level-scroll{min-height:0;max-height:500px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.zstd-level-table{table-layout:fixed;min-width:444px;font-size:13px}
+.zstd-level-table .zstd-level-col{width:64px}
+.zstd-level-table:lang(en) .zstd-level-col{width:84px}
 .zstd-level-table .zstd-time-col{width:28%}
 .zstd-level-table thead{position:sticky;top:0;z-index:1;background:var(--panel)}
-.zstd-level-table th,.zstd-level-table td{padding:6px 12px;vertical-align:middle}
+.zstd-level-table th,.zstd-level-table td{padding:6px 8px;vertical-align:middle}
 .zstd-level-table th{background:var(--panel);font-size:12px;line-height:1.4;padding-top:8px;padding-bottom:8px;white-space:normal}
 .zstd-level-table .zstd-size-heading{text-align:center}
-.zstd-level-table tbody tr{cursor:pointer}
-.zstd-level-table tbody tr:hover td,.zstd-level-table tbody tr:focus-within td{background:var(--surface-hover,#f5f7fc)}
-.zstd-level-table tbody tr.selected td{background:var(--soft);color:var(--accent)}
-.zstd-level-table tbody tr td.zstd-quality{color:var(--ink)}
+.zstd-level-table thead tr:first-child th:first-child,
+.zstd-level-table tbody td:first-child{position:sticky;left:0;text-align:center;background:var(--panel)}
+.zstd-level-table tbody tr{position:relative;cursor:pointer}
+.zstd-level-table tbody tr.selected td:first-child{background:var(--soft);color:var(--accent)}
+.zstd-level-table tbody tr:hover,
+.zstd-level-table tbody:not(:hover) tr:has(:focus-visible){outline:1px solid #426dce;outline-offset:-1px}
+.zstd-level-table tbody:not(:hover) .zstd-level-option:focus-visible{outline:none}
+.zstd-level-table tbody tr td.zstd-quality{color:var(--ink-on-fill,var(--ink))}
 .zstd-level-table tbody tr td.zstd-quality-0{background-color:hsl(48.0,85.0%,88.0%)}
 .zstd-level-table tbody tr td.zstd-quality-1{background-color:hsl(52.0,83.1%,87.2%)}
 .zstd-level-table tbody tr td.zstd-quality-2{background-color:hsl(56.0,81.2%,86.5%)}
@@ -1291,9 +1291,9 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 .zstd-level-table tbody tr td.zstd-quality-19{background-color:hsl(124.0,48.8%,73.5%)}
 .zstd-level-table tbody tr td.zstd-quality-20{background-color:hsl(128.0,46.9%,72.8%)}
 .zstd-level-table tbody tr td.zstd-quality-21{background-color:hsl(132.0,45.0%,72.0%)}
-.zstd-level-option{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:24px;border:0;border-radius:4px;padding:0;background:transparent;color:inherit;font-size:13px}
+.zstd-level-option{position:relative;display:flex;align-items:center;width:max-content;margin-inline:auto;min-height:24px;border:0;border-radius:4px;padding:0;background:transparent;color:inherit;font-size:13px}
 .zstd-level-option:hover{background:transparent}
-.zstd-level-check{display:inline-block;width:14px;flex:none;text-align:center}
+.zstd-level-check{position:absolute;inset-inline-end:calc(100% + 3px);width:12px;text-align:center}
 #settings-dialog .settings-value-unit{
   display:flex;align-items:center;gap:6px;inline-size:var(--settings-number-width);min-inline-size:0;max-inline-size:100%;
   font-variant-numeric:tabular-nums
