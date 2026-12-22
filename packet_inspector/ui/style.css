@@ -1256,8 +1256,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 :is(#zstd-level-close,#webp-level-close){border:0;padding:4px 7px}
 #webp-level-dialog .webp-time-col{width:19%}
 #webp-level-dialog .zstd-level-table :is(th,td){padding-inline:4px;text-align:center}
-.zstd-level-scroll{min-height:0;max-height:500px;overflow:auto;border:1px solid var(--line);border-radius:8px}
-.zstd-level-table{table-layout:fixed;min-width:444px;font-size:13px}
+.zstd-level-scroll{container-type:inline-size;min-height:0;max-height:500px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.zstd-level-table{table-layout:fixed;border-collapse:separate;border-spacing:0;min-width:444px;font-size:13px}
 .zstd-level-table .zstd-level-col{width:64px}
 .zstd-level-table:lang(en) .zstd-level-col{width:84px}
 .zstd-level-table .zstd-time-col{width:28%}
@@ -1269,8 +1269,13 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 .zstd-level-table tbody td:first-child{position:sticky;left:0;text-align:center;background:var(--panel)}
 .zstd-level-table tbody tr{position:relative;cursor:pointer}
 .zstd-level-table tbody tr.selected td:first-child{background:var(--soft);color:var(--accent)}
-.zstd-level-table tbody tr:hover,
-.zstd-level-table tbody:not(:hover) tr:has(:focus-visible){outline:1px solid #426dce;outline-offset:-1px}
+/* Draw above the sticky level cell and span the visible scroll area, including the row separator. */
+.zstd-level-table tbody tr:hover>td:first-child::after,
+.zstd-level-table tbody:not(:hover) tr:has(:focus-visible)>td:first-child::after{
+  content:"";position:absolute;inset:0 auto -1px 0;inline-size:100cqi;box-sizing:border-box;
+  border:1px solid #426dce;pointer-events:none
+}
+.zstd-level-table tbody tr:last-child>td:first-child::after{bottom:0;border-radius:0 0 7px 7px}
 .zstd-level-table tbody:not(:hover) .zstd-level-option:focus-visible{outline:none}
 .zstd-level-table tbody tr td.zstd-quality{color:var(--ink-on-fill,var(--ink))}
 .zstd-level-table tbody tr td.zstd-quality-0{background-color:hsl(48.0,85.0%,88.0%)}
