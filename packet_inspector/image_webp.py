@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 
 from PIL import Image, ImageChops
 
-from . import image_shadows
+from . import image_colors, image_texture
 from .image_cache import ImagePreparationError
 
 DEFAULT_DIRECT_BYTES = 50_000
@@ -23,18 +23,17 @@ class _Plan:
     quality: int | None = None
     dark_text: bool | None = None
     level: int = DEFAULT_WEBP_LEVEL
-    shadows: tuple[image_shadows.Shadow, ...] = ()
+    accents: tuple[tuple[int, int, int], ...] = ()
+    ramps: tuple[image_texture.Ramp, ...] = ()
 
     def parameters(self):
         if self.quality is not None:
             return {"quality": self.quality}
         if self.palette is not None:
             colors = self.palette.getpalette()
-            if self.shadows:
-                swatches = set(zip(colors[::3], colors[1::3], colors[2::3]))
-                swatches.update(band.shade for band in self.shadows)
-                return {"palette_colors": len(swatches)}
-            return {"palette_colors": len(colors) // 3}
+            swatches = set(zip(colors[::3], colors[1::3], colors[2::3]))
+            swatches.update(ramp.shade for ramp in self.ramps)
+            return {"palette_colors": len(swatches)}
         if self.dark_text is not None:
             return {"bilevel": True}
         return {}
@@ -82,7 +81,7 @@ def _alpha_cost(sample):
     return min(1.12, .025 + max(1.3 * changes, 3 * math.sqrt(changes) / max(1., entropy)))
 
 
-def _plan(item, limit, *, shadows=None):
+def _plan(item, limit, *, accents=None, ramps=None):
     im = item.image
     # Reserve container overhead. All rate estimates below are in bytes per pixel.
     room = max(1, limit - _CONTAINER_ALLOWANCE)
@@ -117,31 +116,39 @@ def _plan(item, limit, *, shadows=None):
     palette16 = rgb.quantize(colors=16, method=Image.Quantize.MAXCOVERAGE)
     preview = rgb.quantize(palette=palette16, dither=Image.Dither.NONE)
 
-    if shadows is None:
-        shadows = image_shadows.detect(im) if not alpha and weak > .003 else ()
-
     def indexed(count, scale=1.):
         # Pick representative colors before resizing so anti-aliased text does
         # not crowd out less common highlights and diagram colors.
+        # With a tight budget reserve part of the palette for small accents.
+        coarse = smooth and count <= 16
+        extra = max(1, count // 5) if coarse else 16
+        if coarse:
+            count -= extra
         palette = palette16 if count == 16 else rgb.quantize(colors=count, method=Image.Quantize.MAXCOVERAGE)
-        return _Plan(scale=scale, palette=palette, shadows=shadows)
+        colors = image_colors.accents(im) if accents is None else accents
+        palette = image_colors.enrich(palette, colors, extra)
+        patches = ()
+        if coarse:
+            patches = image_texture.measure(im) if ramps is None else ramps
+        return _Plan(scale=scale, palette=palette, accents=colors, ramps=patches)
 
     # Keep a margin for photo inserts and details between tiles, but don't
     # charge the full source size for variations the palette removes.
     source_density = item.original_bytes / (im.width * im.height * len(im.getbands()))
     detail = min(1 - peak, _change_rate(preview))
     density = max(.03, detail, strong, .5 * len(colors) / pixels, min(.12, .5 * source_density))
-    # A soft desktop shadow or small variations in its background can dominate
-    # PNG size but mostly disappear after indexing. Use actual transitions.
-    if shadows and weak > .1 and strong < .08:
+    # Small changes in smooth regions contribute to PNG size but can
+    # largely vanish after indexing. Estimate their cost from the sample.
+    smooth = weak > max(.08, 3 * detail) and strong < .08 and not alpha
+    if smooth:
         density = max(.024, detail, strong, .5 * len(colors) / pixels)
     available = (budget - alpha) / density
     if len(colors) <= 4 and available > .31:
         return _Plan()
-    for minimum, count in ((.80, 64), (.56, 16), (.48, 12 if shadows else 8)):
+    for minimum, count in ((.80, 64), (.56, 16), (.48, 12 if smooth else 8)):
         if available > minimum:
             return indexed(count)
-    if alpha or peak < .46 or weak > .1 or shadows:
+    if alpha or peak < .46 or weak > .1:
         # After downsampling, neighbours can span several source pixels.
         # Account for the denser edges of grids and multi-colour patterns.
         scale = math.sqrt(budget / (.54 * density + alpha))
@@ -170,9 +177,9 @@ def _encode(im, plan):
             out = out.convert("L").point([0] * mid + [255] * (256 - mid)).convert("RGB")
         else:
             rgb = out if alpha is None else out.convert("RGB")
-            out = rgb.quantize(palette=plan.palette, dither=Image.Dither.NONE).convert("RGB")
-            if plan.shadows:
-                image_shadows.flatten(im, out, plan.palette, plan.shadows)
+            out = image_colors.quantize(rgb, plan.palette)
+            if plan.ramps:
+                image_texture.simplify(out, im.size, plan.palette, plan.ramps)
         if alpha is not None:
             out.putalpha(alpha)
     buf = io.BytesIO()
@@ -196,7 +203,8 @@ def _refine(item, plan, length, limit, maximum):
             # The actual byte limit for accepting this second attempt never changes.
             remaining = room * (plan.scale / scale) ** exponent
             if remaining > 1:
-                richer = _plan(item, round(limit * min(2., remaining)), shadows=plan.shadows)
+                richer = _plan(item, round(limit * min(2., remaining)),
+                               accents=plan.accents, ramps=plan.ramps)
                 retry = replace(richer, scale=scale, level=plan.level)
     else:
         return None
