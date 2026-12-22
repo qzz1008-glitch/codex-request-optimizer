@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 
 from PIL import Image, ImageChops
 
+from . import image_shadows
 from .image_cache import ImagePreparationError
 
 DEFAULT_DIRECT_BYTES = 50_000
@@ -22,12 +23,18 @@ class _Plan:
     quality: int | None = None
     dark_text: bool | None = None
     level: int = DEFAULT_WEBP_LEVEL
+    shadows: tuple[image_shadows.Shadow, ...] = ()
 
     def parameters(self):
         if self.quality is not None:
             return {"quality": self.quality}
         if self.palette is not None:
-            return {"palette_colors": len(self.palette.getpalette()) // 3}
+            colors = self.palette.getpalette()
+            if self.shadows:
+                swatches = set(zip(colors[::3], colors[1::3], colors[2::3]))
+                swatches.update(band.shade for band in self.shadows)
+                return {"palette_colors": len(swatches)}
+            return {"palette_colors": len(colors) // 3}
         if self.dark_text is not None:
             return {"bilevel": True}
         return {}
@@ -75,7 +82,7 @@ def _alpha_cost(sample):
     return min(1.12, .025 + max(1.3 * changes, 3 * math.sqrt(changes) / max(1., entropy)))
 
 
-def _plan(item, limit):
+def _plan(item, limit, *, shadows=None):
     im = item.image
     # Reserve container overhead. All rate estimates below are in bytes per pixel.
     room = max(1, limit - _CONTAINER_ALLOWANCE)
@@ -110,24 +117,31 @@ def _plan(item, limit):
     palette16 = rgb.quantize(colors=16, method=Image.Quantize.MAXCOVERAGE)
     preview = rgb.quantize(palette=palette16, dither=Image.Dither.NONE)
 
+    if shadows is None:
+        shadows = image_shadows.detect(im) if not alpha and weak > .003 else ()
+
     def indexed(count, scale=1.):
         # Pick representative colors before resizing so anti-aliased text does
         # not crowd out less common highlights and diagram colors.
         palette = palette16 if count == 16 else rgb.quantize(colors=count, method=Image.Quantize.MAXCOVERAGE)
-        return _Plan(scale=scale, palette=palette)
+        return _Plan(scale=scale, palette=palette, shadows=shadows)
 
     # Keep a margin for photo inserts and details between tiles, but don't
     # charge the full source size for variations the palette removes.
     source_density = item.original_bytes / (im.width * im.height * len(im.getbands()))
     detail = min(1 - peak, _change_rate(preview))
     density = max(.03, detail, strong, .5 * len(colors) / pixels, min(.12, .5 * source_density))
+    # A soft desktop shadow or small variations in its background can dominate
+    # PNG size but mostly disappear after indexing. Use actual transitions.
+    if shadows and weak > .1 and strong < .08:
+        density = max(.024, detail, strong, .5 * len(colors) / pixels)
     available = (budget - alpha) / density
     if len(colors) <= 4 and available > .31:
         return _Plan()
-    for minimum, count in ((.80, 64), (.56, 16), (.48, 8)):
+    for minimum, count in ((.80, 64), (.56, 16), (.48, 12 if shadows else 8)):
         if available > minimum:
             return indexed(count)
-    if alpha or peak < .46 or weak > .1:
+    if alpha or peak < .46 or weak > .1 or shadows:
         # After downsampling, neighbours can span several source pixels.
         # Account for the denser edges of grids and multi-colour patterns.
         scale = math.sqrt(budget / (.54 * density + alpha))
@@ -157,6 +171,8 @@ def _encode(im, plan):
         else:
             rgb = out if alpha is None else out.convert("RGB")
             out = rgb.quantize(palette=plan.palette, dither=Image.Dither.NONE).convert("RGB")
+            if plan.shadows:
+                image_shadows.flatten(im, out, plan.palette, plan.shadows)
         if alpha is not None:
             out.putalpha(alpha)
     buf = io.BytesIO()
@@ -180,7 +196,7 @@ def _refine(item, plan, length, limit, maximum):
             # The actual byte limit for accepting this second attempt never changes.
             remaining = room * (plan.scale / scale) ** exponent
             if remaining > 1:
-                richer = _plan(item, round(limit * min(2., remaining)))
+                richer = _plan(item, round(limit * min(2., remaining)), shadows=plan.shadows)
                 retry = replace(richer, scale=scale, level=plan.level)
     else:
         return None
