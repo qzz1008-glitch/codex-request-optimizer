@@ -15,6 +15,17 @@ const draft=source.slice(source.indexOf('function readSettingsDraft()'),source.i
 const formats=source.slice(source.indexOf('const nf = '),source.indexOf('let workspaceView='));
 const storage=source.slice(source.indexOf('function renderStorageInfo()'),source.indexOf('function signed('));
 let browser,cases=0;
+async function checkLevelFrame(row) {
+  assert(await row.evaluate(tr=>{
+    const scroll=tr.closest('.zstd-level-scroll'),level=tr.cells[0];
+    const frame=getComputedStyle(level,'::after'),cell=level.getBoundingClientRect(),box=tr.getBoundingClientRect();
+    const left=scroll.getBoundingClientRect().left+scroll.clientLeft;
+    return frame.content!=='none'&&frame.pointerEvents==='none'&&frame.boxSizing==='border-box'&&
+      ['Top','Right','Bottom','Left'].every(side=>frame['border'+side+'Width']==='1px'&&frame['border'+side+'Style']==='solid')&&
+      Math.abs(cell.left+parseFloat(frame.left)-left)<1&&Math.abs(cell.top+parseFloat(frame.top)-box.top)<1&&
+      Math.abs(parseFloat(frame.width)-scroll.clientWidth)<1&&Math.abs(parseFloat(frame.height)-box.height)<1;
+  }),'One continuous frame covers the sticky column and the full visible row');
+}
 async function checkLevelRows(dialog,width) {
   assert(await dialog.evaluate(node=>{
     const heading=node.querySelector('th'),column=heading.getBoundingClientRect();
@@ -27,15 +38,19 @@ async function checkLevelRows(dialog,width) {
         check.left>=column.left&&check.right<label.left&&label.right<=column.right;
     });
   }),'Level labels align with their heading independently of the checkmark');
-  if(width<540)return;
+  if(width<540)await dialog.locator('.zstd-level-scroll').evaluate(node=>{node.scrollLeft=node.scrollWidth;});
   const row=dialog.locator('tr.selected + tr');
-  const cells=()=>row.locator('td').evaluateAll(items=>items.map(cell=>{
-    const {x,y,width,height}=cell.getBoundingClientRect();
-    return [x,y,width,height,getComputedStyle(cell).backgroundColor];
-  }));
+  const cells=()=>row.evaluate(tr=>{
+    const scroll=tr.closest('.zstd-level-scroll');
+    return [scroll.scrollWidth,scroll.scrollHeight,...Array.from(tr.cells,cell=>{
+      const {x,y,width,height}=cell.getBoundingClientRect();
+      return [x,y,width,height,getComputedStyle(cell).backgroundColor];
+    })];
+  });
   const before=await cells();
   await row.locator('td:last-child').hover();
-  assert(await row.evaluate(node=>node.matches(':hover')&&getComputedStyle(node).outlineStyle==='solid'));
+  assert(await row.evaluate(node=>node.matches(':hover')));
+  await checkLevelFrame(row);
   assert.deepEqual(await cells(),before,'Hover frames the row without resizing cells or replacing the heatmap');
 }
 async function run(){
@@ -174,7 +189,14 @@ async function run(){
     const cells=[...row.querySelectorAll('td.zstd-quality')];
     return cells.length===5&&cells.every((cell,i)=>(i===4?/^\d+\.\d ms$/ : /^-?\d+\.\d{2}%$/).test(cell.textContent));
   })));
-  await page.keyboard.press('Home');await page.keyboard.press('Enter');
+  await picker.locator('tr.selected td:first-child').hover();
+  await checkLevelFrame(picker.locator('tr.selected'));
+  await picker.locator('tbody tr:last-child td:last-child').hover();
+  await checkLevelFrame(picker.locator('tbody tr:last-child'));
+  await page.mouse.move(0,0);
+  await page.keyboard.press('Home');
+  await checkLevelFrame(picker.locator('tbody tr:first-child'));
+  await page.keyboard.press('Enter');
   assert(await picker.isHidden());
   assert.equal(await webpLevel.innerText(),'0级');
   assert.equal(await page.evaluate(()=>readSettingsDraft().webp_level),'0');
@@ -339,6 +361,8 @@ async function run(){
       assert.deepEqual(await picker.locator('thead tr:last-child th').allTextContents(),
         language==='zh'?['代码截图','数据表格','折线图','渐变纹理']:['Code','Data tables','Line charts','Textures']);
       assert.doesNotMatch(await picker.innerText(),/50 KB|有损|Lossy/);
+      // Measure the labels without the row-wide hover frame extending past the first cell.
+      await page.mouse.move(0,0);
       assert(await picker.evaluate(node=>{
         const scroll=node.querySelector('.zstd-level-scroll');
         if(window.innerWidth>=540&&scroll.scrollWidth>scroll.clientWidth+1)return false;
