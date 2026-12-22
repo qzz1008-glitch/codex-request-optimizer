@@ -14,7 +14,7 @@ analysis = Analysis(
     [configuration["script"]],
     pathex=[configuration["source"]],
     datas=configuration["datas"],
-    hiddenimports=[*collect_submodules("zstandard"), "zstandard.backend_c"],
+    hiddenimports=[*collect_submodules("zstandard"), "zstandard.backend_c", "_cffi_backend"],
     excludes=configuration["excludes"],
 )
 modules = PYZ(analysis.pure)

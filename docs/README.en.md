@@ -65,9 +65,9 @@ The Linux server build is under validation on EulerOS 3.0 x86_64. It supports fo
 
 - **Connection and forwarding**: Codex's standard provider configuration routes requests through a local Python relay. Processed requests continue to the original upstream service. The optimizer backs up settings when connecting and syncs active connections in the background after an upgrade.
 - **Compression and protection**: zstd provides lossless transport compression. Actual upload size determines whether predictive or overflow protection is triggered to control request size.
-- **Image processing** applies only to the forwarded copy. Local originals stay intact. With lossy compression enabled, the relay chooses colors, quality and resolution based on the image and the per-image size limit, aiming to preserve small text and thin lines in screenshots.
+- **Image processing** applies only to the forwarded copy. Local originals stay intact. When image compression is on, the relay tries lossless WebP first. If the result exceeds the per-image limit and lossy compression is enabled, it reduces the palette with libimagequant, resizing only when needed, and saves the result as lossless WebP.
 - **Interface and records**: WebView2 provides the desktop interface, while SQLite stores request records locally. Captured records omit authentication values. JSON views and downloads use redacted copies. When capture is on, the app saves full before-and-after images separately on this device and removes them after the last linked record is deleted.
 
 ## 📄 License
 
-This is an independent third-party tool released under the **[MIT License](https://github.com/qzz1008-glitch/codex-request-optimizer/blob/main/LICENSE)**. Third-party component licenses are included in `THIRD_PARTY_NOTICES.txt` with the release.
+This is an independent third-party tool. Its own source code is released under the **[MIT License](https://github.com/qzz1008-glitch/codex-request-optimizer/blob/main/LICENSE)**. Distribution of the combined executable under libimagequant’s open-source license requires compliance with GPLv3 or later. Third-party component licenses are included in `THIRD_PARTY_NOTICES.txt` with the release.

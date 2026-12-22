@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from PIL import Image, ImageDraw
+from imagequant import quantize_raw_rgba_bytes
 import zstandard
 
 from packet_inspector.analyzer import decode_body, encode
@@ -23,7 +24,7 @@ from packet_inspector.image_cache import ImagePreparationError
 from packet_inspector.image_preview import ImageComparisons
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import InputImage, read_image
-from packet_inspector.image_webp import DEFAULT_DIRECT_BYTES, DEFAULT_WEBP_LEVEL, WEBP_LEVELS, _Plan, compress
+from packet_inspector.image_webp import DEFAULT_DIRECT_BYTES, DEFAULT_WEBP_LEVEL, WEBP_LEVELS, compress
 from packet_inspector.storage import Store
 from tests import test_packet_inspector as fixtures
 
@@ -113,7 +114,7 @@ class DirectImagesTests(unittest.TestCase):
         part = {"type": "input_image", "image_url": "data:image/png;base64," + base64.b64encode(stream.getvalue()).decode()}
         body = encode({"input":[{"type":"function_call_output","output":[part]}]})
         images = DirectImages()
-        with patch("packet_inspector.image_webp._plan", side_effect=AssertionError("no loss allowed")):
+        with patch("packet_inspector.image_webp._palette_settings", side_effect=AssertionError("no loss allowed")):
             changed, metrics = images.rewrite(body, {})
         self.assertGreater(metrics["image_direct_bytes"], 120_000)
         self.assertEqual(metrics["image_upload_iterations"], 1)
@@ -154,31 +155,45 @@ class DirectImagesTests(unittest.TestCase):
                     self.assertEqual(output.getpixel((2, 3)), (10, 50, 150, 125))
                 self.assertTrue(meta["image_upload_images"][1]["cached"])
 
-    def test_comparison_parameters_describe_the_selected_image_even_without_resizing(self):
-        raw = encode(request_body())
-        with Image.new("P", (4, 1)) as palette:
-            palette.putpalette([0, 0, 0, 32, 32, 32, 128, 128, 128, 255, 255, 255])
-            for plan, expected in ((_Plan(), {}), (_Plan(palette=palette), {"palette_colors": 4}),
-                                   (_Plan(quality=65), {"quality": 65}), (_Plan(dark_text=False), {"bilevel": True})):
-                with patch("packet_inspector.image_webp._plan", return_value=plan):
-                    _, meta = DirectImages().rewrite(raw, {}, 50_000)
-                info = meta["image_upload_images"][0]
-                self.assertEqual(info["iterations"], 1)
-                self.assertEqual((info["width"], info["height"]), (32, 24))
-                self.assertEqual(info["lossless"], not expected)
-                self.assertEqual({k: info[k] for k in ("palette_colors", "bilevel", "quality") if k in info}, expected)
+    def test_libimagequant_runs_once_and_caches_a_lossless_webp_with_reduced_colors(self):
+        from tests.test_image_upload import image_uri
+        raw = encode({"input": [{"type": "input_image", "image_url": image_uri()}]})
+        images = DirectImages()
+        with patch("packet_inspector.image_webp.quantize_raw_rgba_bytes",
+                   wraps=quantize_raw_rgba_bytes) as quantize:
+            changed, meta = images.rewrite(raw, {}, 350_000)
+            repeated, cached = images.rewrite(raw, {}, 350_000)
+        quantize.assert_called_once()
+        self.assertTrue(changed == repeated)
+        self.assertTrue(cached["image_upload_images"][0]["cached"])
+        info = meta["image_upload_images"][0]
+        self.assertEqual(info["iterations"], 2)
+        self.assertEqual((info["width"], info["height"]), (900, 800))
+        self.assertFalse(info["lossless"])
+        self.assertNotIn("quality", info)
+        self.assertEqual(info["palette_colors"], quantize.call_args.kwargs["max_colors"])
+        self.assertEqual(quantize.call_args.kwargs["dithering_level"], 0)
+        self.assertEqual(info["palette_colors"], cached["image_upload_images"][0]["palette_colors"])
+        uri = json.loads(changed)["input"][0]["image_url"]
+        payload = base64.b64decode(uri.split(",")[1])
+        self.assertEqual(payload[12:16], b"VP8L")
+        with Image.open(BytesIO(payload)) as decoded:
+            self.assertIsNotNone(decoded.getcolors(info["palette_colors"]))
+        self.assertEqual(len(payload), info["bytes"])
 
     def test_webp_method_is_applied_to_every_attempt_in_both_modes(self):
-        item = read_image(image_part()["image_url"], "")
-        self.addCleanup(item.image.close)
+        source = Image.frombytes("RGB", (160, 120), random.Random(42).randbytes(160 * 120 * 3))
+        self.addCleanup(source.close)
+        item = InputImage("", source, "PNG", 60_000)
         save = Image.Image.save
-        for target in (None, 1):
+        for target, count in ((None, 1), (5_000, 2)):
             for level in WEBP_LEVELS:
                 with self.subTest(level=level, target=target), patch.object(
                         Image.Image, "save", autospec=True, side_effect=save) as encoder:
                     _, _, attempts = compress(item, target, level=level)
-                    self.assertIn(attempts, (1, 2))
+                    self.assertEqual(attempts, count)
                     self.assertEqual([call.kwargs["method"] for call in encoder.call_args_list], [level] * attempts)
+                    self.assertTrue(all(call.kwargs["lossless"] for call in encoder.call_args_list))
 
     def test_repeated_original_uses_cache_until_limit_level_or_ttl_changes(self):
         images = DirectImages()
@@ -252,15 +267,23 @@ class DirectImagesTests(unittest.TestCase):
     def test_image_threshold_is_advisory_and_encodes_at_most_twice(self):
         item = read_image(image_part()["image_url"], "")
         self.addCleanup(item.image.close)
-        for target in (20_000, 35_001, 50_000, 100_000, 200_000, 300_000):
-            for length in (target, target + 1, target * 2):
-                encoded = b"x" * length
-                with self.subTest(target=target, length=length), patch(
-                        "packet_inspector.image_webp._encode", return_value=(encoded, (32, 24))) as fn:
-                    output, _, calls = compress(item, target)
-                    self.assertEqual(output, encoded)
-                    self.assertEqual(calls, 2 if length == target * 2 else 1)
-                    self.assertEqual(fn.call_count, calls)
+        for first, second, lossy in ((499, None, False), (500, None, False), (501, 480, True),
+                                     (700, 600, True), (700, 700, False), (700, 710, False)):
+            outputs = [bytes(first)] if second is None else [bytes(first), bytes(second)]
+            details = {}
+            with self.subTest(first=first, second=second), patch(
+                    "packet_inspector.image_webp._encode", side_effect=outputs) as encoder, patch(
+                    "packet_inspector.image_webp._palette_settings", return_value=((16, 12), 45)) as choose:
+                result, size, attempts = compress(item, 500, level=4, details=details)
+            self.assertEqual(choose.call_count, len(outputs) - 1)
+            self.assertEqual(encoder.call_count, attempts)
+            self.assertEqual(attempts, len(outputs))
+            self.assertEqual(encoder.call_args_list[0].args, (item.image, item.image.size, 4))
+            if second is not None:
+                self.assertEqual(encoder.call_args_list[1].args, (item.image, (16, 12), 4, 45))
+            self.assertIs(result, outputs[int(lossy)])
+            self.assertEqual(size, (16, 12) if lossy else item.image.size)
+            self.assertEqual(details, {"palette_colors": 45} if lossy else {})
 
     def test_flat_panels_and_text_retain_resolution_when_they_fit(self):
         for size in ((1076, 1012), (2044, 862)):
@@ -281,99 +304,58 @@ class DirectImagesTests(unittest.TestCase):
                                                         details=details)
                 self.assertEqual(dimensions, size)
                 self.assertLessEqual(len(payload), 100_000)
-                self.assertIn(passes, (1, 2))
-                self.assertTrue(not details or details == {"palette_colors": 64})
+                self.assertEqual((passes, details), (1, {}))
 
-    def test_full_size_small_pngs_recover_lossless_from_the_original(self):
+    def test_only_lossless_webp_size_decides_whether_to_use_lossy(self):
         # Same dimensions and original byte counts as two near-limit screenshots.
         for size, original_size in (((528, 159), 48_724), ((780, 85), 55_674)):
             with self.subTest(size=size), Image.linear_gradient("L").resize(size).convert("RGB") as source:
                 item = InputImage("", source, "PNG", original_size)
                 details = {}
                 result, dimensions, attempts = compress(item, 50_000, level=4, details=details)
-                self.assertEqual((dimensions, attempts, details), (size, 2, {}))
+                self.assertEqual((dimensions, attempts, details), (size, 1, {}))
                 self.assertLessEqual(len(result), 50_000)
                 self.assertTrue(result == compress(item, level=4)[0])
 
-    def test_retry_keeps_level_and_reports_only_the_selected_parameters(self):
-        with Image.new("RGB", (320, 240)) as source:
-            item = InputImage("", source, "JPEG", 120_000)
-            for second, expected in ((49_000, 75), (50_000, 75), (50_001, 69)):
-                plans = []
+    def test_palette_reduction_preserves_alpha_at_full_resolution(self):
+        size = (384, 256)
+        with Image.frombytes("RGB", size, random.Random(123).randbytes(384 * 256 * 3)) as source:
+            source.putalpha(Image.linear_gradient("L").resize(size))
+            item = InputImage("", source, "PNG", 32_000)
+            details = {}
+            result, dimensions, tries = compress(item, 50_000, details=details)
+            self.assertEqual((dimensions, tries), (size, 2))
+            self.assertIn("palette_colors", details)
+            with Image.open(BytesIO(result)) as decoded:
+                self.assertTrue(decoded.getchannel("A").tobytes() == source.getchannel("A").tobytes())
 
-                def encode_original(image, plan):
-                    self.assertIs(image, source)
-                    plans.append((plan.level, plan.quality))
-                    return bytes(12_000 if len(plans) == 1 else second), image.size
+    def test_only_shrink_if_palette_reduction_is_unlikely_to_fit(self):
+        size = (900, 600)
+        with Image.frombytes("RGB", size, random.Random(13).randbytes(900 * 600 * 3)) as source:
+            item = InputImage("", source, "PNG", 1_500_000)
+            for target, shrink in ((250_000, False), (20_000, True)):
+                details = {}
+                result, dimensions, tries = compress(item, target, details=details)
+                self.assertEqual(tries, 2)
+                self.assertIn("palette_colors", details)
+                self.assertEqual(dimensions != size, shrink)
+                self.assertLessEqual(len(result), target)
+                self.assertAlmostEqual(dimensions[0] / dimensions[1], 1.5, delta=0.01)
 
-                with self.subTest(second=second), patch(
-                        "packet_inspector.image_webp._plan", side_effect=[_Plan(quality=69), _Plan(quality=75)]), patch(
-                        "packet_inspector.image_webp._encode", side_effect=encode_original):
-                    details = {}
-                    result, _, attempts = compress(item, 50_000, level=0, details=details)
-                    self.assertEqual(attempts, 2)
-                    self.assertEqual(plans, [(0, 69), (0, 75)])
-                    self.assertEqual(details, {"quality": expected})
-                    self.assertEqual(len(result), second if expected == 75 else 12_000)
-
-    def test_recovery_can_restore_size_and_colors_together_and_cache_the_selected_image(self):
-        raw = encode(request_body())
-        images = DirectImages()
-        with Image.new("P", (8, 1)) as palette:
-            palette.putpalette([0, 128, 255] * 8)
-            with patch("packet_inspector.image_webp._plan", side_effect=[_Plan(scale=.75, palette=palette),
-                                                                          _Plan()]) as planner:
-                first, meta = images.rewrite(raw, {}, 50_000, level=4)
-                repeated, cached = images.rewrite(raw, {}, 50_000, level=4)
-        self.assertEqual(planner.call_count, 2)
-        self.assertTrue(first == repeated)
-        part = meta["image_upload_images"][0]
-        self.assertEqual((part["iterations"], part["width"], part["height"]), (2, 32, 24))
-        self.assertTrue(part["lossless"])
-        self.assertNotIn("palette_colors", part)
-        self.assertEqual(cached["image_upload_images"][0], {**part, "cached": True})
-
-    def test_recovery_skips_duplicate_plans_and_uses_the_real_limit_for_the_retry(self):
-        with Image.new("RGB", (320, 240)) as source:
-            item = InputImage("", source, "JPEG", 90_000)
-            for plan, length, planning in ((_Plan(), 5000, 1), (_Plan(quality=65), 30_000, 1),
-                                           (_Plan(quality=65), 5000, 2)):
-                with self.subTest(plan=plan, length=length), patch(
-                        "packet_inspector.image_webp._plan", return_value=plan) as planner, patch(
-                        "packet_inspector.image_webp._encode", return_value=(bytes(length), source.size)) as encoder:
-                    self.assertEqual(compress(item, 50_000)[2], 1)
-                    self.assertEqual(encoder.call_count, 1)
-                    self.assertEqual(planner.call_count, planning)
-                    self.assertLessEqual(planner.call_args.args[1], 100_000)
-
-    def test_refinement_uses_the_original_and_keeps_the_better_result(self):
-        with Image.new("RGB", (2044, 862)) as source:
-            item = InputImage("", source, "PNG", 564_345)
-            for initial, first, second, selected in (
-                    (.36, 2_608, 60_000, 1),   # restore the full resolution
-                    (.96, 35_000, 45_000, 1),  # avoid a needless near-native resize
-                    (.36, 2_608, 103_000, 0),  # the larger version overshot
-                    (1., 145_000, 90_000, 1),  # reduce an overrun
-                    (1., 145_000, 115_000, 1),  # both exceed the target
-                    (1., 145_000, 151_000, 0)):
-                outputs = []
-
-                def encode_original(image, plan):
-                    self.assertIs(image, source)
-                    size = tuple(round(side * plan.scale) for side in image.size)
-                    outputs.append((bytes((first, second)[len(outputs)]), size))
-                    return outputs[-1]
-
-                with self.subTest(first=first, second=second), patch(
-                        "packet_inspector.image_webp._plan", return_value=_Plan(scale=initial)), patch(
-                        "packet_inspector.image_webp._encode", side_effect=encode_original):
-                    data, dimensions, passes = compress(item, 100_000)
-                    self.assertEqual(passes, 2)
-                    self.assertEqual((data, dimensions), outputs[selected])
-                    if initial < 1:
-                        self.assertEqual(outputs[1][1], source.size)
-                    else:
-                        self.assertLess(outputs[1][1][0], source.width)
+    def test_small_gradient_and_thin_marks_are_never_quantized(self):
+        with Image.new("RGB", (960, 600), "white") as image:
+            draw = ImageDraw.Draw(image)
+            for y in range(20, 600, 16):
+                draw.line((0, y, 959, y), fill=(y % 128 + 110, 104, 30))
+            for x in range(336):
+                color = int(28 + x*.52), int(141 + x*.2), int(238 - x*.56)
+                draw.line((610 + x, 1, 610 + x, 3), fill=color)
+            with patch("packet_inspector.image_webp.quantize_raw_rgba_bytes") as quantize:
+                result, size, tries = compress(InputImage("", image, "PNG", 120_000), 50_000)
+            quantize.assert_not_called()
+            self.assertEqual((size, tries), (image.size, 1))
+            with Image.open(BytesIO(result)) as decoded:
+                self.assertTrue(decoded.convert("RGB").tobytes() == image.tobytes())
 
     def test_bounded_webp_encodes_for_text_color_and_transparency_at_each_limit(self):
         rng = random.Random(13)
@@ -586,7 +568,8 @@ class ImageRelayTests(unittest.TestCase):
             self.assertEqual(meta["transport_zstd_level"], self.server.settings["zstd_level"])
             image = meta["image_upload_images"][0]
             self.assertEqual(image["lossless"], not enabled)
-            self.assertEqual("quality" in image, enabled)
+            self.assertEqual("palette_colors" in image, enabled)
+            self.assertNotIn("quality", image)
             self.assertIs(image.get("cached", False), cached)
             self.assertEqual(image["bytes"], enabled_sizes.setdefault(enabled, image["bytes"]))
             if enabled:

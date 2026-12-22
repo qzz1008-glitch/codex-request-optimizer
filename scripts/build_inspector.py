@@ -71,7 +71,8 @@ def build_profile(mode, portable_dev=False):
 def collect_licenses(source, work):
     licenses=work/"THIRD_PARTY_LICENSES"
     licenses.mkdir(parents=True)
-    shutil.copyfile(source/"packet_inspector"/"Codex-LICENSE.txt",licenses/"Codex-LICENSE.txt")
+    for name in ("Codex-LICENSE.txt", "libimagequant-COPYRIGHT.txt"):
+        shutil.copyfile(source/"packet_inspector"/name, licenses/name)
     import sysconfig
     python_names = ("python"+str(sys.version_info.major), "python"+str(sys.version_info.major)+"."+str(sys.version_info.minor))
     for python_license in (Path(sys.base_prefix)/"LICENSE.txt", Path(sysconfig.get_path("stdlib"))/"LICENSE.txt",
@@ -84,7 +85,7 @@ def collect_licenses(source, work):
     if deps.is_dir():distributions.extend(importlib.metadata.distributions(path=[str(deps)]))
     for distribution in distributions:
         name=(distribution.metadata.get("Name") or "").lower()
-        if name not in {"pyinstaller","zstandard","tomlkit","cryptography","cffi","pycparser","pillow","urllib3","pywin32"}:continue
+        if name not in {"pyinstaller","zstandard","tomlkit","cryptography","cffi","pycparser","pillow","imagequant","urllib3","pywin32"}:continue
         for entry in distribution.files or []:
             if "licenses/" in str(entry).replace("\\","/"):
                 source=Path(distribution.locate_file(entry))
@@ -149,7 +150,7 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
     else:
         command.extend(["--onefile", "--console", "--name", name, "--specpath", str(build / "spec"),
                         "--paths", str(source), "--collect-submodules", "zstandard", "--hidden-import",
-                        "zstandard.backend_c"])
+                        "zstandard.backend_c", "--hidden-import", "_cffi_backend"])
         for module in [*excludes, "webview"]:
             command.extend(["--exclude-module", module])
         for path, dest in data:

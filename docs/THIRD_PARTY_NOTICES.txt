@@ -18,9 +18,24 @@ python-zstandard: BSD 3-Clause License.
 https://github.com/indygreg/python-zstandard
 
 Pillow: MIT-CMU License and included image codec licenses.
-Used for optional in-memory resizing of oversized image edit requests.
+Used for reading, resizing and encoding images in memory.
 https://github.com/python-pillow/Pillow
 The Pillow LICENSE, including bundled codec notices, is embedded in the EXE.
+
+imagequant 1.1.6 (Python bindings): BSD 3-Clause License.
+https://github.com/wanadev/imagequant-python
+libimagequant 2.15.1 (bundled in imagequant): GPL version 3 or later,
+with additional notices for the original pngquant code.
+https://pngquant.org/lib/
+The imagequant source distribution includes the native libimagequant sources:
+https://pypi.org/project/imagequant/1.1.6/#files
+The project sources, build scripts and dependency list for each release
+are available from the matching tag in the release repository:
+https://github.com/qzz1008-glitch/codex-request-optimizer/releases
+The project code retains its MIT license. Distribution of the combined
+executable under the open-source libimagequant license is subject to the
+GNU GPL version 3 or later.
+See the embedded imagequant-LICENSE and libimagequant-COPYRIGHT.txt below.
 
 Zstandard: BSD 3-Clause License (the BSD licensing option).
 https://github.com/facebook/zstd

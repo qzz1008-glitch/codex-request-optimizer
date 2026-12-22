@@ -65,9 +65,9 @@ Linux 服务器版正在 EulerOS 3.0 x86_64 上验证，支持中转、压缩、
 
 - **接入与转发**：通过 Codex 标准 provider 配置接入本地 Python 中转，处理后的请求继续发往原有上游。接入时备份相关配置，升级后在后台同步已接入的连接。
 - **压缩与保护**：使用 zstd 进行无损传输压缩，按实际上传大小判断是否触发预测保护或超限保护，控制请求体积。
-- **图片处理**　中转只处理转发副本，保留本地原图。开启有损压缩后，中转根据图片内容和单张图片的大小上限选择颜色、编码质量和分辨率，尽量保留截图中的小字和细线。
+- **图片处理**　中转只处理转发副本，保留本地原图。开启图片压缩后，先使用无损 WebP。若单张图片仍超出上限且已开启有损压缩，再用 libimagequant 减少色数，必要时降低分辨率，最后以无损 WebP 保存。
 - **界面与记录**：WebView2 提供桌面界面，SQLite 在本机保存请求记录。认证值不写入采集记录，JSON 浏览与下载使用脱敏副本。开启采集时，处理前后的完整对比图在本机单独保存，随关联记录清理。
 
 ## 📄 许可证
 
-本项目是独立第三方工具，采用 **[MIT License](https://github.com/qzz1008-glitch/codex-request-optimizer/blob/main/LICENSE)**。第三方组件许可证见发布文件中的 `THIRD_PARTY_NOTICES.txt`。
+本项目是独立第三方工具，项目自身代码采用 **[MIT License](https://github.com/qzz1008-glitch/codex-request-optimizer/blob/main/LICENSE)**。按 libimagequant 开源许可分发含该库的完整程序时，须遵守 GPLv3 或更高版本。第三方组件许可证见发布文件中的 `THIRD_PARTY_NOTICES.txt`。

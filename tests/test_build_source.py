@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from packet_inspector.build_info import build_info
-from scripts.build_inspector import PUBLIC_FILES, package_release, source_files
+from scripts.build_inspector import PUBLIC_FILES, collect_licenses, package_release, source_files
 from scripts.build_source import Snapshot, SourceError, Workspace, dirty_paths, git
 from scripts.check_build_source import check_push, github_json
 from scripts.verify.verify_build_artifact import verify
@@ -434,6 +434,14 @@ class BuildSourceTests(unittest.TestCase):
         (release / "CodexPacketInspector.exe").write_bytes(b"wrong exe")
         with self.assertRaisesRegex(SourceError, "hash mismatch"):
             verify(release, self.root, "v0.6.14")
+
+    def test_imagequant_binding_and_native_library_licenses_are_both_bundled(self):
+        licenses = collect_licenses(Path(__file__).resolve().parents[1], self.root)
+        binding = (licenses / "imagequant-LICENSE").read_text(encoding="utf8")
+        native = (licenses / "libimagequant-COPYRIGHT.txt").read_text(encoding="utf8")
+        self.assertIn("Wanadev", binding)
+        self.assertIn("GNU GENERAL PUBLIC LICENSE", native)
+        self.assertIn("Kornel", native)
 
     def test_public_package_excludes_development_tools_and_includes_complete_license_texts(self):
         self.write("README.md", "How to run the application")

@@ -1,5 +1,6 @@
 zstandard>=0.23,<1
 Pillow>=11,<13
+imagequant==1.1.6
 tomlkit>=0.13,<1
 cryptography>=43,<47
 urllib3>=2.8,<3

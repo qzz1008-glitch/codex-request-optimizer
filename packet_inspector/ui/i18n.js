@@ -949,7 +949,7 @@ const uiI18n = (() => {
     "有损":"Lossy",
     "无损":"Lossless",
     "对图片进行无损压缩。":"for lossless image compression.",
-    "尽量将单张图片压缩到设定上限以内，可能损失细节。":"Compress each image to fit the size limit when possible. Some detail may be lost.",
+    "单张图片无损压缩后仍超出上限时，减少色数，必要时降低分辨率，可能损失细节。":"If lossless WebP exceeds the per-image limit, reduce the number of colors and, if needed, the resolution. Some detail may be lost.",
     "选择 WebP 压缩等级":"Choose WebP compression level",
     "请先升级优化器后台，再保存图片压缩开关或 WebP 等级。":"Update the optimizer backend before saving the image compression switch or WebP level.",
     "平均压缩率":"Average compression",
