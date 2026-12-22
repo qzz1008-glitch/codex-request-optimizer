@@ -25,14 +25,20 @@ class _Plan:
     level: int = DEFAULT_WEBP_LEVEL
     accents: tuple[tuple[int, int, int], ...] = ()
     ramps: tuple[image_texture.Ramp, ...] = ()
+    grain: tuple[int, int] | None = None
+    preserve_strokes: bool = False
 
     def parameters(self):
+        if self.grain:
+            return {"denoised": True}
         if self.quality is not None:
             return {"quality": self.quality}
         if self.palette is not None:
             colors = self.palette.getpalette()
             swatches = set(zip(colors[::3], colors[1::3], colors[2::3]))
             swatches.update(ramp.shade for ramp in self.ramps)
+            if self.preserve_strokes:
+                swatches.update((v,) * 3 for v in image_texture.STROKE_SHADES)
             return {"palette_colors": len(swatches)}
         if self.dark_text is not None:
             return {"bilevel": True}
@@ -81,7 +87,7 @@ def _alpha_cost(sample):
     return min(1.12, .025 + max(1.3 * changes, 3 * math.sqrt(changes) / max(1., entropy)))
 
 
-def _plan(item, limit, *, accents=None, ramps=None):
+def _plan(item, limit, *, accents=None, ramps=None, allow_denoise=True):
     im = item.image
     # Reserve container overhead. All rate estimates below are in bytes per pixel.
     room = max(1, limit - _CONTAINER_ALLOWANCE)
@@ -111,6 +117,14 @@ def _plan(item, limit, *, accents=None, ramps=None):
         quality = max(46, min(88, round(64 + 6 * math.log2(ratio))))
         return _Plan(scale=min(1., ratio ** (.47 if strong > .57 else .56)), quality=quality)
 
+    # Look for recurring grain before quantization. Otherwise one palette
+    # boundary can turn tiny gray fluctuations into apparent high detail.
+    if (allow_denoise and im.mode == "RGB" and max(im.size) <= WEBP_MAX_SIDE
+            and weak > .08 and strong < .08 and len(colors) <= 256):
+        band = image_texture.grain_band(im, rgb, 16)
+        if band is not None:
+            return _Plan(grain=band)
+
     # Count local transitions after reducing the sample to a representative
     # palette. A second solid panel costs very little regardless of its area.
     palette16 = rgb.quantize(colors=16, method=Image.Quantize.MAXCOVERAGE)
@@ -130,7 +144,10 @@ def _plan(item, limit, *, accents=None, ramps=None):
         patches = ()
         if coarse:
             patches = image_texture.measure(im) if ramps is None else ramps
-        return _Plan(scale=scale, palette=palette, accents=colors, ramps=patches)
+        # When accents take up a scarce palette, preserve gray anti-aliasing
+        # locally without spending those levels on the entire background.
+        return _Plan(scale=scale, palette=palette, accents=colors, ramps=patches,
+                     preserve_strokes=coarse and scale == 1. and bool(colors))
 
     # Keep a margin for photo inserts and details between tiles, but don't
     # charge the full source size for variations the palette removes.
@@ -169,6 +186,8 @@ def _dimensions(im, scale):
 def _encode(im, plan):
     size = _dimensions(im, plan.scale)
     out = im if size == im.size else im.resize(size, Image.Resampling.LANCZOS, reducing_gap=2.)
+    if plan.grain:
+        out = image_texture.denoise(out, plan.grain)
     if plan.palette is not None or plan.dark_text is not None:
         alpha = out.getchannel("A") if out.mode == "RGBA" else None
         if plan.dark_text is not None:
@@ -177,7 +196,7 @@ def _encode(im, plan):
             out = out.convert("L").point([0] * mid + [255] * (256 - mid)).convert("RGB")
         else:
             rgb = out if alpha is None else out.convert("RGB")
-            out = image_colors.quantize(rgb, plan.palette)
+            out = image_colors.quantize(rgb, plan.palette, preserve_strokes=plan.preserve_strokes)
             if plan.ramps:
                 image_texture.simplify(out, im.size, plan.palette, plan.ramps)
         if alpha is not None:
@@ -190,6 +209,10 @@ def _encode(im, plan):
 
 def _refine(item, plan, length, limit, maximum):
     """Spend measured spare bytes on resolution first, then color or quality."""
+    if plan.grain:
+        if length <= limit * 1.05:
+            return None
+        return replace(_plan(item, limit, allow_denoise=False), level=plan.level)
     if length > limit * 1.05:
         retry = replace(plan, scale=plan.scale * (.90 * limit / length) ** .65)
     elif length < limit * .60:
@@ -204,7 +227,7 @@ def _refine(item, plan, length, limit, maximum):
             remaining = room * (plan.scale / scale) ** exponent
             if remaining > 1:
                 richer = _plan(item, round(limit * min(2., remaining)),
-                               accents=plan.accents, ramps=plan.ramps)
+                               accents=plan.accents, ramps=plan.ramps, allow_denoise=False)
                 retry = replace(richer, scale=scale, level=plan.level)
     else:
         return None

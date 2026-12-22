@@ -1,8 +1,12 @@
-"""Summarize local luminance ramps in low-texture regions of indexed images."""
+"""Separate background grain, smooth ramps and small strokes in screenshots."""
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+# Evenly spaced neutral tones preserve anti-aliasing in a small color palette.
+STROKE_SHADES = tuple(round(i * 255 / 6) for i in range(7))
 
 
 @dataclass(frozen=True)
@@ -201,3 +205,71 @@ def simplify(out, original_size, palette, ramps):
             tone = ramp.base
         out.paste(tone, box, mask.point([0, 255, 0] + [0] * 253))
         out.paste(ramp.shade, box, mask.point([0, 0, 255] + [0] * 253))
+
+
+def _texture_mask(gray, *, strokes):
+    """Locate variation along both axes, excluding smooth fades and isolated steps."""
+    block = 8
+    threshold = 18 if strokes else 1
+    w, h = gray.size
+    rates = []
+    lines = None
+    for x, y in ((1, 0), (0, 1)):
+        adjacent = gray.crop((-x, -y, w - x, h - y))
+        delta = ImageChops.difference(gray, adjacent)
+        delta.paste(0, (0, 0, 1, h) if x else (0, 0, w, 1))
+        changes = delta.point(lambda v: 255 if v >= threshold else 0)
+        del adjacent, delta
+        rates.append(changes.reduce(block))
+        if strokes:
+            # Two adjacent transitions can be a one-pixel rule. Keep only
+            # the rule itself, without adding shades to its flat surroundings.
+            pair = ImageChops.darker(changes, changes.crop((x, y, w + x, h + y)))
+            lines = pair if lines is None else ImageChops.lighter(lines, pair)
+    # Grain changes frequently. A glyph may have just one corner in the block.
+    minimum = 1 if strokes else 255 / 5
+    thumb = ImageChops.darker(*rates).point(lambda v: 255 if v >= minimum else 0)
+    bounds = (0, 0, w / block, h / block)
+    mask = thumb.resize(gray.size, Image.Resampling.NEAREST, box=bounds)
+    return ImageChops.lighter(mask, lines) if strokes else mask
+
+
+def grain_band(image, sample, tile):
+    """Find a recurring narrow band of background noise in near-gray graphics."""
+    colors = image.getcolors(256)
+    if not colors or any(max(c) - min(c) > 4 for _, c in colors):
+        return None
+    gray = sample.convert("L")
+    noisy = _texture_mask(gray, strokes=False)
+    ranges = Counter()
+    for y in range(0, gray.height, tile):
+        for x in range(0, gray.width, tile):
+            box = x, y, x + tile, y + tile
+            lo, hi = gray.crop(box).getextrema()
+            if 2 <= hi - lo <= 7 and noisy.crop(box).getextrema()[0]:
+                ranges[lo, hi] += 1
+    if not ranges:
+        return None
+    band, count = ranges.most_common(1)[0]
+    if count * tile * tile >= gray.width * gray.height / 8:
+        return band
+    return None
+
+
+def denoise(image, band):
+    """Keep all original shades outside the grainy background."""
+    lo, hi = band
+    gray = image.convert("L")
+    noise = _texture_mask(gray, strokes=False)
+    affected = gray.point(lambda v: 255 if lo <= v <= hi else 0)
+    out = image.copy()
+    out.paste((round((lo + hi) / 2),) * 3, mask=ImageChops.darker(affected, noise))
+    return out
+
+
+def restore_detail(out, image, neutral):
+    """Keep intermediate anti-aliasing tones around dense strokes in a coarse palette."""
+    gray = image.convert("L")
+    detail = _texture_mask(gray, strokes=True)
+    tones = gray.point(lambda v: STROKE_SHADES[round(v * (len(STROKE_SHADES) - 1) / 255)])
+    out.paste(tones, mask=ImageChops.darker(detail, neutral))

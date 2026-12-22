@@ -1,5 +1,6 @@
 """Color fidelity, texture handling and the WebP encoding budget."""
 import io
+import random
 import unittest
 from unittest.mock import patch
 
@@ -110,6 +111,73 @@ class TextureTests(unittest.TestCase):
                 self.assertEqual(decoded.size, size)
             self.assertLessEqual(len(result), 4_000)
 
+    def test_recurring_grain_is_removed_but_the_continuous_gradient_is_preserved(self):
+        rng = random.Random(422)
+        with Image.new("RGB", (640, 384), "white") as image:
+            noise = Image.new("L", (640, 192))
+            noise.putdata([rng.randint(231, 236) for _ in range(noise.width * noise.height)])
+            image.paste(noise, (0, 0))
+            draw = ImageDraw.Draw(image)
+            for y in range(96):
+                draw.line((0, 224 + y, 639, 224 + y), fill=(255 - y,) * 3)
+            draw.line((0, 90, 639, 90), fill=(72,) * 3)
+            item = InputImage("", image, "PNG", 180_000)
+            details = {}
+            result, size, tries = image_webp.compress(item, 50_000, details=details)
+            self.assertEqual((size, tries), (image.size, 1))
+            self.assertTrue(details["denoised"])
+            with Image.open(io.BytesIO(result)) as decoded:
+                out = decoded.convert("RGB")
+                self.assertEqual(len(out.crop((8, 8, 632, 80)).getcolors()), 1)
+                self.assertEqual(out.getpixel((0, 90)), (72, 72, 72))
+                box = (0, 224, 640, 320)
+                self.assertIsNone(ImageChops.difference(image.crop(box), out.crop(box)).getbbox())
+            with patch.object(image_texture, "denoise", side_effect=AssertionError):
+                result, size, tries = image_webp.compress(item)
+                with Image.open(io.BytesIO(result)) as decoded:
+                    self.assertIsNone(ImageChops.difference(image, decoded.convert("RGB")).getbbox())
+
+    def test_no_grain_in_directional_shading_or_colored_patterns(self):
+        with Image.new("RGB", (128, 128)) as image:
+            draw = ImageDraw.Draw(image)
+            for y in range(128):
+                draw.line((0, y, 127, y), fill=(224 + (y % 16) // 3,) * 3)
+            self.assertIsNone(image_texture.grain_band(image, image, 16))
+            image.putpixel((7, 7), (20, 175, 90))
+            self.assertIsNone(image_texture.grain_band(image, image, 16))
+
+    def test_denoise_over_budget_keeps_one_attempt_for_palette_encoding(self):
+        with ramp_image() as image:
+            item = InputImage("", image, "PNG", 200_000)
+            with (patch.object(image_texture, "grain_band", return_value=(239, 242)) as detect,
+                  patch.object(image_webp, "_encode", side_effect=[
+                      (b"a" * 7000, image.size), (b"b" * 3000, image.size)]) as encode):
+                result, _, tries = image_webp.compress(item, 4_000, level=2)
+                self.assertEqual((len(result), tries, detect.call_count), (3000, 2, 1))
+                original, retry = (call.args[1] for call in encode.call_args_list)
+                self.assertEqual(original.grain, (239, 242))
+                self.assertIsNone(retry.grain)
+                self.assertIsNotNone(retry.palette)
+                self.assertEqual(retry.level, 2)
+
+    def test_sparse_palette_keeps_thin_lines_and_colored_pixels_without_banding_adjacent_fades(self):
+        palette = Image.new("P", (1, 1))
+        palette.putpalette([30, 30, 30, 90, 90, 90, 255, 255, 255, 30, 180, 35])
+        with Image.new("RGB", (121, 99), "white") as image:
+            draw = ImageDraw.Draw(image)
+            draw.line((0, 28, 120, 28), fill=(210,) * 3)
+            draw.rectangle((28, 14, 31, 19), fill=(30, 180, 35))
+            draw.text((34, 30), "125 ms", fill=(90,) * 3)
+            for y in range(48, 90):
+                draw.line((0, y, 120, y), fill=(y + 146,) * 3)
+            basic = image_colors.quantize(image, palette)
+            kept = image_colors.quantize(image, palette, preserve_strokes=True)
+            self.assertEqual(basic.getpixel((5, 28)), (255, 255, 255))
+            self.assertLess(kept.getpixel((5, 28))[0], 230)
+            self.assertEqual(kept.getpixel((29, 17)), (30, 180, 35))
+            box = (0, 52, 121, 86)
+            self.assertIsNone(ImageChops.difference(basic.crop(box), kept.crop(box)).getbbox())
+
 
 class PaletteTests(unittest.TestCase):
     @staticmethod
@@ -125,6 +193,17 @@ class PaletteTests(unittest.TestCase):
             self.assertEqual(plain.getpixel((0, 0)), (190, 112, 30))
             muted = image_colors.quantize(image, palette).getpixel((0, 0))
             self.assertLess(max(muted) - min(muted), 32)
+
+    def test_close_hues_cross_cyan_without_a_neutral_stripe(self):
+        palette = Image.new("P", (1, 1))
+        palette.putpalette([255, 255, 255, 40, 146, 190, 82, 160, 174, 115, 174, 97])
+        with Image.new("RGB", (64, 1)) as band:
+            band.putdata([(82, 140 + i, 190 - i) for i in range(64)])
+            out = image_colors.quantize(band, palette)
+            colors = [out.getpixel((i, 0)) for i in range(64)]
+            self.assertTrue(all(max(c) - min(c) >= 60 for c in colors))
+            self.assertGreater(colors[0][2], colors[0][1])
+            self.assertGreater(colors[-1][1], colors[-1][2])
 
     def test_single_pixel_green_accent_is_kept_alongside_red(self):
         with Image.new("RGB", (800, 540), (240, 240, 240)) as image:
@@ -143,7 +222,7 @@ class PaletteTests(unittest.TestCase):
             palette.putpalette([v for color in colors[::51][:80] for v in color])
             out = image_colors.quantize(image, palette)
             for p, source in enumerate(colors):
-                low, mid, high = sorted(source)
+                _, mid, high = sorted(source)
                 target = out.getpixel((p % 64, p // 64))
                 if high - mid >= 24 and max(target) - min(target) >= 32:
                     self.assertEqual(target[source.index(high)], max(target))
