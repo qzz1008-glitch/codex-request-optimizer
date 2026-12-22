@@ -22,9 +22,10 @@ async function checkLevelFrame(row) {
     const left=scroll.getBoundingClientRect().left+scroll.clientLeft;
     return frame.content!=='none'&&frame.pointerEvents==='none'&&frame.boxSizing==='border-box'&&
       ['Top','Right','Bottom','Left'].every(side=>frame['border'+side+'Width']==='1px'&&frame['border'+side+'Style']==='solid')&&
+      ['TopLeft','TopRight','BottomLeft','BottomRight'].every(corner=>parseFloat(frame['border'+corner+'Radius'])>0)&&
       Math.abs(cell.left+parseFloat(frame.left)-left)<1&&Math.abs(cell.top+parseFloat(frame.top)-box.top)<1&&
       Math.abs(parseFloat(frame.width)-scroll.clientWidth)<1&&Math.abs(parseFloat(frame.height)-box.height)<1;
-  }),'One continuous frame covers the sticky column and the full visible row');
+  }),'One rounded frame covers the sticky column and the full visible row');
 }
 async function checkLevelRows(dialog,width) {
   assert(await dialog.evaluate(node=>{
