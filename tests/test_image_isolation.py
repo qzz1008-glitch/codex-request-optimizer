@@ -20,9 +20,11 @@ from packet_inspector.analyzer import decode_body, encode
 from packet_inspector.codex_runtime import find_codex_cli
 from packet_inspector.image_config import LEGACY_IMAGE_WORKER_HEADER
 from packet_inspector.image_cache import ImagePreparationError
+from packet_inspector.image_preview import ImageComparisons
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import InputImage, read_image
 from packet_inspector.image_webp import DEFAULT_DIRECT_BYTES, DEFAULT_WEBP_LEVEL, WEBP_LEVELS, _Plan, compress
+from packet_inspector.storage import Store
 from tests import test_packet_inspector as fixtures
 
 
@@ -496,6 +498,18 @@ class ImageRelayTests(unittest.TestCase):
             self.assertEqual(self.api("/api/settings", data)[0], 400)
         self.assertEqual(self.config.read_bytes(), before)
         self.assertFalse((self.server.data_dir / "image-tool.json").exists())
+
+    def test_previews_not_written_when_recording_paused_or_packet_immediately_pruned(self):
+        body = encode(tool_image_body())
+        store = Store(Path(self.temp.name) / "no-records")
+        previews = ImageComparisons(b"test", store)
+        with patch.multiple(self.server, store=store, image_comparisons=previews):
+            with patch.dict(self.server.settings, {"capture_enabled": False}):
+                self.assertEqual(self.relay(body, "/responses")[0], 200)
+            self.assertFalse(previews.disk.path.exists())
+            store.configure_limits(1, 10)
+            self.assertEqual(self.relay(body, "/responses")[0], 200)
+            self.assertFalse(previews.disk.path.exists())
 
     def test_transparent_catalog_and_direct_tool_result_on_all_endpoints(self):
         for path in ("/responses", "/responses/compact"):

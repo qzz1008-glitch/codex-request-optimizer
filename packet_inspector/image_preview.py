@@ -1,18 +1,15 @@
-"""Read a recorded image for an in-app preview without creating a local copy."""
-import base64
-from collections import OrderedDict
+"""Serve recorded image comparisons and previews of explicitly recorded paths."""
 import hashlib
 import hmac
 from io import BytesIO
 import os
 from pathlib import Path
-import secrets
+import sqlite3
 import stat
-import threading
-import time
 
 from .image_cache import MAX_IMAGE_BYTES
 from .image_upload import MAX_PIXELS
+from .preview_cache import PreviewCache
 from .request_context import local_image_path
 
 PREVIEW_TYPES = {
@@ -32,63 +29,55 @@ def comparison_fingerprints(before, after):
 
 
 class ImageComparisons:
-    """Volatile pairs, independent of the forwarding cache and its eviction policy."""
-    TTL = 3600
-    MAX_BYTES = 64 * 1024 * 1024
-    MAX_ENTRIES = 256
+    """Keep comparison bytes out of the packet store and of the encoder cache."""
 
-    def __init__(self, secret=None):
-        # Scope opaque IDs to this installation. No image files or per-request
-        # identifiers need to be persisted outside the existing packet record.
-        self._key = hmac.digest(secret or secrets.token_bytes(32), b"image-comparison-v2", "sha256")
-        self.pairs = OrderedDict()
-        self.size = 0
-        self.lock = threading.Lock()
+    def __init__(self, secret, store):
+        # Keep the same installation-scoped IDs as existing packet records.
+        self._key = hmac.digest(secret, b"image-comparison-v2", "sha256")
+        self.disk = PreviewCache(store, hmac.digest(self._key, b"preview-cache", "sha256")[:16])
 
-    def _prune(self, now):
-        while self.pairs:
-            stamp, before, after = next(iter(self.pairs.values()))
-            if (now - stamp < self.TTL and self.size <= self.MAX_BYTES
-                    and len(self.pairs) <= self.MAX_ENTRIES):
-                break
-            self.pairs.popitem(last=False)
-            self.size -= len(before) + len(after)
+    def capture(self):
+        return ComparisonBatch(self._key, self.disk)
 
     def maintenance(self):
-        with self.lock:
-            self._prune(time.monotonic())
-
-    def remember(self, before, after, fingerprints=None):
-        # Reuse the already validated ASCII data URIs. Decode only on a local
-        # preview request. Neither URI nor a content hash goes into the record.
-        # Source identity belongs to the packet even when the preview cannot fit.
-        source = fingerprints[0] if fingerprints is not None else _comparison_fingerprint(before)
-        source_key = hmac.digest(self._key, source, "sha256")[:16].hex()
-        if len(before) + len(after) > self.MAX_BYTES:
-            return {"comparison_id": None, "comparison_source": source_key}
-        # Only an identical pair may stand in for the recorded result.
-        result = fingerprints[1] if fingerprints is not None else _comparison_fingerprint(after)
-        key = hmac.digest(self._key, source + result, "sha256")[:16].hex()
-        with self.lock:
-            now = time.monotonic()
-            if key in self.pairs:
-                _, before, after = self.pairs.pop(key)
-            else:
-                self.size += len(before) + len(after)
-            self.pairs[key] = (now, before, after)
-            self._prune(now)
-        return {"comparison_id": key, "comparison_source": source_key}
+        self.disk.maintenance()
 
     def read(self, meta, index, side):
         images = meta.get("image_upload_images")
         if (not isinstance(images, list) or not 0 <= index < len(images)
                 or not isinstance(images[index], dict) or side not in ("before", "after")):
             raise KeyError("image_not_recorded")
-        with self.lock:
-            self._prune(time.monotonic())
-            _, before, after = self.pairs[images[index]["comparison_id"]]
-        uri = before if side == "before" else after
-        return base64.b64decode(uri.partition(",")[2])
+        try:
+            return self.disk.read(images[index]["comparison_id"], side)
+        except (OSError, sqlite3.Error):
+            raise KeyError("image_not_recorded") from None
+
+
+class ComparisonBatch:
+    """Keep references to the current request's URIs only until capture commits."""
+
+    def __init__(self, key, disk):
+        self._key = key
+        self.disk = disk
+        self.pairs = {}
+
+    def remember(self, before, after, fingerprints=None):
+        source = fingerprints[0] if fingerprints is not None else _comparison_fingerprint(before)
+        source_key = hmac.digest(self._key, source, "sha256")[:16].hex()
+        result = fingerprints[1] if fingerprints is not None else _comparison_fingerprint(after)
+        key = hmac.digest(self._key, source + result, "sha256")[:16].hex()
+        result_key = hmac.digest(self._key, result, "sha256")[:16].hex()
+        self.pairs[key] = (source_key, result_key, before, after)
+        return {"comparison_id": key, "comparison_source": source_key}
+
+    def persist(self, images):
+        # Some inputs become path references during compact. Only persist the
+        # pairs still inline in the packet, never intermediate encodings.
+        if not self.pairs:
+            return
+        pairs, self.pairs = self.pairs, {}
+        recorded = {image.get("comparison_id") for image in images}
+        self.disk.save({key: pair for key, pair in pairs.items() if key in recorded})
 
 
 def recorded_image_path(meta, value):

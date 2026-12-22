@@ -263,7 +263,6 @@ class InspectorServer(ThreadingHTTPServer):
         self.upgrade_draining = False
         self.session_label_updates = SessionLabelUpdates()
         self.direct_images = DirectImages()
-        self.image_comparisons = ImageComparisons(self.settings["relay_token"].encode())
         self.token_windows = TokenWindows()
         self.cache_dir = resolve_directory(self.data_dir, self.settings["cache_dir"])
         self.log_dir = resolve_directory(self.data_dir, self.settings["log_dir"])
@@ -272,6 +271,7 @@ class InspectorServer(ThreadingHTTPServer):
         self._startup_step("records.open")
         self.store = Store(self.cache_dir, self.settings["max_storage_bytes"],
                            self.settings["max_packets"], capture_owner="relay:" + worker_id if worker_id else "relay")
+        self.image_comparisons = ImageComparisons(self.settings["relay_token"].encode(), self.store)
         self.image_windows = ImageWindows(self.store)
         self.retry_journal = RetryJournal(self.log_dir)
         if not worker_id:
@@ -1737,10 +1737,14 @@ class Handler(BaseHTTPRequestHandler):
                 packet_id = self.server.store.add(meta, content)
             except Exception:
                 self.server.capture_errors += 1
+        comparisons = self.server.image_comparisons.capture() if packet_id else None
+
         def update(**fields):
             if packet_id:
                 try:
-                    self.server.store.update(packet_id, **fields)
+                    retained = self.server.store.update(packet_id, **fields)
+                    if "image_upload_images" in fields:
+                        comparisons.persist(fields["image_upload_images"] if retained else ())
                 except Exception:
                     self.server.capture_errors += 1
         connection_tokens = {s.strip().lower() for s in self.headers.get("Connection", "").split(",")}
@@ -1809,7 +1813,7 @@ class Handler(BaseHTTPRequestHandler):
                                                   image_target if allow_paths else None)
                     rewritten = self.server.direct_images.rewrite(
                         body, headers, direct_limit, level=webp_level,
-                        comparisons=self.server.image_comparisons if packet_id else None,
+                        comparisons=comparisons,
                         history=image_history, parsed=parsed)
                     if rewritten is not None:
                         encoded = encode_changed_info(rewritten[0], headers, suffix, compression, zstd_level,
@@ -1838,7 +1842,7 @@ class Handler(BaseHTTPRequestHandler):
             if protection_enabled and json_image and self.command == "POST" and active_relay:
                 prepared_image, upload_meta = optimize_image_request(
                     body, headers, suffix, encoded, budget_bytes=budget, compression=compression,
-                    zstd_level=zstd_level, comparisons=self.server.image_comparisons if packet_id else None,
+                    zstd_level=zstd_level, comparisons=comparisons,
                     parsed=parsed)
                 outbound_body, outbound_encoding, applied_zstd_level = prepared_image
                 transport_input_bytes = upload_meta.pop("transport_input_bytes", transport_input_bytes)

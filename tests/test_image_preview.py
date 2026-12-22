@@ -1,4 +1,5 @@
 """The desktop streams only the requested record's image, through its own connection."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
@@ -7,6 +8,7 @@ import json
 from pathlib import Path
 import base64
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -52,7 +54,7 @@ class ImagePreviewTests(unittest.TestCase):
         backend.settings = {"relay_token": "test"}
         backend.store = self.store = Store(self.root)
         backend.image_preview_slots = threading.BoundedSemaphore(2)
-        backend.image_comparisons = ImageComparisons()
+        backend.image_comparisons = ImageComparisons(b"installation", self.store)
         backend.remote_relays = SimpleNamespace(image_target=Mock(return_value=None))
         self.backend = backend
         backend_thread = threading.Thread(target=backend.serve_forever, args=(.02,), daemon=True)
@@ -77,12 +79,13 @@ class ImagePreviewTests(unittest.TestCase):
         uri = "data:application/octet-stream;base64," + base64.b64encode(self.image).decode()
         raw = json.dumps({"input":[{"type":"input_image", "image_url":uri}]}).encode()
         direct = DirectImages()
-        pairs = self.backend.image_comparisons
+        pairs = self.backend.image_comparisons.capture()
         _, unrecorded = direct.rewrite(raw, {})
         self.assertFalse(pairs.pairs)
         self.assertNotIn("comparison_id", unrecorded["image_upload_images"][0])
         output, meta = direct.rewrite(raw, {}, comparisons=pairs)
         packet = self.store.add(meta)
+        pairs.persist(meta["image_upload_images"])
         other = self.store.add({})
         part = meta["image_upload_images"][0]
         self.assertTrue(part["cached"] and part["lossless"])
@@ -102,81 +105,167 @@ class ImagePreviewTests(unittest.TestCase):
                 self.assertEqual(self.request_image(packet, query, {"Sec-Fetch-Site":"cross-site"})[0], 403)
             for bad in ({"index":-1}, {"index":1}, {"side":"invalid"}, {"path":"unrelated"}):
                 self.assertEqual(self.request_image(packet, {**query, **bad})[0], 404)
-            with patch("packet_inspector.image_preview.time.monotonic", return_value=float("inf")):
-                pairs.maintenance()
-            self.assertEqual(pairs.size, 0)
-            self.assertEqual(self.request_image(packet, query)[0], 404)
+            self.store.configure_limits(10_000_000, 10, max_detail_count=0)
+            self.backend.store = Store(self.root)
+            fresh = self.backend.image_comparisons = ImageComparisons(b"installation", self.backend.store)
+            with patch("packet_inspector.preview_cache.time.monotonic", return_value=10**10):
+                fresh.maintenance()
+            self.assertTrue(self.backend.store.get(packet)[0]["details_evicted"])
+            for side, expected in (("before", self.image), ("after", result)):
+                status, data, _ = self.request_image(packet, {"index": 0, "side": side})
+                self.assertEqual(status, 200)
+                self.assertTrue(data == expected)
             local.assert_not_called()
 
-    def test_pairs_reuse_cached_results_and_evict_independently_of_compression(self):
-        uri = "data:image/jpeg;base64," + base64.b64encode(self.image).decode()
-        raw = json.dumps({"input":[{"type":"input_image", "image_url":uri}]}).encode()
-        direct, pairs = DirectImages(), self.backend.image_comparisons
-        output, meta = direct.rewrite(raw, {}, comparisons=pairs)
-        size = pairs.size
-        _, repeat = direct.rewrite(raw, {}, comparisons=pairs)
-        self.assertEqual(pairs.size, size)
-        self.assertEqual(len(pairs.pairs), 1)
-        self.assertTrue(pairs.read(repeat, 0, "before") == self.image)
-        pairs.MAX_ENTRIES = 1
-        # Evict with a genuinely different pair, not a different target that
-        # can yield identical output on a tiny image.
-        pairs.remember(uri, uri)
-        with self.assertRaises(KeyError):
-            pairs.read(meta, 0, "after")
-        pairs.MAX_BYTES = size - 1
+    def cache_counts(self):
+        with closing(sqlite3.connect(self.backend.image_comparisons.disk.path)) as db:
+            return db.execute("""SELECT (SELECT count(*) FROM pairs),
+                               count(*),coalesce(sum(length(data)),0) FROM images""").fetchone()
+
+    @staticmethod
+    def uri(content):
+        return "data:image/jpeg;base64," + base64.b64encode(content).decode()
+
+    def record(self, before, after):
+        batch = self.backend.image_comparisons.capture()
+        meta = {"image_upload_images": [batch.remember(self.uri(before), self.uri(after))]}
+        packet = self.store.add(meta)
+        batch.persist(meta["image_upload_images"])
+        return packet, meta
+
+    def test_deduplicates_both_sides_and_prunes_only_after_last_reference(self):
+        pairs = self.backend.image_comparisons
+        pairs.disk.CLEANUP_INTERVAL = 0
+        first, _ = self.record(b"source", b"output")
+        with closing(sqlite3.connect(pairs.disk.path)) as db:
+            version = db.execute("PRAGMA data_version").fetchone()[0]
+            with patch("packet_inspector.preview_cache.base64.b64decode", side_effect=AssertionError):
+                second, same = self.record(b"source", b"output")
+            self.assertEqual(db.execute("PRAGMA data_version").fetchone()[0], version)
+        third, variant = self.record(b"source", b"other")
+        self.assertEqual(self.cache_counts(), (2, 3, 17))
+        self.store.configure_limits(10_000_000, 2)
         pairs.maintenance()
-        self.assertEqual(pairs.size, 0)
-        cached, skipped = direct.rewrite(raw, {}, comparisons=pairs)
-        self.assertTrue(output == cached)
-        self.assertTrue(skipped["image_upload_images"][0]["cached"])
-        self.assertIsNone(skipped["image_upload_images"][0]["comparison_id"])
-        source_id = meta["image_upload_images"][0]["comparison_source"]
-        self.assertRegex(source_id, r"^[0-9a-f]{32}$")
-        self.assertEqual(skipped["image_upload_images"][0]["comparison_source"], source_id)
-        # The resize path supplies no precomputed fingerprints.
-        pairs.MAX_BYTES = 0
-        self.assertEqual(pairs.remember(uri, uri), {"comparison_id": None, "comparison_source": source_id})
-        self.assertEqual(pairs.size, 0)
-        self.assertFalse(pairs.pairs)
         with self.assertRaises(KeyError):
-            pairs.read(skipped, 0, "after")
+            self.store.get(first)
+        self.assertEqual(self.cache_counts(), (2, 3, 17))
+        self.assertTrue(pairs.read(same, 0, "after") == b"output")
+        self.store.update(second, image_upload_images=[])
+        pairs.maintenance()
+        self.assertEqual(self.cache_counts(), (1, 2, 11))
+        self.assertTrue(pairs.read(variant, 0, "before") == b"source")
+        self.assertTrue(pairs.read(variant, 0, "after") == b"other")
+        self.store.add({})
+        self.store.configure_limits(10_000_000, 1)
+        pairs.maintenance()
+        with self.assertRaises(KeyError):
+            self.store.get(third)
+        self.assertEqual(self.cache_counts(), (0, 0, 0))
+
+    def test_no_independent_eviction_and_shared_content_can_move_between_sides(self):
+        pairs = self.backend.image_comparisons
+        batch = pairs.capture()
+        source = self.uri(b"source")
+        parts = [batch.remember(source, self.uri(str(n).encode())) for n in range(300)]
+        parts.append(batch.remember(self.uri(b"0"), source))
+        meta = {"image_upload_images": parts}
+        self.store.add(meta)
+        batch.persist(parts)
+        pairs.maintenance()
+        self.assertEqual(self.cache_counts()[:2], (301, 301))
+        self.assertTrue(pairs.read(meta, 0, "before") == b"source")
+        self.assertTrue(pairs.read(meta, 0, "after") == b"0")
+        self.assertTrue(pairs.read(meta, 300, "after") == b"source")
+
+    def test_cleanup_rechecks_references_added_by_another_worker_during_scan(self):
+        pairs = self.backend.image_comparisons
+        pairs.disk.CLEANUP_INTERVAL = 0
+        packet, meta = self.record(b"source", b"result")
+        self.store.update(packet, image_upload_images=[])
+        other = Store(self.root)
+        write = pairs.disk._write
+
+        def concurrent_write():
+            other.add(meta)
+            return write()
+
+        with patch.object(pairs.disk, "_write", side_effect=concurrent_write):
+            pairs.maintenance()
+        pairs.maintenance()
+        self.assertTrue(pairs.read(meta, 0, "after") == b"result")
 
     def test_old_packet_recovers_only_when_the_same_pair_returns(self):
-        uri = "data:image/jpeg;base64," + base64.b64encode(self.image).decode()
+        uri = self.uri(self.image)
         raw = json.dumps({"input": [{"type": "input_image", "image_url": uri}]}).encode()
-        original = ImageComparisons(b"installation")
-        _, meta = DirectImages().rewrite(raw, {}, comparisons=original)
-        recorded = meta["image_upload_images"][0]
-        packet = self.store.add(meta)
-        query = {"index": 0, "side": "after"}
-        # A fresh service has only the recorded metadata, no image data.
-        fresh = self.backend.image_comparisons = ImageComparisons(b"installation")
-        self.assertEqual(self.request_image(packet, query)[0], 404)
-        different = fresh.remember(uri, uri)
-        self.assertEqual(different["comparison_source"], recorded["comparison_source"])
-        self.assertNotEqual(different["comparison_id"], recorded["comparison_id"])
-        self.assertEqual(self.request_image(packet, query)[0], 404)
+        fresh, direct = self.backend.image_comparisons, DirectImages()
         with patch("packet_inspector.image_routing.compress", wraps=compress) as encoder:
-            direct = DirectImages()
-            _, other = direct.rewrite(raw, {}, comparisons=fresh)
-            self.assertEqual(other["image_upload_images"][0]["comparison_id"], recorded["comparison_id"])
-            with patch("packet_inspector.image_preview.time.monotonic", return_value=float("inf")):
-                fresh.maintenance()
+            # A packet from the memory-only implementation has IDs, no disk entry.
+            output, meta = direct.rewrite(raw, {}, comparisons=fresh.capture())
+            recorded = meta["image_upload_images"][0]
+            packet = self.store.add(meta)
+            query = {"index": 0, "side": "after"}
             self.assertEqual(self.request_image(packet, query)[0], 404)
-            _, repeat = direct.rewrite(raw, {}, comparisons=fresh)
+            self.assertFalse(fresh.disk.path.exists())
+            _, other = self.record(self.image, self.image)
+            different = other["image_upload_images"][0]
+            self.assertEqual(different["comparison_source"], recorded["comparison_source"])
+            self.assertNotEqual(different["comparison_id"], recorded["comparison_id"])
+            self.assertEqual(self.request_image(packet, query)[0], 404)
+            batch = fresh.capture()
+            cached, repeat = direct.rewrite(raw, {}, comparisons=batch)
+            self.store.add(repeat)
+            batch.persist(repeat["image_upload_images"])
+            self.assertTrue(output == cached)
             self.assertTrue(repeat["image_upload_images"][0]["cached"])
-            for side in ("before", "after"):
+            self.assertEqual(repeat["image_upload_images"][0]["comparison_id"], recorded["comparison_id"])
+            expected = base64.b64decode(json.loads(output)["input"][0]["image_url"].split(",")[1])
+            for side, value in (("before", self.image), ("after", expected)):
                 status, data, _ = self.request_image(packet, {**query, "side": side})
                 self.assertEqual(status, 200)
-                self.assertTrue(data == original.read(meta, 0, side))
+                self.assertTrue(data == value)
             self.assertEqual(encoder.call_count, 1)
-        private = ImageComparisons(b"separate installation")
-        _, separate = direct.rewrite(raw, {}, comparisons=private)
+        private = ImageComparisons(b"separate installation", self.store)
+        _, separate = direct.rewrite(raw, {}, comparisons=private.capture())
         for name in ("comparison_source", "comparison_id"):
             self.assertNotEqual(separate["image_upload_images"][0][name], recorded[name])
         with self.assertRaises(KeyError):
             private.read(meta, 0, "before")
+
+    def test_only_final_inline_images_are_persisted_across_parallel_requests(self):
+        pairs = self.backend.image_comparisons
+        a, b = pairs.capture(), pairs.capture()
+        uri = self.uri(self.image)
+        hidden = a.remember(self.uri(b"moved-to-path"), uri)
+        part = a.remember(uri, uri)
+        other = b.remember(uri, uri)
+        a.persist([part, part])
+        self.assertFalse(a.pairs)
+        self.assertEqual(self.cache_counts(), (1, 1, len(self.image)))
+        pairs.maintenance()
+        self.assertEqual(self.cache_counts(), (0, 0, 0))
+        self.store.add({"image_upload_images": [other]})
+        b.persist([other])
+        self.assertEqual(self.cache_counts(), (1, 1, len(self.image)))
+        with self.assertRaises(KeyError):
+            pairs.read({"image_upload_images": [hidden]}, 0, "before")
+
+    def test_simultaneous_first_captures_share_one_cache(self):
+        start = threading.Barrier(4)
+
+        def save(n):
+            worker = ImageComparisons(b"installation", self.store)
+            batch = worker.capture()
+            output = str(n).encode()
+            part = batch.remember(self.uri(b"source"), self.uri(output))
+            meta = {"image_upload_images": [part]}
+            self.store.add(meta)
+            start.wait(timeout=5)
+            batch.persist([part])
+            self.assertTrue(worker.read(meta, 0, "after") == output)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(save, range(4)))
+        self.assertEqual(self.cache_counts(), (4, 5, 10))
 
     def test_packet_details_never_look_up_legacy_files(self):
         packet = self.store.add({"image_isolation_applied": True, "image_paths": [str(self.root / "old.png")]})

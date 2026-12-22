@@ -93,7 +93,7 @@ class StoragePathTests(unittest.TestCase):
         packet = store.add({"thread_id": "previous"}, {"body": {"value": "history"}})
         original = store.path.stat().st_ino
         diagnostics = {"retry-diagnostics.sqlite": "logs", "network-diagnostics.sqlite": "logs",
-                       "overflow-context.sqlite": "cache"}
+                       "overflow-context.sqlite": "cache", "image-previews.sqlite": "cache"}
         for name in diagnostics:
             with closing(sqlite3.connect(self.data / name)) as db, db:
                 db.execute("CREATE TABLE history AS SELECT 123 AS value")

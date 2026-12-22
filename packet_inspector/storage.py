@@ -287,6 +287,7 @@ class Store:
             total -= row["size"] or 0
 
     def update(self, packet_id, *, estimate_body=None, **fields):
+        """Report whether the record survived retention before saving related data."""
         if overflow_applied(fields) and "request_token_estimate" not in fields:
             # Calibrate only on the first replacement. Do the history read and
             # prefix hashing outside the write lock. The relay still has the
@@ -314,7 +315,11 @@ class Store:
                 meta = compact_packet_usage(meta)
                 c.execute("UPDATE packets SET status=?,meta=? WHERE id=?",
                           (meta.get("status"), json.dumps(meta, ensure_ascii=False), packet_id))
+                before_prune = c.total_changes
                 self._prune(c)
+                return (c.total_changes == before_prune or
+                        c.execute("SELECT 1 FROM packets WHERE id=?", (packet_id,)).fetchone() is not None)
+            return False
 
     def get(self, packet_id, content=False):
         with self.connect() as c:

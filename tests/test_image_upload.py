@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import random
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,6 +18,7 @@ from packet_inspector.image_preview import ImageComparisons
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_upload import optimize_image_request
 from packet_inspector.server import InspectorServer
+from packet_inspector.storage import Store
 from packet_inspector.transport import DEFAULT_ZSTD_LEVEL, PreparedRequest, prepare_request_info
 from tests import test_packet_inspector as fixtures
 
@@ -88,8 +90,12 @@ class ImageUploadTests(unittest.TestCase):
         self.assertTrue(metrics["image_upload_optimized"])
 
     def test_transparency_and_mask_dimensions_are_preserved(self):
-        raw, pairs = body(alpha=True, mask=True), ImageComparisons()
-        result, metrics = self.resize(raw, comparisons=pairs)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        raw, pairs = body(alpha=True, mask=True), ImageComparisons(b"test", Store(Path(folder.name)))
+        batch = pairs.capture()
+        result, metrics = self.resize(raw, comparisons=batch)
+        batch.persist(metrics["image_upload_images"])
         self.assertTrue(metrics["image_upload_optimized"])
         self.assertLessEqual(len(result.body), BUDGET)
         decoded = decode_body(result.body, result.encoding)
@@ -304,11 +310,13 @@ class ImageUploadRelayTests(unittest.TestCase):
             self.assertEqual(self.api("/api/settings",{"zstd_level":17})[0],200)
             original_wire = len(zstandard.ZstdCompressor(level=17).compress(raw))
             self.assertGreater(original_wire, BUDGET)
-            with patch.object(self.server.image_comparisons, "MAX_BYTES", 0):
+            errors = self.server.capture_errors
+            with patch.object(self.server.image_comparisons.disk, "save", side_effect=sqlite3.OperationalError):
                 self.assertEqual(self.relay(raw,path=PATH)[0],200)
+            self.assertEqual(self.server.capture_errors, errors + 1)
             meta,_ = self.latest()
             image = meta["image_upload_images"][0]
-            self.assertIsNone(image["comparison_id"])
+            self.assertRegex(image["comparison_id"], r"^[0-9a-f]{32}$")
             self.assertEqual(image["comparison_source"], source_id)
             self.assertEqual(meta["image_upload_before_bytes"], original_wire)
             self.assertEqual(meta["transport_zstd_level"], 17)

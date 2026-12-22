@@ -13,6 +13,7 @@ from .storage_paths import check_directory, grouped_paths, resolve_directory
 
 _STORES = {
     "packets.sqlite": "cache",
+    "image-previews.sqlite": "cache",
     "overflow-context.sqlite": "cache",
     "remote-connections.json": "cache",
     "network-diagnostics.sqlite": "logs",
