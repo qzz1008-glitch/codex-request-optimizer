@@ -89,7 +89,7 @@ def verify_fresh_install(release, directory):
         status = local_json(port, "/api/status")
         assert status["zstd_enabled"] is True and status["zstd_level"] == 16
         assert status["image_lossy_compression_enabled"] is True
-        assert status["image_direct_limit_bytes"] == 100_000
+        assert status["image_direct_limit_bytes"] == 50_000
         assert "image_zstd_level" not in status and "auto_image_zstd_level_enabled" not in status
         context = local_json(port, "/api/context-settings")
         assert context["context_tokens"] is None and context["compact_tokens"] is None
