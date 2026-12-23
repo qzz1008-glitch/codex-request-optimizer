@@ -1,3 +1,3 @@
 """Local Codex request inspector with transport compression and overflow fallback."""
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
