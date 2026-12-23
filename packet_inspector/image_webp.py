@@ -12,6 +12,7 @@ DEFAULT_WEBP_LEVEL = 3
 WEBP_LEVELS = range(7)
 WEBP_MAX_SIDE = 16_383
 _WEBP_HEADER_BYTES = 25  # RIFF, VP8L chunk header and dimensions.
+_MIN_PALETTE_COLORS = 6
 
 
 def _dimensions(image, scale):
@@ -53,12 +54,31 @@ def _palette_settings(image, length, limit):
     if bits >= 2.1:
         # Leave room for the palette and avoid near-monochrome screenshots.
         colors = round(min(64 * limit / length, 2 ** min(6, 0.9 * bits)))
-        return image.size, max(6, colors)
+        return image.size, max(_MIN_PALETTE_COLORS, colors)
 
     # After resizing, new intermediate colors break up runs of flat pixels.
     # Allow up to three bits per pixel for the eight remaining palette entries.
     cost = min(3 / 8, 9 * max(changes, 0.016 * density)) + 1.2 * alpha
     return _dimensions(image, min(1.0, math.sqrt(0.92 * budget / cost))), 8
+
+
+def _retry_settings(image, dimensions, colors, length, limit):
+    """Use the measured palette WebP size to budget the final attempt."""
+    ratio = (limit - _WEBP_HEADER_BYTES) / (length - _WEBP_HEADER_BYTES)
+    if dimensions == image.size and colors > _MIN_PALETTE_COLORS:
+        # Palette savings are sublinear: runs and edges still cost bits. Use
+        # an empirical power law and spend the available budget on resolution.
+        exponent = 0.8
+        reduced = max(_MIN_PALETTE_COLORS, int(colors * ratio ** (1 / exponent)))
+        ratio *= (colors / reduced) ** exponent
+        colors = reduced
+        if ratio >= 1:
+            return dimensions, colors
+
+    # Already resized or out of palette headroom. Scale area from the measured
+    # attempt, allowing for new edges introduced by resampling.
+    scale = max(dimensions) / max(image.size) * math.sqrt(0.95 * ratio)
+    return _dimensions(image, scale), colors
 
 
 def _quantize(image, colors):
@@ -99,16 +119,24 @@ def compress(item, limit=None, *, level=DEFAULT_WEBP_LEVEL, details=None):
                 "图片边长超过 WebP 上限，请缩小图片或开启图片有损压缩。原请求未发送。", 413)
         size = _dimensions(image, WEBP_MAX_SIDE / max(size))
 
-    original = _encode(image, size, level)
-    if limit is None or len(original) <= limit or limit <= _WEBP_HEADER_BYTES:
-        return original, size, 1
+    best = _encode(image, size, level)
+    if limit is None or len(best) <= limit or limit <= _WEBP_HEADER_BYTES:
+        return best, size, 1
 
-    dimensions, colors = _palette_settings(image, len(original), limit)
+    dimensions, colors = _palette_settings(image, len(best), limit)
     if max(dimensions) > WEBP_MAX_SIDE:
         dimensions = size
-    candidate = _encode(image, dimensions, level, colors)
-    if len(candidate) >= len(original):
-        return original, size, 2
-    if details is not None:
-        details["palette_colors"] = colors
-    return candidate, dimensions, 2
+    best_size, best_colors = size, None
+    for attempt in (2, 3):
+        candidate = _encode(image, dimensions, level, colors)
+        if len(candidate) < len(best):
+            best, best_size, best_colors = candidate, dimensions, colors
+        if len(best) <= limit or attempt == 3:
+            break
+        retry = _retry_settings(image, dimensions, colors, len(candidate), limit)
+        if retry == (dimensions, colors):
+            break
+        dimensions, colors = retry
+    if details is not None and best_colors is not None:
+        details["palette_colors"] = best_colors
+    return best, best_size, attempt

@@ -264,26 +264,74 @@ class DirectImagesTests(unittest.TestCase):
         with self.assertRaises(ImagePreparationError):
             images.rewrite(encode(value), {}, 100_000)
 
-    def test_image_threshold_is_advisory_and_encodes_at_most_twice(self):
+    def test_image_threshold_is_advisory_and_encodes_at_most_three_times(self):
         item = read_image(image_part()["image_url"], "")
         self.addCleanup(item.image.close)
-        for first, second, lossy in ((499, None, False), (500, None, False), (501, 480, True),
-                                     (700, 600, True), (700, 700, False), (700, 710, False)):
-            outputs = [bytes(first)] if second is None else [bytes(first), bytes(second)]
+        for lengths, winner in (
+            ((499,), 0), ((500,), 0), ((501, 480), 1), ((700, 500), 1),
+            ((700, 600, 495), 2), ((700, 710, 590), 2), ((700, 600, 620), 1),
+            ((700, 600, 600), 1), ((700, 700, 700), 0), ((700, 710, 720), 0),
+        ):
+            outputs = [bytes(length) for length in lengths]
             details = {}
-            with self.subTest(first=first, second=second), patch(
+            with self.subTest(lengths=lengths), patch(
                     "packet_inspector.image_webp._encode", side_effect=outputs) as encoder, patch(
-                    "packet_inspector.image_webp._palette_settings", return_value=((16, 12), 45)) as choose:
+                    "packet_inspector.image_webp._palette_settings", return_value=((16, 12), 8)) as choose:
                 result, size, attempts = compress(item, 500, level=4, details=details)
-            self.assertEqual(choose.call_count, len(outputs) - 1)
-            self.assertEqual(encoder.call_count, attempts)
-            self.assertEqual(attempts, len(outputs))
-            self.assertEqual(encoder.call_args_list[0].args, (item.image, item.image.size, 4))
-            if second is not None:
-                self.assertEqual(encoder.call_args_list[1].args, (item.image, (16, 12), 4, 45))
-            self.assertIs(result, outputs[int(lossy)])
-            self.assertEqual(size, (16, 12) if lossy else item.image.size)
-            self.assertEqual(details, {"palette_colors": 45} if lossy else {})
+                self.assertEqual(choose.call_count, int(len(outputs) > 1))
+                self.assertEqual((attempts, encoder.call_count), (len(outputs), len(outputs)))
+                calls = encoder.call_args_list
+                for call in calls:
+                    self.assertIs(call.args[0], item.image)
+                    self.assertEqual(call.args[2], 4)
+                self.assertEqual(calls[0].args[1:], (item.image.size, 4))
+                if attempts >= 2:
+                    self.assertEqual(calls[1].args[1:], ((16, 12), 4, 8))
+                if attempts == 3:
+                    self.assertLess(calls[2].args[1][0], 16)
+                self.assertIs(result, outputs[winner])
+                self.assertEqual(size, calls[winner].args[1])
+                self.assertEqual(details, {"palette_colors": 8} if winner else {})
+
+    def test_retry_uses_measured_size_to_reduce_palette_without_resizing(self):
+        with Image.new("RGB", (1076, 1012)) as image:
+            item = InputImage("", image, "PNG", 551_366)
+            # A recorded overshoot at 27 colors. No image fixture is needed.
+            palettes = []
+            for length in (52_000, 92_748):
+                details = {}
+                with patch("packet_inspector.image_webp._encode",
+                           side_effect=[bytes(119_716), bytes(length), bytes(45_000)]) as encoder, patch(
+                        "packet_inspector.image_webp._palette_settings", return_value=(image.size, 27)):
+                    _, size, attempts = compress(item, 50_000, details=details)
+                self.assertEqual((attempts, size), (3, image.size))
+                self.assertIs(encoder.call_args.args[0], image)
+                colors = encoder.call_args.args[3]
+                self.assertEqual(details, {"palette_colors": colors})
+                palettes.append(colors)
+            self.assertLess(palettes[0], 27)
+            self.assertLess(palettes[1], palettes[0])
+
+    def test_resized_retry_uses_libimagequant_and_caches_the_winner(self):
+        from tests.test_image_upload import image_uri
+        raw = encode({"input": [{"type": "input_image", "image_url": image_uri(alpha=True)}]})
+        images = DirectImages()
+        with patch("packet_inspector.image_webp._palette_settings", return_value=((360, 320), 8)), patch(
+                "packet_inspector.image_webp.quantize_raw_rgba_bytes", wraps=quantize_raw_rgba_bytes) as quantize:
+            changed, meta = images.rewrite(raw, {}, 20_000)
+            repeated, cached = images.rewrite(raw, {}, 20_000)
+        self.assertEqual(quantize.call_count, 2)
+        self.assertTrue(changed == repeated)
+        info = meta["image_upload_images"][0]
+        self.assertEqual((info["iterations"], meta["image_upload_iterations"]), (3, 3))
+        self.assertLessEqual(info["bytes"], 20_000)
+        self.assertLess(info["width"], 360)
+        self.assertEqual(info["palette_colors"], quantize.call_args.kwargs["max_colors"])
+        self.assertEqual(cached["image_upload_images"][0], {**info, "cached": True})
+        uri = json.loads(changed)["input"][0]["image_url"]
+        with Image.open(BytesIO(base64.b64decode(uri.split(",")[1]))) as result:
+            self.assertEqual(result.size, (info["width"], info["height"]))
+            self.assertEqual(result.getchannel("A").getextrema(), (128, 128))
 
     def test_flat_panels_and_text_retain_resolution_when_they_fit(self):
         for size in ((1076, 1012), (2044, 862)):
@@ -384,7 +432,7 @@ class DirectImagesTests(unittest.TestCase):
                         Image.Image, "save", autospec=True, side_effect=save) as encoder:
                     payload, dimensions, passes = compress(item, limit)
                     self.assertEqual(encoder.call_count, passes)
-                    self.assertIn(passes, (1, 2))
+                    self.assertIn(passes, (1, 2, 3))
                     self.assertLessEqual(len(payload), limit)
                     with Image.open(BytesIO(payload)) as result:
                         self.assertEqual(result.format, "WEBP")
