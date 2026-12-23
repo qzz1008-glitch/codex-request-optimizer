@@ -136,15 +136,26 @@ def verify_mode(release, directory, mode):
             available = updates.check()
             assert available["state"] == "available" and available["asset"]["name"] == ASSET
             assert available["asset"]["sha256"] == checksum
-            assert updates.install()["state"] == "upgrading"
-        wait_for(lambda: updates.status()["state"] == "complete", seconds=120)
-        result = json.loads((data / "upgrade-result.json").read_text(encoding="utf8"))
+            job = updates.install()
+            assert job["state"] == "upgrading"
+
+        # A successful install clears the settings job. Wait for this install's
+        # final journal, not the cached job or the earlier fresh install.
+        def finished_install():
+            result = json.loads((data / "upgrade-result.json").read_text(encoding="utf8"))
+            if result.get("started", 0) >= job["upgrade_started"] and result.get("finished"):
+                return result
+
+        result = wait_for(finished_install, seconds=120)
+        assert result["state"] == "complete", result.get("error")
+        assert result["version"] == VERSION
+        assert updates.status()["state"] == "idle"
         assert result.get("downloaded_launcher") == "updated", result.get("downloaded_launcher")
         assert sha256_file(initial) == checksum
         assert sha256_file(artifact) == original_checksum
         assert old_window.wait(timeout=30) == 0 and not process_alive(old_pid)
         after = local_json(port, "/api/status")
-        assert after["worker_id"] != old
+        assert after["worker_id"] == result["worker_id"] != old
         assert after["version"] == VERSION
         profile = json.loads(profile_path.read_text())
         assert profile["mode"] == mode
