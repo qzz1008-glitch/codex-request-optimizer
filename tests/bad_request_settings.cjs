@@ -176,7 +176,7 @@ async function run(){
   assert.equal(await imageHint.innerText(),'使用 WebP 对图片进行无损压缩。');
   assert.equal(await imageHint.locator('strong').textContent(),'WebP');
   assert.equal(await page.locator('#webp-details-dialog').count(),0);
-  assert.equal(await settings.locator('#image-lossy-hint').innerText(),'通过舍弃部分图像信息来减小文件体积。');
+  assert.equal(await settings.locator('#image-lossy-hint').innerText(),'通过舍弃部分图像信息来减小图像大小。');
   assert(await images.isChecked());
   assert.equal(await webpLevel.innerText(),'3级');
   await webpLevel.click();
@@ -239,7 +239,7 @@ async function run(){
   assert.equal(await hint.locator('strong').textContent(),'zstd');
   assert.equal(await imageHint.textContent(),'Use WebP for lossless image compression.');
   assert.equal(await imageHint.locator('strong').textContent(),'WebP');
-  assert.equal(await settings.locator('#image-lossy-hint').textContent(),'Reduces file size by discarding some image data.');
+  assert.equal(await settings.locator('#image-lossy-hint').textContent(),'Reduces image size by discarding some image data.');
   await page.evaluate(()=>uiI18n.setLanguage('zh',{persist:false}));
   assert.equal(await page.evaluate(()=>readSettingsDraft().zstd_enabled),true);
   await go('request-protection');
