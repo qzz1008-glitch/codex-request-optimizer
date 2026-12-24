@@ -1365,14 +1365,30 @@ function sessionTokenLimit(model) {
   const {configured,defaults,fallback,model:current}=sessionContext;
   return configured??defaults[model||current]??(!model||model===current?fallback:null);
 }
+function sessionTokenRing(withProgress) {
+  const ring=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  ring.setAttribute("viewBox","0 0 12 12");
+  ring.setAttribute("aria-hidden","true");
+  const track=document.createElementNS(ring.namespaceURI,"circle");
+  track.setAttribute("cx","6");track.setAttribute("cy","6");track.setAttribute("r","5");
+  ring.append(track);
+  if(withProgress) {
+    const arc=track.cloneNode();
+    arc.setAttribute("pathLength","100");
+    arc.setAttribute("transform","rotate(-90 6 6)");
+    ring.append(arc);
+  }
+  return ring;
+}
 function sessionUsageBar(kind,value,limit,estimated=false) {
   const tokens=kind==="token",bar=el("span","session-meter session-"+kind);
+  if(tokens)bar.append(sessionTokenRing(true));
   const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
   const format=n=>nf.format(tokens?n:n/1000);
   const current=known?(tokens&&estimated?"≈":"")+format(value):"—";
   const maximum=hasLimit?format(limit):"—";
   if(known&&hasLimit) {
-    bar.style.setProperty("--session-fill",Math.min(100,value/limit*100)+"%");
+    bar.style.setProperty("--session-fill",Math.min(100,value/limit*100));
     if(value>limit)bar.classList.add("over-limit");
   }
   Object.assign(bar.dataset,{label:tokens?"Token":t("请求"),current,maximum,unit:tokens?"":"kB"});
@@ -1387,6 +1403,7 @@ function sessionMeterHint(node) {
   const meters=Array.from(node.children,bar=>{
     const {label,current,maximum,unit}=bar.dataset;
     const row=table.insertRow(),icon=el("span",bar.className);
+    if(bar.classList.contains("session-token"))icon.append(sessionTokenRing(false));
     row.insertCell().append(icon);
     row.append(el("th","",label));
     row.insertCell().textContent=current;
@@ -1408,7 +1425,7 @@ function sessionMeterHint(node) {
       const x=center-origin.left,y=(above?rect.top-2:rect.bottom+2)-origin.top;
       const endX=target.left-origin.left-4,endY=target.top+target.height/2-origin.top;
       path.setAttribute("d",`M ${x} ${y} V ${endY+(above?6:-6)} Q ${x} ${endY} ${x+6} ${endY} H ${endX}`);
-      path.setAttribute("stroke",getComputedStyle(icon).backgroundColor);
+      path.setAttribute("stroke",getComputedStyle(icon).color);
       guides.append(path);
     }
   }

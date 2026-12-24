@@ -267,7 +267,10 @@ async function checkSessionMeters(page){
     const list=$('session-list'),row=id=>list.querySelector('[data-session="thread:'+id+'"]');
     const meter=(id,key)=>row(id).querySelector('.session-'+key);
     const hint=id=>meter(id,'meters').dataset.hint;
-    const fill=(id,key)=>meter(id,key).style.getPropertyValue('--session-fill');
+    const fill=(id,key)=>{
+      const value=meter(id,key).style.getPropertyValue('--session-fill');
+      return value===''?null:Number(value);
+    };
     const session=(id,model,input_tokens,wire_bytes)=>({thread_id:id,title:'Session '+id,packet_count:1,updated_at:100,
       origin:{address:'10.170.22.176'},latest_packet:{id,created:100,wire_bytes},
       token_window:{state:'available',input_tokens,model}});
@@ -278,7 +281,7 @@ async function checkSessionMeters(page){
     Object.assign(sessionSummaries[1].token_window,{estimated:true,source:'codex_estimate'});
     Object.assign(state.status,{packet_size_protection_enabled:false,budget_bytes:100000});
     await loadSessionContext();
-    check(fill('regular','token')==='50%'&&fill('other-model','token')==='25%','Use each model window, not the compact threshold');
+    check(fill('regular','token')===50&&fill('other-model','token')===25,'Use each model window, not the compact threshold');
     check(!list.querySelector('.session-size'),'No size meter while protection is disabled');
     const checkAddress=()=>{
       for(const id of ['regular','other-model']){
@@ -291,9 +294,21 @@ async function checkSessionMeters(page){
     checkAddress();
     const singleHeight=row('regular').offsetHeight;
     const ringRect=()=>meter('regular','token').getBoundingClientRect();
-    const singleRing=ringRect(),ringStyle=getComputedStyle(meter('regular','token'));
-    check(singleRing.width===12&&singleRing.height===12&&ringStyle.maskImage.includes('radial-gradient'),'Compact token ring');
-    check(ringStyle.backgroundImage.includes('conic-gradient')&&ringStyle.backgroundImage.includes('50%'),'Token arc follows input usage');
+    const singleRing=ringRect(),arc=meter('regular','token').querySelector('circle+circle');
+    const arcStyle=getComputedStyle(arc);
+    const onArc=fraction=>{
+      const angle=fraction*2*Math.PI;
+      return arc.isPointInStroke(new DOMPoint(6+5*Math.cos(angle),6+5*Math.sin(angle)));
+    };
+    check(singleRing.width===12&&singleRing.height===12&&arcStyle.strokeWidth==='2px'&&arcStyle.strokeLinecap==='round',
+      'Use a compact vector ring with rounded stroke ends');
+    check(onArc(.49)&&!onArc(.51),'Rounded caps must not extend a half-full ring beyond the midpoint');
+    sessionSummaries[0].token_window.input_tokens=250000;renderSessions();
+    check([4.1,5,5.9].every(radius=>arc.isPointInStroke(new DOMPoint(6+radius,6))),'A full ring must close across its entire stroke');
+    sessionSummaries[0].token_window.input_tokens=125000;renderSessions();
+    for(const id of ['zero','missing']){
+      check(getComputedStyle(meter(id,'token').querySelector('circle+circle')).opacity==='0','No residual dot on an empty ring');
+    }
     check(hint('other-model').includes('≈')&&!hint('regular').includes('\n'),'Show only token details on hover');
     state.status.packet_size_protection_enabled=true;renderSessions();
     checkAddress();
@@ -303,7 +318,7 @@ async function checkSessionMeters(page){
     list.style.removeProperty('max-height');
     check(row('regular').offsetHeight===singleHeight,'The size bar must fit on the same line as the ring');
     check(!meter('regular','meters').textContent&&hint('regular').split('\n').length===2,'Show both values only on hover');
-    check(fill('regular','size')==='80%'&&fill('other-model','size')==='100%','Use the configured byte limit and clamp the fill');
+    check(fill('regular','size')===80&&fill('other-model','size')===100,'Use the configured byte limit and clamp the fill');
     const bar=meter('regular','size'),rect=bar.getBoundingClientRect(),ring=ringRect();
     check(ring.width===singleRing.width&&ring.x===singleRing.x&&ring.right<rect.left,'Keep ring on the left');
     check(rect.width===42,'Keep the packet size bar at 42px');
@@ -325,13 +340,13 @@ async function checkSessionMeters(page){
     check(hint('other-model').includes('120 / 100 kB'),'Keep the actual size in decimal kB when over budget');
     check(meter('other-model','size').classList.contains('over-limit'),'Distinguish over-budget requests');
     for(const key of ['token','size']){
-      check(fill('zero',key)==='0%'&&!fill('missing',key)&&hint('missing').includes('—'),'Distinguish unknown and zero');
+      check(fill('zero',key)===0&&fill('missing',key)===null&&hint('missing').includes('—'),'Distinguish unknown and zero');
     }
     state.status.budget_bytes=200000;renderSessions();
-    check(fill('regular','size')==='40%','Budget changes without a new request');
+    check(fill('regular','size')===40,'Budget changes without a new request');
     setSessionContext({...config,context_tokens:200000});
-    check(fill('other-model','token')==='62.5%'&&fill('regular','token')==='62.5%','Override model defaults when configured');
-    check(getComputedStyle(meter('regular','token')).backgroundImage.includes('62.5%'),'Reused token ring reflects window changes');
+    check(fill('other-model','token')===62.5&&fill('regular','token')===62.5,'Override model defaults when configured');
+    check(arc.isConnected&&onArc(.615)&&!onArc(.635),'Reused token ring reflects window changes');
     for(const el of list.querySelectorAll('.session-meter,.session-updated,.session-origin')){
       check(el.scrollWidth<=el.clientWidth+1,'Clipped session metric '+el.className);
     }
@@ -353,7 +368,7 @@ async function checkSessionMeters(page){
         const start=point(0),end=point(path.getTotalLength());
         return Math.abs(start.x-source.left-source.width/2)<1&&Math.abs(start.y-(above?source.top-2:source.bottom+2))<1
           &&Math.abs(end.x-target.left+4)<1&&Math.abs(end.y-target.top-target.height/2)<1
-          &&getComputedStyle(path).stroke===getComputedStyle(icon).backgroundColor;
+          &&getComputedStyle(path).stroke===getComputedStyle(icon).color;
       });
       return {side:popup.dataset.side,connected:connected&&paths.length===meters.length};
     });
@@ -384,8 +399,8 @@ async function checkSessionMeters(page){
       rows:[...table.rows].map(row=>[...row.cells].slice(1).map(c=>c.textContent)),
       aligned:[2,3,4].every(i=>Math.abs(textBounds(token.cells[i]).right-textBounds(size.cells[i]).right)<1),
       compact:[token,size].every(row=>textBounds(row.cells[4]).left-textBounds(row.cells[3]).right<=12),
-      ring:rect(ring).width===rect(ring).height&&getComputedStyle(ring).maskImage.includes('radial-gradient'),
-      bar:rect(bar).width>rect(bar).height&&getComputedStyle(ring).backgroundColor!==getComputedStyle(bar).backgroundColor
+      ring:rect(ring).width===rect(ring).height&&getComputedStyle(ring.querySelector('circle')).stroke===getComputedStyle(ring).color,
+      bar:rect(bar).width>rect(bar).height&&getComputedStyle(ring).color!==getComputedStyle(bar).backgroundColor
     };
   });
   assert.deepEqual(result,{rows:[['Token','125,000','/','1,000,000'],['请求','80.5','/','1,000 kB']],aligned:true,compact:true,ring:true,bar:true});
