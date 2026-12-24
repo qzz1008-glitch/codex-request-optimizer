@@ -860,7 +860,12 @@ function reconcileNodes(root,content) {
       }
       if(current.nodeType===Node.ELEMENT_NODE) {
         for(const attribute of Array.from(current.attributes))if(!next.hasAttribute(attribute.name))current.removeAttribute(attribute.name);
-        for(const attribute of next.attributes)if(current.getAttribute(attribute.name)!==attribute.value)current.setAttribute(attribute.name,attribute.value);
+        for(const {name,value} of next.attributes) {
+          if(current.getAttribute(name)===value)continue;
+          // Keep app-generated styles on the CSSOM path. The desktop CSP blocks inline style attributes.
+          if(name==="style")current.style.cssText=next.style.cssText;
+          else current.setAttribute(name,value);
+        }
         current.onclick=next.onclick;current.onpointerdown=next.onpointerdown;
         reconcileNodes(current,next);
       } else if(current.nodeValue!==next.nodeValue)current.nodeValue=next.nodeValue;

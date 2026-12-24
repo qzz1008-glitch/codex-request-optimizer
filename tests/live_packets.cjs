@@ -309,6 +309,15 @@ async function checkSessionMeters(page){
     check(rect.width===42,'Keep the packet size bar at 42px');
     check(rect.height===4&&Math.abs(ring.y+ring.height/2-rect.y-rect.height/2)<1,'Center size bar with token ring');
     check(Math.abs(parseFloat(getComputedStyle(bar,'::before').width)-rect.width*.8)<1,'Size bar follows budget');
+    // A new packet often arrives before the relay knows its wire size. Reuse the row throughout.
+    for(const [wireBytes,shown,ratio] of [[null,'—',0],[72917,'72.917',.72917],[84040,'84.04',.8404],[80000,'80',.8]]){
+      sessionSummaries[0].latest_packet.wire_bytes=wireBytes;
+      renderSessions();
+      check(meter('regular','size')===bar,'Update the existing meter in place');
+      const width=parseFloat(getComputedStyle(bar,'::before').width);
+      check(hint('regular').includes(shown+' / 100 kB')&&Math.abs(width-rect.width*ratio)<.1,
+        'Rendered fill must match the latest request size in the tooltip: '+shown);
+    }
     check(hint('other-model').includes('120 / 100 kB'),'Keep the actual size in decimal kB when over budget');
     check(meter('other-model','size').classList.contains('over-limit'),'Distinguish over-budget requests');
     for(const key of ['token','size']){
@@ -318,6 +327,7 @@ async function checkSessionMeters(page){
     check(fill('regular','size')==='40%','Budget changes without a new request');
     setSessionContext({...config,context_tokens:200000});
     check(fill('other-model','token')==='62.5%'&&fill('regular','token')==='62.5%','Override model defaults when configured');
+    check(getComputedStyle(meter('regular','token')).backgroundImage.includes('62.5%'),'Reused token ring reflects window changes');
     for(const el of list.querySelectorAll('.session-meter,.session-updated,.session-origin')){
       check(el.scrollWidth<=el.clientWidth+1,'Clipped session metric '+el.className);
     }
@@ -355,12 +365,18 @@ async function run(browser){
   const page=await browser.newPage({viewport:{width:1280,height:760}}),errors=[];
   page.setDefaultTimeout(4000);
   page.on('pageerror',error=>errors.push(error.message));
-  const html=read('index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,'');
-  await page.route('**/*',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:html}):route.abort());
+  // Match the desktop page's same-origin stylesheet policy, including on subsequent renders.
+  const html=read('index.html').replace(/^.*\/sharing\.(?:js|css)".*$/gm,'');
+  const app=read('app.js').replace('initializePage().catch(fail);','clearInterval(pollTimer);');
+  await page.route('**/*',route=>{
+    const file=new URL(route.request().url()).pathname.slice(1);
+    if(route.request().isNavigationRequest())return route.fulfill({contentType:'text/html',body:html,
+      headers:{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'"}});
+    if(file==='style.css')return route.fulfill({contentType:'text/css',body:read(file)});
+    if(file==='app.js'||file==='i18n.js')return route.fulfill({contentType:'application/javascript',body:file==='app.js'?app:read(file)});
+    return route.abort();
+  });
   await page.goto('http://live.test/');
-  await page.addStyleTag({content:read('style.css')});
-  await page.addScriptTag({content:read('i18n.js')});
-  await page.addScriptTag({content:read('app.js').replace('initializePage().catch(fail);','clearInterval(pollTimer);')});
   await page.evaluate(()=>{
     document.body.dataset.desktopStartup='service';
     renderSessions();
