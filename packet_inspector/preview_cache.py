@@ -96,10 +96,17 @@ class PreviewCache:
         with closing(sqlite3.connect(self.path, timeout=0.1)) as db:
             if db.execute("PRAGMA user_version").fetchone()[0] < self.SCHEMA:
                 return set()
-            params = ",".join("?" for _ in keys)
-            return {row[0] for row in db.execute(
-                f"""SELECT e.key FROM encodings e JOIN pairs p ON e.pair=p.id
-                    WHERE e.key IN ({params}) AND p.owner=?""", (*keys, self.owner))}
+            # Some SQLite builds allow fewer parameters than a full hot set.
+            batch_size = db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 1  # reserve owner
+            keys = tuple(keys)
+            retained = set()
+            for start in range(0, len(keys), batch_size):
+                batch = keys[start:start + batch_size]
+                params = ",".join("?" for _ in batch)
+                retained.update(row[0] for row in db.execute(
+                    f"""SELECT e.key FROM encodings e JOIN pairs p ON e.pair=p.id
+                        WHERE e.key IN ({params}) AND p.owner=?""", (*batch, self.owner)))
+            return retained
 
     def read(self, pair, side):
         field = {"before": "original", "after": "processed"}[side]

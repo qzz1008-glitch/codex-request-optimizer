@@ -29,8 +29,8 @@ def _inline_parts(value, path):
 
 class DirectImages:
     """Bounded hot copies of request-backed WebP results."""
-    MAX_BYTES = 32 * 1024 * 1024
-    MAX_ENTRIES = 256
+    MAX_BYTES = 128 * 1024 * 1024
+    MAX_ENTRIES = 1024
 
     def __init__(self, comparisons=None):
         self.comparisons = comparisons

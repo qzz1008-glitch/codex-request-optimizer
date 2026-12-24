@@ -183,6 +183,37 @@ class ImagePreviewTests(unittest.TestCase):
             self.assertFalse(new.get("cached"))
             self.assertEqual(encoder.call_count, 2)
 
+    def test_full_hot_set_keeps_recent_entries_and_checks_all_batches_on_cleanup(self):
+        pairs = self.backend.image_comparisons
+        direct = DirectImages(pairs)
+        keys = [(i.to_bytes(4, "big"), 50000, 3) for i in range(1024)]
+        # One shared placeholder exercises size accounting without allocating 128 MiB.
+        with patch.object(direct, "_compress", return_value=(" " * (128 * 1024), {}, None)):
+            for key in keys:
+                direct._encode("", key, None)
+            self.assertEqual(len(direct.cache), 1024)
+            self.assertEqual(direct.size, 128 * 1024 * 1024)
+            self.assertTrue(direct._encode("", keys[0], None)[1])
+        self.record_webp(direct)
+        self.assertEqual(len(direct.cache), 1024)
+        self.assertIn(keys[0], direct.cache)
+        self.assertNotIn(keys[1], direct.cache)
+
+        connect = sqlite3.connect
+
+        def limited(*args, **kwargs):
+            db = connect(*args, **kwargs)
+            db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+            return db
+
+        # The only recorded result is at the end, beyond the first query.
+        with patch("packet_inspector.preview_cache.sqlite3.connect", side_effect=limited):
+            direct.maintenance()
+        self.assertEqual(len(direct.cache), 1)
+        with patch.object(pairs.disk, "encoding", side_effect=AssertionError("expected memory hit")):
+            _, _, hit = self.record_webp(direct)
+        self.assertTrue(hit["cached"])
+
     def test_unrecorded_webp_expires_on_next_sweep_without_creating_files(self):
         pairs = self.backend.image_comparisons
         raw = json.dumps({"input": [{"type": "input_image", "image_url": self.uri(self.image)}]}).encode()
