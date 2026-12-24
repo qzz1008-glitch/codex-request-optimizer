@@ -82,7 +82,7 @@ async function run(){
  async function clickPoint(key,n,mechanism){
    await page.click('#view-trends');
    await checkTrendLayout();
-   assert.deepEqual(await footer.allTextContents(),['保护次数 1,234','平均上下文 146,790 Token']);
+   assert.deepEqual(await footer.allTextContents(),['保护次数 1,234','平均上下文窗口 146,790 Token']);
    const legend=page.locator('#trend-event-'+mechanism),slider=page.locator('#trend-range-slider');
    await legend.click();
    const box=await slider.boundingBox(),thumb=await slider.evaluate(el=>parseFloat(el.style.getPropertyValue('--trend-thumb-width')));
@@ -146,7 +146,7 @@ async function run(){
    setWorkspaceView('trends');
  });
  await checkTrendLayout();
- assert.deepEqual(await footer.allTextContents(),['Protection triggers 0','Average context — Token']);
+ assert.deepEqual(await footer.allTextContents(),['Protection triggers 0','Avg. context window — Token']);
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({navigation:'passed'}));
 }

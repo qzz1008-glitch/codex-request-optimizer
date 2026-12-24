@@ -693,7 +693,7 @@ const uiI18n = (() => {
     "记录时间范围":"Record time range",
     "触发保护":"Protection triggers",
     "保护次数":"Protection triggers",
-    "平均上下文":"Average context",
+    "平均上下文窗口":"Avg. context window",
     "个":"requests",
     "次":"times",
     "打开主窗口":"Open main window",
