@@ -102,6 +102,26 @@ class SessionSummaryTests(unittest.TestCase):
         self.assertEqual(rows[0]["token_window"]["used_tokens"], 40500)
         self.assertNotIn("window_tokens", rows[0]["token_window"])
 
+    def test_sidebar_uses_the_protected_size_and_the_model_that_reported_the_input(self):
+        generation = {"path": "/v1/responses", "status": 200, "state": "complete"}
+        prior = {**generation, "model": "first", "upstream_usage": {
+            "input_tokens": 700, "output_tokens": 2, "total_tokens": 702}}
+        newest = {**generation, "model": "second", "state": "streaming", "overflow_compaction_calls": 1,
+                  "overflow_original_wire_bytes": 1030000, "outbound_wire_bytes": 560000}
+        with closing(sqlite3.connect(self.capture / "packets.sqlite")) as db:
+            db.executemany("UPDATE packet_summaries SET meta=? WHERE id=?",
+                           [(json.dumps(prior), "a"), (json.dumps(newest), "b")])
+            db.commit()
+            row = self.reader.read(self.capture)["sessions"][0]
+            self.assertEqual(row["latest_packet"]["wire_bytes"], 1030000)
+            self.assertEqual((row["token_window"]["model"], row["token_window"]["input_tokens"]), ("first", 700))
+            newest["request_token_estimate"] = {"state": "available", "source": "codex_estimate",
+                                                "estimated": True, "input_tokens": 720}
+            db.execute("UPDATE packet_summaries SET meta=? WHERE id='b'", (json.dumps(newest),))
+            db.commit()
+        window = self.reader.read(self.capture)["sessions"][0]["token_window"]
+        self.assertEqual((window["model"], window["input_tokens"]), ("second", 720))
+
     def test_unknown_session_does_not_use_uncompressed_bytes_as_upload_size(self):
         row = next(r for r in self.reader.read(self.capture)["sessions"] if not r["thread_id"])
         self.assertIsNone(row["latest_packet"]["wire_bytes"])
@@ -388,16 +408,21 @@ class SessionSummaryTests(unittest.TestCase):
         for at, thread in enumerate((older, THREAD), start=100):
             meta, content = inspect_request(body, {"x-codex-thread-id": thread}, "/responses")
             if thread == older:
-                meta.update(source="live", ssh_connection_key=route)
+                meta.update(source="live", ssh_connection_key=route, model="prior")
             with patch("packet_inspector.storage.time.time", return_value=at):
                 packet = store.add({**meta, "method": "POST", "path": "/responses"}, content)
             if thread == older:
                 older_packet = packet
+                store.update(packet, state="complete", status=200, outbound_wire_bytes=2048,
+                             upstream_usage={"input_tokens": 280, "output_tokens": 3, "total_tokens": 283})
         with patch("packet_inspector.session_summary.MAX_SESSIONS", 1), \
              patch.object(self.reader, "ssh_origins", return_value={route: origin}) as resolve:
             sessions = self.reader.read(capture)["sessions"]
         resolve.assert_called_once_with({route})
         self.assertEqual(sessions[1]["origin"], origin)
+        self.assertEqual(sessions[1]["latest_packet"]["wire_bytes"], 2048)
+        self.assertEqual(sessions[1]["token_window"]["input_tokens"], 280)
+        self.assertEqual(sessions[1]["token_window"]["model"], "prior")
         self.assertEqual([(row["thread_id"], row.get("title_source")) for row in sessions],
                          [(THREAD, None), (older, "input")])
         self.assertEqual(sessions[1]["title"], "First request")

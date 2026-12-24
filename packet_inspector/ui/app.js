@@ -670,6 +670,7 @@ let requestBodyCache=null, requestBodyExportUrl="", requestBodySequence=0;
 let treeQueryTimer=null,requestBodyView=null,requestBodyHighlight=null;
 let requestBodyTextMode=true;
 let contextSettings = null;
+let sessionContext = null;
 const contextCustomValues = new Map();
 const statusPollInterval = 2000;
 let settingsEditing = false, settingsSaving = false, settingsOpening = null, settingsRevision = 0;
@@ -1333,6 +1334,38 @@ function prepareSessionMotion(list,items,fragment) {
     }
   };
 }
+function setSessionContext(data) {
+  const defaults=Object.fromEntries((data.model_defaults||[]).map(row=>[row.model,row.context_tokens]));
+  sessionContext={configured:data.context_tokens,model:data.model,fallback:data.default_context_tokens,defaults};
+  renderSessions();
+}
+async function loadSessionContext() {
+  // Share one settings snapshot across the list. A later settings read or save wins.
+  let data;
+  try {
+    data=await api("/api/context-settings",undefined,AbortSignal.timeout(5000));
+  } catch { return; } // Keep the recorded values visible without guessing the window size.
+  if(!sessionContext)setSessionContext(data);
+}
+function sessionTokenLimit(model) {
+  if(!sessionContext)return null;
+  const {configured,defaults,fallback,model:current}=sessionContext;
+  return configured??defaults[model||current]??(!model||model===current?fallback:null);
+}
+function sessionUsageBar(kind,value,limit,estimated=false) {
+  const tokens=kind==="token",bar=el("span","session-meter session-"+kind);
+  const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
+  const formatted=known?(tokens?(estimated?"≈":"")+nf.format(value):compact(value)):"—";
+  bar.append(el("span","",tokens?"Token":t("包大小")),el("span","",formatted));
+  const label=t(tokens?(estimated?"输入 Token（估算）":"输入 Token"):"转发请求");
+  const maximum=hasLimit?(tokens?nf.format(limit):bytes(limit)):"—";
+  bar.dataset.hint=label+"  "+(known&&!tokens?bytes(value):formatted)+" / "+maximum;
+  if(known&&hasLimit) {
+    bar.style.setProperty("--session-fill",Math.min(100,value/limit*100)+"%");
+    if(value>limit)bar.classList.add("over-limit");
+  }
+  return bar;
+}
 function renderSessions() {
   const list=$("session-list");
   if(!state.status&&!document.body.dataset.desktopStartup)return;
@@ -1342,7 +1375,8 @@ function renderSessions() {
   const ids=groups.map(group=>group.thread_id),selected=state.filters.thread;
   ids.sort((a,b)=>(summaries.get(b)?.updated_at||0)-(summaries.get(a)?.updated_at||0));
   const query=$("session-search").value.trim().toLowerCase();
-  const signature=JSON.stringify([ids,selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query]);
+  const protection=state.status?.packet_size_protection_enabled===true,budget=state.status?.budget_bytes;
+  const signature=JSON.stringify([ids,selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query,sessionContext,protection,budget]);
   if(signature===state.sessionVersion)return;
   state.sessionVersion=signature;
   const items=Array.from(list.querySelectorAll(".session-item"));
@@ -1383,9 +1417,11 @@ function renderSessions() {
     const updated=Number.isFinite(data.updated_at)?new Date(data.updated_at*1000):null;
     const meta=el("div","session-meta");
     if(!otherGroup) {
-      const tokens=data.token_window, input=sortInputTokens(tokens);
-      const tokenText=input===null?"—":(tokens.estimated?"≈ ":"")+nf.format(input);
-      meta.append(el("span","session-token","Token "+tokenText));
+      const tokens=data.token_window,meters=el("span","session-meters");
+      meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(tokens?.model),tokens?.estimated));
+      if(protection)meters.append(sessionUsageBar("size",data.latest_packet?.wire_bytes,budget));
+      item.setAttribute("aria-description",Array.from(meters.children,bar=>bar.dataset.hint).join("\n"));
+      meta.append(meters);
       if(origin)meta.append(el("span","session-origin has-address",origin));
     }
     meta.append(el("span","session-updated",updated?dateFormat.format(updated)+" "+clockFormat.format(updated):"—"));
@@ -2740,6 +2776,7 @@ function syncContextControls() {
 }
 function fillContextSettings(data,initialize=false) {
   contextSettings=data;
+  if(initialize)setSessionContext(data);
   const maximum=data.max_context_tokens/1000;
   for(const [key,value] of [["context",data.context_tokens],["compact",data.compact_tokens]]) {
     const input=$(key+"-tokens");
@@ -2949,6 +2986,7 @@ async function saveSettings() {
   if(contextChanged)steps.push(async()=>{
     const values=Object.fromEntries(["context_tokens","compact_tokens"].map(key=>[key,draft[key]===null?null:Math.round(Number(draft[key])*1000)]));
     contextSettings=await api("/api/context-settings",values);
+    setSessionContext(contextSettings);
     restartNotices.adopt(contextSettings.restart_notice);
     settingsBaseline.context_tokens=draft.context_tokens;settingsBaseline.compact_tokens=draft.compact_tokens;
   });
@@ -6483,6 +6521,7 @@ async function initializePage() {
       renderSessions();
     }
     await Promise.all([refreshStatus(true),refreshFilters()]);
+    void loadSessionContext();
     refreshUpdateNotice();
     if(workspaceView==="trends")void tokenTrendView.refresh();
     await refreshSessionSummaries();

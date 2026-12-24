@@ -804,6 +804,7 @@ const uiI18n = (() => {
     "压缩后":"After",
     "原始请求":"Original request",
     "转发请求":"Forwarded request",
+    "包大小":"Size",
     "压缩前的原始请求正文大小":"Original request body size before compression",
     "压缩详情":"Compression details",
     "已提示原生压缩":"Native compaction prompted",

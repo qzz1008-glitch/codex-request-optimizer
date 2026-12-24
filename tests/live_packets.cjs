@@ -256,6 +256,51 @@ async function checkSessionMotion(page) {
       $('session-list').querySelector('.session-row').getAnimations().length];
   }),[1,false,0],'Reduced motion must skip exits and moves');
 }
+async function checkSessionMeters(page){
+  await page.setViewportSize({width:1200,height:720});
+  await page.evaluate(async()=>{
+    const check=(ok,message)=>{if(!ok)throw Error(message);};
+    const config={model:'main',default_context_tokens:250000,compact_tokens:90000,
+      model_defaults:[{model:'large',context_tokens:500000}]};
+    $('session-search').value='';sessionContext=null;
+    api=async path=>{check(path==='/api/context-settings','Unexpected session lookup');return config;};
+    const list=$('session-list'),row=id=>list.querySelector('[data-session="thread:'+id+'"]');
+    const meter=(id,key)=>row(id).querySelector('.session-'+key);
+    const fill=(id,key)=>meter(id,key).style.getPropertyValue('--session-fill');
+    const session=(id,model,input_tokens,wire_bytes)=>({thread_id:id,title:'Session '+id,packet_count:1,updated_at:100,
+      origin:{address:'10.170.22.176'},latest_packet:{id,created:100,wire_bytes},
+      token_window:{state:'available',input_tokens,model}});
+    sessionSummaries=[session('regular',undefined,125000,80000),session('other-model','large',125000,120000),
+      session('missing','unknown',null,null),session('zero','main',0,0)];
+    state.sessions=sessionSummaries.map(r=>r.thread_id);
+    Object.assign(sessionSummaries[1].token_window,{estimated:true,source:'codex_estimate'});
+    Object.assign(state.status,{packet_size_protection_enabled:false,budget_bytes:100000});
+    await loadSessionContext();
+    check(fill('regular','token')==='50%'&&fill('other-model','token')==='25%','Use each model window, not the compact threshold');
+    check(!list.querySelector('.session-size'),'No size meter while protection is disabled');
+    check(meter('other-model','token').textContent.includes('≈'),'Keep the estimate indicator');
+    state.status.packet_size_protection_enabled=true;renderSessions();
+    check(fill('regular','size')==='80%'&&fill('other-model','size')==='100%','Use the configured byte limit and clamp the fill');
+    for(const [key,ratio] of [['token',.5],['size',.8]]){
+      const bar=meter('regular',key),width=parseFloat(getComputedStyle(bar,'::before').width);
+      check(Math.abs(width-bar.clientWidth*ratio)<1,'Rendered width for '+key);
+    }
+    check(meter('other-model','size').dataset.hint.includes('120,000 B / 100,000 B'),'Keep the actual size when over budget');
+    check(meter('other-model','size').classList.contains('over-limit'),'Distinguish over-budget requests');
+    for(const key of ['token','size']){
+      check(fill('zero',key)==='0%'&&!fill('missing',key)&&meter('missing',key).textContent.includes('—'),'Distinguish unknown and zero');
+    }
+    state.status.budget_bytes=200000;renderSessions();
+    check(fill('regular','size')==='40%','Budget changes without a new request');
+    setSessionContext({...config,context_tokens:200000});
+    check(fill('other-model','token')==='62.5%'&&fill('regular','token')==='62.5%','Override model defaults when configured');
+    for(const el of list.querySelectorAll('.session-meter,.session-updated,.session-origin')){
+      check(el.scrollWidth<=el.clientWidth+1,'Clipped session metric '+el.className);
+    }
+    state.status.packet_size_protection_enabled=false;renderSessions();
+    check(!list.querySelector('.session-size')&&list.querySelectorAll('.session-token').length===4,'Switch back to token only');
+  });
+}
 async function run(browser){
   const page=await browser.newPage({viewport:{width:1280,height:760}}),errors=[];
   page.setDefaultTimeout(4000);
@@ -364,6 +409,7 @@ async function run(browser){
   assert.equal(await first.getAttribute('data-session'),'thread:s24');
   await checkPacketMotion(page);
   await checkSessionMotion(page);
+  await checkSessionMeters(page);
   assert.deepEqual(await page.evaluate(()=>data.errors),[]);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({livePackets:'passed'}));

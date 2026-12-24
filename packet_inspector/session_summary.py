@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import zlib
 
+from .analyzer import compressed_packet_size
 from .request_context import (AUTOMATED_REQUEST_KINDS, INDEX_TASK_PREFIX, input_title_from_labels,
                               is_conversation_generation, last_user_text, request_session_context,
                               session_id, temporary_kind_from_metadata, temporary_request_kind)
@@ -172,6 +173,10 @@ def _latest_session_packet(db, thread):
     return _packet_summary(thread, row) if row else None
 
 
+def _sidebar_packet(packet):
+    return {"id": packet["id"], "created": packet["created"], "wire_bytes": compressed_packet_size(packet)}
+
+
 def _captured_connection_scope(packet):
     return connection_scope(packet) if packet and packet.get("source") == "live" else None
 
@@ -215,12 +220,20 @@ def _has_input_tokens(window):
             and (not window.get("estimated") or window.get("source") == "codex_estimate"))
 
 
+def _with_token_model(packet, window):
+    # The last known input usage can predate a model switch in this session.
+    model = packet.get("model") if packet else None
+    if _has_input_tokens(window) and isinstance(model, str) and model.strip():
+        return {**window, "model": model.strip()}
+    return window
+
+
 def _previous_token_window(db, latest, last_native):
     next_created = latest["created"]
     for packet in _earlier_model_packets(db, latest):
         window = _captured_token_window(packet)
         if _has_input_tokens(window):
-            return window
+            return _with_token_model(packet, window)
         if window is None and last_native:
             # Keep the original native attribution within the next model request's boundary.
             order, native = last_native
@@ -467,15 +480,13 @@ class SessionSummaries:
                 meta = _latest_session_packet(db, thread)
                 if meta is None:
                     continue
-                size = meta.get("outbound_wire_bytes")
                 scope = _captured_connection_scope(meta)
                 if thread and scope:
                     captured_origins[thread] = scope
                 model_packets[thread] = _latest_model_packet(db, meta)
                 kind = temporary_kind_from_metadata(meta)
                 records.append({"thread_id": thread, "packet_count": count, "updated_at": created,
-                                "title": None, "latest_packet": {"id": meta["id"], "created": meta["created"],
-                                "wire_bytes": size if number(size) and size >= 0 else None},
+                                "title": None, "latest_packet": _sidebar_packet(meta),
                                 **({"parent_thread_id": session_id(meta.get("parent_thread_id"))}
                                    if session_id(meta.get("parent_thread_id")) else {}),
                                 **({"session_kind": kind} if kind else {})})
@@ -491,7 +502,7 @@ class SessionSummaries:
                 if window is None and thread and packet:
                     fallback.append((record, packet))
                 else:
-                    record["token_window"] = window or {"state": "unavailable"}
+                    record["token_window"] = _with_token_model(packet, window) or {"state": "unavailable"}
             ids = {packet["id"] for _, packet in fallback}
             self._token_states = {k: v for k, v in self._token_states.items() if k in ids}
             self._last_native_tokens = {thread: value for thread, value in self._last_native_tokens.items()
@@ -499,7 +510,7 @@ class SessionSummaries:
             # At most eight bounded history reads per refresh, rotating through larger lists.
             for offset in range(min(8, len(fallback))):
                 _, packet = fallback[(self._cursor + offset) % len(fallback)]
-                window = self._native_token_window(path, packet)
+                window = _with_token_model(packet, self._native_token_window(path, packet))
                 self._token_states[packet["id"]] = window
                 thread = packet["thread_id"]
                 order = (packet["created"], packet["id"])
@@ -531,7 +542,16 @@ class SessionSummaries:
             with read_state(path) as db:
                 for record in older:
                     thread = record["thread_id"]
-                    scope = _captured_connection_scope(_latest_session_packet(db, thread))
+                    # Reuse the summary already needed for the origin, without extra history reads.
+                    latest = _latest_session_packet(db, thread)
+                    if not latest:
+                        continue
+                    record["latest_packet"] = _sidebar_packet(latest)
+                    if is_token_request(latest, include_compaction=True):
+                        window = _captured_token_window(latest)
+                        if _has_input_tokens(window):
+                            record["token_window"] = _with_token_model(latest, window)
+                    scope = _captured_connection_scope(latest)
                     if scope:
                         captured_origins[thread] = scope
         records.extend(older)

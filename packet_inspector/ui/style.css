@@ -522,10 +522,24 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-title{font-size:13px;font-weight:600;line-height:1.35}
 .session-title-tooltip{position:fixed;z-index:20;inset:auto;margin:0;width:max-content;max-width:min(440px,calc(100% - 16px));max-height:calc(100dvh - 16px);overflow:auto;padding:8px 11px;white-space:pre-wrap}
 .session-id{min-width:0;overflow-wrap:anywhere;font:calc(11rem / 14)/1.35 Consolas,"Cascadia Mono",monospace;color:var(--muted)}
-.session-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.35em;margin-block-start:2px;overflow:hidden;transition:block-size var(--workspace-switch-time) var(--workspace-switch-easing),margin-block-start var(--workspace-switch-time) var(--workspace-switch-easing),opacity .16s,visibility 0s}
+.session-meta{display:grid;grid-template-columns:minmax(90px,1.2fr) minmax(0,1fr) max-content;align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.5em;margin-block-start:3px;overflow:hidden;transition:block-size var(--workspace-switch-time) var(--workspace-switch-easing),margin-block-start var(--workspace-switch-time) var(--workspace-switch-easing),opacity .16s,visibility 0s}
+.session-meta:has(.session-size){block-size:calc(3em + 2px)}
 .workspace[data-view="trends"] .session-meta{block-size:0;margin-block-start:0;opacity:0;visibility:hidden;transition-delay:0s,0s,0s,var(--workspace-switch-time)}
 @container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-meta{transition:none}}
-.session-token{grid-column:1}
+.session-meters{grid-column:1;display:grid;gap:2px}
+.session-meter{
+  --meter-color:var(--accent);
+  display:flex;align-items:center;justify-content:space-between;gap:2px;block-size:1.5em;padding:0 2px;
+  position:relative;isolation:isolate;overflow:hidden;border-radius:3px;
+  color:var(--ink);background:color-mix(in srgb,var(--muted) 11%,transparent);
+}
+.session-meter::before{
+  content:"";position:absolute;inset:0 auto 0 0;z-index:-1;width:var(--session-fill,0%);
+  background:color-mix(in srgb,var(--meter-color) 28%,transparent);
+}
+.session-size{--meter-color:var(--green)}
+.session-meter.over-limit{--meter-color:var(--danger)}
+.session-meter>span:first-child{font-weight:500}
 .session-origin{grid-column:2;text-align:center}
 .session-origin.has-address{
   --session-origin-bg:var(--surface-info,#e1ebfa);
