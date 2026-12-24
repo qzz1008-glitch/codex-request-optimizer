@@ -4081,18 +4081,12 @@ function requestViewJump(entry,target=null) {
 function prepareRequestChatJump(event) {
   const view=requestBodyView;
   if(requestBodyTextMode||!view||view.id!==state.selected)return;
-  const line=event.target.closest(".json-line,.json-node>summary,.json-closing");
+  const line=event.target.closest(".json-line,.json-node>summary");
   if(!line||line.querySelector(".request-chat-jump"))return;
-  let path=line.closest("[data-json-path]")?.dataset.jsonPath;
-  if(!path)return;
-  // The reply is outside the request. A similarly named field in the body must not link to it.
-  if(view.responseSection?.contains(line)) {
-    const index=view.messages.length-1;
-    line.prepend(requestViewJump(view.messages[index],{index}));
-    return;
-  }
-  if(!/^\/(input|messages)(\/|$)/.test(path))return;
-  if(path.lastIndexOf("/")===0&&typeof view.body[path.slice(1)]!=="string")return;
+  const path=line.closest("[data-json-path]")?.dataset.jsonPath;
+  // Only an input item or a single string input can represent a chat row.
+  const match=path?.match(/^\/(input|messages)(?:\/(\d+))?$/);
+  if(!match||(!match[2]&&typeof view.body[match[1]]!=="string"))return;
   if(!view.chatTargets) {
     // A request can be opened directly in data mode. Reuse the same filtered and paired entries.
     const entries=view.messages??(view.inputEntries=requestTextMessages(view.body,view.sourceSizes));
@@ -4103,15 +4097,8 @@ function prepareRequestChatJump(event) {
       entry.parts?.forEach((part,partIndex)=>view.chatTargets.set(part.path,{entry:part,index,partIndex}));
     });
   }
-  // Prefer a specific tool input/output over the enclosing call, even several levels down.
-  while(path) {
-    const target=view.chatTargets.get(path);
-    if(target) {
-      line.prepend(requestViewJump(target.entry,target));
-      return;
-    }
-    path=path.slice(0,path.lastIndexOf("/"));
-  }
+  const target=view.chatTargets.get(path);
+  if(target)line.prepend(requestViewJump(target.entry,target));
 }
 function renderRequestTextEntry(entry) {
   if(entry.role) {
@@ -4501,6 +4488,7 @@ async function jumpRequestBody(entry,target) {
     const response=jsonValueNode(entry.response,null,false,true,entry.path);
     const text=response.jsonReveal("text");
     text.jsonExpand?.();
+    text.jsonLine.prepend(requestViewJump(entry,{index:view.messages.length-1}));
     section.append(el("h3","",t("本次响应")),response);
     $("json-tree").append(section);
     focusRequestBodyLine($("json-tree"),text.jsonLine,true);

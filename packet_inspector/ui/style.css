@@ -802,6 +802,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
 .request-body-text{position:relative;padding-inline-start:var(--detail-content-inset);padding-block-end:14px;white-space:normal;font:inherit;font-size:.85rem;line-height:1.55}
 /* Keep the hover target full-width while the visible bubbles keep their original width. */
 .request-body-text>.request-message{
+  position:relative;
   display:flex;
   flex-direction:column;
   align-items:flex-start;
@@ -839,12 +840,17 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   stroke-linejoin:round;
 }
 .request-view-jump:is(:hover,:focus-visible){background:color-mix(in srgb,var(--accent) 13%,var(--panel))}
-/* Use the header's static vertical position and the scrollport's right edge. */
+/* Tool rows align with their headings. A message spans its author, time and text. */
 .request-data-jump{
   position:absolute;
   z-index:2;
   inset-inline-end:0;
   box-shadow:0 0 0 1px var(--line);
+}
+.request-message .request-data-jump{
+  inset-block:0;
+  margin-block:auto;
+  inset-inline-end:calc(-1 * var(--request-body-end-inset));
 }
 .request-tool-detail-heading>.request-data-jump::before{content:"";position:absolute;inset:0 100% 0 -12px}
 .request-chat-jump{
@@ -862,7 +868,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   .request-message:hover>.request-message-meta>.request-data-jump,
   .request-event-heading:hover>.request-data-jump,
   .request-tool-detail-heading:is(:hover,:has(+.request-event-detail:hover))>.request-data-jump,
-  :is(.json-line,.json-closing,.json-node>summary):hover>.request-chat-jump,
+  :is(.json-line,.json-node>summary):hover>.request-chat-jump,
   .request-view-jump:focus-visible{opacity:1}
 }
 .request-message-time{opacity:.72;font-variant-numeric:tabular-nums}

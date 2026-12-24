@@ -41,11 +41,13 @@ async function run(browser) {
   const dataMode=page.locator('label[for="request-body-json-mode"]'),json=page.locator("#json-tree");
   const settled=()=>page.waitForFunction(()=>!$("request-body-pages").slide);
   async function checkOverlay(button) {
-    const {withArrow,withoutArrow,edge,dy}=await button.evaluate(node=>{
+    const {withArrow,withoutArrow,edge,dy,message}=await button.evaluate(node=>{
       const header=node.parentElement;
+      const message=node.closest(".request-message");
       const root=node.closest("#request-body-text"),rect=node.getBoundingClientRect();
       const edge=root.getBoundingClientRect().left+root.clientWidth-rect.right;
-      const dy=rect.top+rect.height/2-header.getBoundingClientRect().top-header.offsetHeight/2;
+      const target=(message||header).getBoundingClientRect();
+      const dy=rect.top+rect.height/2-target.top-target.height/2;
       const measure=()=>[header,...header.children].filter(el=>el!==node).map(el=>{
         const {x,y,width,height}=el.getBoundingClientRect();
         return [x,y,width,height];
@@ -54,14 +56,18 @@ async function run(browser) {
       node.style.display="none";
       const withoutArrow=measure();
       node.style.removeProperty("display");
-      return {withArrow,withoutArrow,edge,dy};
+      return {withArrow,withoutArrow,edge,dy,message:!!message};
     });
     assert.deepEqual(withArrow,withoutArrow,"The jump button must not reserve space or move the text");
     assert(Math.abs(edge)<1,"The arrow must sit directly against the chat scrollport, offset "+edge);
-    assert(Math.abs(dy)<4,"The arrow must track its own header, offset "+dy);
+    assert(Math.abs(dy)<(message?1:4),"The arrow must center on the whole message or tool heading, offset "+dy);
     const rect=await button.boundingBox();
     await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2,{steps:10});
     assert(await button.evaluate(node=>node.matches(":hover")),"The arrow must stay reachable across the row");
+  }
+  async function noReturn(line) {
+    await line.hover();
+    assert.equal(await line.locator(":scope > .request-chat-jump").count(),0,"No return arrow on "+line);
   }
   async function returnToChat(line) {
     await settled();
@@ -109,6 +115,12 @@ async function run(browser) {
   assert.equal(await query.inputValue(),"/input/117");
   await page.waitForFunction(()=>document.activeElement.matches('[data-json-path="/input/117"][open]>.json-focused'));
   await settled();
+  const entry=json.locator('[data-json-path="/input/117"]');
+  await noReturn(entry.locator('[data-json-path="/input/117/role"]'));
+  await noReturn(entry.locator('[data-json-path="/input/117/content"]'));
+  await noReturn(entry.locator(":scope > .json-closing"));
+  assert.equal(await entry.locator(".request-chat-jump").count(),1,"One jump for the entire message");
+  assert.equal(await entry.locator("summary > .request-chat-jump").count(),1);
   await chatMode.click();
   await settled();
   assert.deepEqual(await page.evaluate(()=>directions),[
@@ -145,14 +157,15 @@ async function run(browser) {
     "16px","The root keeps its original inset without an extra arrow column");
   const keyBefore=await nested.locator(".json-key").boundingBox();
   const size=await nested.boundingBox();
-  await nested.hover();
-  const back=nested.locator("button");
-  await back.waitFor();
+  await noReturn(nested);
+  const output=json.locator('[data-json-path="/input/121"]>summary');
+  await output.hover();
+  const back=output.locator("button");
   assert.deepEqual(await nested.boundingBox(),size,"Hover must not move JSON rows");
   assert.deepEqual(await nested.locator(".json-key").boundingBox(),keyBefore,"The sticky arrow must not shift a nested key");
-  assert(Math.abs((await back.boundingBox()).x-(await json.boundingBox()).x)<=2,"Nested properties use the left gutter");
+  assert(Math.abs((await back.boundingBox()).x-(await json.boundingBox()).x)<=2,"The output row uses the left gutter");
   const savedTop=await json.evaluate(node=>node.scrollTop);
-  await returnToChat(nested);
+  await returnToChat(output);
   assert(await parts.last().evaluate(node=>node.classList.contains("json-focused")&&document.activeElement===node));
   await parts.last().hover();
   await parts.last().locator("button").click();
@@ -169,7 +182,7 @@ async function run(browser) {
 
   await chatMode.click();
   await settled();
-  await page.evaluate(()=>appendRequestReply({id:1,response_detail:{text:"actual response"}}));
+  await page.evaluate(()=>appendRequestReply({id:1,response_detail:{status:"completed",text:"actual response"}}));
   const reply=chat.locator("[data-reply] button");
   await reply.focus();
   await reply.press("Enter");
@@ -177,6 +190,9 @@ async function run(browser) {
   assert.equal(await json.locator(".json-response .json-focused").textContent(),'"text": "actual response"');
   assert(await page.evaluate(()=>requestBodyView.output.text===requestJsonText({input})));
   await settled();
+  await noReturn(json.locator('.json-response [data-json-path="/response_detail/status"]'));
+  await noReturn(json.locator(".json-response .json-closing"));
+  assert.equal(await json.locator(".json-response .request-chat-jump").count(),1);
   await page.keyboard.press("Tab");
   assert(await page.evaluate(()=>document.activeElement.matches(".json-response .request-chat-jump")));
   await page.keyboard.press("Enter");
@@ -241,9 +257,11 @@ async function run(browser) {
   const hidden=json.locator('[data-json-path="/input/1"]>summary');
   await hidden.hover();
   assert.equal(await hidden.locator("button").count(),0,"Hidden reasoning has no chat destination");
-  await returnToChat(json.locator('[data-json-path="/input/118/arguments"]'));
-  assert(await tool.evaluate(node=>node.open),"Returning to a tool input expands the previously unopened call");
-  assert(await parts.first().evaluate(node=>node===document.activeElement&&node.classList.contains("json-focused")));
+  await noReturn(json.locator('[data-json-path="/input/118/arguments"]'));
+  await noReturn(json.locator('[data-json-path="/input/118/call_id"]'));
+  await returnToChat(json.locator('[data-json-path="/input/120"]>summary'));
+  assert(await tool.evaluate(node=>node.open),"Returning to a tool result expands the previously unopened call");
+  assert(await parts.nth(1).evaluate(node=>node===document.activeElement&&node.classList.contains("json-focused")));
   await page.evaluate(async()=>{
     state.selected=4;state.detail={id:4};
     await loadTree("");
