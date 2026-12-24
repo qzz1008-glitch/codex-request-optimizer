@@ -77,6 +77,26 @@ test('image requests join their named parent while keeping their own request ide
  assert.equal(groups[0].members[1].session_kind,'image_analysis');assert.equal(groups[0].packet_count,3);
  assert.equal(groups[0].updated_at,200);assert.equal(groups[0].latest_packet.id,'analysis');assert.equal(JSON.stringify(rows),before);
 });
+test('active groups keep their order, including long-running member requests',()=>{
+ const recent=Date.now()/1000;
+ const row=(id,updated_at)=>session(id,{title:id,updated_at,latest_packet:{created:updated_at}});
+ const ordered=(...rows)=>context.orderSidebarSessions(grouped(rows)).map(g=>g.thread_id);
+ const idle=row('idle',recent-30),parent=row('parent',recent-50);
+ const image=session('image',{session_kind:'image_analysis',parent_thread_id:'parent',updated_at:recent-60,
+  latest_packet:{created:recent-60,in_flight:true}});
+ const a=row('a',recent-3),b=row('b',recent-2);
+ assert.deepEqual(ordered(idle,a,parent,b,image),['b','a','parent','idle']);
+ const latest=row('a',recent);
+ assert.deepEqual(ordered(latest,b,idle,image,parent),['b','a','parent','idle']);
+ const c=row('c',recent);
+ assert.deepEqual(ordered(c,latest,b,idle,parent,image),['b','a','parent','c','idle']);
+ image.latest_packet.in_flight=false;
+ assert.deepEqual(ordered(c,latest,idle,parent,image,row('b',recent-20)),['a','c','b','idle','parent']);
+ assert.deepEqual(ordered(b,c,latest,idle),['a','c','b','idle'],'Reactivated sessions join the tail');
+ assert.deepEqual(ordered(c,idle),['c','idle']);
+ assert.deepEqual(ordered(latest,c,idle),['c','a','idle'],'Removed sessions leave no reserved slot');
+ ordered();
+});
 test('a confirmed image parent remains a group before its name or native record loads',()=>{
  for(const parents of [[],[session('main',{title:null,packet_count:0})]]){
   const groups=grouped([...parents,session('image',{parent_thread_id:'main',session_kind:'image_analysis'})]);
@@ -225,10 +245,14 @@ test('title retention does not invent names for new or unidentified sessions or 
     const loading=context.refreshSessionSummaries();
     context.renderSessions();
     assert.equal(context.sessionMetadataLoading,true);assert.deepEqual(renders.at(-1),[]);
-    resolveSummaries({state:'available',sessions:[session('main',{title:'Frontend'}),session('image',{parent_thread_id:'main',session_kind:'image_analysis'})]});
+    resolveSummaries({state:'available',sessions:[
+      session('main',{title:'Frontend'}),
+      session('image',{parent_thread_id:'main',session_kind:'image_analysis',latest_packet:{created:100,in_flight:true}}),
+      session('idle',{title:'Newer idle session',updated_at:200})
+    ]});
     await loading;
-    assert.deepEqual(selections,['thread:main']);
-    assert.deepEqual(renders.at(-1).map(group=>[group.thread_id,group.members.map(row=>row.thread_id)]),[['main',['main','image']]]);
+    assert.deepEqual(selections,['thread:main'],'Startup selects the first active group');
+    assert.deepEqual(renders.at(-1).map(group=>[group.thread_id,group.members.map(row=>row.thread_id)]),[['main',['main','image']],['idle',['idle']]]);
     assert.ok(renders.every(rows=>rows.every(group=>group.thread_id!=='group:other')));
     assert.deepEqual(requests,['/api/packet-filters','/api/session-summaries']);
     assert.equal(context.sessionMetadataLoading,false);passed++;

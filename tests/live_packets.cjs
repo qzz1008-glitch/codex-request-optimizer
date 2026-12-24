@@ -248,6 +248,22 @@ async function checkSessionMotion(page) {
     draw('child','parent','new','last');
     check(!document.querySelector('.session-exits')&&row('child').isConnected,'Fast reinsert must clear stale exits');
     await settle();
+    const now=Date.now()/1000;
+    const active=id=>({thread_id:id,title:'Session '+id,updated_at:now,packet_count:1,latest_packet:{created:now}});
+    sessionSummaries=[active('parent'),active('child')];
+    state.sessions=['parent','child'];
+    renderSessions();
+    await settle();
+    const pinned=row('parent'),second=row('child');
+    sessionSummaries.reverse();
+    sessionSummaries[0].updated_at++;
+    renderSessions();
+    check(list.querySelector('.session-row')===pinned&&row('child')===second&&
+      !pinned.getAnimations().length&&!second.getAnimations().length,'Active sessions must not move with each new request');
+    search.value='child';renderSessions();
+    search.value='';renderSessions();
+    check(list.querySelector('.session-row')===row('parent'),'Searching must not reset active session order');
+    await settle();
   });
   await page.emulateMedia({reducedMotion:'reduce'});
   assert.deepEqual(await page.evaluate(()=>{

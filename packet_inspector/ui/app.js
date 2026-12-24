@@ -803,6 +803,19 @@ function sessionGroups() {
   }
   return [...groups.values()];
 }
+const activeSessionOrder=new Map();
+function orderSidebarSessions(groups) {
+  // Keep the indicator and the pinned group steady across short gaps between tool calls.
+  const recent=Date.now()/1000-12;
+  for(const group of groups)group.active=group.latest_packet?.created>=recent||group.members.some(member=>member.latest_packet?.in_flight);
+  // New arrivals follow the still-active sessions. Break ties by recency, including on startup.
+  const next=activeSessionOrder.size;
+  const rank=group=>group.active?(activeSessionOrder.get(group.thread_id)??next):next+1;
+  groups.sort((a,b)=>rank(a)-rank(b)||(b.updated_at||0)-(a.updated_at||0));
+  activeSessionOrder.clear();
+  for(const group of groups)if(group.active)activeSessionOrder.set(group.thread_id,activeSessionOrder.size);
+  return groups;
+}
 function sessionGroupMatchesQuery(group,query) {
   const memberSearch=group.members.map(member=>{
     const kindLabel=auxiliaryLabels[auxiliarySessionKind(member)];
@@ -1117,7 +1130,7 @@ async function refreshSessionSummaries(fromLabels=false) {
     }
     const groups=sessionGroups();
     const group=selectedSessionGroup(groups)||groups.find(group=>group.members.some(row=>row.thread_id===state.detail?.thread_id))||
-      groups.slice().sort((a,b)=>(b.updated_at||0)-(a.updated_at||0))[0];
+      orderSidebarSessions(groups)[0];
     const selection=group?(group.thread_id===OTHER_SESSION_GROUP?OTHER_SESSION_GROUP:"thread:"+group.thread_id):"";
     if(selection!==state.filters.thread)await selectSession(selection);
     else {
@@ -1437,18 +1450,14 @@ function renderSessions() {
   const list=$("session-list");
   if(!state.status&&!document.body.dataset.desktopStartup)return;
   const trends=$("records-view").dataset.view==="trends";
-  const groups=sessionGroups().filter(group=>!trends||group.thread_id!==OTHER_SESSION_GROUP);
-  // Keep the indicator steady across short gaps between successive tool calls.
-  const recent=Date.now()/1000-12;
-  for(const group of groups)group.active=group.latest_packet?.created>=recent||group.members.some(member=>member.latest_packet?.in_flight);
-  const summaries=new Map(groups.map(group=>[group.thread_id,group])),connections=sessionConnections(groups,state.filters.thread);
-  const ids=groups.map(group=>group.thread_id),selected=state.filters.thread;
-  ids.sort((a,b)=>(summaries.get(b)?.updated_at||0)-(summaries.get(a)?.updated_at||0));
+  const groups=orderSidebarSessions(sessionGroups()).filter(group=>!trends||group.thread_id!==OTHER_SESSION_GROUP);
+  const selected=state.filters.thread;
   const query=$("session-search").value.trim().toLowerCase();
   const protection=state.status?.packet_size_protection_enabled===true,budget=state.status?.budget_bytes;
-  const signature=JSON.stringify([ids,selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query,sessionContext,protection,budget]);
+  const signature=JSON.stringify([selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query,sessionContext,protection,budget]);
   if(signature===state.sessionVersion)return;
   state.sessionVersion=signature;
+  const summaries=new Map(groups.map(group=>[group.thread_id,group])),connections=sessionConnections(groups,selected);
   // A new request is listed before its encoded size is known. Keep the last
   // measurement for this sidebar group only, without changing the packet record.
   const previousSizes=sessionMeterSizes;
@@ -1467,9 +1476,9 @@ function renderSessions() {
     status.parentElement.dataset.session+" "+status.previousElementSibling.dataset.sessionCopy,status.dataset.copyFeedback
   ]));
   const fragment=el("div","session-items");
-  for(const id of ids) {
-    const otherGroup=id===OTHER_SESSION_GROUP;
-    const value=otherGroup?OTHER_SESSION_GROUP:id?"thread:"+id:"unknown", data=summaries.get(id)||{};
+  for(const data of groups) {
+    const id=data.thread_id,otherGroup=id===OTHER_SESSION_GROUP;
+    const value=otherGroup?OTHER_SESSION_GROUP:id?"thread:"+id:"unknown";
     const title=data.title,idOnly=!otherGroup&&title===id;
     const origin=data.origin?.address;
     if(query&&!sessionGroupMatchesQuery(data,query))continue;
