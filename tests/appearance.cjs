@@ -415,6 +415,75 @@ async function checkSessionMotion(page){
   assert.equal(await page.evaluate(()=>motionEnabled()),true,'Missing native preference falls back to the browser');
 }
 
+async function checkSharingTabPreview(context,status){
+  const page=await context.newPage(),writes=[];
+  let enabled=false,failSave=false;
+  try{
+    page.setDefaultTimeout(5000);
+    await page.route('http://appearance.test/api/status',route=>route.fulfill({json:{...status,sharing_tab_enabled:enabled}}));
+    await page.route('http://appearance.test/api/settings',route=>{
+      const data=route.request().postDataJSON();
+      writes.push(data);
+      if(failSave)return route.fulfill({status:500,json:{error:'Save failed'}});
+      enabled=data.sharing_tab_enabled;
+      return route.fulfill({json:{sharing_tab_enabled:enabled}});
+    });
+    await page.goto('http://appearance.test/');
+    await page.waitForFunction(()=>state.status&&!firstRunChecking);
+    const tab=page.locator('#view-sharing'),toggle=page.locator('#sharing-tab-enabled');
+    const open=()=>page.locator('#settings-open').click(),close=()=>page.locator('#settings-close').click();
+    const save=async()=>{
+      await page.locator('#settings-save').click();
+      await page.waitForFunction(()=>!settingsSaving);
+    };
+    const selection=()=>page.evaluate(()=>[workspaceView,localStorage.getItem('packet-inspector-view')]);
+    await open();
+    await toggle.check();
+    assert(await tab.isVisible(),'Show the sharing tab immediately');
+    await page.evaluate(()=>refreshStatus(true));
+    assert(await tab.isVisible(),'A status refresh must preserve the preview');
+    await page.locator('#settings-restore').click();
+    assert(await tab.isHidden()&&!await toggle.isChecked());
+    await toggle.check();
+    await close();
+    assert(await tab.isHidden(),'Closing without saving discards the preview');
+    assert.deepEqual(writes,[]);
+
+    await open();
+    await toggle.check();
+    await save();
+    await close();
+    assert(await tab.isVisible());
+    await tab.click();
+    await open();
+    await toggle.uncheck();
+    assert(await tab.isHidden());
+    await page.evaluate(()=>refreshStatus());
+    assert.deepEqual(await selection(),['records','sharing'],'A temporary fallback keeps the remembered tab');
+    await toggle.check();
+    assert.deepEqual(await selection(),['sharing','sharing']);
+    await toggle.uncheck();
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await selection(),['sharing','sharing'],'Cancel returns to the active sharing page');
+    assert.deepEqual(writes,[{sharing_tab_enabled:true}]);
+
+    await open();
+    await toggle.uncheck();
+    failSave=true;
+    await save();
+    await close();
+    assert.deepEqual(await selection(),['sharing','sharing'],'A failed save cannot commit the fallback');
+    failSave=false;
+    await open();
+    await toggle.uncheck();
+    await save();
+    await close();
+    assert(await tab.isHidden());
+    assert.deepEqual(await selection(),['records','records']);
+    assert.deepEqual(writes,[true,false,false].map(sharing_tab_enabled=>({sharing_tab_enabled})));
+  }finally{await page.close();}
+}
+
 async function checkSettingsOpening(context){
   const page=await context.newPage();
   try{
@@ -858,6 +927,7 @@ async function run(){
     await checkServerSettings(context);
     await checkServerSettings(context,{fallback:true});
     status.profile.active=true;
+    await checkSharingTabPreview(context,status);
     await checkActionPalette(context);
     const page=await context.newPage(),tray=await context.newPage(),errors=[];
     for(const view of [page,tray])view.on('pageerror',error=>errors.push(error.message));

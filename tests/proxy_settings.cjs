@@ -29,7 +29,7 @@ let browser,cases=0;
     window.fillSettings=()=>fillProxySettings();window.renderContextPlaceholders=()=>{};window.renderUpdates=()=>{};
     window.renderStatus=()=>{};window.renderSettingsSaveProgress=()=>{};
     window.renderLanguageSelection=()=>{};window.renderConnectionActions=()=>{};window.updateSettingsSaveState=()=>{};
-    window.renderSharingTabHint=()=>{};window.renderThemeSelection=()=>{};
+    window.renderSharingTabSetting=()=>{};window.renderThemeSelection=()=>{};
     window.setInterfaceLanguage=async language=>uiI18n.setLanguage(language,{persist:false});
     window.setSettingsMessage=text=>{$('settings-message').textContent=typeof text==='function'?text():text;};
     window.restartNotices={ingest(){}};

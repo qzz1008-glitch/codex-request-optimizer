@@ -2035,11 +2035,10 @@ function renderConnectionActions() {
 }
 function renderStatus(fill=false) {
   const s=state.status;if(!s)return;
-  renderSharingNavigation(s);
   renderConnectionActions();
   $("empty-connect").hidden=!!s.profile.active;
   renderStorageInfo();
-  if(fill) fillSettings();else {fillEntryPort();renderCompressionMode();renderLanguageSelection();}
+  if(fill) fillSettings();else {renderSharingNavigation(s);fillEntryPort();renderCompressionMode();renderLanguageSelection();}
   renderSessions();renderList();
   renderProtectionPanelState();
   renderExitRequest();
@@ -2077,7 +2076,7 @@ function fillSettings() {
     renderRecordLimit(input);
   }
   for(const id of ["sharing-port","exit-port","sharing-tab-enabled"])$(id).disabled=settingsSaving;
-  renderSharingTabHint();
+  renderSharingTabSetting();
   $("start-on-login").disabled=settingsSaving||!s.start_on_login_supported;
   fillCapacityRetry();
   fillBadRequestRetry();
@@ -2088,9 +2087,10 @@ function fillSettings() {
   renderCompressionMode();renderLanguageSelection();fillStorageDirectories();fillPacketProtection();fillZstdLevel();syncContextControls();
   updateSettingsSaveState(false);
 }
-function renderSharingTabHint() {
+function renderSharingTabSetting() {
   uiI18n.text($("sharing-tab-hint"),$("sharing-tab-enabled").checked
     ?"显示额度与网络共享页面":"隐藏额度与网络共享页面");
+  renderSharingNavigation(state.status);
 }
 function selectedProxyMode() {
   return $("proxy-mode").querySelector("input:checked")?.value??"auto";
@@ -5018,7 +5018,7 @@ const openImagePreview=bindImagePreview($("image-preview-dialog"));
 bindSettingsNavigation($("settings-dialog"));
 action("settings-close",closeSettings);action("settings-restore",restoreSettings);
 action("proxy-test",testProxySettings);
-$("sharing-tab-enabled").addEventListener("change",renderSharingTabHint);
+$("sharing-tab-enabled").addEventListener("change",renderSharingTabSetting);
 $("proxy-mode").addEventListener("change",()=>{fillProxySettings();updateSettingsSaveState();});
 $("proxy-settings").addEventListener("input",()=>setProxyTestStatus());
 action("storage-dir-open",()=>openSettingsDirectory("storage-dir"));
@@ -6144,10 +6144,16 @@ tokenTrendView=new TokenTrendView({api,status:()=>state.status,sessions:sessionG
   openRecord:packet=>setWorkspaceView("records",packet)});
 function renderSharingNavigation(status) {
   const tab=$("view-sharing");
-  const visible=status.sharing_tab_enabled===true;
+  const saved=status.sharing_tab_enabled===true;
+  const visible=settingsEditing?$("sharing-tab-enabled").checked:saved;
   const moveFocus=!visible&&(document.activeElement===tab||$("sharing-view").contains(document.activeElement));
   tab.hidden=!visible;
-  if(restoreSharingView||(!visible&&workspaceView==="sharing"))setWorkspaceView(visible?"sharing":"records");
+  if(!visible&&workspaceView==="sharing") {
+    // A preview may hide the active tab without changing the user's remembered view.
+    setWorkspaceView("records",null,{preserveSharing:saved});
+  } else if(restoreSharingView&&(visible||!saved)) {
+    setWorkspaceView(visible?"sharing":"records");
+  }
   if(moveFocus)$("view-records").focus();
 }
 function openTrendRecord(packet) {
@@ -6163,9 +6169,9 @@ function openTrendRecord(packet) {
   const row=Array.from($("session-list").querySelectorAll(".session-row")).find(node=>node.dataset.session===session);
   row?.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
 }
-function setWorkspaceView(view,packet=null) {
+function setWorkspaceView(view,packet=null,{preserveSharing=false}={}) {
   if(view==="sharing"&&$("view-sharing").hidden)return;
-  restoreSharingView=false;
+  restoreSharingView=preserveSharing;
   hideSessionTitleTooltip();
   const wasSharing=workspaceView==="sharing";
   workspaceView=["trends","sharing"].includes(view)?view:"records";
@@ -6186,7 +6192,9 @@ function setWorkspaceView(view,packet=null) {
   if($("sharing-view"))$("sharing-view").inert=!sharing;
   $("view-records").setAttribute("aria-pressed",String(workspaceView==="records"));$("view-trends").setAttribute("aria-pressed",String(workspaceView==="trends"));
   $("view-sharing")?.setAttribute("aria-pressed",String(sharing));
-  try {localStorage.setItem("packet-inspector-view",workspaceView);} catch(_) {}
+  if(!preserveSharing) {
+    try {localStorage.setItem("packet-inspector-view",workspaceView);} catch(_) {}
+  }
   if(tokenTrendView.active!==trends)tokenTrendView.setActive(trends);
   globalThis.InspectorSharing?.setActive(sharing);
   if(wasSharing&&!sharing&&state.status)void poll(true);
