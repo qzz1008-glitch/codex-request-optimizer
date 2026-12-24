@@ -333,8 +333,10 @@ async function checkSessionMeters(page){
       const angle=fraction*2*Math.PI;
       return arc.isPointInStroke(new DOMPoint(6+5*Math.cos(angle),6+5*Math.sin(angle)));
     };
-    check(singleRing.width===12&&singleRing.height===12&&arcStyle.strokeWidth==='2px'&&arcStyle.strokeLinecap==='round',
+    check(singleRing.width===10&&singleRing.height===10&&arcStyle.strokeWidth==='2px'&&arcStyle.strokeLinecap==='round',
       'Use a compact vector ring with rounded stroke ends');
+    const timestamp=meter('regular','updated').getBoundingClientRect();
+    check(singleRing.top>timestamp.top&&singleRing.bottom<timestamp.bottom,'Fit the ring within the timestamp line');
     check(onArc(.49)&&!onArc(.51),'Rounded caps must not extend a half-full ring beyond the midpoint');
     sessionSummaries[0].token_window.input_tokens=250000;renderSessions();
     check([4.1,5,5.9].every(radius=>arc.isPointInStroke(new DOMPoint(6+radius,6))),'A full ring must close across its entire stroke');

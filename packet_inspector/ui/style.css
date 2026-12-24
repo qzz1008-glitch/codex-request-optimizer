@@ -541,7 +541,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   --meter-track:color-mix(in srgb,var(--muted) 18%,transparent);
 }
 .session-meters[data-active] .session-meter{--meter-track:color-mix(in srgb,var(--meter-color) 18%,transparent)}
-.session-token{--meter-color:var(--accent);flex:none;inline-size:12px;block-size:12px}
+.session-token{--meter-color:var(--accent);flex:none;inline-size:10px;block-size:10px}
 .session-token svg{
   display:block;width:100%;height:100%;overflow:visible;pointer-events:none;
   fill:none;stroke:var(--meter-track);stroke-width:2;shape-rendering:geometricPrecision
