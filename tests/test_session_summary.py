@@ -80,7 +80,9 @@ class SessionSummaryTests(unittest.TestCase):
             db.execute("INSERT INTO threads VALUES (?,?,?,?,?)", (THREAD, "会话名称", 110, 110500, str(self.rollout)))
             db.commit()
         with closing(sqlite3.connect(self.capture / "packets.sqlite")) as db:
-            db.execute("CREATE TABLE packet_summaries(id TEXT,created REAL,thread TEXT,method TEXT,meta TEXT)")
+            db.execute("CREATE TABLE packet_summaries(id TEXT,created REAL,thread TEXT,method TEXT,meta TEXT,"
+                       "state TEXT GENERATED ALWAYS AS (CASE WHEN json_valid(meta) "
+                       "THEN json_extract(meta,'$.state') END) STORED)")
             db.executemany("INSERT INTO packet_summaries VALUES (?,?,?,?,?)", [
                 ("a", 100, THREAD, "POST", json.dumps({"outbound_wire_bytes": 1234})),
                 ("b", 105, THREAD, "POST", json.dumps({"outbound_wire_bytes": 4000})),
@@ -131,6 +133,44 @@ class SessionSummaryTests(unittest.TestCase):
                 latest = self.reader.read(self.capture)["sessions"][0]["latest_packet"]
                 self.assertEqual(latest["in_flight"], state in ("captured", "streaming"))
                 self.assertIsNone(latest["wire_bytes"])
+                self.assertNotIn("finished_at", latest)
+
+    def test_concurrent_stream_survives_a_later_completion_but_gets_do_not_count(self):
+        with closing(sqlite3.connect(self.capture / "packets.sqlite")) as db:
+            stream = {"state": "streaming", "status": 200, "is_compaction": True}
+            db.execute("UPDATE packet_summaries SET meta=?", (json.dumps(stream),))
+            db.commit()
+            row = self.reader.read(self.capture)["sessions"][0]
+            self.assertTrue(row["in_flight"])
+            self.assertTrue(row["latest_packet"]["in_flight"])
+            self.assertNotIn("finished_at", row["latest_packet"])
+            db.execute("UPDATE packet_summaries SET meta=? WHERE id='b'",
+                       (json.dumps({"state": "complete", "duration_ms": 89230}),))
+            db.commit()
+            row = self.reader.read(self.capture)["sessions"][0]
+            self.assertTrue(row["in_flight"])
+            self.assertFalse(row["latest_packet"]["in_flight"])
+            self.assertAlmostEqual(row["latest_packet"]["finished_at"], 194.23)
+            db.execute("UPDATE packet_summaries SET meta=? WHERE id='a'", (json.dumps({"state": "relay_error"}),))
+            db.commit()
+            self.assertFalse(self.reader.read(self.capture)["sessions"][0]["in_flight"])
+
+    def test_tool_wait_requires_a_successful_response_and_exposes_no_tool_names(self):
+        with closing(sqlite3.connect(self.capture / "packets.sqlite")) as db:
+            for state, status, tools, expected in [
+                ("complete", "completed", ["example"], True),
+                ("complete", "completed", [], False),
+                ("complete", "incomplete", ["example"], False),
+                ("complete", "completed", "invalid", False),
+                ("client_disconnected", "completed", ["example"], False),
+                ("relay_error", "interrupted", ["example"], False),
+            ]:
+                meta = {"state": state, "response_summary": {"status": status, "tools": tools}}
+                db.execute("UPDATE packet_summaries SET meta=? WHERE id='b'", (json.dumps(meta),))
+                db.commit()
+                latest = self.reader.read(self.capture)["sessions"][0]["latest_packet"]
+                self.assertIs(latest.get("tool_calls", False), expected)
+                self.assertNotIn("response_summary", latest)
 
     def test_unknown_session_does_not_use_uncompressed_bytes_as_upload_size(self):
         row = next(r for r in self.reader.read(self.capture)["sessions"] if not r["thread_id"])

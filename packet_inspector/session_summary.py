@@ -177,6 +177,14 @@ def _sidebar_packet(packet):
     summary = {"id": packet["id"], "created": packet["created"], "wire_bytes": compressed_packet_size(packet)}
     if packet.get("state"):
         summary["in_flight"] = packet["state"] in ("captured", "streaming")
+        duration = packet.get("duration_ms")
+        if not summary["in_flight"] and type(duration) in (int, float) and 0 <= duration < math.inf:
+            summary["finished_at"] = packet["created"] + duration / 1000
+        response = packet.get("response_summary")
+        if (packet["state"] == "complete" and isinstance(response, dict)
+                and response.get("status") == "completed" and isinstance(response.get("tools"), list)
+                and response["tools"]):
+            summary["tool_calls"] = True
     return summary
 
 
@@ -476,10 +484,12 @@ class SessionSummaries:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.2)) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
-            groups = db.execute("SELECT coalesce(thread,''),count(*),max(created) FROM packet_summaries "
+            # A later short request can finish while an earlier stream is still open.
+            groups = db.execute("SELECT coalesce(thread,''),count(*),max(created),"
+                                "max(state IN ('captured','streaming')) FROM packet_summaries "
                                 "WHERE method!='GET' GROUP BY coalesce(thread,'') "
                                 "ORDER BY max(created) DESC,coalesce(thread,'')").fetchall()
-            for thread, count, created in groups[:MAX_SESSIONS]:
+            for thread, count, created, in_flight in groups[:MAX_SESSIONS]:
                 meta = _latest_session_packet(db, thread)
                 if meta is None:
                     continue
@@ -489,7 +499,7 @@ class SessionSummaries:
                 model_packets[thread] = _latest_model_packet(db, meta)
                 kind = temporary_kind_from_metadata(meta)
                 records.append({"thread_id": thread, "packet_count": count, "updated_at": created,
-                                "title": None, "latest_packet": _sidebar_packet(meta),
+                                "title": None, "in_flight": bool(in_flight), "latest_packet": _sidebar_packet(meta),
                                 **({"parent_thread_id": session_id(meta.get("parent_thread_id"))}
                                    if session_id(meta.get("parent_thread_id")) else {}),
                                 **({"session_kind": kind} if kind else {})})
@@ -537,8 +547,9 @@ class SessionSummaries:
                             record["token_window"] = previous
         # Older sessions are still in the sidebar even when recent metadata is capped.
         known = {record["thread_id"] for record in records}
-        older = [{"thread_id": thread, "packet_count": count, "updated_at": created, "title": None}
-                 for thread, count, created in groups[MAX_SESSIONS:] if thread and thread not in known]
+        older = [{"thread_id": thread, "packet_count": count, "updated_at": created, "title": None,
+                  "in_flight": bool(in_flight)}
+                 for thread, count, created, in_flight in groups[MAX_SESSIONS:] if thread and thread not in known]
         _add_capture_labels(path, records + older)
         older = [record for record in older if record.get("title") or record.get("has_conversation")]
         if older:

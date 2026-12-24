@@ -261,8 +261,14 @@ async function checkSessionMotion(page) {
     check(list.querySelector('.session-row')===pinned&&row('child')===second&&
       !pinned.getAnimations().length&&!second.getAnimations().length,'Active sessions must not move with each new request');
     search.value='child';renderSessions();
+    check(list.querySelector('.session-items').style.getPropertyValue('--active-rows')==='1','The area shrinks to the filtered rows');
     search.value='';renderSessions();
     check(list.querySelector('.session-row')===row('parent'),'Searching must not reset active session order');
+    sessionSummaries[0].latest_packet.created=100;
+    renderSessions();
+    const area=getComputedStyle(list.querySelector('.session-items'),'::before');
+    check(parseFloat(area.height)>=row('parent').offsetHeight&&parseFloat(area.height)<row('child').offsetTop,
+      'The continuous activity area stops before the first idle row');
     await settle();
   });
   await page.emulateMedia({reducedMotion:'reduce'});
@@ -272,14 +278,19 @@ async function checkSessionMotion(page) {
       return [100,Date.now()/1000].map(created=>{
         for(const row of sessionSummaries)row.latest_packet.created=created;
         renderSessions();
-        const item=$('session-list').querySelector('.session-item:not(.selected)'),style=getComputedStyle(item);
+        const list=$('session-list').querySelector('.session-items'),area=getComputedStyle(list,'::before');
+        const item=list.querySelector('.session-item:not(.selected)'),style=getComputedStyle(item);
         return {background:style.backgroundColor,time:getComputedStyle(item.querySelector('.session-updated')).color,
-          selected:getComputedStyle($('session-list').querySelector('.session-item.selected')).backgroundColor,
+          selected:getComputedStyle(list.querySelector('.session-item.selected')).backgroundColor,
+          area:area.content,fill:area.backgroundColor,span:parseFloat(area.height),height:list.getBoundingClientRect().height,
           frame:[style.border,style.boxShadow,item.offsetWidth,item.offsetHeight]};
       });
     },theme);
-    assert.notEqual(active.background,idle.background,theme+' active tint');
-    assert.notEqual(active.time,idle.time,theme+' active timestamp');
+    assert.equal(idle.area,'none');
+    assert.notEqual(active.fill,'rgba(0, 0, 0, 0)');
+    assert(active.span>=active.height,theme+' one surface covers both active rows and their gap');
+    assert.equal(active.background,'rgba(0, 0, 0, 0)',theme+' no separate tint on a session');
+    assert.equal(active.time,idle.time,theme+' timestamp keeps its normal color');
     assert.equal(active.selected,idle.selected,theme+' keep the selection color');
     assert.deepEqual(active.frame,idle.frame,theme+' activity must not add borders or shift rows');
   }
@@ -533,8 +544,10 @@ async function checkSessionMeterMotion(page){
     check(meters.dataset.hint.includes('— / 1,000 kB'),'A finished request with no measurement must not reuse an earlier size');
     state.status.packet_size_protection_enabled=false;renderSessions();
     check(!meters.querySelector('.session-size')&&sweep(ring)===ringSweep,'Activity works with just the token ring');
-    row.latest_packet.created=100;renderSessions();
-    check(!sweep(ring)&&!meters.hasAttribute('data-active')&&getComputedStyle(light).display==='none','Activity stops for an idle session');
+    row.latest_packet.created=100;
+    const clock=Date.now;
+    try{Date.now=()=>clock()+61000;renderSessions();}finally{Date.now=clock;}
+    check(!sweep(ring)&&!meters.closest('[data-active]')&&getComputedStyle(light).display==='none','Activity stops for an idle session');
     row.latest_packet.in_flight=true;
     update(915000,50000);
     await transition(ring).ready;

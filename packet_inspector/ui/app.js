@@ -803,18 +803,29 @@ function sessionGroups() {
   }
   return [...groups.values()];
 }
+const SESSION_IDLE_SECONDS=60,SESSION_TOOL_WAIT_SECONDS=300;
 const activeSessionOrder=new Map();
 function orderSidebarSessions(groups) {
-  // Keep the indicator and the pinned group steady across short gaps between tool calls.
-  const recent=Date.now()/1000-12;
-  for(const group of groups)group.active=group.latest_packet?.created>=recent||group.members.some(member=>member.latest_packet?.in_flight);
-  // New arrivals follow the still-active sessions. Break ties by recency, including on startup.
-  const next=activeSessionOrder.size;
-  const rank=group=>group.active?(activeSessionOrder.get(group.thread_id)??next):next+1;
-  groups.sort((a,b)=>rank(a)-rank(b)||(b.updated_at||0)-(a.updated_at||0));
-  activeSessionOrder.clear();
-  for(const group of groups)if(group.active)activeSessionOrder.set(group.thread_id,activeSessionOrder.size);
-  return groups;
+  const now=Date.now()/1000,recent=now-SESSION_IDLE_SECONDS;
+  const active=new Map(),idle=[];
+  groups.sort((a,b)=>(b.updated_at||0)-(a.updated_at||0));
+  for(const group of groups) {
+    const id=group.thread_id,latest=group.latest_packet;
+    // An older stream can outlive a newer short request in the same thread.
+    const pending=group.members.some(member=>member.in_flight||member.latest_packet?.in_flight);
+    const lastBusy=pending?now:(activeSessionOrder.get(id)??-Infinity);
+    const justFinished=group.members.some(({latest_packet:p})=>(p?.finished_at??p?.created)>=recent);
+    // Only the latest response can be waiting for a tool. Any follow-up supersedes it.
+    const waiting=latest?.tool_calls&&(latest.finished_at??latest.created)>=now-SESSION_TOOL_WAIT_SECONDS;
+    group.active=lastBusy>=recent||justFinished||!!waiting;
+    if(group.active) {
+      activeSessionOrder.set(id,lastBusy);
+      active.set(id,group);
+    } else idle.push(group);
+  }
+  // Map updates retain their insertion order. Only newly active groups join the tail.
+  for(const id of activeSessionOrder.keys())if(!active.has(id))activeSessionOrder.delete(id);
+  return [...Array.from(activeSessionOrder.keys(),id=>active.get(id)),...idle];
 }
 function sessionGroupMatchesQuery(group,query) {
   const memberSearch=group.members.map(member=>{
@@ -1409,7 +1420,7 @@ function sessionUsageBar(kind,value,limit,estimated=false) {
 // Catch the moving edge on growth, then hand back to the next ambient sweep.
 $("session-list").addEventListener("transitionrun",event=>{
   const meter=event.target;
-  if(event.propertyName!=="--session-fill"||!meter.matches(".session-meters[data-active] > .session-meter"))return;
+  if(event.propertyName!=="--session-fill"||!meter.matches(".session-row[data-active] .session-meters > .session-meter"))return;
   const animations=meter.getAnimations();
   const sweep=animations.find(a=>a.animationName==="session-sweep");
   const fill=animations.find(a=>a.transitionProperty===event.propertyName);
@@ -1494,6 +1505,7 @@ function renderSessions() {
     status.parentElement.dataset.session+" "+status.previousElementSibling.dataset.sessionCopy,status.dataset.copyFeedback
   ]));
   const fragment=el("div","session-items");
+  let activeRows=0;
   for(const data of groups) {
     const id=data.thread_id,otherGroup=id===OTHER_SESSION_GROUP;
     const value=otherGroup?OTHER_SESSION_GROUP:id?"thread:"+id:"unknown";
@@ -1501,6 +1513,7 @@ function renderSessions() {
     const origin=data.origin?.address;
     if(query&&!sessionGroupMatchesQuery(data,query))continue;
     const row=el("div",idOnly?"session-row session-row-id-only":"session-row");row.dataset.session=value;
+    if(data.active){row.dataset.active="";activeRows++;}
     tokenTrendView?.styleSessionRow(row);
     const item=el("button","session-item"+(otherGroup?" other-session-group":"")+(value===selected?" selected":""));
     item.type="button";item.dataset.session=value;
@@ -1525,7 +1538,6 @@ function renderSessions() {
     const meta=el("div","session-meta");
     if(!otherGroup) {
       const tokens=data.token_window,meters=el("span","session-meters");
-      if(data.active)meters.dataset.active="";
       meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(tokens?.model),tokens?.estimated));
       if(protection)meters.append(sessionUsageBar("size",sessionMeterSizes.get(id),budget));
       meters.dataset.hint=Array.from(meters.children,({dataset:{label,current,maximum,unit}})=>
@@ -1548,6 +1560,7 @@ function renderSessions() {
     }
     fragment.append(row);
   }
+  if(activeRows)fragment.style.setProperty("--active-rows",activeRows);
   if(!fragment.childElementCount) {
     if(!sessionMetadataAt) {
       fragment.classList.add("session-loading");

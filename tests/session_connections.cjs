@@ -80,10 +80,10 @@ test('image requests join their named parent while keeping their own request ide
 test('active groups keep their order, including long-running member requests',()=>{
  const recent=Date.now()/1000;
  const row=(id,updated_at)=>session(id,{title:id,updated_at,latest_packet:{created:updated_at}});
- const ordered=(...rows)=>context.orderSidebarSessions(grouped(rows)).map(g=>g.thread_id);
- const idle=row('idle',recent-30),parent=row('parent',recent-50);
- const image=session('image',{session_kind:'image_analysis',parent_thread_id:'parent',updated_at:recent-60,
-  latest_packet:{created:recent-60,in_flight:true}});
+ const ordered=(...rows)=>Array.from(context.orderSidebarSessions(grouped(rows)),g=>g.thread_id);
+ const idle=row('idle',recent-90),parent=row('parent',recent-150);
+ const image=session('image',{session_kind:'image_analysis',parent_thread_id:'parent',updated_at:recent-160,
+  latest_packet:{created:recent-160,in_flight:true}});
  const a=row('a',recent-3),b=row('b',recent-2);
  assert.deepEqual(ordered(idle,a,parent,b,image),['b','a','parent','idle']);
  const latest=row('a',recent);
@@ -91,11 +91,43 @@ test('active groups keep their order, including long-running member requests',()
  const c=row('c',recent);
  assert.deepEqual(ordered(c,latest,b,idle,parent,image),['b','a','parent','c','idle']);
  image.latest_packet.in_flight=false;
- assert.deepEqual(ordered(c,latest,idle,parent,image,row('b',recent-20)),['a','c','b','idle','parent']);
+ assert.deepEqual(ordered(c,latest,b,idle,parent,image),['b','a','parent','c','idle'],'No drop as a long stream closes');
+ assert.deepEqual(ordered(c,latest,idle,row('b',recent-70)),['a','c','b','idle']);
  assert.deepEqual(ordered(b,c,latest,idle),['a','c','b','idle'],'Reactivated sessions join the tail');
  assert.deepEqual(ordered(c,idle),['c','idle']);
  assert.deepEqual(ordered(latest,c,idle),['c','a','idle'],'Removed sessions leave no reserved slot');
  ordered();
+});
+test('streaming, concurrent requests and tool waits use separate activity signals',()=>{
+ let now=1000;
+ context.Date={now:()=>now*1000};
+ const active=(packet,in_flight=false)=>context.orderSidebarSessions(grouped([
+  session('a',{title:'A',in_flight,latest_packet:packet})
+ ]))[0].active;
+ try{
+  assert.equal(active({created:100,in_flight:true}),true,'HTTP 200 without usage is still streaming');
+  now+=500;
+  assert.equal(active({created:200,in_flight:false},true),true,'An earlier stream is still running');
+  now+=60;
+  assert.equal(active({created:200}),true,'Keep the observed stream through the normal grace period');
+  now+=1;
+  assert.equal(active({created:200}),false);
+  const finished={created:now-89.23,finished_at:now};
+  now+=60;
+  assert.equal(active(finished),true,'A long request starts its grace period at completion');
+  now+=1;
+  assert.equal(active(finished),false);
+  const tools={...finished,tool_calls:true};
+  now=tools.finished_at+300;
+  assert.equal(active(tools),true,'Wait for a long tool after the model finishes');
+  now+=1;
+  assert.equal(active(tools),false,'Do not pin an abandoned tool forever');
+  const parent=session('a',{title:'A',latest_packet:{created:now-61}});
+  const image=session('child',{parent_thread_id:'a',session_kind:'image_analysis',
+   latest_packet:{created:now-100,tool_calls:true}});
+  assert.equal(context.orderSidebarSessions(grouped([parent,image]))[0].active,false,
+   'A later request supersedes a tool call within the same group');
+ }finally{context.orderSidebarSessions([]);delete context.Date;}
 });
 test('a confirmed image parent remains a group before its name or native record loads',()=>{
  for(const parents of [[],[session('main',{title:null,packet_count:0})]]){

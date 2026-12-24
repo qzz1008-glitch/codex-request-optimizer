@@ -274,10 +274,17 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 .session-search:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px var(--focus-halo,#1d4ed81a)}
 .session-empty{margin:0;padding:18px 8px;color:var(--muted);font-size:12px;line-height:1.6}
 .session-list{--session-connection-gutter:9px;display:flex;flex-direction:column;gap:3px;flex:1;min-height:0;overflow-x:hidden;overflow-y:scroll;margin-right:calc(var(--session-edge-gap) - var(--view-inset));padding:2px 2px 8px var(--session-connection-gutter);scrollbar-gutter:stable;overflow-anchor:none}
-.session-items{position:relative;display:flex;flex-direction:column;gap:6px;flex:none;min-width:0;transition:row-gap var(--workspace-switch-time) var(--workspace-switch-easing)}
+.session-items{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;flex:none;min-width:0;transition:row-gap var(--workspace-switch-time) var(--workspace-switch-easing)}
+/* One continuous surface across the visible pinned rows, including their gaps. */
+.workspace[data-view="records"] .session-items:has(>.session-row[data-active])::before{
+  content:"";position:absolute;grid-row:1 / span var(--active-rows);
+  inset:-2px -2px -3px calc(-1 * var(--session-connection-gutter));border-radius:8px;
+  background:color-mix(in srgb,var(--surface-success,#eaf7f3) 80%,var(--panel));pointer-events:none
+}
+.workspace[data-view="records"] .session-row[data-active]>.session-item:not(.selected){background-color:transparent}
 .workspace[data-view="trends"] .session-items{row-gap:0}
 .workspace[data-view="trends"] .session-row + .session-row::after{content:"";position:absolute;inset-block-start:0;inset-inline:12px 4px;block-size:1px;background:var(--line-subtle,#e8edf3);pointer-events:none}
-.session-items.session-loading{flex:1;align-items:center;justify-content:center;min-height:0}
+.session-items.session-loading{display:flex;flex:1;align-items:center;justify-content:center;min-height:0}
 .loading-spinner{
   appearance:none;display:block;flex:none;width:24px;height:24px;margin:0;border:0;border-radius:50%;
   background:conic-gradient(var(--line) 10%,var(--accent) 95%,var(--accent));
@@ -305,10 +312,6 @@ button.session-item{
   padding:7px var(--session-right-inset) 7px 0;border-color:transparent;background:var(--surface-subtle,#f9fafc);text-align:left;white-space:normal;border-radius:7px;transition:background-color .14s,border-color .14s,opacity .14s
 }
 .session-item,.session-item *{-webkit-user-select:text;user-select:text}
-.workspace[data-view="records"] .session-item:not(.selected):has(.session-meters[data-active]){
-  background-color:color-mix(in srgb,var(--surface-success,#eaf7f3) 80%,var(--panel))
-}
-.workspace[data-view="records"] .session-meters[data-active]~.session-updated{color:var(--green)}
 .session-item.selected{background:var(--soft);border-color:var(--line-selected,#cad7fa);color:var(--accent);box-shadow:inset 3px 0 var(--accent)}
 .session-item::before{content:"";position:absolute;inset-block:9px;inset-inline-start:4px;inline-size:3px;border-radius:999px;background:var(--trend-series-color,transparent);opacity:0;pointer-events:none;transition:opacity var(--workspace-switch-time)}
 .workspace[data-view="trends"] .session-item{border-color:transparent;border-radius:0;box-shadow:none;background:var(--panel);color:var(--ink)}
@@ -540,7 +543,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   grid-column:1;display:flex;align-self:stretch;align-items:center;gap:6px;
   --meter-track:color-mix(in srgb,var(--muted) 18%,transparent);
 }
-.session-meters[data-active] .session-meter{--meter-track:color-mix(in srgb,var(--meter-color) 18%,transparent)}
+.session-row[data-active] .session-meter{--meter-track:color-mix(in srgb,var(--meter-color) 18%,transparent)}
 .session-token{--meter-color:var(--accent);flex:none;inline-size:10px;block-size:10px}
 .session-token svg{
   display:block;width:100%;height:100%;overflow:visible;pointer-events:none;
@@ -568,28 +571,28 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-ring-light{display:none}
 @container style(--ui-motion:full){
   .session-meters .session-meter{transition:--session-fill .42s cubic-bezier(.22,.72,.25,1)}
-  .workspace[data-view="records"] .session-meters[data-active] .session-meter{
+  .workspace[data-view="records"] .session-row[data-active] .session-meter{
     animation:session-sweep 1.8s linear infinite;
     transition-delay:90ms;
     transition-timing-function:cubic-bezier(.36,0,.24,1)
   }
-  .workspace[data-view="records"] .session-meters[data-active] .session-size{
+  .workspace[data-view="records"] .session-row[data-active] .session-size{
     /* A 3x background puts the middle of the band on the fill edge at 75%. */
     --session-tip:.75
   }
-  .workspace[data-view="records"] .session-meters[data-active] .session-size::before{
+  .workspace[data-view="records"] .session-row[data-active] .session-size::before{
     background-image:linear-gradient(90deg,transparent 33.33%,#ffffff15 41%,#ffffff4d 50%,#ffffff15 59%,transparent 66.67%);
     background-size:300% 100%;background-repeat:no-repeat;
     background-position-x:calc(100% - var(--session-sweep) * 100%)
   }
-  .workspace[data-view="records"] .session-meters[data-active] .session-token{
+  .workspace[data-view="records"] .session-row[data-active] .session-token{
     /* Express distances as percentages of the circle. Let the soft edges
        wrap at the top when the gap is narrower than the band. */
     --lead:min(14, (100 - var(--session-fill)) / 2);
     --travel:calc(var(--session-fill) + 2 * var(--lead));
     --session-tip:calc((var(--session-fill) + var(--lead)) / var(--travel))
   }
-  .workspace[data-view="records"] .session-meters[data-active] .session-ring-light{
+  .workspace[data-view="records"] .session-row[data-active] .session-ring-light{
     --center:calc(90deg + (var(--session-sweep) * var(--travel) - var(--lead)) * 3.6deg);
     display:inline;stroke:white;
     mask-image:conic-gradient(from calc(var(--center) - 50.4deg),transparent,#00000015 23deg,#0000004d 50.4deg,#00000015 78deg,transparent 100.8deg);
