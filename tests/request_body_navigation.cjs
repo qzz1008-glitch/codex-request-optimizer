@@ -40,6 +40,29 @@ async function run(browser) {
   const chatMode=page.locator('label[for="request-body-chat-mode"]');
   const dataMode=page.locator('label[for="request-body-json-mode"]'),json=page.locator("#json-tree");
   const settled=()=>page.waitForFunction(()=>!$("request-body-pages").slide);
+  async function checkOverlay(button) {
+    const {withArrow,withoutArrow,edge,dy}=await button.evaluate(node=>{
+      const header=node.parentElement;
+      const root=node.closest("#request-body-text"),rect=node.getBoundingClientRect();
+      const edge=root.getBoundingClientRect().left+root.clientWidth-rect.right;
+      const dy=rect.top+rect.height/2-header.getBoundingClientRect().top-header.offsetHeight/2;
+      const measure=()=>[header,...header.children].filter(el=>el!==node).map(el=>{
+        const {x,y,width,height}=el.getBoundingClientRect();
+        return [x,y,width,height];
+      });
+      const withArrow=measure();
+      node.style.display="none";
+      const withoutArrow=measure();
+      node.style.removeProperty("display");
+      return {withArrow,withoutArrow,edge,dy};
+    });
+    assert.deepEqual(withArrow,withoutArrow,"The jump button must not reserve space or move the text");
+    assert(Math.abs(edge)<1,"The arrow must sit directly against the chat scrollport, offset "+edge);
+    assert(Math.abs(dy)<4,"The arrow must track its own header, offset "+dy);
+    const rect=await button.boundingBox();
+    await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2,{steps:10});
+    assert(await button.evaluate(node=>node.matches(":hover")),"The arrow must stay reachable across the row");
+  }
   async function returnToChat(line) {
     await settled();
     await line.hover();
@@ -81,6 +104,7 @@ async function run(browser) {
   await page.waitForFunction(()=>getComputedStyle(document.querySelector(".request-message:last-of-type button")).opacity==="0");
   const before=await message.boundingBox();
   await message.hover();
+  await checkOverlay(jump);
   await jump.click();
   assert.equal(await query.inputValue(),"/input/117");
   await page.waitForFunction(()=>document.activeElement.matches('[data-json-path="/input/117"][open]>.json-focused'));
@@ -93,6 +117,7 @@ async function run(browser) {
   assert.deepEqual(await message.boundingBox(),before);
   const tool=chat.locator(".request-event");
   await tool.locator("summary").hover();
+  await checkOverlay(tool.locator("summary button"));
   assert(await tool.evaluate(node=>node.querySelector("summary button").getBoundingClientRect().left>
     node.querySelector(".request-message-time").getBoundingClientRect().right),"Tool arrow follows the time");
   await tool.locator("summary button").click();
@@ -108,6 +133,7 @@ async function run(browser) {
   const parts=tool.locator(".request-tool-detail-heading");
   assert.equal(await parts.count(),3,"Two results without timestamps keep distinct targets");
   await parts.last().hover();
+  await checkOverlay(parts.last().locator("button"));
   await parts.last().locator("button").click();
   assert.equal(await query.inputValue(),"/input/121");
   await page.waitForFunction(()=>document.activeElement.matches('[data-json-path="/input/121"]>.json-focused'));
@@ -115,11 +141,15 @@ async function run(browser) {
 
   await settled();
   const nested=json.locator('[data-json-path="/input/121/output"]');
+  assert.equal(await json.locator(".json-root>.json-line").first().evaluate(line=>getComputedStyle(line).paddingLeft),
+    "16px","The root keeps its original inset without an extra arrow column");
+  const keyBefore=await nested.locator(".json-key").boundingBox();
   const size=await nested.boundingBox();
   await nested.hover();
   const back=nested.locator("button");
   await back.waitFor();
   assert.deepEqual(await nested.boundingBox(),size,"Hover must not move JSON rows");
+  assert.deepEqual(await nested.locator(".json-key").boundingBox(),keyBefore,"The sticky arrow must not shift a nested key");
   assert(Math.abs((await back.boundingBox()).x-(await json.boundingBox()).x)<=2,"Nested properties use the left gutter");
   const savedTop=await json.evaluate(node=>node.scrollTop);
   await returnToChat(nested);
@@ -219,11 +249,15 @@ async function run(browser) {
     await loadTree("");
   });
   const user=chat.locator(".request-message[data-role=user]");
+  await query.hover();
+  const beforeTime=await user.locator(".request-message-time").boundingBox();
   await user.hover();
+  await checkOverlay(user.locator("button"));
+  assert.deepEqual(await user.locator(".request-message-time").boundingBox(),beforeTime);
   assert(await user.locator("button").evaluate(button=>{
     const rect=button.getBoundingClientRect();
-    return rect.left>button.previousElementSibling.getBoundingClientRect().right&&
-      button.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+    const actions=document.getElementById("json-actions").getBoundingClientRect();
+    return actions.right<=rect.left&&button.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
   }),"A first user message has an unobscured trailing arrow");
   await user.locator("button").click();
   assert.equal(await query.inputValue(),"/messages");
