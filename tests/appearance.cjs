@@ -641,7 +641,28 @@ async function checkSettingsOpening(context){
       await page.keyboard.press(key);
       assert.equal(await dialog.getByRole('tabpanel',{name:titles[position],exact:true}).count(),1,key);
     }
-    await page.evaluate(()=>uiI18n.setLanguage('en',{persist:false}));
+    const preview=await page.evaluate(async()=>{
+      const dialog=$('settings-dialog'),titles=[];
+      const filter=$('filter-kind'),calls=[];
+      const request=api;
+      api=(path,...args)=>{calls.push(path);return request(path,...args);};
+      const stored=localStorage.getItem('packet-inspector-language');
+      for(const lang of ['en','zh','en']){
+        const button=$('language-'+lang);
+        button.click();
+        await Promise.resolve();
+        if(button.disabled||button.getAttribute('aria-pressed')!=='true')throw Error('Language preview locked the switch');
+        titles.push($('settings-title').textContent);
+      }
+      const immediate=dialog.lang==='en'&&document.documentElement.lang==='zh-CN';
+      await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+      api=request;
+      return {titles,immediate,applied:!dialog.lang&&document.documentElement.lang==='en',
+        filter:filter.options[0].textContent,refetched:calls.includes('/api/packet-filters'),
+        unsaved:stored===localStorage.getItem('packet-inspector-language')};
+    });
+    assert.deepEqual(preview,{titles:['Settings','设置','Settings'],immediate:true,applied:true,
+      filter:'All types',refetched:false,unsaved:true});
     assert.equal(await dialog.getByRole('tabpanel',{name:'General settings',exact:true}).count(),1);
     assert.equal(await nav.getByRole('tab',{name:'Ports and proxy',exact:true}).count(),1);
     assert(await tabs.evaluateAll(items=>items.every(tab=>document.getElementById(tab.dataset.panel).getAttribute('aria-labelledby')===tab.id)));

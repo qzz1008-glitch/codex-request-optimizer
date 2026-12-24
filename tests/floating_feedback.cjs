@@ -191,7 +191,7 @@ async function run(){
   app.match(/^function setText\(.*$/m)[0],
   extract('function motionEnabled(','function renderWindowState('),
   extract('let serverList=null;', 'async function detectServers('),
-  extract('function renderUpdates()','async function selectPacket('),
+  extract('function renderUpdates(','async function selectPacket('),
   app.match(/^function action\(.*$/m)[0],
   app.match(/^action\("updates-(?:check|install|notes-open)",.*$/gm).join('\n'),
   extract('globalThis.InspectorRestartNotice = {','\nconst $ ='),

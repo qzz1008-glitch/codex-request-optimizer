@@ -56,7 +56,7 @@ Object.assign(context,{
   state:{status:{ui_language:'zh',packet_size_protection_enabled:true},detail:{id:'request',raw:original.textContent},
     selected:'request',path:'',tab:'headers'},
   action:(id,handler)=>handlers.set(id,handler),fail:error=>{throw error;},
-  loadTree:async path=>{node('tree-query').value=path;},loadDiff:async()=>{},refreshFilters:async()=>{},
+  loadTree:async path=>{node('tree-query').value=path;},loadDiff:async()=>{},renderFilterOptions(){},
 });
 for(const name of ['renderStatus','renderContextPlaceholders','renderSettingsSaveProgress','renderUpdates',
   'renderConnectPrompt','renderExitRequest','showTab','renderOverview','renderHeaders',

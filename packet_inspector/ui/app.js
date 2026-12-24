@@ -1035,10 +1035,11 @@ function setFilterOptions(key, options) {
   const select=$("filter-"+key), current=state.filters[key];
   if(!select)return;
   if(current && !options.some(o=>o.value===current)) options.push({value:current,label:select.selectedOptions[0]?.textContent||current});
-  const signature=JSON.stringify([current,options]);
+  const all=key==="kind"?t("全部类型"):t("全部");
+  const signature=JSON.stringify([current,all,options]);
   if(select.dataset.optionsVersion===signature || document.activeElement===select)return;
   select.dataset.optionsVersion=signature;
-  const entries=[{value:"",label:key==="kind"?t("全部类型"):t("全部")},...options];
+  const entries=[{value:"",label:all},...options];
   select.replaceChildren(...entries.map(entry=>{const option=el("option","",entry.label);option.value=entry.value;return option;}));
   select.value=current;
   select.classList.toggle("filtered",!!current);
@@ -1047,12 +1048,18 @@ function setFilterOptions(key, options) {
 }
 async function refreshFilters() {
   const revision=state.status?.storage.revision;
-  const options=await api("/api/packet-filters");
-  setFilterOptions("kind",["generation","compaction","image_analysis",...["image_generation","image_edit"].filter(value=>options.kinds.includes(value)),"other"].map(value=>({value,label:requestKinds[value]})));
-  setFilterOptions("status",options.statuses.map(value=>({value,label:statusLabel(value)})));
-  state.sessions=options.threads;
+  const {kinds,statuses,threads}=await api("/api/packet-filters");
+  state.filterOptions={kinds,statuses};
+  renderFilterOptions();
+  state.sessions=threads;
   state.filterRevision=revision;
   renderStorageInfo();renderSessions();
+}
+function renderFilterOptions() {
+  const options=state.filterOptions;
+  if(!options)return;
+  setFilterOptions("kind",["generation","compaction","image_analysis",...["image_generation","image_edit"].filter(value=>options.kinds.includes(value)),"other"].map(value=>({value,label:requestKinds[value]})));
+  setFilterOptions("status",options.statuses.map(value=>({value,label:statusLabel(value)})));
 }
 async function watchSessionLabels(revision) {
   if(!Number.isSafeInteger(revision)||document.hidden)return;
@@ -3035,12 +3042,12 @@ async function saveSettings() {
     else finishSettingsSave();
   }
 }
-function renderUpdates() {
+function renderUpdates({animate=true}={}) {
   const u=updateStatus;
   const supported=u?.supported!==false&&state.status?.updates_supported!==false;
   renderUpdateDot(supported);
   const version=$("updates-versions");
-  const before=$("settings-dialog").open&&!document.hidden&&motionEnabled()?version.getBoundingClientRect():null;
+  const before=animate&&$("settings-dialog").open&&!document.hidden&&motionEnabled()?version.getBoundingClientRect():null;
   const currentVersion=u?.current_version||state.status?.version;
   setText(version,currentVersion||"");
   const displayedState=updateAction==="check"?"checking":updateAction==="install"?"downloading":u?.state;
@@ -5169,38 +5176,45 @@ function renderHeaders(m) {
 }
 async function setInterfaceLanguage(language,{persist=true}={}) {
   const changed=language!==uiI18n.language;
-  uiI18n.setLanguage(language,{persist});
+  const dialog=$("settings-dialog"),preview=!persist&&settingsEditing&&dialog.open;
+  uiI18n.setLanguage(language,{persist,scope:preview?dialog:null});
   if(!changed)return;
-  globalThis.InspectorConnectionControls?.render();
-  refreshServerCards();
   const revision=++interfaceLanguageRevision;
-  const buttons=document.querySelectorAll("#language-toggle button");
-  for(const button of buttons)button.disabled=true;
-  try {
-    tokenTrendView?.render();
-    if(document.documentElement.classList.contains("desktop-titlebar"))renderWindowState({enabled:true,maximized:document.documentElement.classList.contains("desktop-maximized")});
-    state.listVersion="";state.sessionVersion="";
-    renderStatus(true);renderContextPlaceholders();renderSettingsSaveProgress();renderUpdates();
-    if($("connect-confirm-dialog").open)renderConnectPrompt();
-    if($("exit-confirm-dialog").open)renderExitRequest();
-    if(state.detail) {
-      showTab(state.tab);renderOverview(state.detail);renderHeaders(state.detail);
-      const selected=state.selected, path=state.path, query=$("tree-query").value, searchVisible=!$("body-results").hidden||!$("body-search-loading").hidden;
-      await loadTree(path);
-      if(revision!==interfaceLanguageRevision)return;
-      if(state.selected===selected && state.path===path && $("tree-query").value===path) {
-        $("tree-query").value=query;
-        if(searchVisible&&query.trim()&&!query.trim().startsWith("/"))await searchBody(query.trim());
-      }
-      if(revision!==interfaceLanguageRevision)return;
+  refreshServerCards();
+  renderContextPlaceholders();renderSettingsSaveProgress();renderUpdates({animate:false});
+  if(preview) {
+    fillSettings();
+    // Paint the dialog before changing the document language and rebuilding the workspace.
+    await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+    if(revision!==interfaceLanguageRevision)return;
+    uiI18n.apply({skip:dialog});
+  }
+  if(dialog.lang)dialog.removeAttribute("lang");
+  globalThis.InspectorConnectionControls?.render();
+  tokenTrendView?.render();
+  const classes=document.documentElement.classList;
+  if(classes.contains("desktop-titlebar"))renderWindowState({enabled:true,
+    maximized:classes.contains("desktop-maximized"),nativeDrag:classes.contains("native-drag")});
+  state.listVersion="";state.sessionVersion="";
+  renderStatus(!preview);renderFilterOptions();
+  if($("connect-confirm-dialog").open)renderConnectPrompt();
+  if($("exit-confirm-dialog").open)renderExitRequest();
+  if(state.detail) {
+    showTab(state.tab);renderOverview(state.detail);renderHeaders(state.detail);
+    const selected=state.selected, path=state.path, query=$("tree-query").value, searchVisible=!$("body-results").hidden||!$("body-search-loading").hidden;
+    await loadTree(path);
+    if(revision!==interfaceLanguageRevision)return;
+    if(state.selected===selected && state.path===path && $("tree-query").value===path) {
+      $("tree-query").value=query;
+      if(searchVisible&&query.trim()&&!query.trim().startsWith("/"))await searchBody(query.trim());
     }
-    if(state.status)await refreshFilters();
-  } finally {if(revision===interfaceLanguageRevision){for(const button of buttons)button.disabled=settingsSaving;renderLanguageSelection();}}
+  }
 }
-for(const button of document.querySelectorAll("#language-toggle button"))action(button.id,async()=>{
-  if(!settingsEditing||settingsSaving)return;
-  settingsLanguage=button.dataset.language;renderLanguageSelection();updateSettingsSaveState();
-  await setInterfaceLanguage(settingsLanguage,{persist:false});
+for(const button of document.querySelectorAll("#language-toggle button"))action(button.id,()=>{
+  if(!settingsEditing||settingsSaving||settingsLanguage===button.dataset.language)return;
+  settingsLanguage=button.dataset.language;
+  updateSettingsSaveState();
+  return setInterfaceLanguage(settingsLanguage,{persist:false});
 });
 action("settings-open",openSettings);action("empty-connect",openSettings);
 $("settings-open").addEventListener("click",acknowledgeUpdateDot);

@@ -1401,25 +1401,28 @@ const uiI18n = (() => {
     const render=typeof value==="function"?value:()=>t(value);
     boundText.set(node,render);node.textContent=render();
   }
-  function apply() {
-    document.documentElement.lang=language==="en"?"en":"zh-CN";
-    for(const {node,key,original,before,after} of textNodes)if(node.isConnected){
+  function apply({scope,skip}={}) {
+    const included=node=>node.isConnected&&(!scope||scope.contains(node))&&!skip?.contains(node);
+    (scope||document.documentElement).lang=language==="en"?"en":"zh-CN";
+    for(const {node,key,original,before,after} of textNodes)if(included(node)){
       const translated=t(key);
       node.nodeValue=translated===key?original:before+translated+after;
     }
-    for(const {node,name,value} of attributes)if(node.isConnected)node.setAttribute(name,t(value));
+    for(const {node,name,value} of attributes)if(included(node))node.setAttribute(name,t(value));
     for(const [node,render] of boundText) {
-      if(node.isConnected)node.textContent=render();else boundText.delete(node);
+      if(!node.isConnected)boundText.delete(node);
+      else if(included(node))node.textContent=render();
     }
     for(const button of document.querySelectorAll("#language-toggle [data-language]")) {
+      if(!included(button))continue;
       button.setAttribute("aria-pressed",String(button.dataset.language===language));
     }
   }
-  function setLanguage(value,{persist=true}={}) {
+  function setLanguage(value,{persist=true,scope=null}={}) {
     const next=value==="en"?"en":"zh",changed=next!==language;
     language=next;
     if(persist)try {localStorage.setItem("packet-inspector-language",language);} catch(_) {}
-    if(changed)apply();
+    if(changed)apply({scope});
   }
   // Shared by the desktop and tray. Sources mirror into fixed inline regions;
   // the floating fallback remains for older callers without an explicit target.

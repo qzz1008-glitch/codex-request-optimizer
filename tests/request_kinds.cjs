@@ -8,7 +8,7 @@ const helpers=source.match(/^const auxiliaryLabels=.*$/m)[0]+'\n'+
   source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('const dateFormat ='))+
   source.slice(source.indexOf('async function sessionPacketPage('),source.indexOf('function originalBytes('))+
   source.slice(source.indexOf('function hasModelTokenUsage('),source.indexOf('function statusLabel('))+
-  source.slice(source.indexOf('async function refreshFilters('),source.indexOf('\n}',source.indexOf('async function refreshFilters('))+2);
+  source.slice(source.indexOf('async function refreshFilters('),source.indexOf('async function watchSessionLabels('));
 const selected={};
 const context={t:value=>value,uiI18n:{labels:value=>value},
   URLSearchParams,
