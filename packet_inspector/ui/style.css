@@ -530,11 +530,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .workspace[data-view="trends"] .session-meta{block-size:0;margin-block-start:0;opacity:0;visibility:hidden;transition-delay:0s,0s,0s,var(--workspace-switch-time)}
 @container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-meta{transition:none}}
 @property --session-fill{syntax:"<number>";inherits:true;initial-value:0}
-@keyframes session-activity{50%{filter:brightness(1.3) saturate(1.15)}}
-@container style(--ui-motion:full){
-  .session-meters .session-meter{transition:--session-fill .42s cubic-bezier(.22,.72,.25,1)}
-  .workspace[data-view="records"] .session-meters[data-active]{animation:session-activity 2s ease-in-out infinite}
-}
+@property --session-sweep{syntax:"<number>";inherits:true;initial-value:0}
+@keyframes session-sweep{from{--session-sweep:0}to{--session-sweep:1}}
 .session-meters{
   grid-column:1;display:flex;align-self:stretch;align-items:center;gap:6px;
   --meter-track:color-mix(in srgb,var(--muted) 18%,transparent);
@@ -564,6 +561,26 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   border-radius:inherit;background:var(--meter-color);
 }
 .session-meter.over-limit{--meter-color:var(--danger)}
+.session-ring-light{display:none}
+@container style(--ui-motion:full){
+  .session-meters .session-meter{transition:--session-fill .42s cubic-bezier(.22,.72,.25,1)}
+  .workspace[data-view="records"] .session-meters[data-active]{
+    animation:session-sweep 1.8s linear infinite;
+  }
+  .workspace[data-view="records"] .session-meters[data-active] .session-size::before{
+    background-image:linear-gradient(90deg,transparent 40%,#fff3 46%,#fffb 52%,transparent 60%);
+    background-size:250% 100%;background-repeat:no-repeat;
+    background-position-x:calc(100% - var(--session-sweep) * 100%)
+  }
+  .workspace[data-view="records"] .session-meters[data-active] .session-ring-light{
+    /* The arc starts at 90° in its own coordinates. Sweep a 60° highlight
+       along its length, wrapping seamlessly when the remaining gap is smaller. */
+    --travel:min(1turn, var(--session-fill) * 3.6deg + 60deg);
+    display:inline;stroke:white;
+    mask-image:conic-gradient(from calc(30deg + var(--session-sweep) * var(--travel)),transparent,#0003 18deg,#000b 36deg,transparent 60deg);
+    mask-origin:view-box;mask-clip:view-box;mask-repeat:no-repeat
+  }
+}
 .hover-hint:has(.session-meter-layout)::after{display:none}
 .hover-hint>div:has(.session-meter-layout){overflow:visible}
 .session-meter-layout{position:relative}
