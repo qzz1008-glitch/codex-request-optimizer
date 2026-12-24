@@ -30,6 +30,7 @@ async function run(browser) {
     'let requestBodyView,requestBodyCache,requestBodyHighlight,treeQueryTimer,requestBodyTextMode=true,requestBodySequence=0,requestBodyExportUrl="";',
     'function clearCopyFeedback(){} function showTab(){} function renderHeaders(){} function hasTextSelectionWithin(){return false;} function fail(e){throw e;}',
     'const input=Array.from({length:118},(_,i)=>i===1?{type:"reasoning"}:{role:"assistant",content:i===0?"needle":i===110?"second":"repeat"});',
+    'input[117].content=[{type:"output_text",text:"repeat"}];',
     'input.push({type:"function_call",name:"run",call_id:"a",arguments:"first"},{type:"reasoning"},{type:"function_call_output",call_id:"a",output:"same"},{type:"function_call_output",call_id:"a",output:"same"});',
     'async function api(url){return url.endsWith("/export")?{view:{body:state.selected===4?{messages:"single".repeat(80)}:{input}}}:[{path:"/input/0/content",preview:"needle"}];}',
     '$("tab-tree").hidden=false;',
@@ -67,12 +68,31 @@ async function run(browser) {
   }
   async function noReturn(line) {
     await line.hover();
-    assert.equal(await line.locator(":scope > .request-chat-jump").count(),0,"No return arrow on "+line);
+    assert.equal(await line.locator(".request-chat-jump").count(),0,"No separate return arrow on "+line);
+  }
+  async function checkSelectedBlock(item) {
+    const block=await item.evaluate(node=>{
+      const rect=node.getBoundingClientRect(),header=node.firstElementChild.getBoundingClientRect();
+      const overlay=node.querySelector(":scope > summary > .json-block-overlay");
+      const bounds=overlay.getBoundingClientRect(),arrow=overlay.querySelector("button").getBoundingClientRect();
+      return {
+        selected:node.matches(".json-focused"),nested:node.querySelectorAll(".json-focused").length,
+        background:getComputedStyle(node).backgroundColor,rail:getComputedStyle(overlay,"::before").width,
+        height:rect.height,header:header.height,top:bounds.top-rect.top,bottom:bounds.bottom-rect.bottom,
+        center:arrow.top+arrow.height/2-rect.top-rect.height/2
+      };
+    });
+    assert(block.selected&&block.nested===0,"Only the containing JSON item should be highlighted");
+    assert.notEqual(block.background,"rgba(0, 0, 0, 0)");
+    assert.equal(block.rail,"2px");
+    assert(Math.abs(block.top)<1&&Math.abs(block.bottom)<1,"The rail spans the entire block");
+    assert(Math.abs(block.center)<1,"The return arrow centers on the block, offset "+block.center);
+    return block;
   }
   async function returnToChat(line) {
     await settled();
     await line.hover();
-    const arrow=line.locator(":scope > .request-chat-jump");
+    const arrow=line.locator(".request-chat-jump");
     await arrow.click();
     await settled();
     assert.equal(await query.inputValue(),"");
@@ -113,14 +133,26 @@ async function run(browser) {
   await checkOverlay(jump);
   await jump.click();
   assert.equal(await query.inputValue(),"/input/117");
-  await page.waitForFunction(()=>document.activeElement.matches('[data-json-path="/input/117"][open]>.json-focused'));
+  await page.waitForFunction(()=>document.activeElement.matches('[data-json-path="/input/117"][open].json-focused>summary'));
   await settled();
   const entry=json.locator('[data-json-path="/input/117"]');
   await noReturn(entry.locator('[data-json-path="/input/117/role"]'));
-  await noReturn(entry.locator('[data-json-path="/input/117/content"]'));
+  const content=entry.locator('[data-json-path="/input/117/content"]');
+  await noReturn(content);
   await noReturn(entry.locator(":scope > .json-closing"));
   assert.equal(await entry.locator(".request-chat-jump").count(),1,"One jump for the entire message");
-  assert.equal(await entry.locator("summary > .request-chat-jump").count(),1);
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector(".json-focused .request-chat-jump")).opacity==="1");
+  const expanded=await checkSelectedBlock(entry);
+  assert(expanded.height>expanded.header);
+  await content.locator("summary").click();
+  await noReturn(content.locator('[data-json-path="/input/117/content/0"]'));
+  assert((await checkSelectedBlock(entry)).height>expanded.height,"The highlight grows with nested fields");
+  const summary=entry.locator(":scope > summary");
+  await summary.click();
+  const folded=await checkSelectedBlock(entry);
+  assert.equal(folded.height,folded.header,"Folding reduces the highlight to a single line");
+  await summary.press("Enter");
+  assert((await checkSelectedBlock(entry)).height>expanded.height);
   await chatMode.click();
   await settled();
   assert.deepEqual(await page.evaluate(()=>directions),[
@@ -148,11 +180,12 @@ async function run(browser) {
   await checkOverlay(parts.last().locator("button"));
   await parts.last().locator("button").click();
   assert.equal(await query.inputValue(),"/input/121");
-  await page.waitForFunction(()=>document.activeElement.matches('[data-json-path="/input/121"]>.json-focused'));
+  await page.waitForFunction(()=>document.activeElement.matches('[data-json-path="/input/121"].json-focused>summary'));
   assert.equal(await page.locator("#json-tree .json-focused").count(),1);
 
   await settled();
   const nested=json.locator('[data-json-path="/input/121/output"]');
+  await checkSelectedBlock(json.locator('[data-json-path="/input/121"]'));
   assert.equal(await json.locator(".json-root>.json-line").first().evaluate(line=>getComputedStyle(line).paddingLeft),
     "16px","The root keeps its original inset without an extra arrow column");
   const keyBefore=await nested.locator(".json-key").boundingBox();
@@ -259,6 +292,10 @@ async function run(browser) {
   assert.equal(await hidden.locator("button").count(),0,"Hidden reasoning has no chat destination");
   await noReturn(json.locator('[data-json-path="/input/118/arguments"]'));
   await noReturn(json.locator('[data-json-path="/input/118/call_id"]'));
+  assert.equal(await json.locator('[data-json-path="/input/118"] .request-chat-jump').count(),1,
+    "Hovering a nested field exposes the parent tool's single return arrow");
+  assert.equal(await json.locator(".json-focused").getAttribute("data-json-path"),"/input/118/arguments",
+    "The exact search target stays selected when hovering sibling fields");
   await returnToChat(json.locator('[data-json-path="/input/120"]>summary'));
   assert(await tool.evaluate(node=>node.open),"Returning to a tool result expands the previously unopened call");
   assert(await parts.nth(1).evaluate(node=>node===document.activeElement&&node.classList.contains("json-focused")));

@@ -4085,15 +4085,23 @@ function requestViewJump(entry,target=null) {
   };
   return button;
 }
+// Keep the return button in the summary's tab order while its overlay spans the whole item.
+function jsonBlockOverlay(node) {
+  if(!node.jsonOverlay) {
+    node.jsonOverlay=el("span","json-block-overlay");
+    node.jsonLine.prepend(node.jsonOverlay);
+  }
+  return node.jsonOverlay;
+}
 function prepareRequestChatJump(event) {
   const view=requestBodyView;
   if(requestBodyTextMode||!view||view.id!==state.selected)return;
-  const line=event.target.closest(".json-line,.json-node>summary");
-  if(!line||line.querySelector(".request-chat-jump"))return;
-  const path=line.closest("[data-json-path]")?.dataset.jsonPath;
-  // Only an input item or a single string input can represent a chat row.
-  const match=path?.match(/^\/(input|messages)(?:\/(\d+))?$/);
+  // Hovering a field or closing bracket belongs to its containing message or tool item.
+  const path=event.target.closest("[data-json-path]")?.dataset.jsonPath;
+  const match=path?.match(/^\/(input|messages)(?:\/(\d+)(?=\/|$)|$)/);
   if(!match||(!match[2]&&typeof view.body[match[1]]!=="string"))return;
+  const node=view.nodes.get(match[0]);
+  if(!node||node.jsonOverlay?.firstElementChild)return;
   if(!view.chatTargets) {
     // A request can be opened directly in data mode. Reuse the same filtered and paired entries.
     const entries=view.messages??(view.inputEntries=requestTextMessages(view.body,view.sourceSizes));
@@ -4104,8 +4112,8 @@ function prepareRequestChatJump(event) {
       entry.parts?.forEach((part,partIndex)=>view.chatTargets.set(part.path,{entry:part,index,partIndex}));
     });
   }
-  const target=view.chatTargets.get(path);
-  if(target)line.prepend(requestViewJump(target.entry,target));
+  const target=view.chatTargets.get(match[0]);
+  if(target)jsonBlockOverlay(node).append(requestViewJump(target.entry,target));
 }
 function renderRequestTextEntry(entry) {
   if(entry.role) {
@@ -4423,9 +4431,10 @@ function restoreBodyPosition({container,anchor,offset,top,left,bottom}) {
   }
   return scrollBodyTo(container,top,left);
 }
-function focusRequestBodyLine(container,line,instant=false) {
-  clearJsonFocus();requestBodyHighlight=line;line.classList.add("json-focused");
-  const offset=line.getBoundingClientRect().top-container.getBoundingClientRect().top;
+function focusRequestBodyLine(container,item,instant=false) {
+  if(item.jsonLine)jsonBlockOverlay(item);
+  clearJsonFocus();requestBodyHighlight=item;item.classList.add("json-focused");
+  const offset=item.getBoundingClientRect().top-container.getBoundingClientRect().top;
   return scrollBodyTo(container,Math.max(0,container.scrollTop+offset-container.clientHeight*.35),0,instant);
 }
 function focusJsonPath(view,path,instant=false) {
@@ -4439,7 +4448,7 @@ function focusJsonPath(view,path,instant=false) {
   let node=view.root;
   for(const segment of segments)node=node.jsonReveal(segment);
   node.jsonExpand?.();
-  return focusRequestBodyLine($("json-tree"),node.jsonLine||node,instant);
+  return focusRequestBodyLine($("json-tree"),node,instant);
 }
 async function loadTree(path) {
   if(!state.selected)return;
@@ -4495,10 +4504,10 @@ async function jumpRequestBody(entry,target) {
     const response=jsonValueNode(entry.response,null,false,true,entry.path);
     const text=response.jsonReveal("text");
     text.jsonExpand?.();
-    text.jsonLine.prepend(requestViewJump(entry,{index:view.messages.length-1}));
+    jsonBlockOverlay(text).append(requestViewJump(entry,{index:view.messages.length-1}));
     section.append(el("h3","",t("本次响应")),response);
     $("json-tree").append(section);
-    focusRequestBodyLine($("json-tree"),text.jsonLine,true);
+    focusRequestBodyLine($("json-tree"),text,true);
   } else {
     rememberBodyPosition(view,$("json-tree"));
     focusJsonPath(view,entry.path,true);

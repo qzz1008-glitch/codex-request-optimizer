@@ -857,14 +857,32 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   inset-inline-end:calc(-1 * var(--request-body-end-inset));
 }
 .request-tool-detail-heading>.request-data-jump::before{content:"";position:absolute;inset:0 100% 0 -12px}
+.json-block-overlay{
+  position:absolute;
+  inset:0;
+  z-index:1;
+  display:flex;
+  align-items:center;
+  pointer-events:none;
+}
+.json-focused>.json-block-overlay::before,
+.json-focused>:is(summary,.json-line)>.json-block-overlay::before{
+  content:"";
+  position:sticky;
+  inset-inline-start:0;
+  align-self:stretch;
+  inline-size:2px;
+  margin-inline-end:-2px;
+  border-radius:2px;
+  background:var(--accent);
+  z-index:1;
+}
 .request-chat-jump{
   position:sticky;
   inset-inline-start:0;
   inline-size:16px;
   font:inherit;
-  float:left;
-  margin-inline-start:calc(-1 * var(--json-padding));
-  margin-block-start:1px;
+  pointer-events:auto;
 }
 .request-chat-jump svg{transform:scaleX(-1)}
 @media (hover:hover){
@@ -872,7 +890,8 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   .request-message:hover>.request-message-meta>.request-data-jump,
   .request-event-heading:hover>.request-data-jump,
   .request-tool-detail-heading:is(:hover,:has(+.request-event-detail:hover))>.request-data-jump,
-  :is(.json-line,.json-node>summary):hover>.request-chat-jump,
+  .json-node:hover>summary>.json-block-overlay>.request-chat-jump,
+  .json-line:hover>.json-block-overlay>.request-chat-jump,
   .request-view-jump:focus-visible{opacity:1}
 }
 .request-message-time{opacity:.72;font-variant-numeric:tabular-nums}
@@ -1029,6 +1048,8 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
 }
 .json-response{margin-block:14px 8px;border-block-start:1px solid var(--detail-divider)}
 .json-response>h3{margin:10px 0 6px 16px;color:var(--ink-secondary,#627087);font:600 12px system-ui}
+/* The whole item sets the overlay's height as nested fields open and close. */
+[data-json-path]{position:relative}
 .json-root{min-inline-size:max-content}
 .json-node{margin:0}
 .json-node>summary{display:block;list-style:none;cursor:pointer}
@@ -1037,7 +1058,7 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
 .json-node[open]>summary::before{transform:rotate(90deg)}
 .json-node>summary:hover{background:var(--soft)}
 .json-node[open]>summary>.json-collapsed{display:none}
-.json-line,.json-closing,.json-node>summary{--json-padding:calc(16px + var(--json-indent,0ch));position:relative;padding-left:var(--json-padding);min-height:1.65em}
+.json-line,.json-closing,.json-node>summary{--json-padding:calc(16px + var(--json-indent,0ch));padding-left:var(--json-padding);min-height:1.65em}
 .json-key{color:var(--ink-blue,#254e9e)}
 .json-string{color:var(--theme-green,#247558)}
 .json-number{color:var(--ink-purple,#8250b6)}
@@ -2131,6 +2152,8 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 
 .json-focused{background:var(--soft);box-shadow:inset 3px 0 var(--accent);border-radius:3px}
+#json-tree .json-focused{box-shadow:none}
+#json-tree .json-focused summary:hover{background:transparent}
 
 /* Native desktop title bar and window controls. */
 .window-controls{display:flex;align-self:stretch;flex:none;margin-inline-start:-8px}
