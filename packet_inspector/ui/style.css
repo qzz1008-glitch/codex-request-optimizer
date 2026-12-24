@@ -274,17 +274,24 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 .session-search:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px var(--focus-halo,#1d4ed81a)}
 .session-empty{margin:0;padding:18px 8px;color:var(--muted);font-size:12px;line-height:1.6}
 .session-list{--session-connection-gutter:9px;display:flex;flex-direction:column;gap:3px;flex:1;min-height:0;overflow-x:hidden;overflow-y:scroll;margin-right:calc(var(--session-edge-gap) - var(--view-inset));padding:2px 2px 8px var(--session-connection-gutter);scrollbar-gutter:stable;overflow-anchor:none}
-.session-items{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;flex:none;min-width:0;transition:row-gap var(--workspace-switch-time) var(--workspace-switch-easing)}
-/* One continuous surface across the visible pinned rows, including their gaps. */
-.workspace[data-view="records"] .session-items:has(>.session-row[data-active])::before{
-  content:"";position:absolute;grid-row:1 / span var(--active-rows);
-  inset:-2px -2px -3px calc(-1 * var(--session-connection-gutter));border-radius:8px;
-  background:color-mix(in srgb,var(--surface-success,#eaf7f3) 80%,var(--panel));pointer-events:none
+.session-items{--session-gap:6px;position:relative;display:flex;flex-direction:column;gap:var(--session-gap);flex:none;min-width:0;transition:row-gap var(--workspace-switch-time) var(--workspace-switch-easing)}
+/* Tint the panel and card separately, so the original surfaces and selection stay distinct. */
+.workspace[data-view="records"] .session-row[data-active]{
+  --session-wash:linear-gradient(color-mix(in srgb,var(--green) 5%,transparent) 0 0);
+  isolation:isolate
 }
-.workspace[data-view="records"] .session-row[data-active]>.session-item:not(.selected){background-color:transparent}
+.workspace[data-view="records"] .session-row[data-active]::before{
+  content:"";position:absolute;z-index:-1;pointer-events:none;
+  inset-block:calc(var(--session-gap) / -2);inset-inline:calc(-1 * var(--session-connection-gutter)) -2px;
+  background:var(--session-wash) var(--panel)
+}
+.workspace[data-view="records"] .session-row[data-active]>.session-item:not(.selected){background-image:var(--session-wash)}
+.workspace[data-view="records"] .session-row[data-active]>.session-item:not(.selected,.other-session-group){
+  border-color:color-mix(in srgb,var(--green) 10%,transparent)
+}
 .workspace[data-view="trends"] .session-items{row-gap:0}
 .workspace[data-view="trends"] .session-row + .session-row::after{content:"";position:absolute;inset-block-start:0;inset-inline:12px 4px;block-size:1px;background:var(--line-subtle,#e8edf3);pointer-events:none}
-.session-items.session-loading{display:flex;flex:1;align-items:center;justify-content:center;min-height:0}
+.session-items.session-loading{flex:1;align-items:center;justify-content:center;min-height:0}
 .loading-spinner{
   appearance:none;display:block;flex:none;width:24px;height:24px;margin:0;border:0;border-radius:50%;
   background:conic-gradient(var(--line) 10%,var(--accent) 95%,var(--accent));

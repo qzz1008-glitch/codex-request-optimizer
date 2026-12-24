@@ -1505,7 +1505,6 @@ function renderSessions() {
     status.parentElement.dataset.session+" "+status.previousElementSibling.dataset.sessionCopy,status.dataset.copyFeedback
   ]));
   const fragment=el("div","session-items");
-  let activeRows=0;
   for(const data of groups) {
     const id=data.thread_id,otherGroup=id===OTHER_SESSION_GROUP;
     const value=otherGroup?OTHER_SESSION_GROUP:id?"thread:"+id:"unknown";
@@ -1513,7 +1512,7 @@ function renderSessions() {
     const origin=data.origin?.address;
     if(query&&!sessionGroupMatchesQuery(data,query))continue;
     const row=el("div",idOnly?"session-row session-row-id-only":"session-row");row.dataset.session=value;
-    if(data.active){row.dataset.active="";activeRows++;}
+    if(data.active)row.dataset.active="";
     tokenTrendView?.styleSessionRow(row);
     const item=el("button","session-item"+(otherGroup?" other-session-group":"")+(value===selected?" selected":""));
     item.type="button";item.dataset.session=value;
@@ -1560,7 +1559,6 @@ function renderSessions() {
     }
     fragment.append(row);
   }
-  if(activeRows)fragment.style.setProperty("--active-rows",activeRows);
   if(!fragment.childElementCount) {
     if(!sessionMetadataAt) {
       fragment.classList.add("session-loading");

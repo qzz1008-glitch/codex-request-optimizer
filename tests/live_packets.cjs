@@ -261,14 +261,18 @@ async function checkSessionMotion(page) {
     check(list.querySelector('.session-row')===pinned&&row('child')===second&&
       !pinned.getAnimations().length&&!second.getAnimations().length,'Active sessions must not move with each new request');
     search.value='child';renderSessions();
-    check(list.querySelector('.session-items').style.getPropertyValue('--active-rows')==='1','The area shrinks to the filtered rows');
+    const single=getComputedStyle(row('child'),'::before');
+    const gap=parseFloat(getComputedStyle(row('child').parentElement).rowGap);
+    check(single.content!=='none'&&parseFloat(single.top)===-gap/2&&parseFloat(single.bottom)===-gap/2,
+      'A single filtered row keeps the same half-gap on both sides');
     search.value='';renderSessions();
     check(list.querySelector('.session-row')===row('parent'),'Searching must not reset active session order');
     sessionSummaries[0].latest_packet.created=100;
     renderSessions();
-    const area=getComputedStyle(list.querySelector('.session-items'),'::before');
-    check(parseFloat(area.height)>=row('parent').offsetHeight&&parseFloat(area.height)<row('child').offsetTop,
-      'The continuous activity area stops before the first idle row');
+    const backdrop=getComputedStyle(row('parent'),'::before');
+    check(backdrop.content!=='none'&&getComputedStyle(row('child'),'::before').content==='none'&&
+      row('parent').offsetHeight-parseFloat(backdrop.bottom)<row('child').offsetTop,
+      'The last active backdrop stops before the first idle row');
     await settle();
   });
   await page.emulateMedia({reducedMotion:'reduce'});
@@ -278,21 +282,33 @@ async function checkSessionMotion(page) {
       return [100,Date.now()/1000].map(created=>{
         for(const row of sessionSummaries)row.latest_packet.created=created;
         renderSessions();
-        const list=$('session-list').querySelector('.session-items'),area=getComputedStyle(list,'::before');
+        const list=$('session-list').querySelector('.session-items'),[first,second]=list.querySelectorAll('.session-row');
+        const upper=getComputedStyle(first,'::before'),lower=getComputedStyle(second,'::before');
         const item=list.querySelector('.session-item:not(.selected)'),style=getComputedStyle(item);
-        return {background:style.backgroundColor,time:getComputedStyle(item.querySelector('.session-updated')).color,
-          selected:getComputedStyle(list.querySelector('.session-item.selected')).backgroundColor,
-          area:area.content,fill:area.backgroundColor,span:parseFloat(area.height),height:list.getBoundingClientRect().height,
-          frame:[style.border,style.boxShadow,item.offsetWidth,item.offsetHeight]};
+        const selected=getComputedStyle(list.querySelector('.session-item.selected'));
+        const gap=second.offsetTop-first.offsetTop-first.offsetHeight;
+        return {background:style.backgroundColor,wash:style.backgroundImage,edge:style.borderColor,
+          time:getComputedStyle(item.querySelector('.session-updated')).color,
+          selected:[selected.background,selected.border,selected.boxShadow],
+          backdrop:upper.content,tint:upper.backgroundImage,panels:[upper.backgroundColor,lower.backgroundColor],
+          seam:gap+parseFloat(upper.bottom)+parseFloat(lower.top),
+          corners:[upper.borderBottomLeftRadius,lower.borderTopLeftRadius],
+          frame:[style.borderWidth,style.borderRadius,style.boxShadow,item.offsetWidth,item.offsetHeight,gap]};
       });
     },theme);
-    assert.equal(idle.area,'none');
-    assert.notEqual(active.fill,'rgba(0, 0, 0, 0)');
-    assert(active.span>=active.height,theme+' one surface covers both active rows and their gap');
-    assert.equal(active.background,'rgba(0, 0, 0, 0)',theme+' no separate tint on a session');
+    assert.equal(idle.backdrop,'none');
+    assert.notEqual(active.tint,'none');
+    assert.equal(active.seam,0,theme+' neighboring backdrops meet across the card gap');
+    assert.deepEqual(active.corners,['0px','0px']);
+    assert.equal(active.panels[0],active.panels[1]);
+    assert.equal(active.background,idle.background,theme+' preserve the original card surface');
+    assert.notEqual(active.background,active.panels[0]);
+    assert.notEqual(active.background,'rgba(0, 0, 0, 0)');
+    assert.equal(active.wash,active.tint,theme+' the same light tint covers panel and card');
+    assert.notEqual(active.edge,idle.edge,theme+' the existing border remains visible');
     assert.equal(active.time,idle.time,theme+' timestamp keeps its normal color');
-    assert.equal(active.selected,idle.selected,theme+' keep the selection color');
-    assert.deepEqual(active.frame,idle.frame,theme+' activity must not add borders or shift rows');
+    assert.deepEqual(active.selected,idle.selected,theme+' keep the selected card intact');
+    assert.deepEqual(active.frame,idle.frame,theme+' activity must not change card geometry or spacing');
   }
   assert.deepEqual(await page.evaluate(()=>{
     $('session-search').value='parent';renderSessions();
