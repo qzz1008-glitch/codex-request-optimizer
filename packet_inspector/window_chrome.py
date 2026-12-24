@@ -163,6 +163,7 @@ class WindowChrome:
     def __init__(self):
         self._window = None
         self._enabled = False
+        self._native_drag = False
         self._subclass_hwnd = None
 
     def _bind(self, window):
@@ -171,10 +172,34 @@ class WindowChrome:
         window.events.maximized += self._send_state
         window.events.restored += self._send_state
 
+    def _enable_drag_regions(self, view, event=None):
+        if event is not None and not event.IsSuccess:
+            return
+        try:
+            settings = view.CoreWebView2.Settings
+            settings.IsNonClientRegionSupportEnabled = True
+            self._native_drag = bool(settings.IsNonClientRegionSupportEnabled)
+        except Exception:
+            # The installed WebView2 runtime can be older than the bundled SDK.
+            # Leave the pywebview title-bar handler enabled in that case.
+            self._native_drag = False
+
+    def _prepare_drag_regions(self):
+        # This setting takes effect on navigation. Subscribe on the WinForms UI
+        # thread before the first page loads, including a tray launch on about:blank.
+        view = getattr(getattr(self._window.native, "browser", None), "webview", None)
+        if view is None:
+            return
+        if view.CoreWebView2 is None:
+            view.CoreWebView2InitializationCompleted += self._enable_drag_regions
+        else:
+            self._enable_drag_regions(view)
+
     def _before_show(self):
         if os.name != "nt" or self._subclass_hwnd:
             return
 
+        self._prepare_drag_regions()
         # Install on the UI thread before WinForms processes its first maximize.
         user = _window_api()
         common, callback_type = window_subclass_api()
@@ -288,6 +313,7 @@ class WindowChrome:
 
     def window_state(self):
         return {"enabled": self._enabled,
+                "nativeDrag": self._native_drag,
                 "clientAnimations": _client_animations(),
                 "maximized": bool(self._window and str(self._window.native.WindowState) == "Maximized")}
 

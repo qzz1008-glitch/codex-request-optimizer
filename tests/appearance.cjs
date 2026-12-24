@@ -1008,9 +1008,21 @@ async function run(){
     const choice=page.locator('#ui-theme'),dark=page.locator('#ui-theme-dark'),light=page.locator('#ui-theme-light');
     const saveButton=page.locator('#settings-save'),save=()=>saveButton.click();
     const waitForTheme=(view,dark)=>view.waitForFunction(dark=>(getComputedStyle(document.documentElement).colorScheme==='dark')===dark,dark);
-    await page.evaluate(()=>{renderWindowState({enabled:true,maximized:false});});
+    const dragState=()=>page.evaluate(()=>{
+      const header=document.querySelector('.app-header');
+      return {
+        header:getComputedStyle(header).webkitAppRegion,
+        excluded:[...header.querySelectorAll(':scope > :not(.brand),button,[popover]')]
+          .every(node=>getComputedStyle(node).webkitAppRegion==='no-drag')
+      };
+    });
+    await page.evaluate(()=>{renderWindowState({enabled:true,maximized:false,nativeDrag:false});});
+    assert.notEqual((await dragState()).header,'drag');
+    await page.evaluate(()=>{renderWindowState({enabled:true,maximized:false,nativeDrag:true});});
+    assert.deepEqual(await dragState(),{header:'drag',excluded:true});
     assert.equal(await page.evaluate(()=>document.elementFromPoint(innerWidth/2,2).closest('.app-header')!==null),true);
     await open();
+    assert.notEqual((await dragState()).header,'drag','A modal must block native title bar hit testing');
     assert.equal(await choice.evaluate(node=>node.closest('.settings-row').previousElementSibling.dataset.settingsField),'language');
     const group=page.getByRole('group',{name:'界面主题'});
     assert.equal(await group.getByRole('radio').count(),2);

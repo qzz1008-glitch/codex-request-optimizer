@@ -2102,6 +2102,15 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .desktop-maximized .window-controls .maximize-icon{display:none}
 .desktop-maximized .window-controls .restore-icon{display:block}
 .desktop-titlebar .app-header{height:48px;min-height:48px;padding:0 0 0 14px}
+.native-drag:not(:has(dialog:modal)) .app-header{
+  -webkit-app-region:drag;
+  app-region:drag;
+}
+/* Keep controls, including notification dots outside their group, in the web view. */
+.native-drag .app-header>:not(.brand),.native-drag .app-header :is(button,[popover]){
+  -webkit-app-region:no-drag;
+  app-region:no-drag;
+}
 .desktop-titlebar .header-actions::after{content:"";height:19px;border-inline-end:1px solid var(--line)}
 
 /* Transient feedback must never participate in page or dialog layout. */

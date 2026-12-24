@@ -118,6 +118,36 @@ class DisplayTests(unittest.TestCase):
         state._before_show()
         return state
 
+    def test_drag_regions_are_enabled_on_webview_initialization(self):
+        state = chrome.WindowChrome()
+        ready = MagicMock()
+        view = SimpleNamespace(CoreWebView2=None, CoreWebView2InitializationCompleted=ready)
+        state._window = Mock()
+        state._window.native.browser.webview = view
+        self.enterContext(patch.object(chrome, "_client_animations", return_value=True))
+        state._prepare_drag_regions()
+        callback = ready.__iadd__.call_args.args[0]
+        self.assertFalse(state.window_state()["nativeDrag"])
+        settings = SimpleNamespace(IsNonClientRegionSupportEnabled=False)
+        view.CoreWebView2 = SimpleNamespace(Settings=settings)
+        callback(view, SimpleNamespace(IsSuccess=False))
+        self.assertFalse(settings.IsNonClientRegionSupportEnabled)
+        callback(view, SimpleNamespace(IsSuccess=True))
+        self.assertTrue(settings.IsNonClientRegionSupportEnabled)
+        self.assertTrue(state.window_state()["nativeDrag"])
+
+    def test_drag_regions_use_existing_control_and_fall_back_on_old_runtimes(self):
+        state = chrome.WindowChrome()
+        state._window = Mock()
+        self.enterContext(patch.object(chrome, "_client_animations", return_value=True))
+        view = state._window.native.browser.webview
+        view.CoreWebView2.Settings = object()  # SDK without the non-client region property.
+        state._prepare_drag_regions()
+        self.assertFalse(state.window_state()["nativeDrag"])
+        view.CoreWebView2.Settings = SimpleNamespace(IsNonClientRegionSupportEnabled=False)
+        state._prepare_drag_regions()
+        self.assertTrue(state.window_state()["nativeDrag"])
+
     def test_title_bar_uses_system_transitions_and_preserves_caption_style(self):
         state = self.install_frame()
         self.user.SetWindowLongW.assert_not_called()

@@ -633,6 +633,7 @@ function renderWindowState(value) {
   }
   const enabled=!!value?.enabled,maximized=!!value?.maximized;
   document.documentElement.classList.toggle("desktop-titlebar",enabled);
+  document.documentElement.classList.toggle("native-drag",enabled&&value.nativeDrag===true);
   document.documentElement.classList.toggle("desktop-maximized",maximized);
   $("window-controls").hidden=!enabled;
   const button=$("window-maximize"),label=t(maximized?"还原":"最大化");
@@ -654,7 +655,7 @@ for(const [id,method] of [["window-minimize","minimize_window"],["window-maximiz
   });
 }
 document.querySelector(".app-header").addEventListener("dblclick",async event=>{
-  if(!document.documentElement.classList.contains("desktop-titlebar")||event.target.closest("button,input,select,a,label,.restart-popover"))return;
+  if(!event.target.matches(".desktop-titlebar:not(.native-drag) :is(.app-header,.brand)"))return;
   try {renderWindowState(await window.pywebview.api.toggle_maximize());} catch(_) {}
 });
 initializeWindowControls();
