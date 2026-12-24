@@ -2065,8 +2065,13 @@ async function refreshStatus(fill=false,signal) {
     throw error;
   }
   if(signal?.aborted||settingsSaving||compressionSaving||exitSaving||serviceRestartSaving||revision!==settingsRevision||connectionRevision!==linkRevision||modeRevision!==compressionRevision||quittingRevision!==exitRevision||restartRevision!==serviceRestartRevision)return;
+  // A resumed poll may finish after the user has already started editing.
+  const refreshDraft=settingsEditing&&state.settingsRefreshPending&&
+    !$("settings-dialog").querySelector(".settings-content :focus")&&!changedSettings().length;
+  state.settingsRefreshPending=false;
   state.status=status;
   state.statusUpdatedAt=Date.now();
+  if(refreshDraft)restoreSettings();
   if(!settingsEditing&&["zh","en"].includes(status.ui_language)&&uiI18n.language!==status.ui_language)
     await setInterfaceLanguage(status.ui_language);
   if(signal?.aborted)return;
@@ -2675,7 +2680,7 @@ function syncServerStates(current) {
   const list=serverList;
   if(!settingsEditing||!list?.ready||list.request)return;
   if(current.length!==list.rows.size||current.some(row=>list.rows.get(row.id)?.name!==row.name)){
-    renderLinuxStorageTargets({targets:current},JSON.parse(linuxStorageDraft()));
+    renderLinuxStorageTargets({targets:current},linuxStorageDraft());
     updateSettingsSaveState(false);
     return;
   }
@@ -2726,14 +2731,18 @@ function renderLinuxStorageTargets(remote,values=state.status.linux_data_directo
   }
   list.replaceChildren(...rows);
 }
-function linuxStorageDraft() {
-  const values=new Map(Object.entries(state.status.linux_data_directories||{}));
+function linuxStorageDraft({forSave=false}={}) {
+  // Compare edits with the opened draft, but apply only edited paths to the latest status.
+  const current=state.status.linux_data_directories||{};
+  const original=settingsBaseline?JSON.parse(settingsBaseline.linux_data_directories):current;
+  const values=new Map(Object.entries(forSave?current:original));
   for(const input of $("linux-storage-targets").querySelectorAll("input")) {
     const value=input.value.trim(),key=input.dataset.linuxStorageTarget;
+    if(forSave&&value===(original[key]??""))continue;
     if(value)values.set(key,value);
     else values.delete(key);
   }
-  return JSON.stringify(Object.fromEntries([...values].sort(([a],[b])=>a.localeCompare(b))));
+  return Object.fromEntries([...values].sort(([a],[b])=>a.localeCompare(b)));
 }
 function fillDirectoryOpenButtons() {
   $("storage-dir-open").disabled=settingsSaving||!state.status.open_directory_supported||directoryOpening.has("storage-dir");
@@ -2878,13 +2887,13 @@ function readSettingsDraft() {
     capacity_retry_max_retries:$("capacity-retry-count").value,
     capacity_retry_delay_seconds:$("capacity-retry-delay").value,
     bad_request_retry_enabled:$("bad-request-retry").checked,
-    bad_request_retry_max_retries:$("bad-request-retry").checked?$("bad-request-retry-count").value:String(state.status.bad_request_retry_max_retries??3),
+    bad_request_retry_max_retries:$("bad-request-retry-count").value,
     image_compression_enabled:$("image-compression-enabled").checked,
     webp_level:$("webp-level").value,
     image_lossy_compression_enabled:$("image-lossy-compression").checked,
     image_direct_limit_bytes:$("image-direct-limit").value,
     storage_dir:$("storage-dir").value,
-    linux_data_directories:state.status.linux_data_directories?linuxStorageDraft():"{}",
+    linux_data_directories:state.status.linux_data_directories?JSON.stringify(linuxStorageDraft()):"{}",
     max_storage_mb:$("storage-limit").value,
     max_packets:$("packet-limit").value,
     language:settingsLanguage??uiI18n.language,
@@ -2896,6 +2905,7 @@ function readSettingsDraft() {
     draft.capacity_retry_max_retries=settingsBaseline.capacity_retry_max_retries;
     draft.capacity_retry_delay_seconds=settingsBaseline.capacity_retry_delay_seconds;
   }
+  if(settingsBaseline&&!draft.bad_request_retry_enabled)draft.bad_request_retry_max_retries=settingsBaseline.bad_request_retry_max_retries;
   for(const key of ["context","compact"])draft[key+"_tokens"]=$(key+"-custom").checked?$(key+"-tokens").value:null;
   return draft;
 }
@@ -2912,10 +2922,11 @@ function renderSettingsSaveProgress() {
 function updateSettingsSaveState(clearMessage=true) {
   const changed=new Set(settingsEditing?changedSettings():[]),dirty=changed.size>0;
   const dialog=$("settings-dialog");
+  const directories=changed.has("linux_data_directories")?JSON.parse(settingsBaseline.linux_data_directories):null;
   for(const node of dialog.querySelectorAll("[data-settings-field]")){
     const target=node.dataset.linuxStorageTarget;
     node.classList.toggle("settings-dirty",changed.has(node.dataset.settingsField)&&
-      (!target||node.value.trim()!==(state.status?.linux_data_directories?.[target]||"")));
+      (!target||node.value.trim()!==(directories?.[target]||"")));
   }
   renderSettingsTabMarkers(dialog);
   const canSave=dirty;
@@ -2968,7 +2979,7 @@ async function saveSettings() {
     ["image_lossy_compression_enabled","image_lossy_compression_enabled",draft.image_lossy_compression_enabled],
     ["image_direct_limit_bytes","image_direct_limit_bytes",Math.round(Number(draft.image_direct_limit_bytes)*1000)],
     ["storage_dir","storage_dir",draft.storage_dir===s.data_dir?"":draft.storage_dir],
-    ["linux_data_directories","linux_data_directories",JSON.parse(draft.linux_data_directories),!!s.linux_data_directories],
+    ["linux_data_directories","linux_data_directories",s.linux_data_directories&&linuxStorageDraft({forSave:true}),!!s.linux_data_directories],
     ["max_storage_mb","max_storage_bytes",storage.toBackend(draft.max_storage_mb)],
     ["max_packets","max_packets",Number(draft.max_packets)]
   ].filter(([field,,,supported=true])=>supported&&changed.has(field));
@@ -3304,7 +3315,7 @@ async function loadSettingsTargets(signal,refresh=false) {
   }
   if(signal.aborted||list!==serverList||(!refresh&&(list.ready||list.request)))return;
   list.ready=true;
-  renderLinuxStorageTargets(remote,JSON.parse(linuxStorageDraft()));
+  renderLinuxStorageTargets(remote,linuxStorageDraft());
   if(remote.error)serverFeedback(t(remote.error),true);
   else if(refresh&&list.rows.size)serverFeedback(t("已检测到 {count} 台服务器").replace("{count}",list.rows.size));
   if(refresh||[...list.rows.values()].some(row=>row.busy))globalThis.InspectorConnectionControls?.poll();
@@ -3343,38 +3354,36 @@ function bindSettingsNavigation(dialog) {
     select(tabs.find(tab=>tab.dataset.panel===panel.id));
     event.target.focus();
   },true);
-  dialog.addEventListener("close",()=>select(tabs[0]));
+  dialog.addEventListener("close",()=>{if(!dialog.open)select(tabs[0]);});
 }
 function cancelSettingsLoad() {
   if(!settingsOpening)return;
   settingsOpening.abort();settingsOpening=null;
-  $("settings-dialog").querySelector(".settings-content").inert=false;
 }
 async function openSettings() {
   if(settingsOpening||compressionSaving||exitSaving||connectSaving||connectChecking||firstRunChecking||$("connect-confirm-dialog").open||$("exit-confirm-dialog").open||$("compression-confirm-dialog").open||$("settings-dialog").open)return;
-  const dialog=$("settings-dialog"),content=dialog.querySelector(".settings-content");
+  const dialog=$("settings-dialog");
   const load=new AbortController();
   settingsOpening=load;
   try {
-    // Show the latest poll immediately. After a suspended window, refresh before taking edits.
-    const stale=!state.status||Date.now()-state.statusUpdatedAt>2*statusPollInterval;
+    if(!state.status) {
+      await refreshStatus(true,load.signal);
+      if(load.signal.aborted||!state.status)return;
+    }
     resetServerTargets();
     const targets=$("linux-storage-targets");
     targets.hidden=true;targets.replaceChildren();
-    if(state.status)fillSettings();
-    content.inert=stale;
+    fillSettings();
     renderThemeSelection();
     renderSettingsSaveProgress();
     renderUpdates();dialog.showModal();restartNotices.render();
     void loadUpdates();
-    if(stale){
-      await refreshStatus(true,load.signal);
-      if(load.signal.aborted)return;
-      content.inert=false;
-    }
     settingsLanguage=uiI18n.language;
     settingsBaseline=readSettingsDraft();settingsEditing=true;
     updateSettingsSaveState();
+    // Use the cached values immediately and reuse any poll already started on resume.
+    state.settingsRefreshPending=Date.now()-state.statusUpdatedAt>2*statusPollInterval;
+    if(state.settingsRefreshPending)void poll();
     // Each section initializes just its own fields, even if another draft is already dirty.
     await Promise.all([loadContextSettings(load.signal),loadSettingsTargets(load.signal)]);
   } catch(error) {
@@ -3382,7 +3391,7 @@ async function openSettings() {
     if(!settingsEditing&&dialog.open)dialog.close();
     throw error;
   } finally {
-    if(settingsOpening===load){content.inert=false;settingsOpening=null;}
+    if(settingsOpening===load)settingsOpening=null;
   }
 }
 function packetDetailVersion(p) {

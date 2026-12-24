@@ -543,9 +543,10 @@ async function checkSettingsOpening(context){
     const checks=await page.evaluate(async()=>{
       clearInterval(pollTimer);
       const dialog=$('settings-dialog'),content=dialog.querySelector('.settings-content');
-      const holds=[];
+      const holds=[],request=api;
       // Delay each response independently, even after cancellation, to test stale callbacks.
-      api=(path,data,signal)=>new Promise(resolve=>holds.push({path,signal,resolve}));
+      api=(path,data,signal)=>['/api/status','/api/context-settings','/api/connections','/api/updates'].includes(path)
+        ?new Promise(resolve=>holds.push({path,signal,resolve})):request(path,data,signal);
       const pending=path=>holds.filter(request=>request.path==='/api/'+path).at(-1);
       const status={...state.status,max_packets:1200,linux_data_directories:{server:'/cache'}};
       state.status=status;state.statusUpdatedAt=Date.now();
@@ -577,17 +578,42 @@ async function checkSettingsOpening(context){
       const preserved=directory.isConnected&&directory.value==='/draft'&&$('context-tokens').value==='260'&&
         $('packet-limit').value==='1300'&&changedSettings().length===3;
       closeSettings();
+      // Reopen before the old close event fires, while the resume poll is still pending.
+      holds.length=0;
+      state.statusUpdatedAt=0;
+      const resume=poll(true);
+      const editing=openSettings();
+      const singlePoll=holds.filter(request=>request.path==='/api/status').length===1;
+      $('record-storage-settings-tab').click();
+      const limit=$('packet-limit');
+      limit.focus();
+      const interactive=dialog.open&&settingsEditing&&!content.inert&&document.activeElement===limit&&
+        limit.value==='1200'&&!$('settings-close').disabled;
+      limit.value='1350';
+      limit.dispatchEvent(new Event('input',{bubbles:true}));
+      if(!singlePoll||!interactive)throw Error('Settings not interactive during the resume poll');
+      if(!pending('context-settings')||!pending('connections'))throw Error('Settings sections waited for status');
+      pending('context-settings').resolve(contextData);
+      pending('connections').resolve({targets:[]});pending('updates').resolve({state:'idle'});
+      await editing;
+      const usable=!$('settings-save').disabled&&!$('context-custom').disabled;
+      pending('status').resolve({...status,max_packets:1250,bad_request_retry_max_retries:7,
+        linux_data_directories:{server:'/updated'}});
+      await resume;
+      const keptEdit=state.status.max_packets===1250&&limit.value==='1350'&&document.activeElement===limit&&
+        changedSettings().join()==='max_packets'&&!$('settings-save').disabled;
+      closeSettings();
       state.statusUpdatedAt=0;
       const stale=openSettings();
-      const waiting=dialog.open&&content.inert&&!$('settings-close').disabled;
+      const reopened=dialog.open&&settingsEditing&&!content.inert&&limit.value==='1250'&&!changedSettings().length&&
+        holds.filter(request=>request.path==='/api/status').length===2;
       pending('status').resolve({...status,max_packets:1400});
       await new Promise(resolve=>setTimeout(resolve,0));
-      if(holds.filter(request=>request.path==='/api/context-settings').length!==3)throw Error('Missing context read after status refresh');
       pending('context-settings').resolve(contextData);
       pending('connections').resolve({targets:[]});pending('updates').resolve({state:'idle'});
       await stale;
       const refreshed=!content.inert&&$('packet-limit').value==='1400'&&!changedSettings().length;
-      return {immediate,cancelled,readyToSave,independent,initialized,preserved,waiting,refreshed};
+      return {immediate,cancelled,readyToSave,independent,initialized,preserved,usable,keptEdit,reopened,refreshed};
     });
     for(const [name,passed] of Object.entries(checks))assert.ok(passed,'Settings open: '+name);
     await page.setViewportSize({width:1200,height:720});
@@ -790,11 +816,12 @@ async function checkServerSettings(context,{fallback=false}={}){
     assert.equal(await rows.last().locator('.storage-directory-row').evaluate(cell=>getComputedStyle(cell,'::after').content),'none');
     assert.equal(await lab.locator('input').inputValue(),'/srv/lab');
     assert.deepEqual(await page.evaluate(()=>[detections,serverOps.length,serverWrites.length]),[1,0,0]);
+    await page.evaluate(()=>{state.status.linux_data_directories.offline='/updated';});
     await page.locator('#settings-save').click();
     await page.waitForFunction(()=>!settingsSaving&&serverWrites.length);
     assert.equal(await dirtyTabs.count(),0);
     assert.deepEqual(await page.evaluate(()=>serverWrites),[{linux_data_directories:{
-      offline:'/saved','remote-ssh-codex-managed:lab':'/srv/lab'}}]);
+      offline:'/updated','remote-ssh-codex-managed:lab':'/srv/lab'}}]);
     assert.equal(await localPath.inputValue(),'C:/local');
     await page.locator('.settings-nav [data-panel="record-storage-settings"]').click();
     await localPath.fill('D:/local');
