@@ -1362,14 +1362,27 @@ function sessionTokenLimit(model) {
 function sessionUsageBar(kind,value,limit,estimated=false) {
   const tokens=kind==="token",bar=el("span","session-meter session-"+kind);
   const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
-  const formatted=known?(tokens?(estimated?"≈":"")+nf.format(value):bytes(value)):"—";
-  const label=t(tokens?(estimated?"输入 Token（估算）":"输入 Token"):"转发请求");
-  const maximum=hasLimit?(tokens?nf.format(limit):bytes(limit)):"—";
+  const format=n=>nf.format(tokens?n:n/1000);
+  const current=known?(tokens&&estimated?"≈":"")+format(value):"—";
+  const maximum=hasLimit?format(limit):"—";
   if(known&&hasLimit) {
     bar.style.setProperty("--session-fill",Math.min(100,value/limit*100)+"%");
     if(value>limit)bar.classList.add("over-limit");
   }
-  return {bar,hint:label+"  "+formatted+" / "+maximum};
+  Object.assign(bar.dataset,{label:tokens?"Token":t("请求"),current,maximum,unit:tokens?"":"kB"});
+  return bar;
+}
+function sessionMeterHint(node) {
+  if(!node.classList.contains("session-meters"))return;
+  const table=el("table","session-meter-hint");
+  for(const bar of node.children) {
+    const {label,current,maximum,unit}=bar.dataset;
+    const row=table.insertRow();
+    row.insertCell().append(el("span",bar.className));
+    row.append(el("th","",label));
+    for(const text of [current,"/",maximum,unit])row.insertCell().textContent=text;
+  }
+  return table;
 }
 function renderSessions() {
   const list=$("session-list");
@@ -1423,10 +1436,10 @@ function renderSessions() {
     const meta=el("div","session-meta");
     if(!otherGroup) {
       const tokens=data.token_window,meters=el("span","session-meters");
-      const usage=[sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(tokens?.model),tokens?.estimated)];
-      if(protection)usage.push(sessionUsageBar("size",data.latest_packet?.wire_bytes,budget));
-      meters.append(...usage.map(entry=>entry.bar));
-      meters.dataset.hint=usage.map(entry=>entry.hint).join("\n");
+      meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(tokens?.model),tokens?.estimated));
+      if(protection)meters.append(sessionUsageBar("size",data.latest_packet?.wire_bytes,budget));
+      meters.dataset.hint=Array.from(meters.children,({dataset:{label,current,maximum,unit}})=>
+        [label,current,"/",maximum,unit].filter(Boolean).join(" ")).join("\n");
       item.setAttribute("aria-description",meters.dataset.hint);
       meta.append(meters);
       if(origin)meta.append(el("span","session-origin has-address",origin));
@@ -1533,7 +1546,7 @@ uiI18n.hoverHints((node,hint)=>{
   if(!row||row.dataset.packetId!==state.detail?.id||!$("tab-headers").getClientRects().length)return hint;
   const value=node.closest(".packet-compressed")?compressedBytes(state.detail):originalBytes(state.detail);
   return hint===bytes(value)?"":hint;
-});
+},sessionMeterHint);
 function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.request_token_estimate?.state,packet.request_token_estimate?.input_tokens,packet.upstream_usage?.input_tokens].join(":"); }
 function cancelTokenRead() {
   clearTimeout(tokenTimer);tokenTimer=null;

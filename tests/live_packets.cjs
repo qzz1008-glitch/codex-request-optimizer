@@ -309,7 +309,7 @@ async function checkSessionMeters(page){
     check(rect.width===40,'Keep the packet size bar at 40px');
     check(rect.height===4&&Math.abs(ring.y+ring.height/2-rect.y-rect.height/2)<1,'Center size bar with token ring');
     check(Math.abs(parseFloat(getComputedStyle(bar,'::before').width)-rect.width*.8)<1,'Size bar follows budget');
-    check(hint('other-model').includes('120,000 B / 100,000 B'),'Keep the actual size when over budget');
+    check(hint('other-model').includes('120 / 100 kB'),'Keep the actual size in decimal kB when over budget');
     check(meter('other-model','size').classList.contains('over-limit'),'Distinguish over-budget requests');
     for(const key of ['token','size']){
       check(fill('zero',key)==='0%'&&!fill('missing',key)&&hint('missing').includes('—'),'Distinguish unknown and zero');
@@ -324,6 +324,32 @@ async function checkSessionMeters(page){
     state.status.packet_size_protection_enabled=false;renderSessions();
     check(!list.querySelector('.session-size')&&list.querySelectorAll('.session-token').length===4,'Switch back to token only');
   });
+  const session=page.locator('#session-list .session-item[data-session="thread:regular"]');
+  const hint=page.locator('.hover-hint .session-meter-hint');
+  await session.locator('.session-token').hover();
+  await hint.waitFor({state:'visible'});
+  assert.deepEqual(await hint.locator('th').allTextContents(),['Token']);
+  await page.keyboard.press('Escape');
+  await hint.waitFor({state:'hidden'});
+  await page.evaluate(()=>{
+    state.status.packet_size_protection_enabled=true;
+    sessionSummaries[0].latest_packet.wire_bytes=80500;
+    renderSessions();
+  });
+  await session.locator('.session-size').hover();
+  await hint.locator('.session-size').waitFor({state:'visible'});
+  const result=await hint.evaluate(table=>{
+    const [token,size]=table.rows,rect=node=>node.getBoundingClientRect();
+    const ring=token.querySelector('.session-token'),bar=size.querySelector('.session-size');
+    return {
+      rows:[...table.rows].map(row=>[...row.cells].slice(1).map(c=>c.textContent)),
+      aligned:[...token.cells].every((c,i)=>Math.abs(rect(c).right-rect(size.cells[i]).right)<1),
+      ring:rect(ring).width===rect(ring).height&&getComputedStyle(ring).maskImage.includes('radial-gradient'),
+      bar:rect(bar).width>rect(bar).height&&getComputedStyle(ring).backgroundColor!==getComputedStyle(bar).backgroundColor
+    };
+  });
+  assert.deepEqual(result,{rows:[['Token','125,000','/','200,000',''],['请求','80.5','/','200','kB']],aligned:true,ring:true,bar:true});
+  await page.keyboard.press('Escape');
 }
 async function run(browser){
   const page=await browser.newPage({viewport:{width:1280,height:760}}),errors=[];

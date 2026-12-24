@@ -805,6 +805,7 @@ const uiI18n = (() => {
     "压缩前":"Before",
     "压缩后":"After",
     "原始请求":"Original request",
+    "请求":"Request",
     "转发请求":"Forwarded request",
     "压缩前的原始请求正文大小":"Original request body size before compression",
     "压缩详情":"Compression details",
@@ -1619,13 +1620,13 @@ const uiI18n = (() => {
   }
   // Only former title targets opt in. Never derive a hint from an arbitrary
   // label, accessible name or a descendant of a request body.
-  function hoverHints(filter=(_node,text)=>text) {
+  function hoverHints(filter=(_node,text)=>text,render) {
     const selector="[data-hint],[data-hint-overflow]";
     const popup=document.createElement("div"),content=document.createElement("div");
     popup.className="hover-hint";popup.hidden=true;popup.setAttribute("role","tooltip");
     if(typeof popup.showPopover==="function")popup.setAttribute("popover","manual");
     popup.append(content);
-    let anchor=null,openTimer,closeTimer,pointerX;
+    let anchor=null,openTimer,closeTimer,pointerX,shownText;
     function rememberPoint(event) {pointerX=event.clientX;}
     function hide() {
       anchor?.removeEventListener("pointermove",rememberPoint);
@@ -1668,7 +1669,8 @@ const uiI18n = (() => {
       const {center,upper,lower}=placement(anchor),margin=8;
       const parent=anchor.closest("dialog[open]")||document.body;
       if(popup.parentNode!==parent)parent.append(popup);
-      content.textContent=text;
+      shownText=text;
+      content.replaceChildren(render?.(anchor)??text);
       popup.hidden=false;
       if(popup.hasAttribute("popover")&&!popup.matches(":popover-open")){
         try {popup.showPopover();} catch {popup.removeAttribute("popover");}
@@ -1684,7 +1686,7 @@ const uiI18n = (() => {
       observer.observe(anchor,{attributes:true,attributeFilter:["data-hint","data-hint-overflow"],childList:true,characterData:true,subtree:true});
     }
     // Observe only the currently visible source, never the whole request list.
-    const observer=new MutationObserver(()=>{if(anchor&&read(anchor)!==content.textContent)hide();});
+    const observer=new MutationObserver(()=>{if(anchor&&read(anchor)!==shownText)hide();});
     document.addEventListener("pointerover",event=>{
       if(event.pointerType==="touch"||event.buttons)return;
       if(popup.contains(event.target)){clearTimeout(closeTimer);return;}
