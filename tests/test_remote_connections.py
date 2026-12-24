@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import signal
 import sqlite3
@@ -30,6 +31,13 @@ from packet_inspector.session_summary import SessionSummaries
 from packet_inspector.ssh_session_labels import SshSessionLabels
 from packet_inspector.storage import Store
 from packet_inspector.token_window import TokenWindows
+
+
+def ssh_environment(**proxy):
+    # Linux treats upper and lower case as separate variables, even on a Windows test host.
+    clean = {k: v for k, v in os.environ.items()
+             if k.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}}
+    return patch("os.environ", {**clean, **proxy})
 
 
 class RemoteConnectionsTests(unittest.TestCase):
@@ -485,6 +493,7 @@ class RemoteScriptTests(unittest.TestCase):
         self.native_mode = "ready"
         self.native_calls = []
         self.native_cli = self.root / "native-codex"
+        self.launcher = self.native_cli
         self.native_cli.write_text("fixture", encoding="utf8")
         self.socket = self.root / "app-server-control" / "control.sock"
         self.writer_before = lambda *_: False
@@ -522,6 +531,8 @@ class RemoteScriptTests(unittest.TestCase):
                 if self.native_mode in {"config-changed", "changed"}:
                     with (self.root / "config.toml").open("a") as stream:
                         stream.write('# changed while restarting\n')
+                if self.native_mode == "dotenv-changed":
+                    (self.root / ".env").write_bytes(b"NO_PROXY=changed.example\n")
             restart_started = any(call[0][-1] == "restart" for call in self.native_calls)
             ready = self.native_mode != "not-started" and not (self.native_mode == "not-ready" and restart_started)
             changed_socket = self.native_mode == "socket-changed" and len(self.native_calls) == 2
@@ -556,7 +567,7 @@ class RemoteScriptTests(unittest.TestCase):
              patch("pathlib.Path.home", return_value=self.root), \
              patch("pathlib.Path.resolve", new=resolve_path), \
              patch("pathlib.Path.stat", new=stat_path), \
-             patch("shutil.which", return_value=str(self.native_cli) if self.native else None), \
+             patch("shutil.which", return_value=str(self.launcher) if self.native else None), \
              patch("subprocess.run", side_effect=native_run), \
              patch("urllib.request.build_opener", return_value=Opener()) as build, redirect_stdout(output):
             exec("INPUT = " + repr(json.dumps({"action": action, **options})) + "\n" + SCRIPT, {"exec": execute_worker})
@@ -685,6 +696,51 @@ class RemoteScriptTests(unittest.TestCase):
         writes = [(url, json.loads(body)) for url, body in self.calls if body]
         self.assertEqual(writes, [("http://127.0.0.1:53111/api/restart-notice", {"target": "chatgpt", "revision": 4})])
         self.assertEqual(self.status["restart_notice"]["items"][0]["target"], "wsl")
+
+    def reconnect_active(self, **options):
+        expected = {"config.toml": hashlib.sha256((self.root / "config.toml").read_bytes()).hexdigest()}
+        return self.execute("tunnel_reconnect", home=str(self.root.resolve()), uid=1000,
+                            loopback=True, expected=expected, **options)
+
+    def test_managed_daemon_restarts_through_ssh_launcher_with_its_existing_exclusions(self):
+        self.enable_native()
+        self.launcher = self.root / "user-bin" / "codex"
+        with ssh_environment(http_proxy="http://secret@proxy.example:8080",
+                             NO_PROXY="upper.example,10.0.0.0/8", no_proxy="127.0.0.1,lower.example"):
+            result = self.reconnect_active()
+            self.assertEqual(os.environ["NO_PROXY"], "upper.example,10.0.0.0/8")
+        self.assertEqual(result["state"], "reloaded")
+        self.assertTrue(result["loopback_changed"])
+        self.assertEqual([args[-1] for args, _ in self.native_calls], ["version", "restart", "version"])
+        for args, kwargs in self.native_calls:
+            self.assertEqual(args[0], str(self.launcher))
+            self.assertEqual(kwargs["env"]["NO_PROXY"], "upper.example,10.0.0.0/8,127.0.0.1")
+            self.assertEqual(kwargs["env"]["no_proxy"], "127.0.0.1,lower.example")
+            self.assertEqual(kwargs["env"]["http_proxy"], "http://secret@proxy.example:8080")
+        guard = (self.root / ".env").read_bytes()
+        self.assertNotIn(b"secret", guard)
+        self.assertIn(b"NO_PROXY=", guard)
+        self.assertNotIn(b"no_proxy=", guard)
+
+    def test_ordinary_ssh_replacement_receives_persistent_lowercase_rule_before_exit(self):
+        original = b"all_proxy=http://proxy.invalid\nno_proxy=corp.invalid\n"
+        dotenv = self.root / ".env"
+        dotenv.write_bytes(original)
+        with ssh_environment(), self.ssh_app_server() as (signal_server, _):
+            result = self.reconnect_active(provider_aliases=["openai"])
+            signal_server.assert_called_once_with(12100, signal.SIGTERM)
+        self.assertEqual(result["state"], "reloaded")
+        self.assertTrue(dotenv.read_bytes().startswith(original))
+        self.assertIn(b"127.0.0.1", dotenv.read_bytes())
+        self.assertTrue(all("NO_PROXY" not in opts["env"] for _, opts in self.native_calls))
+
+    def test_proxy_edit_during_restart_prevents_acknowledgement(self):
+        self.enable_native()
+        self.native_mode = "dotenv-changed"
+        with ssh_environment(HTTPS_PROXY="http://proxy.invalid"):
+            result = self.reconnect_active()
+        self.assertTrue(result["warning"])
+        self.assertEqual((self.root / ".env").read_bytes(), b"NO_PROXY=changed.example\n")
 
     def test_detects_native_socket_link_to_runtime_directory(self):
         self.enable_native()
@@ -1075,6 +1131,136 @@ class WindowsRemoteRelayTests(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), self.original)
         self.assertNotIn("tunnel_write", self.calls)
         self.assertFalse(self.relays.needs_resume())
+        self.assertFalse((self.root / ".env").exists())
+
+    def test_first_connection_creates_account_local_proxy_guard_and_restores_it(self):
+        dotenv = self.root / ".env"
+        with ssh_environment(http_proxy="http://private-proxy.invalid:8080"):
+            self.assertEqual(self.relays(self.host, None)["state"], "disconnected")
+            self.assertFalse(dotenv.exists())
+            linked = self.relays(self.host, "activate")
+            self.assertIn("connection", linked["pending_settings"])
+            guard = dotenv.read_bytes()
+            self.assertEqual(guard.count(b"127.0.0.1"), 2)
+            self.assertIn(b'NO_PROXY="${NO_PROXY},127.0.0.1"', guard)
+            self.assertIn(b'no_proxy="${no_proxy},127.0.0.1"', guard)
+            self.assertNotIn(b"private-proxy", guard)
+            self.assertNotIn(".env", self.ssh(self.host, "tunnel_snapshot")["files"])
+            self.relays(self.host, "activate")
+            self.assertEqual(dotenv.read_bytes(), guard)
+            self.relays(self.host, "restore")
+            self.assertFalse(dotenv.exists())
+            self.assert_restored_provider(self.config, self.original)
+
+    def test_dotenv_only_proxy_retains_quotes_comments_multiline_and_later_user_edits(self):
+        dotenv = self.root / ".env"
+        original = (b"\xef\xbb\xbfexport ALL_PROXY='http://secret@proxy.invalid'\r\n"
+                    b'NO_PROXY="internal.example,10.0.0.0/8" # keep\r\n'
+                    b'NOTE="two lines\r\nNO_PROXY=127.0.0.1\r\n"\r\nno_proxy=*')
+        dotenv.write_bytes(original)
+        with ssh_environment():
+            self.relays(self.host, "activate")
+            edited = dotenv.read_bytes()
+            self.assertTrue(edited.startswith(original))
+            self.assertIn(b"NO_PROXY=", edited[len(original):])
+            self.assertNotIn(b"no_proxy=", edited[len(original):])
+            self.assertNotIn("secret", json.dumps(self.ssh(self.host, "tunnel_snapshot")))
+            with dotenv.open("ab") as file:
+                file.write(b"LATER=1\r\n")
+            self.relays(self.host, "restore")
+            self.assertEqual(dotenv.read_bytes(), original + b"\r\nLATER=1\r\n")
+
+    def test_no_proxy_or_existing_bypass_needs_no_dotenv_change(self):
+        dotenv = self.root / ".env"
+        for env in ({}, {"ALL_PROXY": "http://proxy", "no_proxy": "*"},
+                    {"https_proxy": "http://proxy", "NO_PROXY": "example, 127.0.0.1"}):
+            with self.subTest(env=env), ssh_environment(**env):
+                self.relays(self.host, "activate")
+                self.assertFalse(dotenv.exists())
+                self.relays(self.host, "restore")
+
+    def test_disconnect_preserves_a_manually_edited_exclusion(self):
+        dotenv = self.root / ".env"
+        with ssh_environment(http_proxy="http://proxy"):
+            self.relays(self.host, "activate")
+            user_edit = dotenv.read_bytes().replace(b"127.0.0.1", b"127.0.0.1,my-new-rule.example")
+            dotenv.write_bytes(user_edit)
+            self.relays(self.host, "restore")
+            self.assertEqual(dotenv.read_bytes(), user_edit)
+
+    def test_oversized_proxy_edit_fails_before_touching_either_file(self):
+        dotenv = self.root / ".env"
+        original = b"#" * (512 * 1024)
+        dotenv.write_bytes(original)
+        with ssh_environment(http_proxy="http://proxy"):
+            with self.assertRaisesRegex(ValueError, "配置过大"):
+                self.relays(self.host, "activate")
+        self.assertEqual(dotenv.read_bytes(), original)
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+    def test_upgrade_checks_previous_policy_once_without_automatically_restarting_codex(self):
+        with ssh_environment():
+            key = self.relays(self.host, "activate")["account_key"]
+        record = dict(self.relays.records())[key]
+        record["provider_policy"]["version"] = 2
+        record.update(reload_required=False, pending_settings=[])
+        self.relays._save(key, record)
+        self.relays.close()
+        resumed = self.manager()
+        config = self.config.read_bytes()
+        with ssh_environment(HTTP_PROXY="http://proxy"):
+            self.calls.clear()
+            self.assertEqual(resumed(self.host, None)["pending_settings"], ["connection"])
+            self.assertIn(b"127.0.0.1", (self.root / ".env").read_bytes())
+            self.assertEqual(self.config.read_bytes(), config)
+            resumed(self.host, None)
+            self.assertEqual(self.calls.count("tunnel_write"), 1)
+            self.assertNotIn("tunnel_reconnect", self.calls)
+
+    def test_reconnect_repairs_a_missing_exclusion_even_if_reload_cannot_be_confirmed(self):
+        with ssh_environment(ALL_PROXY="http://proxy"):
+            key = self.relays(self.host, "activate")["account_key"]
+            record = dict(self.relays.records())[key]
+            record.update(reload_required=False, pending_settings=[])
+            self.relays._save(key, record)
+            dotenv = self.root / ".env"
+            dotenv.write_bytes(b"no_proxy=example.org\n")
+            result = self.relays(self.host, "reconnect")
+            self.assertEqual(result["codex_reconnect"]["state"], "unconfirmed")
+            self.assertEqual(result["pending_settings"], ["connection"])
+            self.assertIn(b"127.0.0.1", dotenv.read_bytes())
+            self.assertEqual(self.relays(self.host, None)["pending_settings"], ["connection"])
+
+    def test_rebuilding_tunnel_checks_new_login_proxy_without_rewriting_provider(self):
+        with ssh_environment():
+            key = self.relays(self.host, "activate")["account_key"]
+        config = self.config.read_bytes()
+        self.relays.processes[key].terminate()
+        self.calls.clear()
+        with ssh_environment(https_proxy="http://proxy"):
+            self.relays(self.host, None)
+            self.assertIn(b"127.0.0.1", (self.root / ".env").read_bytes())
+            self.assertEqual(self.config.read_bytes(), config)
+            self.assertLess(self.calls.index("tunnel_probe"), self.calls.index("tunnel_write"))
+            self.relays(self.host, None)
+            self.assertEqual(self.calls.count("tunnel_write"), 1)
+            self.assertNotIn("tunnel_reconnect", self.calls)
+
+    def test_failed_provider_write_rolls_back_proxy_guard(self):
+        original = b"NO_PROXY=corp.invalid\n"
+        dotenv = self.root / ".env"
+        dotenv.write_bytes(original)
+        replace = os.replace
+        def fail_config(source, target):
+            if Path(target) == self.config.resolve():
+                self.assertIn(b"127.0.0.1", dotenv.read_bytes())
+                raise PermissionError()
+            return replace(source, target)
+        with ssh_environment(HTTP_PROXY="http://proxy"), patch("os.replace", side_effect=fail_config):
+            with self.assertRaisesRegex(ValueError, "PermissionError"):
+                self.relays(self.host, "activate")
+        self.assertEqual(dotenv.read_bytes(), original)
+        self.assertEqual(self.config.read_bytes(), self.original)
 
     def test_linux_history_preview_is_scoped_to_active_account_without_tool_management(self):
         self.relays.image_settings = lambda identity: "/home/test/custom-data"

@@ -117,6 +117,10 @@ def provider_policy_pending(record, policy):
             (record.get("provider_policy") != policy or bool(record.get("provider_migration_waiting"))))
 
 
+def file_revisions(files):
+    return {name: hashlib.sha256(raw).hexdigest() if raw is not None else None for name, raw in files.items()}
+
+
 def migration_pending(migration):
     return bool(migration.get("waiting_for_reload") or migration.get("warnings"))
 
@@ -335,7 +339,7 @@ class RemoteRelays:
         atomic_json(self.directory / (key + ".json"), record)
 
     def _provider_policy(self):
-        return {"version": 2, "retry_limit": self.retry_limit()}
+        return {"version": 3, "retry_limit": self.retry_limit()}
 
     def _account_record(self, device, account_key, account):
         records = dict(self.records())
@@ -393,10 +397,8 @@ class RemoteRelays:
             if previous:
                 edit, uninstall = retire_linux_image_fields(files["config.toml"], previous)
                 if edit is not None:
-                    expected = {name: hashlib.sha256(raw).hexdigest() if raw is not None else None
-                                for name, raw in files.items()}
                     changes = {"config.toml": base64.b64encode(edit).decode("ascii")}
-                    outcome = send("write", expected=expected, updates=changes)
+                    outcome = send("write", expected=file_revisions(files), updates=changes)
                     files["config.toml"] = edit
                     if outcome["changed"]:
                         remember_pending_settings(record, {"image_analysis_mode"})
@@ -427,11 +429,12 @@ class RemoteRelays:
             process.stderr.close()
 
     def _ensure(self, host, key, record):
+        """Return True only after establishing and verifying a new forward."""
         with self.guard:
             if self.closed:
                 raise ValueError("本机中转正在退出。")
             if key in self.processes and self.processes[key].poll() is None:
-                return
+                return False
             self._drop(key)
             if self.gateway is None:
                 self.gateway = TunnelGateway(self)
@@ -456,6 +459,8 @@ class RemoteRelays:
                 with self.guard:
                     self._drop(key)
                     self.retry_at[self.key(host)] = time.monotonic() + 3
+                return False
+            return True
         except Exception:
             with self.guard:
                 self._drop(key)
@@ -544,18 +549,19 @@ class RemoteRelays:
                         except (OSError, ValueError):
                             self._save(key, prior)
                             raise
-                if edits or aliases:
-                    settings, retry_change = provider_reload_changes(files, edits)
-                    expected = {name: hashlib.sha256(raw).hexdigest() if raw is not None else None
-                                for name, raw in files.items()}
-                    updates = {name: base64.b64encode(raw).decode("ascii") for name, raw in edits.items()}
-                    outcome = self._call(host, "write", expected=expected, updates=updates,
-                                         api_key=snapshot.get("api_key"), provider_aliases=sorted(aliases),
-                                         require_reload=changes_provider(files, edits), **account)
-                    migration = outcome.get("session_migration", {})
-                    if outcome["changed"] and (settings or retry_change):
-                        remember_pending_settings(record, settings, retry_change=retry_change)
-                    files.update(edits)
+                # The provider can be unchanged while the SSH proxy settings have changed.
+                settings, retry_change = provider_reload_changes(files, edits)
+                updates = {name: base64.b64encode(raw).decode("ascii") for name, raw in edits.items()}
+                outcome = self._call(host, "write", expected=file_revisions(files), updates=updates,
+                                     loopback=bool(endpoint), api_key=snapshot.get("api_key"),
+                                     provider_aliases=sorted(aliases),
+                                     require_reload=changes_provider(files, edits), **account)
+                migration = outcome.get("session_migration", {})
+                if outcome.get("loopback_changed"):
+                    settings.add("connection")
+                if outcome["changed"] and (settings or retry_change):
+                    remember_pending_settings(record, settings, retry_change=retry_change)
+                files.update(edits)
                 active = bool(endpoint)
                 if endpoint:
                     # The policy was applied even if an old CLI still holds
@@ -567,7 +573,16 @@ class RemoteRelays:
                 record.pop("previous_fields", None)
                 self._save(key, record)
         elif active:
-            self._ensure(host, key, record)
+            restored = self._ensure(host, key, record)
+            # A new SSH login may load different proxies. A live tunnel's
+            # ordinary status checks must stay read-only. Manual reconnect
+            # handles this check itself under the remote configuration lock.
+            if restored and action != "reconnect" and record.get("enabled") and "previous_fields" not in record:
+                outcome = self._call(host, "write", expected=file_revisions(files), updates={}, loopback=True,
+                                     api_key=snapshot.get("api_key"), **account)
+                if outcome.get("loopback_changed"):
+                    remember_pending_settings(record, {"connection"})
+                    self._save(key, record)
         if action != "restore":
             images = self._images(host, key, record, files, account, active, action)
         reload_required = bool(record.get("reload_required") or active and "previous_fields" in record)
@@ -587,9 +602,9 @@ class RemoteRelays:
                 edits, _, _, aliases, _ = config_changes(files, snapshot, record, endpoint,
                                                         retry_limit=policy["retry_limit"])
                 if not changes_provider(files, edits):
-                    options = {"provider_aliases": sorted(aliases),
-                               "expected": {name: hashlib.sha256(raw).hexdigest() if raw is not None else None
-                                            for name, raw in files.items()}, "api_key": snapshot.get("api_key")}
+                    options["provider_aliases"] = sorted(aliases)
+            if active or options:
+                options.update(loopback=bool(active), expected=file_revisions(files), api_key=snapshot.get("api_key"))
             reconnect = self._call(host, "reconnect", **options, **account)
             result["codex_reconnect"] = reconnect
             result["codex_restart"] = reconnect["codex_restart"]
@@ -608,6 +623,10 @@ class RemoteRelays:
                     with self.guard:
                         self._drop(key)
                     (self.directory / (key + ".json")).unlink(missing_ok=True)
+            elif active and (reconnect.get("loopback_changed") or reconnect.get("warning")):
+                remember_pending_settings(record, {"connection"})
+                self._save(key, record)
+                result.update(reload_required=True, pending_settings=record["pending_settings"])
         elif "codex_restart" in snapshot:
             result["codex_restart"] = snapshot["codex_restart"]
         return result

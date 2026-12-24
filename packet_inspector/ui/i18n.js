@@ -135,6 +135,8 @@ const uiI18n = (() => {
     "SSH 登录使用的 Codex 配置目录已变化。":"The Codex configuration directory for this SSH login has changed.",
     "SSH 登录账号或 Codex 配置目录已变化，请重新确认操作。":"The SSH account or Codex configuration directory changed. Confirm the operation again.",
     "远程 Codex 配置已变化，请重新尝试。":"The remote Codex configuration changed. Try the operation again.",
+    "远程 Codex .env 并非普通文件，无法安全设置回环代理例外。":"The remote Codex .env is not a regular file. The loopback proxy exception cannot be added safely.",
+    "远程 Codex .env 已变化，请重新尝试。":"The remote Codex .env changed. Try the operation again.",
     "服务器未返回接入状态，请检查 SSH 登录及系统的 Python 3。":"The server did not report a status. Check the SSH login and availability of Python 3.",
     "远程 provider 指向服务器本地服务，Windows 中转无法直接访问。":"The remote provider points to a server-local service that the Windows relay cannot reach.",
     "旧中转的路由缺少原上游记录，远程配置未修改。":"The legacy relay route is missing its original upstream. The remote configuration was left unchanged.",

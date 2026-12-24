@@ -18,7 +18,7 @@ GUARD = threading.Lock()
 # Consume complete assignments, including quoted multiline values, so a line
 # inside another setting's value cannot be mistaken for NO_PROXY.
 _DOTENV_QUOTED = re.compile(r"""'[^']*'|"(?:\\[^\r\n]|[^"\\])*["]""")
-_DOTENV_ASSIGNMENT = re.compile(
+DOTENV_ASSIGNMENT = re.compile(
     r"^[ \t]*(?:export[ \t]+)?(?P<key>[a-zA-Z_][a-zA-Z0-9_.]*)[ \t]*=[ \t]*"
     rf"""(?P<value>(?:(?!#)(?:{_DOTENV_QUOTED.pattern}|\\[^\r\n]|[^ \t\r\n'"\\])+)?)[ \t]*(?:#[^\r\n]*)?\r?$""",
     re.M,
@@ -50,7 +50,7 @@ def _dotenv_change(path, before, proxy_configured, relay_host):
     except FileNotFoundError:
         return None
     text = original.decode("utf-8-sig", errors="surrogateescape")
-    settings = {match["key"].upper(): match for match in _DOTENV_ASSIGNMENT.finditer(text)
+    settings = {match["key"].upper(): match for match in DOTENV_ASSIGNMENT.finditer(text)
                 if not any("\udc80" <= char <= "\udcff" for char in match["value"])}
     override = settings.get("NO_PROXY")
     dotenv_proxy = any(name in settings and settings[name]["value"] not in ("", "''", '""')

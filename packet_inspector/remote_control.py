@@ -3,6 +3,7 @@ from pathlib import Path
 
 from .config_link import PROVIDER
 from .entry_port import DEFAULT_PORT
+from .loopback_proxy import DOTENV_ASSIGNMENT
 from .native_state import LABEL_READER
 
 RESULT_PREFIX = "INSPECTOR_CONNECTION_RESULT:"
@@ -117,13 +118,33 @@ def verified_ssh_app_server(home, socket_path):
     finally:
         os.close(pidfd)
 
-def native_codex(home):
+_PROXY_KEYS = ("http_proxy", "https_proxy", "all_proxy")
+_EXCLUSIONS = ("NO_PROXY", "no_proxy")
+
+def bypasses_loopback(value):
+    return any(entry.strip() in ("*", "127.0.0.1") for entry in value.split(","))
+
+def loopback_environment(env, home):
+    # Keep each spelling's original rules. Never shadow a lower-case list
+    # with a new, loopback-only upper-case one (Codex checks upper first).
+    keys = [key for key in _EXCLUSIONS if key in env]
+    if not keys:
+        declared = dotenv_proxies((config_bytes(home / ".env") or b"").decode("utf-8", "surrogateescape"))
+        keys = [key for key in _EXCLUSIONS if key in declared] or _EXCLUSIONS
+    for key in keys:
+        value = env.get(key, "")
+        if not bypasses_loopback(value):
+            env[key] = value + ("," if value and not value.endswith(",") else "") + "127.0.0.1"
+
+def native_codex(home, *, loopback=False):
     search = str(pathlib.Path(os.environ.get("CODEX_INSTALL_DIR") or pathlib.Path.home() / ".local/bin")) + os.pathsep + os.environ.get("PATH", "")
     cli = shutil.which("codex", path=search)
     if not cli:
         return {"supported": False, "reason": RECONNECT_CLI_MISSING}, None
     supported = {"supported": True, "reason": ""}
     env = dict(os.environ, CODEX_HOME=str(home))
+    if loopback:
+        loopback_environment(env, home)
     reason = RECONNECT_STATUS_UNAVAILABLE
     try:
         value = native_command(cli, "version", env, 8)
@@ -141,7 +162,9 @@ def native_codex(home):
                 raise ReconnectProbeError("无法确认远程 Codex 守护进程使用的可执行文件。")
             if not owned_native_socket(home, socket_path):
                 raise ReconnectProbeError(RECONNECT_SOCKET_UNVERIFIED)
-            return supported, (str(managed_path), env, socket_path, None)
+            # The CLI that identified this daemon may also be the user's
+            # launcher. Invoking the managed binary skips its proxy setup.
+            return supported, (cli, env, socket_path, None)
         with verified_ssh_app_server(home, socket_path) as (identity, _):
             return supported, (cli, env, socket_path, identity)
     except ReconnectProbeError as exc:
@@ -237,27 +260,34 @@ def config_digest(config):
         raise ValueError("Codex 配置过大，无法确认重连范围。")
     return hashlib.sha256(value).digest()
 
-def reconnect_codex(home, after_exit=None):
+def reconnect_codex(home, after_exit=None, *, loopback=False):
     config = home / "config.toml"
-    capability, context = native_codex(home)
+
+    def revision():
+        return config_digest(config), config_bytes(home / ".env") if loopback else None
+
+    capability, context = native_codex(home, loopback=loopback)
     try:
-        digest = config_digest(config)
+        digest = revision()
         restart_native(context, capability["reason"], after_exit=after_exit)
-        warning = "" if config_digest(config) == digest else "Codex 已重载，但配置又有变化，请再次重新连接。"
+        warning = "" if revision() == digest else "Codex 已重载，但配置又有变化，请再次重新连接。"
         return {"state": "reloaded", "warning": warning, "codex_restart": capability}
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return {"state": "unconfirmed", "error": str(exc)[:1500], "codex_restart": capability}
 '''
 
-SCRIPT = (f"PROVIDER_MIGRATION_WORKER = {PROVIDER_MIGRATION_WORKER!r}\n"
+SCRIPT = (f"DOTENV_PATTERN = {DOTENV_ASSIGNMENT.pattern!r}\n"
+          f"PROVIDER_MIGRATION_WORKER = {PROVIDER_MIGRATION_WORKER!r}\n"
           f"PROVIDER_TARGET = {PROVIDER!r}\n") + LABEL_READER + "\n" + LINUX_IMAGE_SCRIPT + NATIVE_CODEX_SCRIPT + r'''
+MAX_CONFIG_BYTES = 512 * 1024
+
 def config_bytes(path):
     try:
         with path.open("rb") as source:
-            value = source.read(512 * 1024 + 1)
+            value = source.read(MAX_CONFIG_BYTES + 1)
     except FileNotFoundError:
         return None
-    if len(value) > 512 * 1024:
+    if len(value) > MAX_CONFIG_BYTES:
         raise ValueError("远程 Codex 配置过大。")
     return value
 
@@ -266,7 +296,7 @@ def remote_files(home):
     if len(paths) > 32:
         raise ValueError("远程 Codex 配置文件过多。")
     files = {path.name: config_bytes(path) for path in paths}
-    if sum(len(raw or b"") for raw in files.values()) > 512 * 1024:
+    if sum(len(raw or b"") for raw in files.values()) > MAX_CONFIG_BYTES:
         raise ValueError("远程 Codex 配置过大。")
     return files
 
@@ -300,6 +330,57 @@ def write_config(path, raw, mode):
             if temp.exists():
                 temp.unlink()
 
+_LOOPBACK_HEADER = "# Codex Request Optimizer: SSH loopback"
+_LOOPBACK_LINE = {key: '%s="${%s},127.0.0.1"' % (key, key) for key in _EXCLUSIONS}
+
+def dotenv_proxies(text):
+    return {m["key"]: m["value"].strip("\"'") for m in re.finditer(DOTENV_PATTERN, text.lstrip("\ufeff"), re.M)
+            if m["key"].lower() in _PROXY_KEYS or m["key"] in _EXCLUSIONS}
+
+def loopback_block(keys, created, newline):
+    header = _LOOPBACK_HEADER + (" (new file)" if created else "")
+    return newline.join(["", header, *(_LOOPBACK_LINE[k] for k in keys), "# End SSH loopback", ""])
+
+def ssh_dotenv(before, active):
+    """Manage only our own suffix. User proxy credentials never leave Linux."""
+    text = (before or b"").decode("utf-8", errors="surrogateescape")
+    newline = "\r\n" if "\r\n" in text else "\n"
+    created = before is None
+    # Only remove a complete block we could have written. Keep later user edits.
+    managed = False
+    if _LOOPBACK_HEADER in text:
+        for keys in (_EXCLUSIONS, _EXCLUSIONS[:1], _EXCLUSIONS[1:]):
+            for new_file in (False, True):
+                left, block, right = text.partition(loopback_block(keys, new_file, newline))
+                if block:
+                    text = left + (newline if left and right and not left.endswith("\n") else "") + right
+                    created, managed = new_file, True
+    if active:
+        # Codex loads .env after the launcher's environment. Use its own
+        # expansion syntax instead of copying the current login's proxy lists.
+        settings = {k: v for k, v in os.environ.items() if k.lower() in _PROXY_KEYS or k in _EXCLUSIONS}
+        settings.update(dotenv_proxies(text))
+        if managed or any(v for k, v in settings.items() if k.lower() in _PROXY_KEYS):
+            keys = [key for key in _EXCLUSIONS if key in settings] or _EXCLUSIONS
+            missing = [key for key in keys if not bypasses_loopback(settings.get(key, ""))]
+            if missing:
+                text += loopback_block(missing, created, newline)
+    return None if created and not text else text.encode("utf-8", errors="surrogateescape")
+
+def proxy_edit(home, active):
+    path = home / ".env"
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        if not active:
+            return None
+        raise ValueError("远程 Codex .env 并非普通文件，无法安全设置回环代理例外。")
+    before = config_bytes(path)
+    after = ssh_dotenv(before, active)
+    if before == after:
+        return None
+    if len(after or b"") > MAX_CONFIG_BYTES:
+        raise ValueError("远程 Codex 配置过大。")
+    return path, before, after, stat.S_IMODE(path.stat().st_mode) if before is not None else 0o600
+
 def write_remote_files(home, options):
     import fcntl
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -311,15 +392,25 @@ def write_remote_files(home, options):
         current = remote_files(home)
         expected = {name: hashlib.sha256(raw).hexdigest() if raw is not None else None
                     for name, raw in current.items()}
-        if expected != options["expected"] or not set(options["updates"]) <= set(current):
+        if expected != options.get("expected") or not set(options["updates"]) <= set(current):
             raise ValueError("远程 Codex 配置已变化，请重新尝试。")
         updates = {name: base64.b64decode(raw, validate=True) for name, raw in options["updates"].items()}
         paths = {name: (home / name).resolve() for name in updates}
-        if len(set(paths.values())) != len(paths):
+        if len(set(paths.values())) != len(paths) or (home / ".env") in paths.values():
             raise ValueError("多个远程配置指向同一文件，接入已停止。")
+        proxy = proxy_edit(home, options["loopback"]) if options.get("loopback") is not None else None
         revision = time.time_ns()
         applied = []
         try:
+            if proxy:
+                path, before, raw, mode = proxy
+                if path.is_symlink() or config_bytes(path) != before:
+                    raise ValueError("远程 Codex .env 已变化，请重新尝试。")
+                if raw is None:
+                    path.unlink()
+                else:
+                    write_config(path, raw, mode)
+                applied.append(proxy)
             for name, raw in updates.items():
                 path, before = paths[name], current[name]
                 if config_bytes(path) != before:
@@ -331,17 +422,19 @@ def write_remote_files(home, options):
                 applied.append((path, before, raw, mode))
             if remote_files(home) != {**current, **updates}:
                 raise ValueError("远程 Codex 配置已变化，请重新尝试。")
+            if proxy and (proxy[0].is_symlink() or config_bytes(proxy[0]) != proxy[2]):
+                raise ValueError("远程 Codex .env 已变化，请重新尝试。")
             if api_key is not None and remote_settings(home)["api_key"] != api_key:
                 raise ValueError("远程 Codex 登录方式已变化，请重新尝试。")
         except (OSError, ValueError):
             for path, before, raw, mode in reversed(applied):
-                if config_bytes(path) == raw:
+                if not path.is_symlink() and config_bytes(path) == raw:
                     if before is None:
                         path.unlink()
                     else:
                         write_config(path, before, mode)
             raise
-        result = {"changed": bool(updates)}
+        result = {"changed": bool(updates or proxy), "loopback_changed": bool(proxy)}
         aliases = options.get("provider_aliases", [])
         if aliases:
             worker = {"__name__": "provider_migration_worker"}
@@ -399,12 +492,18 @@ def tunnel_control(home, options):
     if action == "tunnel_write":
         return write_remote_files(home, options)
     if action == "tunnel_reconnect":
+        repaired = False
+        if options.get("loopback"):
+            checked = write_remote_files(home, {**options, "updates": {}, "provider_aliases": []})
+            repaired = checked["loopback_changed"]
         migration = None
         def finish_migration():
             nonlocal migration
-            migration = write_remote_files(home, {**options, "updates": {}})["session_migration"]
+            migration = write_remote_files(home, {**options, "updates": {}, "loopback": None})["session_migration"]
 
-        result = reconnect_codex(home, finish_migration if options.get("provider_aliases") else None)
+        result = reconnect_codex(home, finish_migration if options.get("provider_aliases") else None,
+                                 loopback=options.get("loopback", False))
+        result["loopback_changed"] = repaired
         if migration is not None and result["state"] == "reloaded":
             result["session_migration"] = migration
         return result
