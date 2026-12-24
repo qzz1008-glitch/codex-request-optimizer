@@ -379,19 +379,23 @@ async function checkSessionMeters(page){
     const result=await session.evaluate(item=>{
       const popup=document.querySelector('.hover-hint'),paths=popup.querySelectorAll('.session-meter-layout path');
       const meters=[...item.querySelectorAll('.session-meter')],above=popup.dataset.side==='above';
+      const frame=popup.getBoundingClientRect(),table=popup.querySelector('.session-meter-hint');
+      const labels=[...table.querySelectorAll('th')];
       const connected=meters.every((meter,i)=>{
         const path=paths[i],source=meter.getBoundingClientRect();
-        const icon=popup.querySelector(meter.matches('.session-token')?'.session-token':'.session-size');
-        const target=icon.getBoundingClientRect();
+        const target=labels.find(label=>label.textContent===meter.dataset.label).getBoundingClientRect();
+        const color=meter.matches('.session-token')?getComputedStyle(meter.querySelector('circle+circle')).stroke
+          :getComputedStyle(meter,'::before').backgroundColor;
         const point=distance=>path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
         const start=point(0),end=point(path.getTotalLength());
         return Math.abs(start.x-source.left-source.width/2)<1&&Math.abs(start.y-(above?source.top-2:source.bottom+2))<1
-          &&Math.abs(end.x-target.left+4)<1&&Math.abs(end.y-target.top-target.height/2)<1
-          &&getComputedStyle(path).stroke===getComputedStyle(icon).color;
+          &&Math.abs(end.x-frame.left)<1&&Math.abs(end.y-target.top-target.height/2)<1
+          &&start.x<frame.left&&path.getBoundingClientRect().right<=frame.left+1&&getComputedStyle(path).stroke===color;
       });
-      return {side:popup.dataset.side,connected:connected&&paths.length===meters.length};
+      const textOnly=!popup.querySelector('.session-meter')&&table.querySelector('th').getBoundingClientRect().left-frame.left<=12;
+      return {side:popup.dataset.side,connected:connected&&paths.length===meters.length,textOnly};
     });
-    assert.deepEqual(result,{side,connected:true});
+    assert.deepEqual(result,{side,connected:true,textOnly:true});
   }
   await session.locator('.session-token').hover();
   await checkGuides('above');
@@ -407,22 +411,19 @@ async function checkSessionMeters(page){
   await session.locator('.session-size').hover();
   await checkGuides('above');
   const result=await hint.evaluate(table=>{
-    const [token,size]=table.rows,rect=node=>node.getBoundingClientRect();
-    const ring=token.querySelector('.session-token'),bar=size.querySelector('.session-size');
+    const [token,size]=table.rows;
     const textBounds=cell=>{
       const range=document.createRange();
       range.selectNodeContents(cell);
       return range.getBoundingClientRect();
     };
     return {
-      rows:[...table.rows].map(row=>[...row.cells].slice(1).map(c=>c.textContent)),
-      aligned:[2,3,4].every(i=>Math.abs(textBounds(token.cells[i]).right-textBounds(size.cells[i]).right)<1),
-      compact:[token,size].every(row=>textBounds(row.cells[4]).left-textBounds(row.cells[3]).right<=12),
-      ring:rect(ring).width===rect(ring).height&&getComputedStyle(ring.querySelector('circle')).stroke===getComputedStyle(ring).color,
-      bar:rect(bar).width>rect(bar).height&&getComputedStyle(ring).color!==getComputedStyle(bar).backgroundColor
+      rows:[...table.rows].map(row=>[...row.cells].map(c=>c.textContent)),
+      aligned:[1,2,3].every(i=>Math.abs(textBounds(token.cells[i]).right-textBounds(size.cells[i]).right)<1),
+      compact:[token,size].every(row=>textBounds(row.cells[3]).left-textBounds(row.cells[2]).right<=12)
     };
   });
-  assert.deepEqual(result,{rows:[['Token','125,000','/','1,000,000'],['请求','80.5','/','1,000 kB']],aligned:true,compact:true,ring:true,bar:true});
+  assert.deepEqual(result,{rows:[['Token','125,000','/','1,000,000'],['请求','80.5','/','1,000 kB']],aligned:true,compact:true});
   await page.keyboard.press('Escape');
   await page.mouse.move(600,400);
   await session.evaluate(el=>Object.assign(el.style,{position:'fixed',left:'20px',top:'0',width:'260px',zIndex:999}));

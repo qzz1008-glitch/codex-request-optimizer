@@ -590,11 +590,9 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .session-meter-hint{border-collapse:collapse;font:inherit;font-variant-numeric:tabular-nums;white-space:nowrap;color:inherit}
 .session-meter-hint :is(th,td){padding:2px 0;text-align:right;vertical-align:middle;border:0}
-.session-meter-hint th{padding:2px 12px 2px 7px;text-align:left;color:inherit;font-weight:500}
-.session-meter-hint td:nth-child(4){padding-inline:4px;color:var(--muted)}
+.session-meter-hint th{padding-right:12px;text-align:left;color:inherit;font-weight:500}
+.session-meter-hint td:nth-child(3){padding-inline:4px;color:var(--muted)}
 .session-meter-hint td:last-child span{color:var(--muted)}
-.session-meter-hint .session-meter{display:block;margin-inline:auto;color:var(--meter-color);--meter-track:currentColor}
-.session-meter-hint .session-size{inline-size:14px;background:currentColor}
 .session-meta>span{grid-row:1}
 .session-origin{
   /* Center on the card, independent of the widths of the meters and the timestamp. */

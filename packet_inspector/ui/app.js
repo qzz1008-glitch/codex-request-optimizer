@@ -1378,26 +1378,23 @@ function sessionTokenLimit(model) {
   const {configured,defaults,fallback,model:current}=sessionContext;
   return configured??defaults[model||current]??(!model||model===current?fallback:null);
 }
-function sessionTokenRing(withProgress) {
+function sessionTokenRing() {
   const ring=document.createElementNS("http://www.w3.org/2000/svg","svg");
   ring.setAttribute("viewBox","0 0 12 12");
   ring.setAttribute("aria-hidden","true");
   const track=document.createElementNS(ring.namespaceURI,"circle");
   track.setAttribute("cx","6");track.setAttribute("cy","6");track.setAttribute("r","5");
-  ring.append(track);
-  if(withProgress) {
-    const arc=track.cloneNode();
-    arc.setAttribute("pathLength","100");
-    arc.setAttribute("transform","rotate(-90 6 6)");
-    const light=arc.cloneNode();
-    light.classList.add("session-ring-light");
-    ring.append(arc,light);
-  }
+  const arc=track.cloneNode();
+  arc.setAttribute("pathLength","100");
+  arc.setAttribute("transform","rotate(-90 6 6)");
+  const light=arc.cloneNode();
+  light.classList.add("session-ring-light");
+  ring.append(track,arc,light);
   return ring;
 }
 function sessionUsageBar(kind,value,limit,estimated=false) {
   const tokens=kind==="token",bar=el("span","session-meter session-"+kind);
-  if(tokens)bar.append(sessionTokenRing(true));
+  if(tokens)bar.append(sessionTokenRing());
   const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
   const format=n=>nf.format(tokens?n:n/1000);
   const current=known?(tokens&&estimated?"≈":"")+format(value):"—";
@@ -1417,9 +1414,7 @@ function sessionMeterHint(node) {
   element.append(guides,table);
   const meters=Array.from(node.children,bar=>{
     const {label,current,maximum,unit}=bar.dataset;
-    const row=table.insertRow(),icon=el("span",bar.className);
-    if(bar.classList.contains("session-token"))icon.append(sessionTokenRing(false));
-    row.insertCell().append(icon);
+    const row=table.insertRow();
     row.append(el("th","",label));
     row.insertCell().textContent=current;
     row.insertCell().textContent="/";
@@ -1427,24 +1422,23 @@ function sessionMeterHint(node) {
     limit.textContent=maximum;
     if(unit)limit.append(el("span",""," "+unit));
     const rect=bar.getBoundingClientRect();
-    return {row,icon,rect,center:rect.left+rect.width/2};
+    return {row,bar,rect,center:rect.left+rect.width/2};
   });
-  const start=meters[0].center;
-  element.style.paddingLeft=(meters.at(-1).center-start+18)+"px";
   function placed(above) {
     // Let the leftmost meter reach the far row without crossing the other line.
     if(!above&&meters.length>1)table.tBodies[0].prepend(meters[1].row);
     const origin=guides.getBoundingClientRect();
-    for(const {rect,center,icon} of meters) {
-      const target=icon.getBoundingClientRect(),path=document.createElementNS(guides.namespaceURI,"path");
+    const endX=element.closest(".hover-hint").getBoundingClientRect().left-origin.left;
+    for(const {rect,center,row,bar} of meters) {
+      const target=row.getBoundingClientRect(),path=document.createElementNS(guides.namespaceURI,"path");
       const x=center-origin.left,y=(above?rect.top-2:rect.bottom+2)-origin.top;
-      const endX=target.left-origin.left-4,endY=target.top+target.height/2-origin.top;
+      const endY=target.top+target.height/2-origin.top;
       path.setAttribute("d",`M ${x} ${y} V ${endY+(above?6:-6)} Q ${x} ${endY} ${x+6} ${endY} H ${endX}`);
-      path.setAttribute("stroke",getComputedStyle(icon).color);
+      path.setAttribute("stroke",getComputedStyle(bar).getPropertyValue("--meter-color"));
       guides.append(path);
     }
   }
-  return {element,left:start-12,placed};
+  return {element,left:meters.at(-1).center+18,placed};
 }
 function renderSessions() {
   const list=$("session-list");

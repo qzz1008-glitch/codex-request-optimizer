@@ -13,7 +13,7 @@ class SessionConnectionContracts(unittest.TestCase):
                                 cwd=Path(__file__).resolve().parents[1], capture_output=True,
                                 text=True, encoding="utf8", timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["passed"], 28)
+        self.assertEqual(json.loads(result.stdout)["passed"], 29)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed for browser contracts")
     def test_packet_notifications_refresh_views_without_the_status_timer(self):
