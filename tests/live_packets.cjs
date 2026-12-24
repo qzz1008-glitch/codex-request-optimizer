@@ -273,12 +273,22 @@ async function checkSessionMeters(page){
       token_window:{state:'available',input_tokens,model}});
     sessionSummaries=[session('regular',undefined,125000,80000),session('other-model','large',125000,120000),
       session('missing','unknown',null,null),session('zero','main',0,0)];
+    sessionSummaries[1].origin.address='192.168.125.233';
     state.sessions=sessionSummaries.map(r=>r.thread_id);
     Object.assign(sessionSummaries[1].token_window,{estimated:true,source:'codex_estimate'});
     Object.assign(state.status,{packet_size_protection_enabled:false,budget_bytes:100000});
     await loadSessionContext();
     check(fill('regular','token')==='50%'&&fill('other-model','token')==='25%','Use each model window, not the compact threshold');
     check(!list.querySelector('.session-size'),'No size meter while protection is disabled');
+    const checkAddress=()=>{
+      for(const id of ['regular','other-model']){
+        const card=meter(id,'item').getBoundingClientRect(),ip=meter(id,'origin').getBoundingClientRect();
+        const left=(meter(id,'size')||meter(id,'token')).getBoundingClientRect(),time=meter(id,'updated').getBoundingClientRect();
+        check(Math.abs((ip.left+ip.right-card.left-card.right)/2)<.5,'Center the IP on the session card');
+        check(left.right+2<ip.left&&ip.right+2<time.left,'Keep the IP clear of usage and time');
+      }
+    };
+    checkAddress();
     const singleHeight=row('regular').offsetHeight;
     const ringRect=()=>meter('regular','token').getBoundingClientRect();
     const singleRing=ringRect(),ringStyle=getComputedStyle(meter('regular','token'));
@@ -286,6 +296,11 @@ async function checkSessionMeters(page){
     check(ringStyle.backgroundImage.includes('conic-gradient')&&ringStyle.backgroundImage.includes('50%'),'Token arc follows input usage');
     check(hint('other-model').includes('≈')&&!hint('regular').includes('\n'),'Show only token details on hover');
     state.status.packet_size_protection_enabled=true;renderSessions();
+    checkAddress();
+    list.style.maxHeight='100px';
+    check(list.scrollHeight>list.clientHeight,'Exercise the scrollable session list');
+    checkAddress();
+    list.style.removeProperty('max-height');
     check(row('regular').offsetHeight===singleHeight,'The size bar must fit on the same line as the ring');
     check(!meter('regular','meters').textContent&&hint('regular').split('\n').length===2,'Show both values only on hover');
     check(fill('regular','size')==='80%'&&fill('other-model','size')==='100%','Use the configured byte limit and clamp the fill');

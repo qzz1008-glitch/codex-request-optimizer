@@ -299,7 +299,11 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 .session-exits{position:absolute;overflow:clip;pointer-events:none;z-index:2;user-select:none}
 .session-exits .session-row{position:absolute}
 .session-item.session-linked.selected{box-shadow:none}
-button.session-item{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;flex-shrink:0;width:100%;min-height:42px;padding:7px 8px 7px 0;border-color:transparent;background:var(--surface-subtle,#f9fafc);text-align:left;white-space:normal;border-radius:7px;transition:background-color .14s,border-color .14s,opacity .14s}
+button.session-item{
+  --session-left-inset:12px;--session-right-inset:8px;
+  display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;flex-shrink:0;width:100%;min-height:42px;
+  padding:7px var(--session-right-inset) 7px 0;border-color:transparent;background:var(--surface-subtle,#f9fafc);text-align:left;white-space:normal;border-radius:7px;transition:background-color .14s,border-color .14s,opacity .14s
+}
 .session-item,.session-item *{-webkit-user-select:text;user-select:text}
 .session-item.selected{background:var(--soft);border-color:var(--line-selected,#cad7fa);color:var(--accent);box-shadow:inset 3px 0 var(--accent)}
 .session-item::before{content:"";position:absolute;inset-block:9px;inset-inline-start:4px;inline-size:3px;border-radius:999px;background:var(--trend-series-color,transparent);opacity:0;pointer-events:none;transition:opacity var(--workspace-switch-time)}
@@ -313,7 +317,7 @@ button.session-item{display:flex;flex-direction:column;align-items:stretch;justi
 .session-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-width:0}
 .session-heading+.session-id{margin-block-start:2px}
 /* Let selection start in the left inset of each text row. */
-.session-heading,.session-id,.session-meta{padding-left:12px}
+.session-heading,.session-id,.session-meta{padding-left:var(--session-left-inset)}
 .session-row:has(.session-copy) .session-heading{padding-right:24px}
 .session-row:has(.session-copy) .session-id{padding-right:19px}
 button.session-copy{position:absolute;top:7px;right:4px;display:grid;place-items:center;width:22px;height:18px;min-height:0;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted)}
@@ -544,11 +548,14 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   border-radius:inherit;background:var(--meter-color);
 }
 .session-meter.over-limit{--meter-color:var(--danger)}
-.session-origin{grid-column:2;text-align:center}
+.session-meta>span{grid-row:1}
+.session-origin{
+  /* Center on the card, independent of the widths of the meters and the timestamp. */
+  grid-column:1 / -1;justify-self:center;text-align:center;max-width:calc(100% / 3);
+  margin-inline-end:calc(var(--session-left-inset) - var(--session-right-inset));
+}
 .session-origin.has-address{
   --session-origin-bg:var(--surface-info,#e1ebfa);
-  justify-self:center;
-  max-width:100%;
   border-radius:3px;
   background-color:var(--session-origin-bg);
   box-shadow:0 0 0 2px var(--session-origin-bg);
