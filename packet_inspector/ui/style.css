@@ -807,15 +807,15 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
 /* Keep the hover target full-width while the visible bubbles keep their original width. */
 .request-body-text>.request-message{
   position:relative;
-  display:flex;
-  flex-direction:column;
-  align-items:flex-start;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  justify-items:start;
 }
 .request-message-meta,.request-message-text{max-inline-size:88%}
 .request-body-text>*+*{margin-block-start:8px}
 .request-body-text>.request-event+.request-event{margin-block-start:4px}
 .request-body-text>[data-kind="tool-call"]+[data-kind="tool-call"]{margin-block-start:0}
-.request-body-text>.request-message[data-role="user"]{margin-inline-start:auto;align-items:flex-end}
+.request-body-text>.request-message[data-role="user"]{justify-items:end}
 .request-message-meta{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px;margin-block-end:3px;font-size:.9em}
 .request-message[data-role="user"]>.request-message-meta{justify-content:flex-end}
 .request-view-jump{
@@ -844,7 +844,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   stroke-linejoin:round;
 }
 .request-view-jump:is(:hover,:focus-visible){background:color-mix(in srgb,var(--accent) 13%,var(--panel))}
-/* Tool rows align with their headings. A message spans its author, time and text. */
+/* Tool arrows follow their headings. Message arrows center on the bubble's own grid row. */
 .request-data-jump{
   position:absolute;
   z-index:2;
@@ -856,6 +856,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   margin-block:auto;
   inset-inline-end:calc(-1 * var(--request-body-end-inset));
 }
+.request-message:has(>.request-message-text) .request-data-jump{grid-row:2 / 3}
 .request-tool-detail-heading>.request-data-jump::before{content:"";position:absolute;inset:0 100% 0 -12px}
 .json-block-overlay{
   position:absolute;

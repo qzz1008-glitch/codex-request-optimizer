@@ -47,9 +47,10 @@ async function run(browser) {
       const message=node.closest(".request-message");
       const root=node.closest("#request-body-text"),rect=node.getBoundingClientRect();
       const edge=root.getBoundingClientRect().left+root.clientWidth-rect.right;
-      const target=(message||header).getBoundingClientRect();
+      const bubble=message?.querySelector(".request-message-text");
+      const target=(bubble||header).getBoundingClientRect();
       const dy=rect.top+rect.height/2-target.top-target.height/2;
-      const measure=()=>[header,...header.children].filter(el=>el!==node).map(el=>{
+      const measure=()=>[header,...header.children,bubble].filter(el=>el&&el!==node).map(el=>{
         const {x,y,width,height}=el.getBoundingClientRect();
         return [x,y,width,height];
       });
@@ -61,7 +62,7 @@ async function run(browser) {
     });
     assert.deepEqual(withArrow,withoutArrow,"The jump button must not reserve space or move the text");
     assert(Math.abs(edge)<1,"The arrow must sit directly against the chat scrollport, offset "+edge);
-    assert(Math.abs(dy)<(message?1:4),"The arrow must center on the whole message or tool heading, offset "+dy);
+    assert(Math.abs(dy)<(message?1:4),"The arrow must center on the message bubble or tool heading, offset "+dy);
     const rect=await button.boundingBox();
     await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2,{steps:10});
     assert(await button.evaluate(node=>node.matches(":hover")),"The arrow must stay reachable across the row");
@@ -217,6 +218,8 @@ async function run(browser) {
   await settled();
   await page.evaluate(()=>appendRequestReply({id:1,response_detail:{status:"completed",text:"actual response"}}));
   const reply=chat.locator("[data-reply] button");
+  await chat.locator("[data-reply]").hover();
+  await checkOverlay(reply);
   await reply.focus();
   await reply.press("Enter");
   await page.waitForFunction(()=>document.activeElement.matches('.json-response [data-json-path="/response_detail/text"].json-focused'));
