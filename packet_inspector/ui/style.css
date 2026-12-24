@@ -767,7 +767,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
 @media (forced-colors:active){
   .request-body-modes>input:checked+label{forced-color-adjust:none;background:Highlight;color:HighlightText}
 }
-#tab-tree>.search-results{max-height:min(260px,40%);padding:7px 0;border-radius:0}
+#tab-tree>.search-results{max-height:min(260px,40%);padding:7px 0;border-radius:0;scrollbar-gutter:stable;overscroll-behavior:contain}
 .json-viewer{position:relative;flex:1;min-width:0;min-height:0;overflow:hidden;margin-block-start:6px;margin-inline-start:calc(-1 * var(--detail-content-inset))}
 .json-content>.loading-spinner{position:absolute;inset:0;margin:auto}
 .json-content{height:100%;margin:0;padding-block:8px 4px;padding-inline:0 var(--request-body-end-inset);overflow:auto;scrollbar-gutter:stable;overscroll-behavior:contain;white-space:pre;word-break:normal;overflow-wrap:normal;font-family:Consolas,"Cascadia Mono",monospace;font-size:12px;line-height:1.65;tab-size:2}
@@ -785,6 +785,41 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
 .request-body-text>.request-message[data-role="user"]{margin-inline-start:auto;align-items:flex-end}
 .request-message-meta{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px;margin-block-end:3px;font-size:.9em}
 .request-message[data-role="user"]>.request-message-meta{justify-content:flex-end}
+.request-data-jump{
+  display:grid;
+  place-items:center;
+  flex:none;
+  align-self:center;
+  inline-size:18px;
+  block-size:18px;
+  padding:0;
+  border:0;
+  border-radius:4px;
+  background:transparent;
+  color:var(--accent);
+}
+@container style(--ui-motion:full){
+  .request-data-jump{transition:opacity .14s,background-color .14s}
+}
+.request-data-jump svg{
+  inline-size:15px;
+  block-size:15px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.9;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.request-data-jump:is(:hover,:focus-visible){background:color-mix(in srgb,var(--accent) 13%,transparent)}
+.request-message[data-role="user"] .request-data-jump{order:-1}
+.request-event-heading>.request-data-jump{position:absolute;inset-inline-start:0}
+@media (hover:hover){
+  .request-data-jump{opacity:0;pointer-events:none}
+  .request-message:hover>.request-message-meta>.request-data-jump,
+  .request-event-heading:hover>.request-data-jump,
+  .request-tool-detail-heading:is(:hover,:has(+.request-event-detail:hover))>.request-data-jump,
+  .request-data-jump:focus-visible{opacity:1;pointer-events:auto}
+}
 .request-message-time{opacity:.72;font-variant-numeric:tabular-nums}
 .request-message-text{
   max-inline-size:100%;
@@ -826,6 +861,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   color:var(--ink-secondary,#627087);
 }
 .request-event-heading{
+  position:relative;
   display:flex;
   align-items:center;
   gap:6px;
@@ -839,6 +875,10 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   border-radius:50%;
   background:currentColor;
   opacity:.55;
+}
+.request-event[data-kind="tool-call"]>.request-event-heading:is(:hover,:has(>.request-data-jump:focus-visible))::before{opacity:0}
+@media (hover:none){
+  .request-event[data-kind="tool-call"]>.request-event-heading::before{opacity:0}
 }
 summary.request-event-heading{list-style:none;cursor:pointer}
 summary.request-event-heading::-webkit-details-marker{display:none}
@@ -870,8 +910,9 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
   padding-block-start:4px;
   border-block-start:1px solid var(--line);
 }
-.request-tool-detail-heading:has(>.request-tool-detail-meta)>.request-tool-detail-label{flex:none}
+.request-tool-detail-label{min-inline-size:0;overflow-wrap:anywhere}
 .request-tool-detail-meta{
+  order:1;
   display:flex;
   align-items:baseline;
   gap:6px;
@@ -934,6 +975,8 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
 @media (hover:hover){
   .json-viewer:not(:hover):not(:has(:focus-visible))>.json-actions{opacity:0;pointer-events:none}
 }
+.json-response{margin-block:14px 8px;border-block-start:1px solid var(--detail-divider)}
+.json-response>h3{margin:10px 0 6px 16px;color:var(--ink-secondary,#627087);font:600 12px system-ui}
 .json-node{margin:0}
 .json-node>summary{position:relative;display:block;list-style:none;padding-left:16px;cursor:pointer;min-height:1.65em}
 .json-node>summary::-webkit-details-marker{display:none}

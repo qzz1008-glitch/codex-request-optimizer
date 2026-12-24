@@ -28,7 +28,7 @@ function fixture() {
     cancelTokenRead(){calls.push('token-cancelled');},renderList(){calls.push('list-rendered');},showTab(){},
     el:(tag,cls,text)=>({...element(Symbol(tag)),tag,cls,text}),
     reconcileContent:(node,content)=>node.replaceChildren(content),
-    document:{createDocumentFragment:()=>element(Symbol('fragment'))},
+    document:{createDocumentFragment:()=>element(Symbol('fragment')),createElementNS:(_,tag)=>element(Symbol(tag))},
     kind:value=>value,signed:value=>String(value),bytes:value=>String(value),calls,elements,
     breakdownComparison:null,expandedBreakdownRows:new Set(),isToolSearch:()=>false,
   };

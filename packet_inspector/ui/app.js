@@ -3380,7 +3380,7 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
   loadTokenWindow();
   renderOverview(m); renderHeaders(m);
   if(changed||detailsChanged) {
-    state.path="";state.text=null;$("body-results").hidden=true;
+    state.path="";state.text=null;
     await loadTree("");
   } else if(m.response_summary)appendRequestReply(m);
 }
@@ -3905,7 +3905,7 @@ function requestTextMessages(body,sourceSizes) {
   const messages=[];
   for(const [index,item] of items.entries()) {
     if(!item||typeof item!=="object")continue;
-    const type=item.type??"message", path=`${inputPath}/${index}`;
+    const type=item.type??"message", path=typeof input==="string"?inputPath:`${inputPath}/${index}`;
     if(typeof type!=="string")continue;
     const created=item.internal_chat_message_metadata_passthrough?.create_time;
     const time=Number.isFinite(created)&&created>0?created:null;
@@ -3914,12 +3914,12 @@ function requestTextMessages(body,sourceSizes) {
       const role=item.role;
       if(role!=="user"&&role!=="assistant")continue;
       const text=requestContentText(item.content,role);
-      if(text)messages.push({role,text,created:time});
+      if(text)messages.push({role,text,path,created:time});
       continue;
     }
     if(type==="agent_message") {
       const route=[item.author,item.recipient].filter(value=>typeof value==="string"&&value).join(" → ");
-      messages.push({role:"agent",label:t("Agent 消息"),name:route,
+      messages.push({role:"agent",path,label:t("Agent 消息"),name:route,
         text:requestContentText(item.content),created:time});
       continue;
     }
@@ -3934,14 +3934,15 @@ function requestTextMessages(body,sourceSizes) {
       const text=requestToolDetailText(result);
       const execution=call.type==="custom_tool_call"&&call.name==="exec"&&type==="custom_tool_call_output"
         ?requestExecResult(text,result):null;
-      call.parts.push({label:t("工具返回"),size,text,execution,created:time});
+      call.parts.push({label:t("工具返回"),path,size,text,execution,created:time});
       continue;
     }
     const toolLabel=requestToolLabels[callType];
     const name=typeof item.name==="string"&&item.name?item.name:toolLabel?t(toolLabel):"";
-    const payload=item.arguments??item.input??item.action??item.queries??item.revised_prompt;
+    const key=["arguments","input","action","queries","revised_prompt"].find(name=>item[name]!=null);
+    const payload=key?item[key]:undefined;
     const text=requestToolDetailText(payload);
-    const parts=text?[{label:requestEntryLabel({label:t("调用输入"),name}),text}]:[];
+    const parts=text?[{label:requestEntryLabel({label:t("调用输入"),name}),path:path+"/"+key,text}]:[];
     const call={kind:"tool-call",type,path,label:t("工具调用"),name,size,preview:requestToolPreview(payload,text)||name,parts,created:time};
     messages.push(call);
     if(typeof callId==="string"&&callId)calls.set(callId,call);
@@ -4020,13 +4021,29 @@ function renderRequestEntryTime(created) {
   if(!hasTime)time.dataset.hint=t("未记录消息时间");
   return time;
 }
+function requestDataJump(entry) {
+  const button=el("button","request-data-jump");
+  button.type="button";
+  button.dataset.hint=t("跳转到数据视图");
+  button.setAttribute("aria-label",button.dataset.hint+" · "+entry.path);
+  button.setAttribute("aria-controls","json-tree");
+  const icon=document.createElementNS("http://www.w3.org/2000/svg","svg"),arrow=document.createElementNS(icon.namespaceURI,"path");
+  icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");
+  arrow.setAttribute("d","M4 12h12m-5-5 5 5-5 5M20 5v14");
+  icon.append(arrow);button.append(icon);
+  button.onclick=event=>{
+    event.preventDefault();event.stopPropagation();
+    jumpToRequestData(entry).catch(fail);
+  };
+  return button;
+}
 function renderRequestTextEntry(entry) {
   if(entry.role) {
     const message=el("div","request-message");
     message.dataset.role=entry.role;
     if(entry.reply)message.dataset.reply="true";
     const meta=el("div","request-message-meta");
-    meta.append(el("strong","request-message-author",requestEntryLabel(entry)),renderRequestEntryTime(entry.created));
+    meta.append(el("strong","request-message-author",requestEntryLabel(entry)),renderRequestEntryTime(entry.created),requestDataJump(entry));
     message.append(meta);
     if(entry.text)message.append(el("p","request-message-text",entry.text));
     return message;
@@ -4035,30 +4052,27 @@ function renderRequestTextEntry(entry) {
   const event=el(expandable?"details":"div","request-event");
   event.dataset.kind=entry.kind;
   const heading=el(expandable?"summary":"div","request-event-heading");
-  heading.append(el("span","request-event-preview",entry.preview||entry.type),renderRequestEntryTime(entry.created));
+  heading.append(el("span","request-event-preview",entry.preview||entry.type),renderRequestEntryTime(entry.created),requestDataJump(entry));
   event.append(heading);
   if(expandable) {
     const panel=el("div","request-tool-details");
-    let previous=null;
     for(const part of entry.parts) {
-      if(part.label!==previous?.label||part.created!==previous?.created||part.execution||previous?.execution) {
-        const header=el("div","request-tool-detail-heading");
-        header.append(el("strong","request-tool-detail-label",part.label));
-        if(part.execution||part.created!==undefined) {
-          const metadata=el("span","request-tool-detail-meta");
-          if(part.execution)metadata.append(el("span","request-tool-detail-status",t("脚本完成")),el("span","",part.execution.seconds+" s"));
-          if(part.created!==undefined)metadata.append(renderRequestEntryTime(part.created));
-          header.append(metadata);
-        }
-        panel.append(header);
+      const header=el("div","request-tool-detail-heading");
+      header.append(el("strong","request-tool-detail-label",part.label));
+      if(part.execution||part.created!==undefined) {
+        const metadata=el("span","request-tool-detail-meta");
+        if(part.execution)metadata.append(el("span","request-tool-detail-status",t("脚本完成")),el("span","",part.execution.seconds+" s"));
+        if(part.created!==undefined)metadata.append(renderRequestEntryTime(part.created));
+        header.append(metadata);
       }
+      header.append(requestDataJump(part));
+      panel.append(header);
       const text=part.execution?.body??part.text;
       if(text) {
         const detail=el("pre","request-event-detail");
         detail.append(el("code","",text));
         panel.append(detail);
       }
-      previous=part;
     }
     event.append(panel);
   }
@@ -4096,7 +4110,8 @@ function requestReplyEntry(m) {
   if(typeof reply?.text!=="string"||!reply.text.trim())return null;
   const incomplete=["failed","cancelled","incomplete","interrupted"].includes(summary?.status);
   const created=Number.isFinite(m.created)&&Number.isFinite(m.duration_ms)?m.created+m.duration_ms/1000:null;
-  return {role:"assistant",reply:true,created,text:reply.text,
+  return {role:"assistant",reply:true,created,text:reply.text,response:reply,
+    path:m.response_detail?"/response_detail":"/response_summary",
     name:reply.text_truncated?t("已截断"):incomplete?t("未完成"):""};
 }
 function appendRequestReply(m) {
@@ -4183,13 +4198,39 @@ function setRequestBodyActions(view,showText) {
 function beginBodyQuery() {
   clearTimeout(treeQueryTimer);
   $("body-search-loading").hidden=true;
+  if(requestBodyView?.responseSection) {
+    requestBodyView.responseSection.remove();requestBodyView.responseSection=null;
+    clearJsonFocus();
+  }
   return ++requestBodySequence;
+}
+async function setBodyResults(content,animate=true) {
+  const root=$("body-results");
+  const slideEnabled=animate&&root.animate&&motionEnabled();
+  const from=slideEnabled?root.offsetHeight:0;
+  root.slide?.cancel();
+  root.slide=null;
+  root.inert=!content;
+  if(content) {
+    root.replaceChildren(content);root.scrollTop=0;root.hidden=false;
+  }
+  const to=slideEnabled&&content?root.offsetHeight:0;
+  if(from!==to) {
+    // Animate the actual occupied space, including the padding at the ends of the slide.
+    const frame=height=>height?{height:height+"px",opacity:1}
+      :{height:"0px",paddingBlock:"0px",borderBlockEndWidth:"0px",opacity:0};
+    const slide=root.slide=root.animate([frame(from),frame(to)],{duration:180,easing:"cubic-bezier(.22,.8,.28,1)"});
+    try {await slide.finished;} catch {return;} // Replaced by another query or packet.
+    if(root.slide!==slide)return;
+    root.slide=null;
+  }
+  if(!content){root.hidden=true;root.replaceChildren();}
 }
 function clearJsonActions() {
   clearRequestBodyExport();
   $("json-actions").hidden=true;
   $("request-body-text").replaceChildren();
-  const results=$("body-results");results.hidden=true;results.replaceChildren();
+  setBodyResults(null,false);
   setRequestBodyTextMode(requestBodyTextMode);
 }
 function copyRequestBody() {
@@ -4252,10 +4293,43 @@ async function ensureJsonView(id,sequence) {
   $("json-actions").hidden=false;
   return requestBodyView;
 }
+function rememberBodyPosition(view,container) {
+  if(view.searchOrigin?.container===container)return;
+  const {scrollTop:top,scrollLeft:left,scrollHeight,clientHeight}=container;
+  const origin=view.searchOrigin={container,top,left,bottom:scrollHeight>clientHeight&&scrollHeight-top-clientHeight<=3};
+  if(!top||origin.bottom)return;
+  // Expanding an earlier tool or JSON node changes the scroll offset of the reading position.
+  // Descend only through visible tree levels, even for very long requests.
+  const edge=container.getBoundingClientRect().top;
+  let parent=container;
+  do {
+    const rows=parent.children;
+    let lo=0,hi=rows.length;
+    while(lo<hi) {
+      const mid=(lo+hi)>>>1;
+      if(rows[mid].getBoundingClientRect().bottom<=edge)lo=mid+1;else hi=mid;
+    }
+    parent=rows[lo];
+  } while(parent?.matches(".json-root,.json-children,.json-node[open]"));
+  if(parent) {
+    origin.anchor=parent;
+    origin.offset=parent.getBoundingClientRect().top-edge;
+  }
+}
+function scrollBodyTo(container,top,left=0) {
+  return container.scrollTo({top,left,behavior:motionEnabled()?"smooth":"instant"});
+}
+function restoreBodyPosition({container,anchor,offset,top,left,bottom}) {
+  if(bottom)return scrollBodyTo(container,container.scrollHeight,left);
+  if(anchor?.getClientRects().length) {
+    top=container.scrollTop+anchor.getBoundingClientRect().top-container.getBoundingClientRect().top-offset;
+  }
+  return scrollBodyTo(container,top,left);
+}
 function focusRequestBodyLine(container,line) {
   clearJsonFocus();requestBodyHighlight=line;line.classList.add("json-focused");
   const offset=line.getBoundingClientRect().top-container.getBoundingClientRect().top;
-  container.scrollTop=Math.max(0,container.scrollTop+offset-container.clientHeight*.35);container.scrollLeft=0;
+  return scrollBodyTo(container,Math.max(0,container.scrollTop+offset-container.clientHeight*.35));
 }
 function focusJsonPath(view,path) {
   if(path&&(!path.startsWith("/")||/~(?![01])/.test(path)))throw new Error("JSON 路径不存在。");
@@ -4268,12 +4342,13 @@ function focusJsonPath(view,path) {
   let node=view.root;
   for(const segment of segments)node=node.jsonReveal(segment);
   node.jsonExpand?.();
-  focusRequestBodyLine($("json-tree"),node.jsonLine||node);
+  return focusRequestBodyLine($("json-tree"),node.jsonLine||node);
 }
 async function loadTree(path) {
   if(!state.selected)return;
   const id=state.selected,sequence=beginBodyQuery();
-  state.path=path;$("tree-query").value=path;$("body-results").hidden=true;
+  state.path=path;$("tree-query").value=path;
+  const closing=setBodyResults(null,!!path);
   $("request-body-view").hidden=false;clearJsonFocus();
   $("tree-query").disabled=!!state.detail?.details_evicted;
   if(state.detail?.details_evicted) {
@@ -4281,10 +4356,15 @@ async function loadTree(path) {
     $("json-tree").textContent=t("请求详情已回收，仅保留基本信息。");return;
   }
   try {
-    const view=await ensureJsonView(id,sequence);
+    const [view]=await Promise.all([ensureJsonView(id,sequence),closing]);
     if(!view||state.selected!==id||sequence!==requestBodySequence)return;
-    if(path)focusJsonPath(view,path);
-    else {$("json-tree").scrollTop=0;$("json-tree").scrollLeft=0;}
+    if(path) {
+      rememberBodyPosition(view,$("json-tree"));
+      await focusJsonPath(view,path);
+    } else {
+      view.searchOrigin=null;
+      $("json-tree").scrollTop=0;$("json-tree").scrollLeft=0;
+    }
   } catch(error) {
     if(state.selected===id&&sequence===requestBodySequence) {
       if(!requestBodyView)$("json-tree").replaceChildren();
@@ -4293,17 +4373,37 @@ async function loadTree(path) {
   }
 }
 async function goPath(path) {setRequestBodyTextMode(false);showTab("tree");await loadTree(path);}
+async function jumpToRequestData(entry) {
+  const view=requestBodyView;
+  if(!view||view.id!==state.selected)return;
+  const navigation=goPath(entry.reply?"":entry.path),sequence=requestBodySequence;
+  await navigation;
+  if(sequence!==requestBodySequence||view!==requestBodyView)return;
+  if(entry.reply) {
+    // The visible reply belongs to the response. Keep it out of the request's node map and export.
+    const section=view.responseSection=el("section","json-response");
+    const response=jsonValueNode(entry.response,null,false,true,entry.path);
+    const text=response.jsonReveal("text");
+    text.jsonExpand?.();
+    section.append(el("h3","",t("本次响应")),response);
+    $("json-tree").append(section);
+    await focusRequestBodyLine($("json-tree"),text.jsonLine);
+  }
+  if(sequence!==requestBodySequence||!requestBodyHighlight)return;
+  if(requestBodyHighlight.tagName!=="SUMMARY")requestBodyHighlight.tabIndex=-1;
+  requestBodyHighlight.focus({preventScroll:true});
+}
 async function switchRequestBodyTextMode(enabled) {
   if(enabled===requestBodyTextMode)return;
   beginBodyQuery();
   setRequestBodyTextMode(enabled);
   const query=$("tree-query").value.trim();
   if(query&&!query.startsWith("/"))await searchBody(query);
-  else $("body-results").hidden=true;
+  else await setBodyResults(null);
 }
 function scheduleTreeQuery(event) {
   beginBodyQuery();
-  $("body-results").hidden=true;clearJsonFocus();
+  $("body-results").inert=true;clearJsonFocus();
   if(event.isComposing||!state.selected)return;
   if(!$("tree-query").value.trim()) {submitTreeQuery().catch(fail);return;}
   treeQueryTimer=setTimeout(()=>submitTreeQuery().catch(fail),180);
@@ -4315,8 +4415,14 @@ async function submitTreeQuery() {
   if(query.startsWith("/")) {
     await goPath(query);
   } else if(!query) {
-    $("body-results").hidden=true;clearJsonFocus();
-    if(!requestBodyTextMode||requestBodyView?.id!==state.selected)await loadTree("");
+    const view=requestBodyView;
+    if(view?.id!==state.selected)return loadTree("");
+    const sequence=beginBodyQuery(),origin=view.searchOrigin;
+    state.path="";clearJsonFocus();
+    await setBodyResults(null);
+    if(sequence!==requestBodySequence||view!==requestBodyView)return;
+    view.searchOrigin=null;
+    if(origin&&!origin.container.hidden)await restoreBodyPosition(origin);
   } else await searchBody(query);
 }
 function requestTextSearchHits(messages,query) {
@@ -4348,31 +4454,35 @@ async function searchBody(query,focusFirst=true) {
   if(focusFirst)clearJsonFocus();
   try {
     const pending=ensureJsonView(id,sequence);
-    root.hidden=true;loading.hidden=textMode;
+    root.inert=true;loading.hidden=textMode;
     const [view,jsonHits]=await Promise.all([pending,textMode?null:api("/api/packets/"+id+"/search?q="+encodeURIComponent(query))]);
     if(!view||state.selected!==id||sequence!==requestBodySequence||$("tree-query").value.trim()!==query)return;
     const results=textMode?requestTextSearchHits(view.messages,query):jsonHits;
     const textRoot=$("request-body-text");
+    rememberBodyPosition(view,textMode?textRoot:$("json-tree"));
     const jump=hit=>{
       if(!textMode)return loadTree(hit.path);
       const line=textRoot.children[hit.index];
       if(!line)return;
       if(line.tagName==="DETAILS")line.open=true;
-      focusRequestBodyLine(textRoot,line);
+      return focusRequestBodyLine(textRoot,line);
     };
-    root.replaceChildren(el("small","muted",t("找到 ")+results.length+t(" 项（最多 60 项）")));
+    const content=document.createDocumentFragment();
+    content.append(el("small","muted",t("找到 ")+results.length+t(" 项（最多 60 项）")));
     for(const hit of results) {
       const n=el("div","search-hit");
-      n.append(link(hit.label||hit.path||t("根节点"),()=>jump(hit)),el("p","",hit.preview));root.append(n);
+      n.append(link(hit.label||hit.path||t("根节点"),()=>jump(hit)),el("p","",hit.preview));content.append(n);
     }
-    root.hidden=false;
+    loading.hidden=true;
+    await setBodyResults(content);
+    if(sequence!==requestBodySequence||view!==requestBodyView)return;
     if(results.length&&focusFirst) {
-      if(textMode)jump(results[0]);
-      else {state.path=results[0].path||"";focusJsonPath(view,state.path);}
+      if(textMode)await jump(results[0]);
+      else {state.path=results[0].path||"";await focusJsonPath(view,state.path);}
     }
   } catch(error) {
     if(state.selected===id&&sequence===requestBodySequence) {
-      root.hidden=true;
+      setBodyResults(null);
       if(!requestBodyView)$("json-tree").replaceChildren();
       fail(error);
     }

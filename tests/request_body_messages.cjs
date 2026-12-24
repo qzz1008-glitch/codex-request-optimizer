@@ -13,6 +13,7 @@ function element(tag, className = '', textContent = '') {
     replaceChildren(...children) { this.children = []; this.append(...children); },
     setAttribute(name, value) { this.attributes[name] = value; },
     removeAttribute(name) { delete this.attributes[name]; },
+    scrollTo({top,left}) { this.scrollTop=top;this.scrollLeft=left; },
     getBoundingClientRect() { return { top: 0 }; }
   };
 }
@@ -74,7 +75,8 @@ const context = {
   dateFormat: utcFormat({ month: '2-digit', day: '2-digit' }),
   clockFormat: utcFormat({ hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }),
   timestampFormat: utcFormat({ dateStyle: 'short', timeStyle: 'medium' }),
-  el: element, document: { createDocumentFragment: () => element('fragment') },
+  el: element, motionEnabled: () => false,
+  document: { createDocumentFragment: () => element('fragment'), createElementNS: (_, tag) => element(tag) },
   URL: { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, Blob, clearTimeout,
   api: async route => {
     assert.equal(route, `/api/packets/${id}/export`);
@@ -124,10 +126,15 @@ vm.runInContext(source.slice(first, last), context);
   assert.equal(callTime.tagName, 'TIME');
   assert.equal(callTime.attributes.datetime, '2026-12-07T04:05:06.000Z');
   assert.equal(callTime.textContent, '12/07 04:05:06');
-  assert.deepEqual(rows[2].firstChild.children.map(node => node.textContent), ['ls', '12/07 04:05:07']);
-  assert.deepEqual(rows[5].firstChild.children.map(node => node.textContent), [execCommand, '—']);
+  assert.deepEqual(rows[2].firstChild.children.slice(0,2).map(node => node.textContent), ['ls', '12/07 04:05:07']);
+  assert.deepEqual(rows[5].firstChild.children.slice(0,2).map(node => node.textContent), [execCommand, '—']);
+  assert.deepEqual(Array.from(messages, entry => entry.path),
+    ['/input/0','/input/1','/input/3','/input/6','/input/10','/input/12','/input/22']);
+  assert.ok(rows.every(row => row.firstChild.children.at(-1).attributes['aria-controls'] === 'json-tree'));
   const readLogHeadings = rows[1].children[1].children.filter(node => node.className === 'request-tool-detail-heading');
   assert.deepEqual(readLogHeadings.map(node => node.firstChild.textContent), ['调用输入 · read_log', '工具返回', '工具返回']);
+  assert.deepEqual(readLogHeadings.map(node => node.children.at(-1).attributes['aria-label']),
+    ['跳转到数据视图 · /input/1/arguments', '跳转到数据视图 · /input/4', '跳转到数据视图 · /input/9']);
   assert.deepEqual(readLogHeadings.slice(1).map(node => node.children[1].firstChild.attributes.datetime),
     ['2026-12-07T04:05:08.000Z', '2026-12-07T04:05:10.000Z']);
   assert.deepEqual(rows[1].children[1].children.filter(node => node.tagName === 'PRE').map(node => node.firstChild.textContent),
@@ -187,6 +194,8 @@ vm.runInContext(source.slice(first, last), context);
   assert.equal($('request-body-text').children[1], rows[1], 'Switching modes preserves the expanded row');
 
   assert.equal(context.requestTextMessages({ input: 'legacy text' })[0].text, 'legacy text');
+  assert.equal(context.requestTextMessages({ input: 'legacy text' })[0].path, '/input');
+  assert.equal(context.requestTextMessages({ messages: [{ role: 'user', content: 'legacy' }] })[0].path, '/messages/0');
   assert.equal(context.requestTextMessages({ messages: [{ role: 'assistant', content: 'legacy message' }] })[0].text, 'legacy message');
   const [localShell, withoutInput] = context.requestTextMessages({ input: [
     { type: 'local_shell_call', id: 'shell', action: { command: ['pwsh', '-NoProfile', 'Get-Date'] } },
