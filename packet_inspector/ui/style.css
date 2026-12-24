@@ -532,7 +532,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-id{min-width:0;overflow-wrap:anywhere;font:calc(11rem / 14)/1.35 Consolas,"Cascadia Mono",monospace;color:var(--muted)}
 .session-meta{display:grid;grid-template-columns:minmax(90px,1.2fr) minmax(0,1fr) max-content;align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.35em;margin-block-start:2px;overflow:hidden;transition:block-size var(--workspace-switch-time) var(--workspace-switch-easing),margin-block-start var(--workspace-switch-time) var(--workspace-switch-easing),opacity .16s,visibility 0s}
 .workspace[data-view="trends"] .session-meta{block-size:0;margin-block-start:0;opacity:0;visibility:hidden;transition-delay:0s,0s,0s,var(--workspace-switch-time)}
-@container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-meta{transition:none}}
+@container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-meta,.session-meter{transition:none}}
 @property --session-fill{syntax:"<number>";inherits:true;initial-value:0}
 @property --session-sweep{syntax:"<number>";inherits:true;initial-value:0}
 @keyframes session-sweep{from{--session-sweep:0}to{--session-sweep:1}}
@@ -568,20 +568,31 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-ring-light{display:none}
 @container style(--ui-motion:full){
   .session-meters .session-meter{transition:--session-fill .42s cubic-bezier(.22,.72,.25,1)}
-  .workspace[data-view="records"] .session-meters[data-active]{
+  .workspace[data-view="records"] .session-meters[data-active] .session-meter{
     animation:session-sweep 1.8s linear infinite;
+    transition-delay:90ms;
+    transition-timing-function:cubic-bezier(.36,0,.24,1)
+  }
+  .workspace[data-view="records"] .session-meters[data-active] .session-size{
+    /* A 3x background puts the middle of the band on the fill edge at 75%. */
+    --session-tip:.75
   }
   .workspace[data-view="records"] .session-meters[data-active] .session-size::before{
-    background-image:linear-gradient(90deg,transparent 40%,#fff3 46%,#fffb 52%,transparent 60%);
-    background-size:250% 100%;background-repeat:no-repeat;
+    background-image:linear-gradient(90deg,transparent 33.33%,#ffffff15 41%,#ffffff4d 50%,#ffffff15 59%,transparent 66.67%);
+    background-size:300% 100%;background-repeat:no-repeat;
     background-position-x:calc(100% - var(--session-sweep) * 100%)
   }
+  .workspace[data-view="records"] .session-meters[data-active] .session-token{
+    /* Express distances as percentages of the circle. Let the soft edges
+       wrap at the top when the gap is narrower than the band. */
+    --lead:min(14, (100 - var(--session-fill)) / 2);
+    --travel:calc(var(--session-fill) + 2 * var(--lead));
+    --session-tip:calc((var(--session-fill) + var(--lead)) / var(--travel))
+  }
   .workspace[data-view="records"] .session-meters[data-active] .session-ring-light{
-    /* The arc starts at 90° in its own coordinates. Sweep a 60° highlight
-       along its length, wrapping seamlessly when the remaining gap is smaller. */
-    --travel:min(1turn, var(--session-fill) * 3.6deg + 60deg);
+    --center:calc(90deg + (var(--session-sweep) * var(--travel) - var(--lead)) * 3.6deg);
     display:inline;stroke:white;
-    mask-image:conic-gradient(from calc(30deg + var(--session-sweep) * var(--travel)),transparent,#0003 18deg,#000b 36deg,transparent 60deg);
+    mask-image:conic-gradient(from calc(var(--center) - 50.4deg),transparent,#00000015 23deg,#0000004d 50.4deg,#00000015 78deg,transparent 100.8deg);
     mask-origin:view-box;mask-clip:view-box;mask-repeat:no-repeat
   }
 }

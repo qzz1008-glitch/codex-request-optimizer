@@ -1406,6 +1406,30 @@ function sessionUsageBar(kind,value,limit,estimated=false) {
   Object.assign(bar.dataset,{label:tokens?"Token":t("请求"),current,maximum,unit:tokens?"":"kB"});
   return bar;
 }
+// Catch the moving edge on growth, then hand back to the next ambient sweep.
+$("session-list").addEventListener("transitionrun",event=>{
+  const meter=event.target;
+  if(event.propertyName!=="--session-fill"||!meter.matches(".session-meters[data-active] > .session-meter"))return;
+  const animations=meter.getAnimations();
+  const sweep=animations.find(a=>a.animationName==="session-sweep");
+  const fill=animations.find(a=>a.transitionProperty===event.propertyName);
+  if(!sweep||!fill)return;
+  const style=getComputedStyle(meter),phase=style.getPropertyValue("--session-sweep");
+  animations.find(a=>a.id==="session-advance")?.cancel();
+  if(Number(meter.style.getPropertyValue("--session-fill"))<=Number(style.getPropertyValue("--session-fill")))return;
+  // The transition delay gives the light time to reach the old tip. Follow
+  // the interpolated tip for the full transition, then leave over the same delay.
+  const {duration,delay}=fill.effect.getTiming();
+  const total=duration+2*delay;
+  const advance=meter.animate([
+    {"--session-sweep":phase,easing:"ease-out"},
+    {"--session-sweep":"var(--session-tip)",offset:delay/total},
+    {"--session-sweep":"var(--session-tip)",offset:1-delay/total,easing:"ease-in"},
+    {"--session-sweep":1}
+  ],{id:"session-advance",duration:total});
+  advance.startTime=fill.startTime;
+  sweep.startTime=fill.startTime+total-sweep.effect.getTiming().duration;
+});
 function sessionMeterHint(node) {
   if(!node.classList.contains("session-meters"))return;
   const element=el("div","session-meter-layout"),table=el("table","session-meter-hint");

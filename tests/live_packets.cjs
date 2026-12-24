@@ -453,15 +453,20 @@ async function checkSessionMeters(page){
 }
 async function checkSessionMeterMotion(page){
   await page.emulateMedia({reducedMotion:'no-preference'});
-  await page.evaluate(()=>{
+  await page.evaluate(async()=>{
     const check=(ok,message)=>{if(!ok)throw Error(message);};
     const row=sessionSummaries[0],meters=$('session-list').querySelector('[data-session="thread:regular"] .session-meters');
     const ring=meters.querySelector('.session-token'),bar=meters.querySelector('.session-size');
     const fill=el=>parseFloat(getComputedStyle(el).getPropertyValue('--session-fill'));
     const width=()=>parseFloat(getComputedStyle(bar,'::before').width);
-    const sweep=()=>meters.getAnimations().find(a=>a.animationName==='session-sweep');
+    const sweep=el=>el.getAnimations().find(a=>a.animationName==='session-sweep');
+    const advance=el=>el.getAnimations().find(a=>a.id==='session-advance');
     const light=ring.querySelector('.session-ring-light'),arc=ring.querySelector('circle+circle');
     const transition=el=>el.getAnimations().find(a=>a.transitionProperty==='--session-fill');
+    const transitionsStarted=async()=>{
+      await Promise.all([transition(ring).ready,transition(bar).ready]);
+      await new Promise(requestAnimationFrame);
+    };
     const update=(tokens,bytes)=>{
       row.token_window.input_tokens=tokens;
       row.latest_packet.wire_bytes=bytes;
@@ -469,39 +474,57 @@ async function checkSessionMeterMotion(page){
     };
     row.latest_packet={id:'stream',created:100,in_flight:true,wire_bytes:80500};
     renderSessions();
-    const activity=sweep();
-    check(activity&&fill(ring)===12.5&&Math.abs(fill(bar)-8.05)<.01,'Keep active meters lit during a long request');
+    const ringSweep=sweep(ring),barSweep=sweep(bar);
+    check(ringSweep&&barSweep&&fill(ring)===12.5&&Math.abs(fill(bar)-8.05)<.01,'Keep active meters lit during a long request');
     const midTransition=(el,min,max)=>{
       const animation=transition(el);
       check(animation,'Expected a smooth fill change on '+el.className);
       animation.pause();
-      animation.currentTime=animation.effect.getTiming().duration*.25;
+      const {duration,delay}=animation.effect.getTiming();
+      animation.currentTime=delay+duration*.25;
       check(fill(el)>min&&fill(el)<max,'Fill must interpolate between the previous and new readings');
       if(el===bar)check(Math.abs(width()-42*fill(bar)/100)<.1,'Rendered width tracks the animation');
       return animation;
     };
     update(650000,740000);
+    await transitionsStarted();
+    for(const el of [ring,bar])check(advance(el)&&Math.abs(advance(el).startTime-transition(el).startTime)<1,
+      'Growth and light must share the same start');
     const rising=[midTransition(ring,12.5,65),midTransition(bar,8.05,74)];
+    const lights=[advance(ring),advance(bar)];
+    const ringAngle=()=>Number(getComputedStyle(light).maskImage.match(/from ([-\d.]+)deg/)?.[1]);
+    for(const fraction of [.25,.5,.75]){
+      rising.forEach((motion,i)=>{
+        const {duration,delay}=motion.effect.getTiming();
+        motion.currentTime=lights[i].currentTime=delay+duration*fraction;
+      });
+      const paint=getComputedStyle(bar,'::before'),scale=parseFloat(paint.backgroundSize)/100;
+      const peak=scale/2+(1-scale)*parseFloat(paint.backgroundPositionX)/100;
+      check(Math.abs(peak-1)<.001,'The bar highlight stays at the moving right edge');
+      check(Math.abs(ringAngle()+50.4-90-fill(ring)*3.6)<.01,'The ring highlight stays at the growing arc tip');
+    }
     row.latest_packet={id:'preparing',created:Date.now()/1000,wire_bytes:null};
     renderSessions();
-    check(transition(bar)===rising[1]&&sweep()===activity,'A pending size must not clear or restart an in-progress change');
+    check(transition(bar)===rising[1]&&advance(bar)===lights[1]&&sweep(bar)===barSweep,'A pending size must not clear or restart an in-progress change');
     check(row.latest_packet.wire_bytes===null&&meters.dataset.hint.includes('740 / 1,000 kB'),'Only the display keeps the last reading');
-    rising.forEach(a=>a.finish());
+    [...rising,...lights].forEach(a=>a.finish());
     check(fill(ring)===65&&fill(bar)===74,'Both fills reach the higher readings');
     const sweepAt=phase=>{
-      activity.currentTime=activity.effect.getTiming().duration*phase;
+      for(const activity of [ringSweep,barSweep])activity.currentTime=activity.effect.getTiming().duration*phase;
       const paint=getComputedStyle(bar,'::before'),glow=getComputedStyle(light);
       check(getComputedStyle(meters).filter==='none'&&paint.backgroundImage.includes('linear-gradient'),
         'Highlight the filled bar without pulsing the whole row');
       check(glow.display!=='none'&&glow.strokeDasharray===getComputedStyle(arc).strokeDasharray&&
         glow.strokeDashoffset===getComputedStyle(arc).strokeDashoffset,'Highlight stays on the filled arc');
       const scale=parseFloat(paint.backgroundSize)/100;
-      return {x:(1-scale)*parseFloat(paint.backgroundPositionX),angle:Number(glow.maskImage.match(/from ([\d.]+)deg/)?.[1])};
+      return {x:(1-scale)*parseFloat(paint.backgroundPositionX),angle:ringAngle()};
     };
     const early=sweepAt(.25),late=sweepAt(.75);
     check(early.x<late.x&&early.angle<late.angle,'Sweep left to right on the bar and clockwise on the ring');
     check(fill(ring)===65&&Math.abs(width()-42*.74)<.1,'Moving light must not move the fill endpoints');
     update(80000,50000);
+    await transitionsStarted();
+    check(!advance(ring)&&!advance(bar),'Shrinking values keep the normal directional sweep');
     const falling=[midTransition(ring,8,65),midTransition(bar,5,74)];
     falling.forEach(a=>a.finish());
     check(fill(ring)===8&&fill(bar)===5,'Both fills shrink after compaction');
@@ -509,9 +532,17 @@ async function checkSessionMeterMotion(page){
     renderSessions();
     check(meters.dataset.hint.includes('— / 1,000 kB'),'A finished request with no measurement must not reuse an earlier size');
     state.status.packet_size_protection_enabled=false;renderSessions();
-    check(!meters.querySelector('.session-size')&&sweep()===activity,'Activity works with just the token ring');
+    check(!meters.querySelector('.session-size')&&sweep(ring)===ringSweep,'Activity works with just the token ring');
     row.latest_packet.created=100;renderSessions();
-    check(!sweep()&&!meters.hasAttribute('data-active')&&getComputedStyle(light).display==='none','Activity stops for an idle session');
+    check(!sweep(ring)&&!meters.hasAttribute('data-active')&&getComputedStyle(light).display==='none','Activity stops for an idle session');
+    row.latest_packet.in_flight=true;
+    update(915000,50000);
+    await transition(ring).ready;
+    await new Promise(requestAnimationFrame);
+    check(advance(ring),'Growth can resume on a token-only row');
+    document.documentElement.dataset.clientAnimations='false';
+    check(fill(ring)===91.5&&!sweep(ring)&&getComputedStyle(light).display==='none',
+      'Disabling motion mid-growth shows the final reading immediately');
   });
 }
 async function run(browser){
