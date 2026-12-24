@@ -86,8 +86,29 @@ async function checkPacketProgress(page) {
   assert.doesNotMatch(await details.textContent(),/未发送/);
   assert.equal(new Set([purple,preparing,await color()]).size,3);
   assert.equal(await height(),baseline);
+  const durationBar=details.locator('.request-duration-bar');
+  assert.equal(await durationBar.count(),0,'No invented timings while the request is pending');
   await refresh({...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
+    send_started_ms:8000,sent_ms:9000,headers_ms:13000,duration_ms:20000,
     usage_override_applied:true,upstream_usage:{input_tokens:9456}});
+  const viewport=page.viewportSize();
+  await page.setViewportSize({width:1200,height:720});
+  const timing=await durationBar.evaluate(bar=>{
+    const row=bar.closest('.fact-row'),width=bar.getBoundingClientRect().width;
+    return {label:row.firstChild.textContent,text:row.lastChild.textContent,
+      fit:row.scrollWidth<=row.clientWidth&&row.offsetHeight===row.previousElementSibling.offsetHeight,
+      segments:[...bar.children].map(part=>Math.round(part.getBoundingClientRect().width/width*100)),
+      colors:new Set([...bar.children].map(part=>getComputedStyle(part).backgroundColor)).size};
+  });
+  assert.deepEqual(timing,{label:'耗时',text:'20 秒',fit:true,segments:[40,5,20,35],colors:4});
+  await durationBar.hover();
+  const breakdown=page.locator('.hover-hint .request-duration-hint');
+  await breakdown.waitFor({state:'visible'});
+  assert.deepEqual(await breakdown.locator('span').allTextContents(),
+    ['请求准备','8 秒','40%','连接与发送','1 秒','5%','等待响应','4 秒','20%','接收响应','7 秒','35%']);
+  assert.ok(await breakdown.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+  await page.mouse.move(1,1);
+  await page.setViewportSize(viewport);
   for(const language of ['en','zh'])for(const reused of [true,false]){
     const alignment=await details.evaluate((root,{lang,reused})=>{
       uiI18n.setLanguage(lang,{persist:false});

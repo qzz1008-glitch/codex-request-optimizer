@@ -32,7 +32,7 @@ assert.deepEqual(Array.from(context.events(packet({scheduled_retries:1}))), []);
 
 function node(tag,text='') {
   const classes=new Set();
-  return {tag,tagName:tag,localName:tag,text,textContent:text,children:[],dataset:{},attributes:{},
+  return {tag,tagName:tag,localName:tag,text,textContent:text,children:[],dataset:{},attributes:{},style:{},
     classList:{add(...values){values.forEach(value=>classes.add(value));},contains(value){return classes.has(value);},
       toggle(value,enabled){if(enabled)classes.add(value);else classes.delete(value);}},
     append(...children){this.children.push(...children);},setAttribute(name,value){this.attributes[name]=value;},
@@ -243,7 +243,31 @@ const historicalImageRequest={source:'live',model:'example',state:'complete',sta
   decoded_bytes:2806092,transport_input_bytes:1931967,inline_image_bytes:874125,
   transport_content_encoding:'zstd',transport_zstd_level:16,overflow_original_wire_bytes:954743};
 context.renderHeaders(historicalImageRequest);
-assert.deepEqual(basicFacts(),{'模型':'example','结果':'完成 · HTTP 200','总耗时':'1.3 秒'});
+assert.deepEqual(basicFacts(),{'模型':'example','结果':'完成 · HTTP 200','耗时':'1.3 秒'});
+assert.equal(descendants(rendered).find(n=>n.className==='request-duration-bar'),undefined);
+const phases=packet=>Array.from(context.requestDurationParts(packet),p=>[p.phase,p.ms]);
+const timed={duration_ms:2000,headers_ms:800,send_started_ms:100,retry_started_ms:300,sent_ms:500};
+assert.deepEqual(phases(timed),[['prepare',100],['retry',200],['send',200],['wait',300],['receive',1200]]);
+assert.deepEqual(phases({duration_ms:2000,headers_ms:800}),[['wait',800],['receive',1200]]);
+assert.deepEqual(phases({duration_ms:2000,headers_ms:800,send_started_ms:100}),[['prepare',100],['wait',700],['receive',1200]]);
+assert.deepEqual(phases({...timed,sent_ms:210}),[['prepare',100],['retry',200],['wait',500],['receive',1200]]);
+assert.deepEqual(phases({...timed,headers_ms:null}),[['prepare',100],['retry',200],['send',200],['wait',1500]]);
+for(const bad of [{duration_ms:0},{duration_ms:null},{headers_ms:-1},{headers_ms:2100}]){
+  assert.deepEqual(phases({...timed,...bad}),[]);
+}
+assert.equal(context.durationText(87.1),'87.1 ms');
+assert.equal(context.durationText(null),'—');
+assert.notEqual(context.packetDetailVersion(timed),context.packetDetailVersion({...timed,sent_ms:510}));
+english=true;
+context.renderHeaders({...historicalImageRequest,...timed});
+const durationBar=descendants(rendered).find(n=>n.className==='request-duration-bar');
+assert.equal(basicFacts().Duration,'2 s');
+assert.equal(durationBar.attributes['aria-label'],durationBar.dataset.hint);
+assert.deepEqual(durationBar.children.map(s=>Number(s.style.flexGrow)),[5,10,10,15,60]);
+assert.match(durationBar.dataset.hint,/Prior attempts · 200 ms · 10%/);
+assert.match(durationBar.dataset.hint,/Receive response · 1.2 s · 60%/);
+english=false;
+context.renderHeaders(historicalImageRequest);
 assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','2,806.1 KB','↓ 66.0%','954.7 KB']);
 assert.equal(forwardingPart('forwarding-parts'),undefined);
 assert.equal(compressionMethod(),'zstd · 16 级');

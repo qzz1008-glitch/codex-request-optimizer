@@ -276,6 +276,9 @@ class BadRequestRelayTests(unittest.TestCase):
             self.server.settings["upstream"] = f'http://127.0.0.1:{gateway.server_port}/v1'
             self.assertEqual(self.relay(b'{}'), (200, SUCCESS))
             self.assertEqual(seen, [b'{}', b'{}'])
+            meta, _ = self.latest()
+            phases = [meta[key] for key in ("send_started_ms", "retry_started_ms", "sent_ms", "headers_ms", "duration_ms")]
+            self.assertEqual(phases, sorted(phases))
         finally:
             self.server.settings["upstream"] = old
             gateway.shutdown()

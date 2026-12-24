@@ -1699,6 +1699,10 @@ class Handler(BaseHTTPRequestHandler):
                                       "message": "Use HTTP POST for Responses API requests through this relay."}})
             return
         started = time.monotonic()
+        # All phase boundaries are offsets from the same request start, including retries.
+        def elapsed_ms():
+            return round((time.monotonic() - started) * 1000, 1)
+
         response_path = urlsplit(suffix).path.rstrip("/")
         writes_responses = self.command == "POST" and response_path.endswith(("/responses", "/responses/compact"))
         with self.server.guard:
@@ -1791,7 +1795,7 @@ class Handler(BaseHTTPRequestHandler):
         def preparation_failed(code, status):
             fields = overflow_progress.packet_fields() if overflow_progress else {}
             update(state="relay_error", relay_error=code, status=status,
-                   duration_ms=round((time.monotonic() - started) * 1000, 1), **fields)
+                   duration_ms=elapsed_ms(), **fields)
 
         image_history = None
 
@@ -1909,7 +1913,8 @@ class Handler(BaseHTTPRequestHandler):
         if outbound_body is not body:
             headers = {k: v for k, v in headers.items() if k.lower() != "content-encoding"}
             headers["Content-Encoding"] = outbound_encoding
-        update(request_stage="sending", relay_wire_bytes=len(outbound_body), relay_content_encoding=outbound_encoding,
+        update(request_stage="sending", send_started_ms=elapsed_ms(),
+               relay_wire_bytes=len(outbound_body), relay_content_encoding=outbound_encoding,
                compression_applied=outbound_body is not body,
                relay_zstd_level=applied_zstd_level,
                native_retry_mode="native", estimate_body=content.get("body") if content else None,
@@ -1951,7 +1956,7 @@ class Handler(BaseHTTPRequestHandler):
                 kind="compact" if response_path.endswith("/compact") else "responses",
                 ingress_bytes=len(body), ingress_encoding=self.headers.get("Content-Encoding", "identity"),
                 outgoing_encoding=outbound_encoding, zstd_level=applied_zstd_level,
-                preparation_ms=round((time.monotonic() - started) * 1000, 1))
+                preparation_ms=elapsed_ms())
         network_trace = new_network_trace()
         sent_headers = False
         received = 0
@@ -1964,9 +1969,9 @@ class Handler(BaseHTTPRequestHandler):
             nonlocal network_trace
             if retry:
                 network_trace = new_network_trace()
-                update(request_stage="sending")
+                update(request_stage="sending", retry_started_ms=elapsed_ms(), sent_ms=None)
             if packet_id:
-                network_trace.on_uploaded = lambda: update(request_stage="sent")
+                network_trace.on_uploaded = lambda: update(request_stage="sent", sent_ms=elapsed_ms())
             notify(diagnostic.record if diagnostic else None, "attempt_started", attempt=retry + 1,
                    reason="bad_request" if retry else "initial", timeout_ms=round(timeout * 1000))
             try:
@@ -2016,7 +2021,7 @@ class Handler(BaseHTTPRequestHandler):
                     usage_stream is not None and usage_stream.enabled and usage_stream.rewrite_response))
                 relay_phase = "downstream_headers"
                 update(status=status, state="streaming", response_type=response.headers.get("Content-Type", ""),
-                       headers_ms=round((time.monotonic() - started) * 1000, 1))
+                       headers_ms=elapsed_ms())
                 self.send_response(status, response.reason)
                 response_tokens = {s.strip().lower() for s in response.headers.get("Connection", "").split(",")}
                 changed_headers = {"content-md5", "digest", "etag"} if rewrite_response else set()
@@ -2085,7 +2090,7 @@ class Handler(BaseHTTPRequestHandler):
             network_trace.overflow_progress = overflow_progress
             network_trace.finish(network_error, phase=relay_phase)
             update(state=relay_state, response_bytes=received,
-                   duration_ms=round((time.monotonic() - started) * 1000, 1), **fields)
+                   duration_ms=elapsed_ms(), **fields)
             self.close_connection = True
 
     do_GET = _handle

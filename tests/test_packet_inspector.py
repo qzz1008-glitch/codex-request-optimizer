@@ -941,6 +941,9 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(self.up.requests[-1]["body"],raw)
         self.assertEqual(self.up.requests[-1]["headers"]["Authorization"],"Bearer auth-never-store")
         m,v=self.latest();self.assertEqual(m["wire_bytes"],len(raw))
+        phases=[m[key] for key in ("send_started_ms","sent_ms","headers_ms","duration_ms")]
+        self.assertEqual(phases,sorted(phases))
+        self.assertNotIn("retry_started_ms",m)
         with self.server.store.connect() as c:
             all_rows=c.execute("SELECT meta,content FROM packets").fetchall()
         for r in all_rows:

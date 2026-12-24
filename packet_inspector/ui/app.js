@@ -1657,7 +1657,7 @@ uiI18n.hoverHints((node,hint)=>{
   if(!row||row.dataset.packetId!==state.detail?.id||!$("tab-headers").getClientRects().length)return hint;
   const value=node.closest(".packet-compressed")?compressedBytes(state.detail):originalBytes(state.detail);
   return hint===bytes(value)?"":hint;
-},sessionMeterHint);
+},node=>node.classList.contains("request-duration-bar")?requestDurationHint(node):sessionMeterHint(node));
 function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.request_token_estimate?.state,packet.request_token_estimate?.input_tokens,packet.upstream_usage?.input_tokens].join(":"); }
 function cancelTokenRead() {
   clearTimeout(tokenTimer);tokenTimer=null;
@@ -3520,7 +3520,8 @@ async function openSettings() {
 }
 function packetDetailVersion(p) {
   return JSON.stringify([p.state,p.status,p.relay_error,transferVersion(p),p.overflow_round_sizes,p.overflow_round_durations_ms,
-    p.overflow_round_started_ms,p.duration_ms,p.outbound_wire_bytes,p.outbound_content_encoding,
+    p.overflow_round_started_ms,p.send_started_ms,p.retry_started_ms,p.sent_ms,p.headers_ms,p.duration_ms,
+    p.outbound_wire_bytes,p.outbound_content_encoding,
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
     p.decoded_bytes,p.transport_input_bytes,p.transport_wire_bytes,
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
@@ -3573,6 +3574,60 @@ function renderProtectionPanelState() {
     row.dataset.hint=inactive?t(hint[row.dataset.protection]||"可在设置中开启请求大小保护"):"";
   }
 }
+function durationText(ms) {
+  if(!Number.isFinite(ms)||ms<0)return "—";
+  return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":nf.format(Math.round(ms/10)/100)+" "+t("秒");
+}
+function requestDurationParts(m) {
+  const total=m.duration_ms,headers=m.headers_ms??total,parts=[];
+  if(!Number.isFinite(total)||total<=0||!Number.isFinite(headers)||headers<0||headers>total)return parts;
+  let cursor=0;
+  const valid=end=>Number.isFinite(end)&&end>=cursor&&end<=headers;
+  const through=(phase,label,end)=>{
+    if(end>cursor)parts.push({phase,label:t(label),ms:end-cursor});
+    cursor=end;
+  };
+  if(valid(m.send_started_ms)){
+    through("prepare","请求准备",m.send_started_ms);
+    if(valid(m.retry_started_ms))through("retry","前序尝试",m.retry_started_ms);
+    if(valid(m.sent_ms)){
+      through("send","连接与发送",m.sent_ms);
+      through("wait","等待响应",headers);
+    } else through("wait","发送与等待",headers);
+  } else {
+    // Older captures only have the boundary between headers and response data.
+    through("wait","响应前",headers);
+  }
+  through("receive","接收响应",total);
+  return parts.length>1?parts:[];
+}
+function renderRequestDuration(facts,m) {
+  const value=fact(facts,t("耗时"),durationText(m.duration_ms)).lastChild;
+  const parts=requestDurationParts(m);
+  if(!parts.length)return;
+  const bar=el("span","request-duration-bar"),labels=[];
+  for(const {phase,label,ms} of parts){
+    const segment=el("span"),percent=ms/m.duration_ms*100;
+    const share=percent<.1?"<0.1%":nf.format(Math.round(percent*10)/10)+"%";
+    Object.assign(segment.dataset,{phase,label,time:durationText(ms),share});
+    segment.style.flexGrow=String(percent);
+    bar.append(segment);
+    labels.push(label+" · "+segment.dataset.time+" · "+share);
+  }
+  bar.dataset.hint=labels.join("\n");
+  bar.setAttribute("role","img");
+  bar.setAttribute("aria-label",bar.dataset.hint);
+  value.classList.add("request-duration");
+  value.append(bar);
+}
+function requestDurationHint(bar) {
+  const element=el("div","request-duration-hint");
+  for(const {dataset:{phase,label,time,share}} of bar.children){
+    const dot=el("i");dot.dataset.phase=phase;
+    element.append(dot,el("span","",label),el("span","",time),el("span","",share));
+  }
+  return {element};
+}
 function requestBasicsPanel(m) {
   const section=panel(t("基本信息"),{headingTag:"h2"}),facts=el("dl","request-overview-facts");
   fact(facts,t("模型"),m.model||t("未标记"));
@@ -3591,7 +3646,7 @@ function requestBasicsPanel(m) {
   if(timedOut&&code!==null)resultRow.lastChild.dataset.hint="HTTP "+code;
   if(relayFailed||code>=400||ended==="failed")resultRow.lastChild.classList.add("danger");
   else if(ended==="completed"||!Object.hasOwn(endings,ended)&&m.state==="complete")resultRow.lastChild.classList.add("request-result-success");
-  fact(facts,t("总耗时"),Number.isFinite(m.duration_ms)&&m.duration_ms>=0?nf.format(Math.round(m.duration_ms/100)/10)+" "+t("秒"):"—");
+  renderRequestDuration(facts,m);
   const errorReason=m.network_error?.message||(timedOut?null:m.relay_error);
   if(typeof errorReason==="string"&&errorReason)fact(facts,t("错误原因"),t(errorReason)).classList.add("request-error-detail");
   if(m.source!=="live")fact(facts,t("数据来源"),t("历史重建（大小为估算）"));
