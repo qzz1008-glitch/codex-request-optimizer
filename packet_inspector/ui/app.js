@@ -729,6 +729,7 @@ const listTokenObserver = new IntersectionObserver(entries=>{
   loadListTokens();
 },{root:$("packet-list"),rootMargin:"100px"});
 let sessionSummaries = [], sessionMetadataAt = 0, sessionMetadataLoading = false, sessionMetadataFailed = false;
+let sessionMeterSizes=new Map();
 let sessionLabelWaiting = false, sessionLabelRevision = null, sessionMetadataRefreshQueued = false;
 const sessionConnectionObserver=new ResizeObserver(()=>renderSessionConnections());
 const OTHER_SESSION_GROUP="group:other";
@@ -1364,14 +1365,30 @@ function sessionTokenLimit(model) {
   const {configured,defaults,fallback,model:current}=sessionContext;
   return configured??defaults[model||current]??(!model||model===current?fallback:null);
 }
+function sessionTokenRing(withProgress) {
+  const ring=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  ring.setAttribute("viewBox","0 0 12 12");
+  ring.setAttribute("aria-hidden","true");
+  const track=document.createElementNS(ring.namespaceURI,"circle");
+  track.setAttribute("cx","6");track.setAttribute("cy","6");track.setAttribute("r","5");
+  ring.append(track);
+  if(withProgress) {
+    const arc=track.cloneNode();
+    arc.setAttribute("pathLength","100");
+    arc.setAttribute("transform","rotate(-90 6 6)");
+    ring.append(arc);
+  }
+  return ring;
+}
 function sessionUsageBar(kind,value,limit,estimated=false) {
   const tokens=kind==="token",bar=el("span","session-meter session-"+kind);
+  if(tokens)bar.append(sessionTokenRing(true));
   const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
   const format=n=>nf.format(tokens?n:n/1000);
   const current=known?(tokens&&estimated?"≈":"")+format(value):"—";
   const maximum=hasLimit?format(limit):"—";
   if(known&&hasLimit) {
-    bar.style.setProperty("--session-fill",Math.min(100,value/limit*100)+"%");
+    bar.style.setProperty("--session-fill",Math.min(100,value/limit*100));
     if(value>limit)bar.classList.add("over-limit");
   }
   Object.assign(bar.dataset,{label:tokens?"Token":t("请求"),current,maximum,unit:tokens?"":"kB"});
@@ -1386,6 +1403,7 @@ function sessionMeterHint(node) {
   const meters=Array.from(node.children,bar=>{
     const {label,current,maximum,unit}=bar.dataset;
     const row=table.insertRow(),icon=el("span",bar.className);
+    if(bar.classList.contains("session-token"))icon.append(sessionTokenRing(false));
     row.insertCell().append(icon);
     row.append(el("th","",label));
     row.insertCell().textContent=current;
@@ -1407,7 +1425,7 @@ function sessionMeterHint(node) {
       const x=center-origin.left,y=(above?rect.top-2:rect.bottom+2)-origin.top;
       const endX=target.left-origin.left-4,endY=target.top+target.height/2-origin.top;
       path.setAttribute("d",`M ${x} ${y} V ${endY+(above?6:-6)} Q ${x} ${endY} ${x+6} ${endY} H ${endX}`);
-      path.setAttribute("stroke",getComputedStyle(icon).backgroundColor);
+      path.setAttribute("stroke",getComputedStyle(icon).color);
       guides.append(path);
     }
   }
@@ -1418,6 +1436,9 @@ function renderSessions() {
   if(!state.status&&!document.body.dataset.desktopStartup)return;
   const trends=$("records-view").dataset.view==="trends";
   const groups=sessionGroups().filter(group=>!trends||group.thread_id!==OTHER_SESSION_GROUP);
+  // Keep the indicator steady across short gaps between successive tool calls.
+  const recent=Date.now()/1000-12;
+  for(const group of groups)group.active=group.latest_packet?.created>=recent||group.members.some(member=>member.latest_packet?.in_flight);
   const summaries=new Map(groups.map(group=>[group.thread_id,group])),connections=sessionConnections(groups,state.filters.thread);
   const ids=groups.map(group=>group.thread_id),selected=state.filters.thread;
   ids.sort((a,b)=>(summaries.get(b)?.updated_at||0)-(summaries.get(a)?.updated_at||0));
@@ -1426,6 +1447,16 @@ function renderSessions() {
   const signature=JSON.stringify([ids,selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query,sessionContext,protection,budget]);
   if(signature===state.sessionVersion)return;
   state.sessionVersion=signature;
+  // A new request is listed before its encoded size is known. Keep the last
+  // measurement for this sidebar group only, without changing the packet record.
+  const previousSizes=sessionMeterSizes;
+  sessionMeterSizes=new Map();
+  for(const {thread_id,latest_packet,active} of groups) {
+    if(!latest_packet||thread_id===OTHER_SESSION_GROUP)continue;
+    const pending=latest_packet.in_flight??active; // Older services expose only the request time.
+    const size=latest_packet.wire_bytes??(pending?previousSizes.get(thread_id):null);
+    if(Number.isSafeInteger(size)&&size>=0)sessionMeterSizes.set(thread_id,size);
+  }
   const items=Array.from(list.querySelectorAll(".session-item"));
   const focused=list.contains(document.activeElement)?document.activeElement:null;
   const focusedId=focused?.closest(".session-row")?.dataset.session;
@@ -1465,8 +1496,9 @@ function renderSessions() {
     const meta=el("div","session-meta");
     if(!otherGroup) {
       const tokens=data.token_window,meters=el("span","session-meters");
+      if(data.active)meters.dataset.active="";
       meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(tokens?.model),tokens?.estimated));
-      if(protection)meters.append(sessionUsageBar("size",data.latest_packet?.wire_bytes,budget));
+      if(protection)meters.append(sessionUsageBar("size",sessionMeterSizes.get(id),budget));
       meters.dataset.hint=Array.from(meters.children,({dataset:{label,current,maximum,unit}})=>
         [label,current,"/",maximum,unit].filter(Boolean).join(" ")).join("\n");
       item.setAttribute("aria-description",meters.dataset.hint);

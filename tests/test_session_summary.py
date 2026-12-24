@@ -122,6 +122,16 @@ class SessionSummaryTests(unittest.TestCase):
         window = self.reader.read(self.capture)["sessions"][0]["token_window"]
         self.assertEqual((window["model"], window["input_tokens"]), ("second", 720))
 
+    def test_sidebar_distinguishes_preparation_and_streaming_from_finished_requests(self):
+        with closing(sqlite3.connect(self.capture / "packets.sqlite")) as db:
+            for state in ("captured", "streaming", "complete", "relay_error"):
+                meta = {"state": state, "wire_bytes": 90000}
+                db.execute("UPDATE packet_summaries SET meta=? WHERE id='b'", (json.dumps(meta),))
+                db.commit()
+                latest = self.reader.read(self.capture)["sessions"][0]["latest_packet"]
+                self.assertEqual(latest["in_flight"], state in ("captured", "streaming"))
+                self.assertIsNone(latest["wire_bytes"])
+
     def test_unknown_session_does_not_use_uncompressed_bytes_as_upload_size(self):
         row = next(r for r in self.reader.read(self.capture)["sessions"] if not r["thread_id"])
         self.assertIsNone(row["latest_packet"]["wire_bytes"])

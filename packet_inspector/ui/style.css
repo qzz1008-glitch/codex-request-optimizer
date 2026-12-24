@@ -529,29 +529,45 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-meta{display:grid;grid-template-columns:minmax(90px,1.2fr) minmax(0,1fr) max-content;align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.35em;margin-block-start:2px;overflow:hidden;transition:block-size var(--workspace-switch-time) var(--workspace-switch-easing),margin-block-start var(--workspace-switch-time) var(--workspace-switch-easing),opacity .16s,visibility 0s}
 .workspace[data-view="trends"] .session-meta{block-size:0;margin-block-start:0;opacity:0;visibility:hidden;transition-delay:0s,0s,0s,var(--workspace-switch-time)}
 @container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-meta{transition:none}}
+@property --session-fill{syntax:"<number>";inherits:true;initial-value:0}
+@keyframes session-activity{50%{filter:brightness(1.3) saturate(1.15)}}
+@container style(--ui-motion:full){
+  .session-meters .session-meter{transition:--session-fill .42s cubic-bezier(.22,.72,.25,1)}
+  .workspace[data-view="records"] .session-meters[data-active]{animation:session-activity 2s ease-in-out infinite}
+}
 .session-meters{
   grid-column:1;display:flex;align-self:stretch;align-items:center;gap:6px;
   --meter-track:color-mix(in srgb,var(--muted) 18%,transparent);
 }
-.session-token{
-  --meter-color:var(--accent);
-  flex:none;inline-size:12px;block-size:12px;border-radius:50%;
-  background:conic-gradient(var(--meter-color) var(--session-fill,0%),var(--meter-track) 0);
-  mask-image:radial-gradient(farthest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));
+.session-meters[data-active] .session-meter{--meter-track:color-mix(in srgb,var(--meter-color) 18%,transparent)}
+.session-token{--meter-color:var(--accent);flex:none;inline-size:12px;block-size:12px}
+.session-token svg{
+  display:block;width:100%;height:100%;overflow:visible;pointer-events:none;
+  fill:none;stroke:var(--meter-track);stroke-width:2;shape-rendering:geometricPrecision
+}
+.session-token circle+circle{
+  /* Each round cap adds 1px on a 10π px circle. Account for both on the 0–100 scale. */
+  --cap:calc(10 / pi);
+  /* Close the seam over the last 1% so a full ring has no notch. */
+  --inset:calc(var(--cap) * min(1, 100 - var(--session-fill)));
+  stroke:var(--meter-color);stroke-linecap:round;
+  stroke-dashoffset:calc(-1 * var(--inset));
+  stroke-dasharray:max(0, var(--session-fill) - 2 * var(--inset)) 100;
+  opacity:min(1, var(--session-fill) / (2 * var(--cap)))
 }
 .session-size{
   --meter-color:var(--green);
   flex:0 0 42px;block-size:4px;border-radius:2px;background:var(--meter-track);
 }
 .session-size::before{
-  content:"";display:block;block-size:100%;width:var(--session-fill,0%);
+  content:"";display:block;block-size:100%;width:calc(var(--session-fill) * 1%);
   border-radius:inherit;background:var(--meter-color);
 }
 .session-meter.over-limit{--meter-color:var(--danger)}
 .hover-hint:has(.session-meter-layout)::after{display:none}
 .hover-hint>div:has(.session-meter-layout){overflow:visible}
 .session-meter-layout{position:relative}
-.session-meter-layout svg{
+.session-meter-layout>svg{
   position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;
   fill:none;stroke-width:1.5;stroke-linecap:round
 }
@@ -560,8 +576,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-meter-hint th{padding:2px 12px 2px 7px;text-align:left;color:inherit;font-weight:500}
 .session-meter-hint td:nth-child(4){padding-inline:4px;color:var(--muted)}
 .session-meter-hint td:last-child span{color:var(--muted)}
-.session-meter-hint .session-meter{display:block;margin-inline:auto;background:var(--meter-color)}
-.session-meter-hint .session-size{inline-size:14px}
+.session-meter-hint .session-meter{display:block;margin-inline:auto;color:var(--meter-color);--meter-track:currentColor}
+.session-meter-hint .session-size{inline-size:14px;background:currentColor}
 .session-meta>span{grid-row:1}
 .session-origin{
   /* Center on the card, independent of the widths of the meters and the timestamp. */
