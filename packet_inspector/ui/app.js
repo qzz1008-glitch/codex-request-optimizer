@@ -803,7 +803,7 @@ function sessionGroups() {
   }
   return [...groups.values()];
 }
-const SESSION_IDLE_SECONDS=60,SESSION_TOOL_WAIT_SECONDS=300;
+const SESSION_IDLE_SECONDS=20,SESSION_TOOL_WAIT_SECONDS=300;
 const activeSessionOrder=new Map();
 function orderSidebarSessions(groups) {
   const now=Date.now()/1000,recent=now-SESSION_IDLE_SECONDS;

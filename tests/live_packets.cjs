@@ -546,7 +546,7 @@ async function checkSessionMeterMotion(page){
     check(!meters.querySelector('.session-size')&&sweep(ring)===ringSweep,'Activity works with just the token ring');
     row.latest_packet.created=100;
     const clock=Date.now;
-    try{Date.now=()=>clock()+61000;renderSessions();}finally{Date.now=clock;}
+    try{Date.now=()=>clock()+21000;renderSessions();}finally{Date.now=clock;}
     check(!sweep(ring)&&!meters.closest('[data-active]')&&getComputedStyle(light).display==='none','Activity stops for an idle session');
     row.latest_packet.in_flight=true;
     update(915000,50000);

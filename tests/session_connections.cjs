@@ -108,21 +108,23 @@ test('streaming, concurrent requests and tool waits use separate activity signal
   assert.equal(active({created:100,in_flight:true}),true,'HTTP 200 without usage is still streaming');
   now+=500;
   assert.equal(active({created:200,in_flight:false},true),true,'An earlier stream is still running');
-  now+=60;
+  now+=20;
   assert.equal(active({created:200}),true,'Keep the observed stream through the normal grace period');
   now+=1;
   assert.equal(active({created:200}),false);
   const finished={created:now-89.23,finished_at:now};
-  now+=60;
+  now+=20;
   assert.equal(active(finished),true,'A long request starts its grace period at completion');
   now+=1;
   assert.equal(active(finished),false);
   const tools={...finished,tool_calls:true};
+  now=tools.finished_at+230;
+  assert.equal(active(tools),true,'A tool can take longer than three minutes');
   now=tools.finished_at+300;
   assert.equal(active(tools),true,'Wait for a long tool after the model finishes');
   now+=1;
   assert.equal(active(tools),false,'Do not pin an abandoned tool forever');
-  const parent=session('a',{title:'A',latest_packet:{created:now-61}});
+  const parent=session('a',{title:'A',latest_packet:{created:now-21}});
   const image=session('child',{parent_thread_id:'a',session_kind:'image_analysis',
    latest_packet:{created:now-100,tool_calls:true}});
   assert.equal(context.orderSidebarSessions(grouped([parent,image]))[0].active,false,
