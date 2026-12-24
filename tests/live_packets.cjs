@@ -266,6 +266,7 @@ async function checkSessionMeters(page){
     api=async path=>{check(path==='/api/context-settings','Unexpected session lookup');return config;};
     const list=$('session-list'),row=id=>list.querySelector('[data-session="thread:'+id+'"]');
     const meter=(id,key)=>row(id).querySelector('.session-'+key);
+    const hint=id=>meter(id,'meters').dataset.hint;
     const fill=(id,key)=>meter(id,key).style.getPropertyValue('--session-fill');
     const session=(id,model,input_tokens,wire_bytes)=>({thread_id:id,title:'Session '+id,packet_count:1,updated_at:100,
       origin:{address:'10.170.22.176'},latest_packet:{id,created:100,wire_bytes},
@@ -278,17 +279,21 @@ async function checkSessionMeters(page){
     await loadSessionContext();
     check(fill('regular','token')==='50%'&&fill('other-model','token')==='25%','Use each model window, not the compact threshold');
     check(!list.querySelector('.session-size'),'No size meter while protection is disabled');
-    check(meter('other-model','token').textContent.includes('≈'),'Keep the estimate indicator');
+    const singleHeight=row('regular').offsetHeight;
+    check(hint('other-model').includes('≈')&&!hint('regular').includes('\n'),'Show only token details on hover');
     state.status.packet_size_protection_enabled=true;renderSessions();
+    check(row('regular').offsetHeight===singleHeight,'The second bar must fit in the same line');
+    check(!meter('regular','meters').textContent&&hint('regular').split('\n').length===2,'Show both values only on hover');
     check(fill('regular','size')==='80%'&&fill('other-model','size')==='100%','Use the configured byte limit and clamp the fill');
     for(const [key,ratio] of [['token',.5],['size',.8]]){
       const bar=meter('regular',key),width=parseFloat(getComputedStyle(bar,'::before').width);
+      check(bar.clientHeight===4,'Slim '+key+' bar');
       check(Math.abs(width-bar.clientWidth*ratio)<1,'Rendered width for '+key);
     }
-    check(meter('other-model','size').dataset.hint.includes('120,000 B / 100,000 B'),'Keep the actual size when over budget');
+    check(hint('other-model').includes('120,000 B / 100,000 B'),'Keep the actual size when over budget');
     check(meter('other-model','size').classList.contains('over-limit'),'Distinguish over-budget requests');
     for(const key of ['token','size']){
-      check(fill('zero',key)==='0%'&&!fill('missing',key)&&meter('missing',key).textContent.includes('—'),'Distinguish unknown and zero');
+      check(fill('zero',key)==='0%'&&!fill('missing',key)&&hint('missing').includes('—'),'Distinguish unknown and zero');
     }
     state.status.budget_bytes=200000;renderSessions();
     check(fill('regular','size')==='40%','Budget changes without a new request');
@@ -375,7 +380,7 @@ async function run(browser){
   await page.evaluate(()=>{data.add(26,'s9');data.add(27,'s3');data.release();});
   await page.waitForFunction(()=>state.sessionRevision===data.revision&&data.wake);
   assert.equal(await first.getAttribute('data-session'),'thread:s3');
-  assert.match(await first.locator('.session-token').innerText(),/2,700/);
+  assert.match(await first.locator('.session-meters').getAttribute('data-hint'),/2,700/);
   assert.equal(await page.locator('#session-list').evaluate(el=>el.scrollTop),0);
   assert.equal(await page.locator('.session-item.selected').getAttribute('data-session'),'thread:s24');
   assert.equal(await page.evaluate(()=>data.snapshots),3,'Two writes during the first refresh coalesce');

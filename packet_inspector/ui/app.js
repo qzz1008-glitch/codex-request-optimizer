@@ -1362,16 +1362,14 @@ function sessionTokenLimit(model) {
 function sessionUsageBar(kind,value,limit,estimated=false) {
   const tokens=kind==="token",bar=el("span","session-meter session-"+kind);
   const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
-  const formatted=known?(tokens?(estimated?"≈":"")+nf.format(value):compact(value)):"—";
-  bar.append(el("span","",tokens?"Token":t("包大小")),el("span","",formatted));
+  const formatted=known?(tokens?(estimated?"≈":"")+nf.format(value):bytes(value)):"—";
   const label=t(tokens?(estimated?"输入 Token（估算）":"输入 Token"):"转发请求");
   const maximum=hasLimit?(tokens?nf.format(limit):bytes(limit)):"—";
-  bar.dataset.hint=label+"  "+(known&&!tokens?bytes(value):formatted)+" / "+maximum;
   if(known&&hasLimit) {
     bar.style.setProperty("--session-fill",Math.min(100,value/limit*100)+"%");
     if(value>limit)bar.classList.add("over-limit");
   }
-  return bar;
+  return {bar,hint:label+"  "+formatted+" / "+maximum};
 }
 function renderSessions() {
   const list=$("session-list");
@@ -1425,9 +1423,11 @@ function renderSessions() {
     const meta=el("div","session-meta");
     if(!otherGroup) {
       const tokens=data.token_window,meters=el("span","session-meters");
-      meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(tokens?.model),tokens?.estimated));
-      if(protection)meters.append(sessionUsageBar("size",data.latest_packet?.wire_bytes,budget));
-      item.setAttribute("aria-description",Array.from(meters.children,bar=>bar.dataset.hint).join("\n"));
+      const usage=[sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(tokens?.model),tokens?.estimated)];
+      if(protection)usage.push(sessionUsageBar("size",data.latest_packet?.wire_bytes,budget));
+      meters.append(...usage.map(entry=>entry.bar));
+      meters.dataset.hint=usage.map(entry=>entry.hint).join("\n");
+      item.setAttribute("aria-description",meters.dataset.hint);
       meta.append(meters);
       if(origin)meta.append(el("span","session-origin has-address",origin));
     }
