@@ -174,7 +174,10 @@ def _latest_session_packet(db, thread):
 
 
 def _sidebar_packet(packet):
-    return {"id": packet["id"], "created": packet["created"], "wire_bytes": compressed_packet_size(packet)}
+    summary = {"id": packet["id"], "created": packet["created"], "wire_bytes": compressed_packet_size(packet)}
+    if packet.get("state"):
+        summary["in_flight"] = packet["state"] in ("captured", "streaming")
+    return summary
 
 
 def _captured_connection_scope(packet):

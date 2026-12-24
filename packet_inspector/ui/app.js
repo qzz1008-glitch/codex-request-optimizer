@@ -729,6 +729,7 @@ const listTokenObserver = new IntersectionObserver(entries=>{
   loadListTokens();
 },{root:$("packet-list"),rootMargin:"100px"});
 let sessionSummaries = [], sessionMetadataAt = 0, sessionMetadataLoading = false, sessionMetadataFailed = false;
+let sessionMeterSizes=new Map();
 let sessionLabelWaiting = false, sessionLabelRevision = null, sessionMetadataRefreshQueued = false;
 const sessionConnectionObserver=new ResizeObserver(()=>renderSessionConnections());
 const OTHER_SESSION_GROUP="group:other";
@@ -1418,6 +1419,9 @@ function renderSessions() {
   if(!state.status&&!document.body.dataset.desktopStartup)return;
   const trends=$("records-view").dataset.view==="trends";
   const groups=sessionGroups().filter(group=>!trends||group.thread_id!==OTHER_SESSION_GROUP);
+  // Keep the indicator steady across short gaps between successive tool calls.
+  const recent=Date.now()/1000-12;
+  for(const group of groups)group.active=group.latest_packet?.created>=recent||group.members.some(member=>member.latest_packet?.in_flight);
   const summaries=new Map(groups.map(group=>[group.thread_id,group])),connections=sessionConnections(groups,state.filters.thread);
   const ids=groups.map(group=>group.thread_id),selected=state.filters.thread;
   ids.sort((a,b)=>(summaries.get(b)?.updated_at||0)-(summaries.get(a)?.updated_at||0));
@@ -1426,6 +1430,16 @@ function renderSessions() {
   const signature=JSON.stringify([ids,selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query,sessionContext,protection,budget]);
   if(signature===state.sessionVersion)return;
   state.sessionVersion=signature;
+  // A new request is listed before its encoded size is known. Keep the last
+  // measurement for this sidebar group only, without changing the packet record.
+  const previousSizes=sessionMeterSizes;
+  sessionMeterSizes=new Map();
+  for(const {thread_id,latest_packet,active} of groups) {
+    if(!latest_packet||thread_id===OTHER_SESSION_GROUP)continue;
+    const pending=latest_packet.in_flight??active; // Older services expose only the request time.
+    const size=latest_packet.wire_bytes??(pending?previousSizes.get(thread_id):null);
+    if(Number.isSafeInteger(size)&&size>=0)sessionMeterSizes.set(thread_id,size);
+  }
   const items=Array.from(list.querySelectorAll(".session-item"));
   const focused=list.contains(document.activeElement)?document.activeElement:null;
   const focusedId=focused?.closest(".session-row")?.dataset.session;
@@ -1465,8 +1479,9 @@ function renderSessions() {
     const meta=el("div","session-meta");
     if(!otherGroup) {
       const tokens=data.token_window,meters=el("span","session-meters");
+      if(data.active)meters.dataset.active="";
       meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(tokens?.model),tokens?.estimated));
-      if(protection)meters.append(sessionUsageBar("size",data.latest_packet?.wire_bytes,budget));
+      if(protection)meters.append(sessionUsageBar("size",sessionMeterSizes.get(id),budget));
       meters.dataset.hint=Array.from(meters.children,({dataset:{label,current,maximum,unit}})=>
         [label,current,"/",maximum,unit].filter(Boolean).join(" ")).join("\n");
       item.setAttribute("aria-description",meters.dataset.hint);

@@ -309,11 +309,15 @@ async function checkSessionMeters(page){
     check(rect.width===42,'Keep the packet size bar at 42px');
     check(rect.height===4&&Math.abs(ring.y+ring.height/2-rect.y-rect.height/2)<1,'Center size bar with token ring');
     check(Math.abs(parseFloat(getComputedStyle(bar,'::before').width)-rect.width*.8)<1,'Size bar follows budget');
-    // A new packet often arrives before the relay knows its wire size. Reuse the row throughout.
-    for(const [wireBytes,shown,ratio] of [[null,'—',0],[72917,'72.917',.72917],[84040,'84.04',.8404],[80000,'80',.8]]){
+    // Preparation and compression can span multiple refreshes before a measurement arrives.
+    sessionSummaries[0].latest_packet={id:'next',created:Date.now()/1000};
+    for(const [wireBytes,shown,ratio] of [[null,'80',.8],[undefined,'80',.8],[72917,'72.917',.72917],
+      [null,'72.917',.72917],[84040,'84.04',.8404],[0,'0',0],[null,'0',0],[80000,'80',.8]]){
       sessionSummaries[0].latest_packet.wire_bytes=wireBytes;
       renderSessions();
       check(meter('regular','size')===bar,'Update the existing meter in place');
+      check(!bar.getAnimations().length&&!meter('regular','meters').getAnimations().length,'Respect reduced motion');
+      check(hint('missing').includes('— / 100 kB'),'Never borrow a measurement from another session');
       const width=parseFloat(getComputedStyle(bar,'::before').width);
       check(hint('regular').includes(shown+' / 100 kB')&&Math.abs(width-rect.width*ratio)<.1,
         'Rendered fill must match the latest request size in the tooltip: '+shown);
@@ -392,6 +396,55 @@ async function checkSessionMeters(page){
   await checkGuides('below');
   assert.deepEqual(await hint.locator('th').allTextContents(),['请求','Token']);
   await page.keyboard.press('Escape');
+}
+async function checkSessionMeterMotion(page){
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.evaluate(()=>{
+    const check=(ok,message)=>{if(!ok)throw Error(message);};
+    const row=sessionSummaries[0],meters=$('session-list').querySelector('[data-session="thread:regular"] .session-meters');
+    const ring=meters.querySelector('.session-token'),bar=meters.querySelector('.session-size');
+    const fill=el=>parseFloat(getComputedStyle(el).getPropertyValue('--session-fill'));
+    const width=()=>parseFloat(getComputedStyle(bar,'::before').width);
+    const pulse=()=>meters.getAnimations().find(a=>a.animationName==='session-activity');
+    const transition=el=>el.getAnimations().find(a=>a.transitionProperty==='--session-fill');
+    const update=(tokens,bytes)=>{
+      row.token_window.input_tokens=tokens;
+      row.latest_packet.wire_bytes=bytes;
+      renderSessions();
+    };
+    row.latest_packet={id:'stream',created:100,in_flight:true,wire_bytes:80500};
+    renderSessions();
+    const activity=pulse();
+    check(activity&&fill(ring)===12.5&&Math.abs(fill(bar)-8.05)<.01,'Keep active meters lit during a long request');
+    const midTransition=(el,min,max)=>{
+      const animation=transition(el);
+      check(animation,'Expected a smooth fill change on '+el.className);
+      animation.pause();
+      animation.currentTime=animation.effect.getTiming().duration*.25;
+      check(fill(el)>min&&fill(el)<max,'Fill must interpolate between the previous and new readings');
+      if(el===bar)check(Math.abs(width()-42*fill(bar)/100)<.1,'Rendered width tracks the animation');
+      return animation;
+    };
+    update(650000,740000);
+    const rising=[midTransition(ring,12.5,65),midTransition(bar,8.05,74)];
+    row.latest_packet={id:'preparing',created:Date.now()/1000,wire_bytes:null};
+    renderSessions();
+    check(transition(bar)===rising[1]&&pulse()===activity,'A pending size must not clear or restart an in-progress change');
+    check(row.latest_packet.wire_bytes===null&&meters.dataset.hint.includes('740 / 1,000 kB'),'Only the display keeps the last reading');
+    rising.forEach(a=>a.finish());
+    check(fill(ring)===65&&fill(bar)===74,'Both fills reach the higher readings');
+    update(80000,50000);
+    const falling=[midTransition(ring,8,65),midTransition(bar,5,74)];
+    falling.forEach(a=>a.finish());
+    check(fill(ring)===8&&fill(bar)===5,'Both fills shrink after compaction');
+    row.latest_packet={id:'failed',created:Date.now()/1000,wire_bytes:null,in_flight:false};
+    renderSessions();
+    check(meters.dataset.hint.includes('— / 1,000 kB'),'A finished request with no measurement must not reuse an earlier size');
+    state.status.packet_size_protection_enabled=false;renderSessions();
+    check(!meters.querySelector('.session-size')&&pulse()===activity,'Activity works with just the token ring');
+    row.latest_packet.created=100;renderSessions();
+    check(!pulse()&&!meters.hasAttribute('data-active'),'Activity stops for an idle session');
+  });
 }
 async function run(browser){
   const page=await browser.newPage({viewport:{width:1280,height:760}}),errors=[];
@@ -508,6 +561,7 @@ async function run(browser){
   await checkPacketMotion(page);
   await checkSessionMotion(page);
   await checkSessionMeters(page);
+  await checkSessionMeterMotion(page);
   assert.deepEqual(await page.evaluate(()=>data.errors),[]);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({livePackets:'passed'}));

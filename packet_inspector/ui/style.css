@@ -529,10 +529,17 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-meta{display:grid;grid-template-columns:minmax(90px,1.2fr) minmax(0,1fr) max-content;align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.35em;margin-block-start:2px;overflow:hidden;transition:block-size var(--workspace-switch-time) var(--workspace-switch-easing),margin-block-start var(--workspace-switch-time) var(--workspace-switch-easing),opacity .16s,visibility 0s}
 .workspace[data-view="trends"] .session-meta{block-size:0;margin-block-start:0;opacity:0;visibility:hidden;transition-delay:0s,0s,0s,var(--workspace-switch-time)}
 @container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-meta{transition:none}}
+@property --session-fill{syntax:"<percentage>";inherits:true;initial-value:0%}
+@keyframes session-activity{50%{filter:brightness(1.3) saturate(1.15)}}
+@container style(--ui-motion:full){
+  .session-meters .session-meter{transition:--session-fill .42s cubic-bezier(.22,.72,.25,1)}
+  .workspace[data-view="records"] .session-meters[data-active]{animation:session-activity 2s ease-in-out infinite}
+}
 .session-meters{
   grid-column:1;display:flex;align-self:stretch;align-items:center;gap:6px;
   --meter-track:color-mix(in srgb,var(--muted) 18%,transparent);
 }
+.session-meters[data-active] .session-meter{--meter-track:color-mix(in srgb,var(--meter-color) 18%,transparent)}
 .session-token{
   --meter-color:var(--accent);
   flex:none;inline-size:12px;block-size:12px;border-radius:50%;
