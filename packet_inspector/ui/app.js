@@ -3842,7 +3842,7 @@ function renderOverview(m) {
   );
   reconcileContent(root,breakdown);
 }
-function jsonValueNode(value,key=null,comma=false,root=false,path="",nodes=new Map()) {
+function jsonValueNode(value,key=null,comma=false,root=false,path="",nodes=new Map(),depth=0) {
   const object=value!==null&&typeof value==="object", array=Array.isArray(value);
   const keys=object?Object.keys(value):[];
   const longString=!root&&typeof value==="string"&&value.length>180;
@@ -3870,6 +3870,8 @@ function jsonValueNode(value,key=null,comma=false,root=false,path="",nodes=new M
   line.append(document.createTextNode(array?"[":"{"));
   if(!root)line.append(el("span","json-collapsed"," … "+close));
   const children=el("div","json-children");
+  // Indent the content, leaving a continuous left gutter for the return arrow.
+  children.style.setProperty("--json-indent",(depth+1)*2+"ch");
   node.append(line,children,el("div","json-closing",close));
   let loaded=false,offset=0,more=null;
   const childPath=childKey=>path+"/"+childKey.replaceAll("~","~0").replaceAll("/","~1");
@@ -3878,7 +3880,7 @@ function jsonValueNode(value,key=null,comma=false,root=false,path="",nodes=new M
     const fragment=document.createDocumentFragment(),end=Math.min(offset+100,keys.length);
     for(;offset<end;offset++) {
       const childKey=keys[offset];
-      fragment.append(jsonValueNode(value[childKey],array?null:childKey,offset<keys.length-1,false,childPath(childKey),nodes));
+      fragment.append(jsonValueNode(value[childKey],array?null:childKey,offset<keys.length-1,false,childPath(childKey),nodes,depth+1));
     }
     children.append(fragment);
     if(offset<keys.length) {
@@ -4022,21 +4024,56 @@ function renderRequestEntryTime(created) {
   if(!hasTime)time.dataset.hint=t("未记录消息时间");
   return time;
 }
-function requestDataJump(entry) {
-  const button=el("button","request-data-jump");
+function requestViewJump(entry,target=null) {
+  const button=el("button","request-view-jump "+(target?"request-chat-jump":"request-data-jump"));
   button.type="button";
-  button.dataset.hint=t("跳转到数据视图");
+  button.dataset.hint=target?t("跳转到聊天视图"):t("跳转到数据视图");
   button.setAttribute("aria-label",button.dataset.hint+" · "+entry.path);
-  button.setAttribute("aria-controls","json-tree");
+  button.setAttribute("aria-controls",target?"request-body-text":"json-tree");
   const icon=document.createElementNS("http://www.w3.org/2000/svg","svg"),arrow=document.createElementNS(icon.namespaceURI,"path");
   icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");
   arrow.setAttribute("d","M4 12h12m-5-5 5 5-5 5M20 5v14");
   icon.append(arrow);button.append(icon);
   button.onclick=event=>{
     event.preventDefault();event.stopPropagation();
-    jumpToRequestData(entry).catch(fail);
+    jumpRequestBody(entry,target).catch(fail);
   };
   return button;
+}
+function prepareRequestChatJump(event) {
+  const view=requestBodyView;
+  if(requestBodyTextMode||!view||view.id!==state.selected)return;
+  const line=event.target.closest(".json-line,.json-node>summary,.json-closing");
+  if(!line||line.querySelector(".request-chat-jump"))return;
+  let path=line.closest("[data-json-path]")?.dataset.jsonPath;
+  if(!path)return;
+  // The reply is outside the request. A similarly named field in the body must not link to it.
+  if(view.responseSection?.contains(line)) {
+    const index=view.messages.length-1;
+    line.prepend(requestViewJump(view.messages[index],{index}));
+    return;
+  }
+  if(!/^\/(input|messages)(\/|$)/.test(path))return;
+  if(path.lastIndexOf("/")===0&&typeof view.body[path.slice(1)]!=="string")return;
+  if(!view.chatTargets) {
+    // A request can be opened directly in data mode. Reuse the same filtered and paired entries.
+    const entries=view.messages??(view.inputEntries=requestTextMessages(view.body,view.sourceSizes));
+    view.chatTargets=new Map();
+    entries.forEach((entry,index)=>{
+      if(entry.reply)return;
+      view.chatTargets.set(entry.path,{entry,index});
+      entry.parts?.forEach((part,partIndex)=>view.chatTargets.set(part.path,{entry:part,index,partIndex}));
+    });
+  }
+  // Prefer a specific tool input/output over the enclosing call, even several levels down.
+  while(path) {
+    const target=view.chatTargets.get(path);
+    if(target) {
+      line.prepend(requestViewJump(target.entry,target));
+      return;
+    }
+    path=path.slice(0,path.lastIndexOf("/"));
+  }
 }
 function renderRequestTextEntry(entry) {
   if(entry.role) {
@@ -4044,7 +4081,7 @@ function renderRequestTextEntry(entry) {
     message.dataset.role=entry.role;
     if(entry.reply)message.dataset.reply="true";
     const meta=el("div","request-message-meta");
-    meta.append(el("strong","request-message-author",requestEntryLabel(entry)),renderRequestEntryTime(entry.created),requestDataJump(entry));
+    meta.append(el("strong","request-message-author",requestEntryLabel(entry)),renderRequestEntryTime(entry.created),requestViewJump(entry));
     message.append(meta);
     if(entry.text)message.append(el("p","request-message-text",entry.text));
     return message;
@@ -4053,7 +4090,7 @@ function renderRequestTextEntry(entry) {
   const event=el(expandable?"details":"div","request-event");
   event.dataset.kind=entry.kind;
   const heading=el(expandable?"summary":"div","request-event-heading");
-  heading.append(el("span","request-event-preview",entry.preview||entry.type),renderRequestEntryTime(entry.created),requestDataJump(entry));
+  heading.append(el("span","request-event-preview",entry.preview||entry.type),renderRequestEntryTime(entry.created),requestViewJump(entry));
   event.append(heading);
   if(expandable) {
     const panel=el("div","request-tool-details");
@@ -4066,7 +4103,7 @@ function renderRequestTextEntry(entry) {
         if(part.created!==undefined)metadata.append(renderRequestEntryTime(part.created));
         header.append(metadata);
       }
-      header.append(requestDataJump(part));
+      header.append(requestViewJump(part));
       panel.append(header);
       const text=part.execution?.body??part.text;
       if(text) {
@@ -4133,12 +4170,37 @@ function appendRequestReply(m) {
   if(follow)root.scrollTop=root.scrollHeight;
   if(query&&!query.startsWith("/")&&!$("body-results").hidden)searchBody(query,false).catch(fail);
 }
-function setRequestBodyTextMode(enabled) {
+function showRequestBodyPage(chat,animate) {
+  const pages=$("request-body-pages"),data=$("json-tree"),text=$("request-body-text");
+  data.inert=chat;
+  text.inert=!chat;
+  const settle=()=>{
+    data.hidden=data.inert;
+    text.hidden=text.inert;
+    pages.slide?.cancel();
+    pages.slide=null;
+    if(data.hidden)clearResponseSection();
+  };
+  if(!animate||!pages.animate||!pages.clientWidth||!motionEnabled())return settle();
+  if(pages.slide) {
+    // Reversing the running track preserves its exact position on rapid switches.
+    pages.slide.reverse();
+    return;
+  }
+  data.hidden=text.hidden=false;
+  const ends=["translateX(-100%)","translateX(0)"];
+  const slide=pages.slide=pages.animate({transform:chat?ends.reverse():ends},{
+    duration:260,easing:"cubic-bezier(.22,.75,.25,1)",fill:"both"
+  });
+  slide.onfinish=()=>{if(pages.slide===slide)settle();};
+}
+function setRequestBodyTextMode(enabled,animate=false) {
+  const changed=requestBodyTextMode!==enabled;
   requestBodyTextMode=enabled;
   const view=requestBodyView,root=$("request-body-text"),available=view?.id===state.selected;
   const showText=enabled&&available;
   if(showText&&!view.messages) {
-    view.messages=requestTextMessages(view.body,view.sourceSizes);
+    view.messages=view.inputEntries??requestTextMessages(view.body,view.sourceSizes);
     const reply=state.detail?.id===view.id?requestReplyEntry(state.detail):null;
     if(reply)view.messages.push(reply);
     const fragment=document.createDocumentFragment();
@@ -4155,8 +4217,7 @@ function setRequestBodyTextMode(enabled) {
   jsonMode.checked=!enabled;
   chatMode.checked=enabled;
   jsonMode.disabled=chatMode.disabled=!available;
-  $("json-tree").hidden=showText;
-  root.hidden=!showText;
+  showRequestBodyPage(showText,animate&&changed&&available);
   if(showText) {
     highlightAddedToolCalls();
     scrollRequestTextOnFirstShow();
@@ -4196,13 +4257,16 @@ function setRequestBodyActions(view,showText) {
   requestBodyExportUrl=URL.createObjectURL(new Blob([text],{type}));
   exportLink.href=requestBodyExportUrl;exportLink.download="codex-request-"+view.id+"."+extension;
 }
-function beginBodyQuery() {
+function clearResponseSection() {
+  if(requestBodyView?.responseSection) {
+    if(requestBodyView.responseSection.contains(requestBodyHighlight))clearJsonFocus();
+    requestBodyView.responseSection.remove();requestBodyView.responseSection=null;
+  }
+}
+function beginBodyQuery(keepResponse=false) {
   clearTimeout(treeQueryTimer);
   $("body-search-loading").hidden=true;
-  if(requestBodyView?.responseSection) {
-    requestBodyView.responseSection.remove();requestBodyView.responseSection=null;
-    clearJsonFocus();
-  }
+  if(!keepResponse)clearResponseSection();
   return ++requestBodySequence;
 }
 async function setBodyResults(content,animate=true) {
@@ -4317,8 +4381,8 @@ function rememberBodyPosition(view,container) {
     origin.offset=parent.getBoundingClientRect().top-edge;
   }
 }
-function scrollBodyTo(container,top,left=0) {
-  return container.scrollTo({top,left,behavior:motionEnabled()?"smooth":"instant"});
+function scrollBodyTo(container,top,left=0,instant=false) {
+  return container.scrollTo({top,left,behavior:!instant&&motionEnabled()?"smooth":"instant"});
 }
 function restoreBodyPosition({container,anchor,offset,top,left,bottom}) {
   if(bottom)return scrollBodyTo(container,container.scrollHeight,left);
@@ -4327,12 +4391,12 @@ function restoreBodyPosition({container,anchor,offset,top,left,bottom}) {
   }
   return scrollBodyTo(container,top,left);
 }
-function focusRequestBodyLine(container,line) {
+function focusRequestBodyLine(container,line,instant=false) {
   clearJsonFocus();requestBodyHighlight=line;line.classList.add("json-focused");
   const offset=line.getBoundingClientRect().top-container.getBoundingClientRect().top;
-  return scrollBodyTo(container,Math.max(0,container.scrollTop+offset-container.clientHeight*.35));
+  return scrollBodyTo(container,Math.max(0,container.scrollTop+offset-container.clientHeight*.35),0,instant);
 }
-function focusJsonPath(view,path) {
+function focusJsonPath(view,path,instant=false) {
   if(path&&(!path.startsWith("/")||/~(?![01])/.test(path)))throw new Error("JSON 路径不存在。");
   const segments=path?path.slice(1).split("/").map(segment=>segment.replace(/~1/g,"/").replace(/~0/g,"~")):[];
   let value=view.body;
@@ -4343,7 +4407,7 @@ function focusJsonPath(view,path) {
   let node=view.root;
   for(const segment of segments)node=node.jsonReveal(segment);
   node.jsonExpand?.();
-  return focusRequestBodyLine($("json-tree"),node.jsonLine||node);
+  return focusRequestBodyLine($("json-tree"),node.jsonLine||node,instant);
 }
 async function loadTree(path) {
   if(!state.selected)return;
@@ -4373,14 +4437,27 @@ async function loadTree(path) {
     }
   }
 }
-async function goPath(path) {setRequestBodyTextMode(false);showTab("tree");await loadTree(path);}
-async function jumpToRequestData(entry) {
+async function goPath(path) {setRequestBodyTextMode(false,state.tab==="tree");showTab("tree");await loadTree(path);}
+async function jumpRequestBody(entry,target) {
   const view=requestBodyView;
   if(!view||view.id!==state.selected)return;
-  const navigation=goPath(entry.reply?"":entry.path),sequence=requestBodySequence;
-  await navigation;
-  if(sequence!==requestBodySequence||view!==requestBodyView)return;
-  if(entry.reply) {
+  const chat=!!target,sequence=beginBodyQuery(chat);
+  if(!$("body-results").hidden)await setBodyResults(null);
+  if(sequence!==requestBodySequence||view!==requestBodyView||view.id!==state.selected)return;
+  $("tree-query").value=state.path=chat||entry.reply?"":entry.path;
+  setRequestBodyTextMode(chat,true);
+  // Place the destination before the first slide frame, without a second vertical animation.
+  if(chat) {
+    view.searchOrigin=null;
+    const root=$("request-body-text"),row=root.children[target.index];
+    let line=row;
+    if(target.partIndex!==undefined) {
+      row.open=true;
+      line=row.querySelectorAll(".request-tool-detail-heading")[target.partIndex];
+    }
+    focusRequestBodyLine(root,line,true);
+  } else if(entry.reply) {
+    view.searchOrigin=null;
     // The visible reply belongs to the response. Keep it out of the request's node map and export.
     const section=view.responseSection=el("section","json-response");
     const response=jsonValueNode(entry.response,null,false,true,entry.path);
@@ -4388,16 +4465,19 @@ async function jumpToRequestData(entry) {
     text.jsonExpand?.();
     section.append(el("h3","",t("本次响应")),response);
     $("json-tree").append(section);
-    await focusRequestBodyLine($("json-tree"),text.jsonLine);
+    focusRequestBodyLine($("json-tree"),text.jsonLine,true);
+  } else {
+    rememberBodyPosition(view,$("json-tree"));
+    focusJsonPath(view,entry.path,true);
   }
-  if(sequence!==requestBodySequence||!requestBodyHighlight)return;
-  if(requestBodyHighlight.tagName!=="SUMMARY")requestBodyHighlight.tabIndex=-1;
-  requestBodyHighlight.focus({preventScroll:true});
+  const focus=requestBodyHighlight.matches("details")?requestBodyHighlight.firstElementChild:requestBodyHighlight;
+  if(focus.tagName!=="SUMMARY")focus.tabIndex=-1;
+  focus.focus({preventScroll:true});
 }
 async function switchRequestBodyTextMode(enabled) {
   if(enabled===requestBodyTextMode)return;
-  beginBodyQuery();
-  setRequestBodyTextMode(enabled);
+  beginBodyQuery(enabled);
+  setRequestBodyTextMode(enabled,true);
   const query=$("tree-query").value.trim();
   if(query&&!query.startsWith("/"))await searchBody(query);
   else await setBodyResults(null);
@@ -5257,6 +5337,8 @@ for(const select of document.querySelectorAll("[data-filter]")) select.addEventL
   loadPackets().catch(fail);
 });
 $("tree-query").addEventListener("input",scheduleTreeQuery);
+$("json-tree").addEventListener("pointerover",prepareRequestChatJump);
+$("json-tree").addEventListener("focusin",prepareRequestChatJump);
 $("tree-query").addEventListener("compositionend",scheduleTreeQuery);
 $("tree-query").addEventListener("keydown",e=>{if(e.key==="Enter" && !e.isComposing){e.preventDefault();Promise.resolve().then(submitTreeQuery).catch(fail);}});
 $("request-body-modes").addEventListener("change",event=>{

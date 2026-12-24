@@ -1064,6 +1064,7 @@ const uiI18n = (() => {
     "已截断":"Truncated",
     "数据视图":"Data view",
     "跳转到数据视图":"Jump to data view",
+    "跳转到聊天视图":"Jump to chat view",
     "本次响应":"Response for this request",
     "没有可显示的消息或活动。":"No messages or activity to display.",
     "工具调用":"Tool call",

@@ -18,7 +18,7 @@ async function run(browser) {
   const errors=[];
   page.on("pageerror",error=>errors.push(error.message));
   const panel=html.slice(html.indexOf('<div id="tab-tree"'),html.indexOf('</section>',html.indexOf('<div id="tab-tree"')));
-  await page.setContent('<!doctype html><html lang="zh"><body><div class="detail-content" style="width:480px;height:520px;--detail-content-inset:12px">'+panel+"</body></html>");
+  await page.setContent('<!doctype html><html lang="zh"><body><div class="detail-content" style="width:480px;height:520px;--detail-content-inset:14px;--detail-scrollbar-size:10px">'+panel+"</body></html>");
   await page.addStyleTag({content:read("style.css")});
   await page.addScriptTag({content:[
     chunk("function motionEnabled(","function renderWindowState("),
@@ -31,16 +31,32 @@ async function run(browser) {
     'function clearCopyFeedback(){} function showTab(){} function renderHeaders(){} function hasTextSelectionWithin(){return false;} function fail(e){throw e;}',
     'const input=Array.from({length:118},(_,i)=>i===1?{type:"reasoning"}:{role:"assistant",content:i===0?"needle":i===110?"second":"repeat"});',
     'input.push({type:"function_call",name:"run",call_id:"a",arguments:"first"},{type:"reasoning"},{type:"function_call_output",call_id:"a",output:"same"},{type:"function_call_output",call_id:"a",output:"same"});',
-    'async function api(url){return url.endsWith("/export")?{view:{body:{input}}}:[{path:"/input/0/content",preview:"needle"}];}',
+    'async function api(url){return url.endsWith("/export")?{view:{body:state.selected===4?{messages:"single".repeat(80)}:{input}}}:[{path:"/input/0/content",preview:"needle"}];}',
     '$("tab-tree").hidden=false;',
     chunk('$("tree-query").addEventListener("input"','$("json-copy").addEventListener("click"')
   ].join("\n")});
   await page.evaluate(()=>loadTree(""));
   const query=page.locator("#tree-query"),chat=page.locator("#request-body-text");
   const chatMode=page.locator('label[for="request-body-chat-mode"]');
+  const dataMode=page.locator('label[for="request-body-json-mode"]'),json=page.locator("#json-tree");
+  const settled=()=>page.waitForFunction(()=>!$("request-body-pages").slide);
+  async function returnToChat(line) {
+    await settled();
+    await line.hover();
+    const arrow=line.locator(":scope > .request-chat-jump");
+    await arrow.click();
+    await settled();
+    assert.equal(await query.inputValue(),"");
+    assert(await chat.isVisible());
+    assert(await json.isHidden());
+    assert.equal(await chat.locator(".json-focused").count(),1);
+  }
   const start=await chat.evaluate(root=>root.scrollTop);
   assert(start>1500);
   await page.evaluate(()=>{
+    window.directions=[];
+    const pages=$("request-body-pages"),move=pages.animate.bind(pages);
+    pages.animate=(frames,options)=>{directions.push(frames.transform);return move(frames,options);};
     window.slides=[];
     const root=$("body-results"),animate=root.animate.bind(root);
     root.animate=(frames,options)=>{slides.push(frames.map(frame=>frame.height));return animate(frames,options);};
@@ -68,14 +84,26 @@ async function run(browser) {
   await jump.click();
   assert.equal(await query.inputValue(),"/input/117");
   await page.waitForFunction(()=>document.activeElement.matches('[data-json-path="/input/117"][open]>.json-focused'));
+  await settled();
   await chatMode.click();
+  await settled();
+  assert.deepEqual(await page.evaluate(()=>directions),[
+    ["translateX(-100%)","translateX(0)"],["translateX(0)","translateX(-100%)"]
+  ],"Data slides right and chat slides left");
   assert.deepEqual(await message.boundingBox(),before);
   const tool=chat.locator(".request-event");
   await tool.locator("summary").hover();
+  assert(await tool.evaluate(node=>node.querySelector("summary button").getBoundingClientRect().left>
+    node.querySelector(".request-message-time").getBoundingClientRect().right),"Tool arrow follows the time");
   await tool.locator("summary button").click();
   assert.equal(await query.inputValue(),"/input/118");
   assert.equal(await tool.evaluate(node=>node.open),false,"Jump must not also toggle the disclosure");
-  await chatMode.click();
+  await settled();
+  await query.fill("");
+  await page.waitForFunction(()=>$("json-tree").scrollTop===0);
+  await returnToChat(json.locator('[data-json-path="/input/118"]>summary'));
+  assert(await tool.evaluate(node=>!node.open&&node.classList.contains("json-focused")&&document.activeElement===node.firstElementChild));
+  assert(await json.locator('[data-json-path="/input/118"]').evaluate(node=>node.open),"Back must not close the JSON node");
   await tool.locator("summary").click();
   const parts=tool.locator(".request-tool-detail-heading");
   assert.equal(await parts.count(),3,"Two results without timestamps keep distinct targets");
@@ -85,9 +113,22 @@ async function run(browser) {
   await page.waitForFunction(()=>document.activeElement.matches('[data-json-path="/input/121"]>.json-focused'));
   assert.equal(await page.locator("#json-tree .json-focused").count(),1);
 
-  const json=page.locator("#json-tree");
+  await settled();
+  const nested=json.locator('[data-json-path="/input/121/output"]');
+  const size=await nested.boundingBox();
+  await nested.hover();
+  const back=nested.locator("button");
+  await back.waitFor();
+  assert.deepEqual(await nested.boundingBox(),size,"Hover must not move JSON rows");
+  assert(Math.abs((await back.boundingBox()).x-(await json.boundingBox()).x)<=2,"Nested properties use the left gutter");
+  const savedTop=await json.evaluate(node=>node.scrollTop);
+  await returnToChat(nested);
+  assert(await parts.last().evaluate(node=>node.classList.contains("json-focused")&&document.activeElement===node));
+  await parts.last().hover();
+  await parts.last().locator("button").click();
+  await settled();
   await query.fill("");
-  await page.waitForFunction(()=>$("json-tree").scrollTop===0);
+  await page.waitForFunction(top=>Math.abs($("json-tree").scrollTop-top)<1,savedTop);
   await page.evaluate(()=>{$("json-tree").scrollTop=630;});
   const reader=await json.locator('[data-json-path="/input/32"]').boundingBox();
   await query.fill("needle");
@@ -97,6 +138,7 @@ async function run(browser) {
     Math.abs(document.querySelector('[data-json-path="/input/32"]').getBoundingClientRect().top-y)<1,reader.y);
 
   await chatMode.click();
+  await settled();
   await page.evaluate(()=>appendRequestReply({id:1,response_detail:{text:"actual response"}}));
   const reply=chat.locator("[data-reply] button");
   await reply.focus();
@@ -104,7 +146,12 @@ async function run(browser) {
   await page.waitForFunction(()=>document.activeElement.matches('.json-response [data-json-path="/response_detail/text"].json-focused'));
   assert.equal(await json.locator(".json-response .json-focused").textContent(),'"text": "actual response"');
   assert(await page.evaluate(()=>requestBodyView.output.text===requestJsonText({input})));
-  await chatMode.click();
+  await settled();
+  await page.keyboard.press("Tab");
+  assert(await page.evaluate(()=>document.activeElement.matches(".json-response .request-chat-jump")));
+  await page.keyboard.press("Enter");
+  await settled();
+  assert.equal(await chat.locator("[data-reply].json-focused").count(),1);
   assert.equal(await json.locator(".json-response").count(),0);
 
   // Reverse a slide partway through. The old search must not apply focus when its animation ends.
@@ -119,8 +166,25 @@ async function run(browser) {
   });
   assert(await page.locator("#body-results").isHidden());
   assert.equal(await page.locator(".json-focused").count(),0);
+  // Change direction midway through a mode switch, without restarting at the edge.
+  const reversed=await page.evaluate(async()=>{
+    const pages=$("request-body-pages");
+    await switchRequestBodyTextMode(false);
+    const slide=pages.slide;
+    slide.currentTime=110;
+    const x=pages.getBoundingClientRect().left;
+    await switchRequestBodyTextMode(true);
+    return slide===pages.slide&&Math.abs(x-pages.getBoundingClientRect().left)<1;
+  });
+  assert(reversed);
+  await settled();
+  assert(await json.isHidden());
+  assert(await chat.isVisible());
   await page.emulateMedia({reducedMotion:"reduce"});
-  await page.evaluate(()=>{slides.length=0;});
+  await page.evaluate(()=>{slides.length=directions.length=0;});
+  await dataMode.click();
+  await chatMode.click();
+  assert.equal(await page.evaluate(()=>directions.length),0,"Reduced motion also skips the horizontal slide");
   await query.fill("second");
   await page.waitForFunction(()=>document.querySelector(".request-message.json-focused p")?.textContent==="second");
   await query.fill("");
@@ -137,8 +201,45 @@ async function run(browser) {
   assert.equal(await query.inputValue(),"");
   assert.equal(await page.locator(".json-focused,.search-hit").count(),0);
   assert(await page.locator("#body-results").isHidden());
+  // A new packet opened in JSON has no rendered chat rows yet.
+  await dataMode.click();
+  await page.evaluate(async()=>{
+    state.selected=3;state.detail={id:3};
+    await loadTree("/input/118/arguments");
+  });
+  assert(await page.evaluate(()=>!$("request-body-pages").slide&&!requestBodyView.messages));
+  const hidden=json.locator('[data-json-path="/input/1"]>summary');
+  await hidden.hover();
+  assert.equal(await hidden.locator("button").count(),0,"Hidden reasoning has no chat destination");
+  await returnToChat(json.locator('[data-json-path="/input/118/arguments"]'));
+  assert(await tool.evaluate(node=>node.open),"Returning to a tool input expands the previously unopened call");
+  assert(await parts.first().evaluate(node=>node===document.activeElement&&node.classList.contains("json-focused")));
+  await page.evaluate(async()=>{
+    state.selected=4;state.detail={id:4};
+    await loadTree("");
+  });
+  const user=chat.locator(".request-message[data-role=user]");
+  await user.hover();
+  assert(await user.locator("button").evaluate(button=>{
+    const rect=button.getBoundingClientRect();
+    return rect.left>button.previousElementSibling.getBoundingClientRect().right&&
+      button.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+  }),"A first user message has an unobscured trailing arrow");
+  await user.locator("button").click();
+  assert.equal(await query.inputValue(),"/messages");
+  await settled();
+  const longLine=json.locator('[data-json-path="/messages"]>summary');
+  await json.evaluate(node=>{node.scrollLeft=660;});
+  assert.equal(await json.evaluate(node=>node.scrollLeft),660);
+  const bounds=await json.boundingBox(),line=await longLine.boundingBox();
+  await page.mouse.move(bounds.x+150,line.y+8);
+  const left=longLine.locator("button");
+  assert(Math.abs((await left.boundingBox()).x-bounds.x)<=2,"The return arrow stays on the left when reading long values");
+  await left.click();
+  await settled();
+  assert(await user.evaluate(node=>node===document.activeElement));
   assert.deepEqual(errors,[]);
-  console.log("Request navigation: search slides, return positions, hover, original paths, paired outputs, response, keyboard and reduced motion passed.");
+  console.log("Request navigation: two-way slides, exact destinations, search, rapid reversal, keyboard and reduced motion passed.");
 }
 (async()=>{
   const browser=await chromium.launch({executablePath,headless:true});

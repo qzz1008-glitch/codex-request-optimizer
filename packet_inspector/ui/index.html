@@ -302,9 +302,6 @@
                 <input id="request-body-json-mode" class="sr-only" type="radio" name="request-body-mode" value="json" aria-controls="json-tree" disabled>
                 <label for="request-body-json-mode"><span>数据视图</span></label>
               </div>
-            </div>
-            <div id="body-results" class="search-results" hidden></div>
-            <div id="request-body-view" class="json-viewer">
               <div id="json-actions" class="json-actions" hidden>
                 <button id="json-copy" class="json-action" type="button" data-hint="复制 JSON" aria-label="复制 JSON">
                   <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -319,8 +316,13 @@
                   </svg>
                 </a>
               </div>
-              <div id="json-tree" class="json-content" role="region" aria-label="数据视图"></div>
-              <div id="request-body-text" class="json-content request-body-text" role="region" aria-label="聊天视图" tabindex="0" hidden></div>
+            </div>
+            <div id="body-results" class="search-results" hidden></div>
+            <div id="request-body-view" class="json-viewer">
+              <div id="request-body-pages">
+                <div id="json-tree" class="json-content" role="region" aria-label="数据视图"></div>
+                <div id="request-body-text" class="json-content request-body-text" role="region" aria-label="聊天视图" tabindex="0" hidden></div>
+              </div>
             </div>
           </div>
         </div>
