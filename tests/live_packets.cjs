@@ -336,29 +336,61 @@ async function checkSessionMeters(page){
   });
   const session=page.locator('#session-list .session-item[data-session="thread:regular"]');
   const hint=page.locator('.hover-hint .session-meter-hint');
+  async function checkGuides(side) {
+    await hint.waitFor({state:'visible'});
+    const result=await session.evaluate(item=>{
+      const popup=document.querySelector('.hover-hint'),paths=popup.querySelectorAll('.session-meter-layout path');
+      const meters=[...item.querySelectorAll('.session-meter')],above=popup.dataset.side==='above';
+      const connected=meters.every((meter,i)=>{
+        const path=paths[i],source=meter.getBoundingClientRect();
+        const icon=popup.querySelector(meter.matches('.session-token')?'.session-token':'.session-size');
+        const target=icon.getBoundingClientRect();
+        const point=distance=>path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
+        const start=point(0),end=point(path.getTotalLength());
+        return Math.abs(start.x-source.left-source.width/2)<1&&Math.abs(start.y-(above?source.top-2:source.bottom+2))<1
+          &&Math.abs(end.x-target.left+4)<1&&Math.abs(end.y-target.top-target.height/2)<1
+          &&getComputedStyle(path).stroke===getComputedStyle(icon).backgroundColor;
+      });
+      return {side:popup.dataset.side,connected:connected&&paths.length===meters.length};
+    });
+    assert.deepEqual(result,{side,connected:true});
+  }
   await session.locator('.session-token').hover();
-  await hint.waitFor({state:'visible'});
+  await checkGuides('above');
   assert.deepEqual(await hint.locator('th').allTextContents(),['Token']);
   await page.keyboard.press('Escape');
   await hint.waitFor({state:'hidden'});
   await page.evaluate(()=>{
     state.status.packet_size_protection_enabled=true;
     sessionSummaries[0].latest_packet.wire_bytes=80500;
-    renderSessions();
+    state.status.budget_bytes=1000000;
+    setSessionContext({context_tokens:1000000});
   });
   await session.locator('.session-size').hover();
-  await hint.locator('.session-size').waitFor({state:'visible'});
+  await checkGuides('above');
   const result=await hint.evaluate(table=>{
     const [token,size]=table.rows,rect=node=>node.getBoundingClientRect();
     const ring=token.querySelector('.session-token'),bar=size.querySelector('.session-size');
+    const textBounds=cell=>{
+      const range=document.createRange();
+      range.selectNodeContents(cell);
+      return range.getBoundingClientRect();
+    };
     return {
       rows:[...table.rows].map(row=>[...row.cells].slice(1).map(c=>c.textContent)),
-      aligned:[...token.cells].every((c,i)=>Math.abs(rect(c).right-rect(size.cells[i]).right)<1),
+      aligned:[2,3,4].every(i=>Math.abs(textBounds(token.cells[i]).right-textBounds(size.cells[i]).right)<1),
+      compact:[token,size].every(row=>textBounds(row.cells[4]).left-textBounds(row.cells[3]).right<=12),
       ring:rect(ring).width===rect(ring).height&&getComputedStyle(ring).maskImage.includes('radial-gradient'),
       bar:rect(bar).width>rect(bar).height&&getComputedStyle(ring).backgroundColor!==getComputedStyle(bar).backgroundColor
     };
   });
-  assert.deepEqual(result,{rows:[['Token','125,000','/','200,000',''],['请求','80.5','/','200','kB']],aligned:true,ring:true,bar:true});
+  assert.deepEqual(result,{rows:[['Token','125,000','/','1,000,000'],['请求','80.5','/','1,000 kB']],aligned:true,compact:true,ring:true,bar:true});
+  await page.keyboard.press('Escape');
+  await page.mouse.move(600,400);
+  await session.evaluate(el=>Object.assign(el.style,{position:'fixed',left:'20px',top:'0',width:'260px',zIndex:999}));
+  await session.locator('.session-token').hover();
+  await checkGuides('below');
+  assert.deepEqual(await hint.locator('th').allTextContents(),['请求','Token']);
   await page.keyboard.press('Escape');
 }
 async function run(browser){

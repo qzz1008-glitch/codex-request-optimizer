@@ -1379,15 +1379,39 @@ function sessionUsageBar(kind,value,limit,estimated=false) {
 }
 function sessionMeterHint(node) {
   if(!node.classList.contains("session-meters"))return;
-  const table=el("table","session-meter-hint");
-  for(const bar of node.children) {
+  const element=el("div","session-meter-layout"),table=el("table","session-meter-hint");
+  const guides=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  guides.setAttribute("aria-hidden","true");
+  element.append(guides,table);
+  const meters=Array.from(node.children,bar=>{
     const {label,current,maximum,unit}=bar.dataset;
-    const row=table.insertRow();
-    row.insertCell().append(el("span",bar.className));
+    const row=table.insertRow(),icon=el("span",bar.className);
+    row.insertCell().append(icon);
     row.append(el("th","",label));
-    for(const text of [current,"/",maximum,unit])row.insertCell().textContent=text;
+    row.insertCell().textContent=current;
+    row.insertCell().textContent="/";
+    const limit=row.insertCell();
+    limit.textContent=maximum;
+    if(unit)limit.append(el("span",""," "+unit));
+    const rect=bar.getBoundingClientRect();
+    return {row,icon,rect,center:rect.left+rect.width/2};
+  });
+  const start=meters[0].center;
+  element.style.paddingLeft=(meters.at(-1).center-start+18)+"px";
+  function placed(above) {
+    // Let the leftmost meter reach the far row without crossing the other line.
+    if(!above&&meters.length>1)table.tBodies[0].prepend(meters[1].row);
+    const origin=guides.getBoundingClientRect();
+    for(const {rect,center,icon} of meters) {
+      const target=icon.getBoundingClientRect(),path=document.createElementNS(guides.namespaceURI,"path");
+      const x=center-origin.left,y=(above?rect.top-2:rect.bottom+2)-origin.top;
+      const endX=target.left-origin.left-4,endY=target.top+target.height/2-origin.top;
+      path.setAttribute("d",`M ${x} ${y} V ${endY+(above?6:-6)} Q ${x} ${endY} ${x+6} ${endY} H ${endX}`);
+      path.setAttribute("stroke",getComputedStyle(icon).backgroundColor);
+      guides.append(path);
+    }
   }
-  return table;
+  return {element,left:start-12,placed};
 }
 function renderSessions() {
   const list=$("session-list");

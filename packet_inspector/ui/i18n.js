@@ -1670,19 +1670,21 @@ const uiI18n = (() => {
       const parent=anchor.closest("dialog[open]")||document.body;
       if(popup.parentNode!==parent)parent.append(popup);
       shownText=text;
-      content.replaceChildren(render?.(anchor)??text);
+      const hint=render?.(anchor);
+      content.replaceChildren(hint?.element??text);
       popup.hidden=false;
       if(popup.hasAttribute("popover")&&!popup.matches(":popover-open")){
         try {popup.showPopover();} catch {popup.removeAttribute("popover");}
       }
       const width=popup.offsetWidth,height=popup.offsetHeight;
-      const left=Math.max(margin,Math.min(center-width/2,innerWidth-width-margin));
+      const left=Math.max(margin,Math.min(hint?.left??(center-width/2),innerWidth-width-margin));
       const above=upper-height>=margin||(lower+height>innerHeight-margin&&upper>innerHeight-lower);
       const top=above?upper-height:lower;
       popup.dataset.side=above?"above":"below";
       popup.style.setProperty("--hint-pointer",Math.max(11,Math.min(width-11,center-left))+"px");
       popup.style.left=Math.round(left)+"px";
       popup.style.top=Math.round(Math.max(margin,Math.min(top,innerHeight-height-margin)))+"px";
+      hint?.placed?.(above);
       observer.observe(anchor,{attributes:true,attributeFilter:["data-hint","data-hint-overflow"],childList:true,characterData:true,subtree:true});
     }
     // Observe only the currently visible source, never the whole request list.
