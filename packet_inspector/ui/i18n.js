@@ -1677,14 +1677,16 @@ const uiI18n = (() => {
         try {popup.showPopover();} catch {popup.removeAttribute("popover");}
       }
       const width=popup.offsetWidth,height=popup.offsetHeight;
-      const left=Math.max(margin,Math.min(hint?.left??(center-width/2),innerWidth-width-margin));
+      const position=hint?.position?.(popup);
+      const left=Math.max(margin,Math.min(position?.left??(center-width/2),innerWidth-width-margin));
       const above=upper-height>=margin||(lower+height>innerHeight-margin&&upper>innerHeight-lower);
-      const top=above?upper-height:lower;
-      popup.dataset.side=above?"above":"below";
+      const top=position?.top??(above?upper-height:lower);
+      popup.dataset.side=position?.side??(above?"above":"below");
+      const inset=popup.dataset.side==="right"?2:margin;
       popup.style.setProperty("--hint-pointer",Math.max(11,Math.min(width-11,center-left))+"px");
       popup.style.left=Math.round(left)+"px";
-      popup.style.top=Math.round(Math.max(margin,Math.min(top,innerHeight-height-margin)))+"px";
-      hint?.placed?.(above);
+      popup.style.top=Math.round(Math.max(inset,Math.min(top,innerHeight-height-inset)))+"px";
+      hint?.placed?.(popup);
       observer.observe(anchor,{attributes:true,attributeFilter:["data-hint","data-hint-overflow"],childList:true,characterData:true,subtree:true});
     }
     // Observe only the currently visible source, never the whole request list.
