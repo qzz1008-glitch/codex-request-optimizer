@@ -537,7 +537,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .session-size{
   --meter-color:var(--green);
-  flex:0.85;block-size:4px;border-radius:2px;background:var(--meter-track);
+  flex:0.7;block-size:4px;border-radius:2px;background:var(--meter-track);
 }
 .session-size::before{
   content:"";display:block;block-size:100%;width:var(--session-fill,0%);

@@ -292,7 +292,7 @@ async function checkSessionMeters(page){
     const bar=meter('regular','size'),rect=bar.getBoundingClientRect(),ring=ringRect();
     check(ring.width===singleRing.width&&ring.x===singleRing.x&&ring.right<rect.left,'Keep ring on the left');
     const available=meter('regular','meters').getBoundingClientRect().right-rect.left;
-    check(Math.abs(rect.width-available*.85)<1,'Leave some space to the right of the size bar');
+    check(Math.abs(rect.width-available*.7)<1,'Leave some space to the right of the size bar');
     check(rect.height===4&&Math.abs(ring.y+ring.height/2-rect.y-rect.height/2)<1,'Center size bar with token ring');
     check(Math.abs(parseFloat(getComputedStyle(bar,'::before').width)-rect.width*.8)<1,'Size bar follows budget');
     check(hint('other-model').includes('120,000 B / 100,000 B'),'Keep the actual size when over budget');
