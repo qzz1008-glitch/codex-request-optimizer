@@ -6257,6 +6257,7 @@ function renderSharingNavigation(status) {
   const saved=status.sharing_tab_enabled===true;
   const visible=settingsEditing?$("sharing-tab-enabled").checked:saved;
   const moveFocus=!visible&&(document.activeElement===tab||$("sharing-view").contains(document.activeElement));
+  tab.inert=!visible; // The tab can still be painted during its exit transition.
   tab.hidden=!visible;
   if(!visible&&workspaceView==="sharing") {
     // A preview may hide the active tab without changing the user's remembered view.

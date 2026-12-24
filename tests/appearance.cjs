@@ -415,6 +415,42 @@ async function checkSessionMotion(page){
   assert.equal(await page.evaluate(()=>motionEnabled()),true,'Missing native preference falls back to the browser');
 }
 
+async function checkSharingTabSlide(toggle){
+  const frames=await toggle.evaluate(control=>{
+    const group=document.getElementById('view-toggle'),[records,trends,sharing]=group.querySelectorAll('button');
+    const sample=()=>{
+      const box=group.getBoundingClientRect(),left=records.getBoundingClientRect().left;
+      return {left,spacing:trends.getBoundingClientRect().left-left,center:box.left+box.width/2,
+        opacity:Number(getComputedStyle(sharing).opacity)};
+    };
+    const seek=fraction=>{
+      for(const animation of group.getAnimations({subtree:true}))animation.currentTime=animation.effect.getTiming().duration*fraction;
+      return sample();
+    };
+    const off=sample();
+    control.click();
+    const entering=seek(.25),on=seek(1);
+    control.click();
+    const leaving=seek(.25);
+    control.click();
+    const reverse=sample(),back=seek(1);
+    control.click();
+    return {off,entering,on,leaving,reverse,back,end:seek(1)};
+  });
+  const {off,entering,on,leaving,reverse,back,end}=frames;
+  for(const frame of Object.values(frames)){
+    assert.equal(frame.center,off.center);
+    assert.equal(frame.spacing,off.spacing);
+  }
+  for(const frame of [entering,leaving]){
+    assert(on.left<frame.left&&frame.left<off.left,'Both tabs slide between centered positions');
+    assert(frame.opacity>0&&frame.opacity<1,'Sharing fades while the other tabs move');
+  }
+  assert.deepEqual(reverse,leaving,'Reversing a slide must not jump');
+  assert.deepEqual(back,on);
+  assert.deepEqual(end,off);
+}
+
 async function checkSharingTabPreview(context,status){
   const page=await context.newPage(),writes=[];
   let enabled=false,failSave=false;
@@ -432,21 +468,27 @@ async function checkSharingTabPreview(context,status){
     await page.waitForFunction(()=>state.status&&!firstRunChecking);
     const tab=page.locator('#view-sharing'),toggle=page.locator('#sharing-tab-enabled');
     const open=()=>page.locator('#settings-open').click(),close=()=>page.locator('#settings-close').click();
+    const expectHidden=async()=>{
+      assert(await tab.evaluate(node=>node.hidden&&node.inert),'A closing tab stops accepting input immediately');
+      await tab.waitFor({state:'hidden'});
+    };
     const save=async()=>{
       await page.locator('#settings-save').click();
       await page.waitForFunction(()=>!settingsSaving);
     };
     const selection=()=>page.evaluate(()=>[workspaceView,localStorage.getItem('packet-inspector-view')]);
     await open();
+    await checkSharingTabSlide(toggle);
     await toggle.check();
     assert(await tab.isVisible(),'Show the sharing tab immediately');
     await page.evaluate(()=>refreshStatus(true));
     assert(await tab.isVisible(),'A status refresh must preserve the preview');
     await page.locator('#settings-restore').click();
-    assert(await tab.isHidden()&&!await toggle.isChecked());
+    await expectHidden();
+    assert(!await toggle.isChecked());
     await toggle.check();
     await close();
-    assert(await tab.isHidden(),'Closing without saving discards the preview');
+    await expectHidden();
     assert.deepEqual(writes,[]);
 
     await open();
@@ -457,7 +499,7 @@ async function checkSharingTabPreview(context,status){
     await tab.click();
     await open();
     await toggle.uncheck();
-    assert(await tab.isHidden());
+    await expectHidden();
     await page.evaluate(()=>refreshStatus());
     assert.deepEqual(await selection(),['records','sharing'],'A temporary fallback keeps the remembered tab');
     await toggle.check();
@@ -478,9 +520,18 @@ async function checkSharingTabPreview(context,status){
     await toggle.uncheck();
     await save();
     await close();
-    assert(await tab.isHidden());
+    await expectHidden();
     assert.deepEqual(await selection(),['records','records']);
     assert.deepEqual(writes,[true,false,false].map(sharing_tab_enabled=>({sharing_tab_enabled})));
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await open();
+    assert(await toggle.evaluate(control=>{
+      const tab=document.getElementById('view-sharing');
+      control.click();
+      const shown=tab.offsetWidth>0&&!tab.getAnimations().length;
+      control.click();
+      return shown&&tab.offsetWidth===0;
+    }),'Reduced motion shows and hides the tab immediately');
   }finally{await page.close();}
 }
 

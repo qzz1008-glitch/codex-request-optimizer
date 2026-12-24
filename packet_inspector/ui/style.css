@@ -356,11 +356,12 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .image-path-action:hover:not(:disabled),.image-compare-button:hover{background:var(--soft);color:var(--accent)}
 .image-path-list{list-style:none;margin:0;padding:0;min-width:0}
 .view-toggle{
+  --tab-width:36px;--tab-gap:2px;
   position:absolute;inset-block:0;left:50%;transform:translateX(-50%);
-  display:flex;flex:none;align-self:stretch;gap:2px
+  display:flex;flex:none;align-self:stretch;gap:var(--tab-gap)
 }
 .view-toggle button{
-  display:grid;position:relative;place-items:center;min-width:36px;min-height:32px;
+  display:grid;position:relative;place-items:center;min-width:var(--tab-width);min-height:32px;
   padding:0 8px;border:0;border-radius:0;background:transparent;color:var(--ink-secondary,#546379)
 }
 .view-toggle::before,.view-toggle button::before{
@@ -384,6 +385,17 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 @container style(--ui-motion:full){
   .view-toggle svg{transition:transform 110ms ease-out}
   .view-toggle button:active svg{transform:translateY(1px) scale(.92)}
+  .view-toggle button{transition:color var(--workspace-switch-time) var(--workspace-switch-easing)}
+  /* Collapse the last slot and its gap so the group stays centered throughout the slide. */
+  @supports (transition-behavior:allow-discrete){
+    #view-sharing{
+      --collapsed-end:calc(0px - var(--tab-width) - var(--tab-gap));
+      transition-property:color,margin-inline-end,opacity,display;
+      transition-behavior:allow-discrete;
+      &[hidden]{margin-inline-end:var(--collapsed-end);opacity:0}
+      @starting-style{margin-inline-end:var(--collapsed-end);opacity:0}
+    }
+  }
 }
 /* Slide the recessed surface without moving the hit targets. */
 @supports (position-anchor:--active-view) and (width:anchor-size(width)){
@@ -394,7 +406,6 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   }
   @container style(--ui-motion:full){
     .view-toggle::before{transition:left var(--workspace-switch-time) var(--workspace-switch-easing)}
-    .view-toggle button{transition:color var(--workspace-switch-time) var(--workspace-switch-easing)}
   }
 }
 @supports not ((position-anchor:--active-view) and (width:anchor-size(width))){
@@ -407,8 +418,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   .desktop-titlebar .view-toggle{position:relative;inset:auto;transform:none}
 }
 @container inspector-window (max-width:760px){
-  .view-toggle{position:relative;inset:auto;transform:none;gap:0}
-  .view-toggle button{min-width:34px;padding-inline:6px}
+  .view-toggle{position:relative;inset:auto;transform:none;--tab-width:34px;--tab-gap:0px}
+  .view-toggle button{padding-inline:6px}
 }
 
 .trend-main{grid-area:1/2/2/-1;z-index:2;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:clip;background:var(--panel);transform:translateX(100%);visibility:hidden;transition:transform var(--workspace-switch-time) var(--workspace-switch-easing),visibility 0s var(--workspace-switch-time)}
