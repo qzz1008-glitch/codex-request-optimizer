@@ -1376,7 +1376,9 @@ function sessionTokenRing(withProgress) {
     const arc=track.cloneNode();
     arc.setAttribute("pathLength","100");
     arc.setAttribute("transform","rotate(-90 6 6)");
-    ring.append(arc);
+    const light=arc.cloneNode();
+    light.classList.add("session-ring-light");
+    ring.append(arc,light);
   }
   return ring;
 }
