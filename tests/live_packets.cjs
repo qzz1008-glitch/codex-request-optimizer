@@ -266,6 +266,23 @@ async function checkSessionMotion(page) {
     await settle();
   });
   await page.emulateMedia({reducedMotion:'reduce'});
+  for(const theme of ['dark','light']){
+    const [idle,active]=await page.evaluate(theme=>{
+      document.querySelector('meta[name="color-scheme"]').content=theme;
+      return [100,Date.now()/1000].map(created=>{
+        for(const row of sessionSummaries)row.latest_packet.created=created;
+        renderSessions();
+        const item=$('session-list').querySelector('.session-item:not(.selected)'),style=getComputedStyle(item);
+        return {background:style.backgroundColor,time:getComputedStyle(item.querySelector('.session-updated')).color,
+          selected:getComputedStyle($('session-list').querySelector('.session-item.selected')).backgroundColor,
+          frame:[style.border,style.boxShadow,item.offsetWidth,item.offsetHeight]};
+      });
+    },theme);
+    assert.notEqual(active.background,idle.background,theme+' active tint');
+    assert.notEqual(active.time,idle.time,theme+' active timestamp');
+    assert.equal(active.selected,idle.selected,theme+' keep the selection color');
+    assert.deepEqual(active.frame,idle.frame,theme+' activity must not add borders or shift rows');
+  }
   assert.deepEqual(await page.evaluate(()=>{
     $('session-search').value='parent';renderSessions();
     return [$('session-list').querySelectorAll('.session-row').length,!!document.querySelector('.session-exits'),
