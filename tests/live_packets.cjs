@@ -6,6 +6,73 @@ const edge=path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)',
 const executablePath=process.env.CRO_TEST_BROWSER||(fs.existsSync(edge)?edge:chromium.executablePath());
 if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser unavailable'}));process.exit(0);}
 const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',name),'utf8');
+async function checkRequestColumns(page) {
+  const viewport=page.viewportSize();
+  for(const width of [1200,1440]) {
+    await page.setViewportSize({width,height:720});
+    for(const language of ['en','zh']) {
+      const samples=await page.evaluate(lang=>{
+        uiI18n.setLanguage(lang,{persist:false});
+        const saved=state.detail,comparison=breakdownComparison;
+        const sizes=n=>({top_fields:[{name:'input',bytes:n}],input_groups:{message:n}});
+        const rect=node=>node.getBoundingClientRect();
+        const measure=(n,previous,images=false)=>{
+          const total=n+(images?32:10);
+          const packet={...saved,...sizes(n),inspection:'json',decoded_bytes:total,
+            duration_ms:images?423456:50,headers_ms:40,transport_input_bytes:total,transport_wire_bytes:Math.ceil(n/2),
+            overflow_compaction_calls:1,overflow_round_sizes:[n,Math.ceil(n/2)],overflow_round_durations_ms:[30],
+            image_upload_optimized:images,image_upload_images:images?[{original_bytes:551366,bytes:13032,
+              original_format:'PNG',format:'WEBP',lossless:false,field:'/input/1/content/2/image_url'}]:[]};
+          if(images)for(let i=0;i<32;i++)packet.top_fields.push({name:'long_field_name_'.repeat(3)+i,bytes:1});
+          state.detail=packet;
+          breakdownComparison=previous==null?null:{previous:sizes(previous),
+            items:[{index:1000,kind:'message',delta:n-previous,change:'grow'},
+              {index:1001,kind:'message',delta:0,change:'changed'}]};
+          $('tab-headers').hidden=true;$('tab-overview').hidden=false;
+          renderOverview(packet);
+          const columns=row=>{
+            const [name,size,delta,bar,percent]=row.children;
+            if(size.scrollWidth>size.clientWidth+1||rect(delta).left<rect(size).right)
+              throw Error('Overlapping breakdown values: '+row.textContent);
+            return [rect(name).right,rect(size).right,rect(delta).right,rect(bar).left,rect(bar).width,rect(percent).left];
+          };
+          const rows=()=>[...$('overview').querySelectorAll('.detail-section>.bar-row')].map(columns);
+          const tracks=rows();
+          if(images){
+            const button=$('overview').querySelector('button.bar-delta');
+            button.click();
+            tracks.push(...rows());
+            const items=$('overview').querySelectorAll('.bar-change-details>.bar-row');
+            if(items.length!==2)throw Error('Missing expanded changes');
+            for(const item of items){
+              const [,status,change]=item.children;
+              if(status.scrollWidth>status.clientWidth+1||rect(status).right!==tracks[0][1]||rect(change).right!==tracks[0][2])
+                throw Error('Misaligned change: '+item.textContent);
+            }
+            $('overview').querySelector('button.bar-delta').click();
+          }
+          $('tab-overview').hidden=true;$('tab-headers').hidden=false;
+          renderHeaders(packet);
+          const anchors=[...$('headers-content').querySelectorAll(
+            '.request-duration-bar,.forwarding-table thead th,.overflow-round-after,.overflow-round-time'
+          )].map(node=>rect(node).left);
+          return {tracks,anchors};
+        };
+        const values=[measure(5),measure(128*1024*1024-32,1,true),measure(328,134217728),measure(328,328)];
+        state.detail=saved;breakdownComparison=comparison;
+        renderOverview(saved);renderHeaders(saved);
+        return values;
+      },language);
+      const {tracks:[first],anchors}=samples[0];
+      assert.ok(first[4]>0&&anchors.length===7);
+      for(const sample of samples){
+        for(const row of sample.tracks)assert.deepEqual(row,first,'Breakdown columns must be independent of request data');
+        assert.deepEqual(sample.anchors,anchors,'Overview columns must be independent of request data');
+      }
+    }
+  }
+  await page.setViewportSize(viewport);
+}
 async function checkPacketProgress(page) {
   const row=page.locator('#packet-rows .selected'),details=page.locator('#headers-content');
   const overflow=details.locator('[data-mechanism="overflow"]');
@@ -619,13 +686,13 @@ async function run(browser){
   page.setDefaultTimeout(4000);
   page.on('pageerror',error=>errors.push(error.message));
   // Match the desktop page's same-origin stylesheet policy, including on subsequent renders.
-  const html=read('index.html').replace(/^.*\/sharing\.(?:js|css)".*$/gm,'');
+  const html=read('index.html').replace(/^.*\/sharing\.js".*$/gm,'');
   const app=read('app.js').replace('initializePage().catch(fail);','clearInterval(pollTimer);');
   await page.route('**/*',route=>{
     const file=new URL(route.request().url()).pathname.slice(1);
     if(route.request().isNavigationRequest())return route.fulfill({contentType:'text/html',body:html,
       headers:{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'"}});
-    if(file==='style.css')return route.fulfill({contentType:'text/css',body:read(file)});
+    if(file==='style.css'||file==='sharing.css')return route.fulfill({contentType:'text/css',body:read(file)});
     if(file==='app.js'||file==='i18n.js')return route.fulfill({contentType:'application/javascript',body:file==='app.js'?app:read(file)});
     return route.abort();
   });
@@ -698,6 +765,7 @@ async function run(browser){
   assert.equal(await page.locator('#session-list').evaluate(el=>el.scrollTop),0);
   assert.equal(await page.locator('.session-item.selected').getAttribute('data-session'),'thread:s24');
   assert.equal(await page.evaluate(()=>data.snapshots),3,'Two writes during the first refresh coalesce');
+  await checkRequestColumns(page);
   await checkPacketProgress(page);
   await page.evaluate(()=>{const p=data.rows.find(p=>p.thread_id==='s24');p.status=429;p.state='error';data.publish();});
   await page.waitForFunction(()=>state.detail.status===429&&state.packets[0].status===429);

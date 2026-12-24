@@ -759,8 +759,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .image-path-value .image-path-item{padding-block:2px}
 .request-result-success{color:var(--green);font-weight:600}
 .request-overview-facts .fact-row:has(.request-duration){align-items:center}
-.request-duration{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex:1;white-space:nowrap}
-.request-duration-bar{order:-1;display:flex;align-items:center;width:min(62%,210px);height:18px;cursor:help}
+.request-duration{
+  display:grid;grid-template-columns:minmax(0,210px) 11ch;align-items:center;justify-content:end;
+  gap:10px;flex:1;white-space:nowrap
+}
+.request-duration-bar{grid-area:1/1;display:flex;align-items:center;height:18px;cursor:help}
 .request-duration-bar>span{flex-basis:0;min-width:0;height:7px}
 .request-duration-bar>span:first-child{border-radius:8px 0 0 8px}
 .request-duration-bar>span:last-child{border-radius:0 8px 8px 0}
@@ -776,11 +779,16 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .detail-content .request-error-detail>dd{text-align:start;white-space:pre-wrap;color:var(--danger)}
 .detail-content>.tab-panel:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .size-breakdown{
-  --breakdown-columns:minmax(0,3fr) max-content max-content minmax(0,1fr) max-content;
+  /* Reserve nine-digit byte counts, signed changes (including the chevron) and 100.0%.
+     Only the label and the progress bar share the remaining panel width. */
+  --breakdown-columns:minmax(0,3fr) var(--breakdown-size,12ch) calc(14ch + 20px) minmax(0,1fr) 6.5ch;
   display:grid;
   grid-template-columns:var(--breakdown-columns);
   column-gap:8px;
+  font-size:12px;
 }
+/* The size column also holds the expanded item status, e.g. "Content changed". */
+.size-breakdown:lang(en){--breakdown-size:15ch}
 .size-breakdown>.detail-section,.bar-row,.bar-change-details{
   display:grid;
   grid-column:1 / -1;
@@ -791,7 +799,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .size-breakdown>.detail-section{row-gap:1px}
 .size-breakdown>.detail-section+.detail-section{margin-block-start:12px;padding-block-start:9px;border-block-start:1px solid var(--detail-divider)}
 .size-breakdown>.detail-section>h3{grid-column:1 / -1;margin-bottom:2px}
-.bar-row{align-items:center;min-block-size:22px;row-gap:4px;font-size:12px;line-height:1.35}
+.bar-row{align-items:center;min-block-size:22px;row-gap:4px;line-height:1.35}
 .bar-label{padding-inline-start:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar-value{color:var(--muted);font-variant-numeric:tabular-nums;text-align:end;white-space:nowrap}
 .bar-delta{justify-self:end;padding:2px 15px 2px 5px}
@@ -822,6 +830,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   list-style:none;
 }
 .bar-change-details>.bar-row+.bar-row{border-block-start:1px solid var(--surface-raised,#edf0f5)}
+.bar-change-details .bar-value:not(.bar-delta){white-space:normal}
 .bar-change-details .bar-value:not(.bar-delta-increase,.bar-delta-decrease){color:inherit}
 .breakdown-item-entry{
   display:flex;
@@ -2139,7 +2148,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .protection-details:lang(en) .fact-row>:first-child{min-inline-size:8em}
 .detail-content .protection-details .fact-row>:last-child{grid-column:2/-1;text-align:start}
-.overflow-rounds{grid-template-columns:max-content max-content max-content minmax(0,1fr)}
+.overflow-rounds{grid-template-columns:max-content 5em 6.5em minmax(0,1fr);font-size:11px}
 .overflow-rounds .fact-row>:last-child{display:grid;grid-template-columns:subgrid}
 .overflow-round-after{white-space:pre;min-inline-size:5.15em}
 .overflow-round-after[data-state="working"]{display:grid;grid-template-columns:max-content 1fr}
@@ -2172,8 +2181,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .forwarding-table tbody th{text-align:start;padding-inline:var(--detail-subgroup-indent) 3px}
 .forwarding-table thead th{font-weight:500}
-.forwarding-table:has(.image-comparison-row){--forward-image-key:94px}
-.forwarding-table thead th:first-child{width:max(22cqi,var(--forward-image-key,72px))}
+.forwarding-table thead th:first-child{width:max(22cqi,94px)}
 .forwarding-table:lang(en) thead th:first-child{width:max(22cqi,116px)}
 .forwarding-table tr>:nth-child(2){
   color:var(--forward-blue);background:color-mix(in srgb,var(--accent) 8%,var(--forward-row,var(--panel)))
@@ -2212,7 +2220,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .image-compare-button{color:var(--accent)}
 .image-compare-button svg{width:1.25em;height:1.25em;pointer-events:none}
 @container forwarding (365px <= width < 520px){
-  .forwarding-table:has(.forwarding-image-mode) thead th:last-child{width:34.5%}
+  .forwarding-table thead th:last-child{width:34.5%}
 }
 @container forwarding (425px <= width < 460px){
   .forwarding-table:lang(en) :is(.forwarding-size,thead th){padding-inline:4px}
@@ -2228,14 +2236,13 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   .forwarding-table :is(th,td){padding-inline:2px}
 }
 @container forwarding (width < 390px){
-  .forwarding-table:lang(en) thead th:first-child{width:var(--forward-image-key,86px)}
+  .forwarding-table:lang(en) thead th:first-child{width:94px}
   :is(.forwarding-total,.forwarding-transport) .forwarding-method{margin-inline-end:0}
 }
 @container forwarding (width < 330px){
-  .forwarding-table thead th:nth-child(3){width:52px}
-  .forwarding-table:has(.image-comparison-row) thead th:nth-child(3){width:48px}
-  .forwarding-table:has(.image-comparison-row) .forwarding-delta{font-size:10px}
-  .forwarding-table:has(.image-comparison-row) .forwarding-size{padding-inline:1px}
+  .forwarding-table thead th:nth-child(3){width:48px}
+  .forwarding-table .forwarding-delta{font-size:10px}
+  .forwarding-table .forwarding-size{padding-inline:1px}
   .image-comparison-row .forwarding-measure{flex-direction:column;align-items:flex-end}
   .forwarding-method{margin-inline-end:0}
 }
