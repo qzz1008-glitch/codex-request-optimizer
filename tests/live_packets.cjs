@@ -280,16 +280,19 @@ async function checkSessionMeters(page){
     check(fill('regular','token')==='50%'&&fill('other-model','token')==='25%','Use each model window, not the compact threshold');
     check(!list.querySelector('.session-size'),'No size meter while protection is disabled');
     const singleHeight=row('regular').offsetHeight;
+    const ringRect=()=>meter('regular','token').getBoundingClientRect();
+    const singleRing=ringRect(),ringStyle=getComputedStyle(meter('regular','token'));
+    check(singleRing.width===12&&singleRing.height===12&&ringStyle.maskImage.includes('radial-gradient'),'Compact token ring');
+    check(ringStyle.backgroundImage.includes('conic-gradient')&&ringStyle.backgroundImage.includes('50%'),'Token arc follows input usage');
     check(hint('other-model').includes('≈')&&!hint('regular').includes('\n'),'Show only token details on hover');
     state.status.packet_size_protection_enabled=true;renderSessions();
-    check(row('regular').offsetHeight===singleHeight,'The second bar must fit in the same line');
+    check(row('regular').offsetHeight===singleHeight,'The size bar must fit on the same line as the ring');
     check(!meter('regular','meters').textContent&&hint('regular').split('\n').length===2,'Show both values only on hover');
     check(fill('regular','size')==='80%'&&fill('other-model','size')==='100%','Use the configured byte limit and clamp the fill');
-    for(const [key,ratio] of [['token',.5],['size',.8]]){
-      const bar=meter('regular',key),width=parseFloat(getComputedStyle(bar,'::before').width);
-      check(bar.clientHeight===4,'Slim '+key+' bar');
-      check(Math.abs(width-bar.clientWidth*ratio)<1,'Rendered width for '+key);
-    }
+    const bar=meter('regular','size'),rect=bar.getBoundingClientRect(),ring=ringRect();
+    check(ring.width===singleRing.width&&ring.x===singleRing.x&&ring.right<rect.left,'Keep ring on the left');
+    check(rect.height===4&&Math.abs(ring.y+ring.height/2-rect.y-rect.height/2)<1,'Center size bar with token ring');
+    check(Math.abs(parseFloat(getComputedStyle(bar,'::before').width)-rect.width*.8)<1,'Size bar follows budget');
     check(hint('other-model').includes('120,000 B / 100,000 B'),'Keep the actual size when over budget');
     check(meter('other-model','size').classList.contains('over-limit'),'Distinguish over-budget requests');
     for(const key of ['token','size']){

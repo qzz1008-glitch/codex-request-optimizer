@@ -525,16 +525,24 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-meta{display:grid;grid-template-columns:minmax(90px,1.2fr) minmax(0,1fr) max-content;align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.35em;margin-block-start:2px;overflow:hidden;transition:block-size var(--workspace-switch-time) var(--workspace-switch-easing),margin-block-start var(--workspace-switch-time) var(--workspace-switch-easing),opacity .16s,visibility 0s}
 .workspace[data-view="trends"] .session-meta{block-size:0;margin-block-start:0;opacity:0;visibility:hidden;transition-delay:0s,0s,0s,var(--workspace-switch-time)}
 @container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-meta{transition:none}}
-.session-meters{grid-column:1;display:grid;align-self:stretch;align-content:center;gap:3px}
-.session-meter{
-  --meter-color:var(--accent);
-  block-size:4px;border-radius:2px;background:color-mix(in srgb,var(--muted) 18%,transparent);
+.session-meters{
+  grid-column:1;display:flex;align-self:stretch;align-items:center;gap:6px;
+  --meter-track:color-mix(in srgb,var(--muted) 18%,transparent);
 }
-.session-meter::before{
+.session-token{
+  --meter-color:var(--accent);
+  flex:none;inline-size:12px;block-size:12px;border-radius:50%;
+  background:conic-gradient(var(--meter-color) var(--session-fill,0%),var(--meter-track) 0);
+  mask-image:radial-gradient(farthest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));
+}
+.session-size{
+  --meter-color:var(--green);
+  flex:1;block-size:4px;border-radius:2px;background:var(--meter-track);
+}
+.session-size::before{
   content:"";display:block;block-size:100%;width:var(--session-fill,0%);
   border-radius:inherit;background:var(--meter-color);
 }
-.session-size{--meter-color:var(--green)}
 .session-meter.over-limit{--meter-color:var(--danger)}
 .session-origin{grid-column:2;text-align:center}
 .session-origin.has-address{
