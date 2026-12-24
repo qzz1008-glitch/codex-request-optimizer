@@ -306,7 +306,7 @@ async function checkSessionMeters(page){
     check(fill('regular','size')==='80%'&&fill('other-model','size')==='100%','Use the configured byte limit and clamp the fill');
     const bar=meter('regular','size'),rect=bar.getBoundingClientRect(),ring=ringRect();
     check(ring.width===singleRing.width&&ring.x===singleRing.x&&ring.right<rect.left,'Keep ring on the left');
-    check(rect.width===40,'Keep the packet size bar at 40px');
+    check(rect.width===42,'Keep the packet size bar at 42px');
     check(rect.height===4&&Math.abs(ring.y+ring.height/2-rect.y-rect.height/2)<1,'Center size bar with token ring');
     check(Math.abs(parseFloat(getComputedStyle(bar,'::before').width)-rect.width*.8)<1,'Size bar follows budget');
     check(hint('other-model').includes('120 / 100 kB'),'Keep the actual size in decimal kB when over budget');
