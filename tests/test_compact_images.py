@@ -337,16 +337,25 @@ class CompactImageRelayTests(unittest.TestCase):
         items = [overflow.message(1, 100), turn(1)]
         self.assertEqual(self.post(items)[0], 200)
         self.server.settings.update(webp_level=5)
+        # With capture paused there is no recorded reference. Run the sweep
+        # deterministically between requests, then check that the original
+        # setting still applies even when the WebP must be encoded again.
+        with self.server.maintenance_guard:
+            self.server.image_comparisons.disk.next_cleanup = 0
+            self.server.direct_images.maintenance()
+            self.assertFalse(self.server.direct_images.cache)
+        self.assertEqual(self.post(items)[0], 200)
+        self.assertEqual(self.encoder_mock.call_args.kwargs["level"], 2)
         native = json.loads(overflow.native_body(items))
         for failed in (True, False):
             self.up.fail = failed
             self.assertEqual(self.post(native["input"], client_metadata=native["client_metadata"])[0], 200)
             self.assertEqual(self.post(items)[0], 200)
             self.assertEqual(self.post([*items, overflow.message(2, 100)])[0], 200)
-            self.assertEqual(self.encoder_mock.call_count, 1)
+            self.assertEqual(self.encoder_mock.call_count, 2)
             self.assertEqual(self.post([turn(1)])[0], 200)
-            self.assertEqual(self.encoder_mock.call_count, 1 if failed else 2)
-        self.assertEqual([call.kwargs["level"] for call in self.encoder_mock.call_args_list], [2, 5])
+            self.assertEqual(self.encoder_mock.call_count, 2 if failed else 3)
+        self.assertEqual([call.kwargs["level"] for call in self.encoder_mock.call_args_list], [2, 2, 5])
 
     def test_near_limit_request_keeps_images_across_fixed_zstd_levels(self):
         for level in (3, 16):

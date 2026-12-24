@@ -1,5 +1,4 @@
 """Direct inline images for Responses, including native view_image tool output."""
-import base64
 from collections import OrderedDict
 import hashlib
 import threading
@@ -7,7 +6,7 @@ import time
 
 from .analyzer import RequestJson, pointer
 from .image_cache import ImagePreparationError, MAX_IMAGE_BYTES
-from .image_preview import comparison_fingerprints
+from .image_preview import webp_result
 from .image_upload import UnsupportedImage, read_image, replace_strings
 from .image_webp import DEFAULT_WEBP_LEVEL, compress
 
@@ -29,28 +28,30 @@ def _inline_parts(value, path):
 
 
 class DirectImages:
-    """Process-local LRU. Never persist upload bodies or borrow a cached result for another target."""
-    TTL = 3600
+    """Bounded hot copies of request-backed WebP results."""
     MAX_BYTES = 32 * 1024 * 1024
     MAX_ENTRIES = 256
 
-    def __init__(self):
+    def __init__(self, comparisons=None):
+        self.comparisons = comparisons
         self.cache = OrderedDict()
         self.size = 0
         self.lock = threading.Condition()
         self.pending = set()
         self.slots = threading.BoundedSemaphore(2)
 
-    def _prune(self, now):
-        while self.cache:
-            stamp = next(iter(self.cache.values()))[0]
-            if (now - stamp < self.TTL and self.size <= self.MAX_BYTES and len(self.cache) <= self.MAX_ENTRIES):
-                break
-            self.size -= len(self.cache.popitem(last=False)[1][1])
-
     def maintenance(self):
+        if self.comparisons is None or not self.comparisons.maintenance():
+            return
+        # Never hold the encoder lock during SQLite I/O. A result replaced
+        # after this snapshot belongs to a newer request.
         with self.lock:
-            self._prune(time.monotonic())
+            snapshot = self.cache.copy()
+        unrecorded = self.comparisons.unrecorded(snapshot)
+        with self.lock:
+            for key in unrecorded:
+                if self.cache.get(key) is snapshot[key]:
+                    self.size -= len(self.cache.pop(key)[0])
 
     @staticmethod
     def _fingerprint(uri):
@@ -58,27 +59,27 @@ class DirectImages:
             raise ImagePreparationError("image_too_large", "图片过大，原请求未发送。", 413)
         return hashlib.sha256(uri.encode()).digest()
 
-    def _encode(self, uri, fingerprint, target, level):
-        key = (fingerprint, target, level)
+    def _encode(self, uri, key, comparisons):
         # Do not occupy an encoder slot while waiting for the same image.
         with self.lock:
             self.lock.wait_for(lambda: key not in self.pending)
-            now = time.monotonic()
-            self._prune(now)
             if key in self.cache:
-                _, value, info, reference = self.cache.pop(key)
-                self.cache[key] = (now, value, info, reference)
-                return value, {**info, "cached": True}, reference
+                self.cache.move_to_end(key)
+                return self.cache[key], True
             self.pending.add(key)
         try:
-            with self.slots:
-                value, info, reference = self._compress(uri, target, level)
+            result = comparisons.lookup(uri, key) if comparisons is not None else None
+            cached = result is not None
+            if not cached:
+                _, target, level = key
+                with self.slots:
+                    result = self._compress(uri, target, level)
             with self.lock:
-                now = time.monotonic()
-                self.cache[key] = (now, value, info, reference)
-                self.size += len(value)
-                self._prune(now)
-            return value, info, reference
+                self.cache[key] = result
+                self.size += len(result[0])
+                while self.size > self.MAX_BYTES or len(self.cache) > self.MAX_ENTRIES:
+                    self.size -= len(self.cache.popitem(last=False)[1][0])
+            return result, cached
         finally:
             with self.lock:
                 self.pending.remove(key)
@@ -100,9 +101,7 @@ class DirectImages:
                     **params}
         finally:
             item.image.close()
-        value = "data:image/webp;base64," + base64.b64encode(payload).decode("ascii")
-        reference = comparison_fingerprints(uri, value)
-        return value, info, reference
+        return webp_result(uri, payload, info)
 
     def rewrite(self, raw, headers, target=None, *, level=DEFAULT_WEBP_LEVEL, comparisons=None,
                 history=None, parsed=None):
@@ -126,15 +125,19 @@ class DirectImages:
         settings = {}
         if history is not None:
             settings = history.begin(body, headers, parts, fingerprints, level, target) or {}
+        cache = comparisons.cache if comparisons is not None else self.comparisons
         for part in parts:
             path = part["field"]
             uri = replacements[path]
             effective_level, limit = settings.get(path, (level, target))
-            encoded, info, reference = self._encode(uri, fingerprints[path], limit, effective_level)
+            key = (fingerprints[path], limit, effective_level)
+            (encoded, info, reference), cached = self._encode(uri, key, cache)
             replacements[path] = encoded
             part.update(info)
+            if cached:
+                part["cached"] = True
             if comparisons is not None:
-                part.update(comparisons.remember(uri, encoded, reference))
+                part.update(comparisons.remember(uri, encoded, reference, encoding=(key, info)))
         if history is not None:
             history.apply(replacements)
         changed = replace_strings(decoded, parsed.index, replacements)

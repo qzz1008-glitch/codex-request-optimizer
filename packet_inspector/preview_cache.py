@@ -9,6 +9,7 @@ from .locking import file_lock
 
 class PreviewCache:
     CLEANUP_INTERVAL = 60
+    SCHEMA = 2
 
     def __init__(self, store, owner):
         self.store = store
@@ -21,22 +22,32 @@ class PreviewCache:
         # auto_vacuum must be enabled before the first write transaction.
         # Other workers can be capturing their first picture at the same time.
         with file_lock(self.path.with_suffix(".lock")):
-            if db.execute("PRAGMA user_version").fetchone()[0]:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version >= self.SCHEMA:
                 return
-            db.execute("PRAGMA auto_vacuum=FULL")
+            if not version:
+                db.execute("PRAGMA auto_vacuum=FULL")
             db.execute("BEGIN IMMEDIATE")
-            db.execute("CREATE TABLE images (id TEXT PRIMARY KEY, data BLOB NOT NULL)")
-            db.execute("""CREATE TABLE pairs (id TEXT PRIMARY KEY, owner BLOB NOT NULL,
-                        original TEXT NOT NULL, processed TEXT NOT NULL)""")
-            db.execute("CREATE INDEX pairs_original ON pairs(original)")
-            db.execute("CREATE INDEX pairs_processed ON pairs(processed)")
-            db.execute("PRAGMA user_version=1")
+            if not version:
+                db.execute("CREATE TABLE images (id TEXT PRIMARY KEY, data BLOB NOT NULL)")
+                db.execute("""CREATE TABLE pairs (id TEXT PRIMARY KEY, owner BLOB NOT NULL,
+                            original TEXT NOT NULL, processed TEXT NOT NULL)""")
+                db.execute("CREATE INDEX pairs_original ON pairs(original)")
+                db.execute("CREATE INDEX pairs_processed ON pairs(processed)")
+            # Multiple settings can produce the same WebP. Keep only an index
+            # into the recorded pair, with its lifetime enforced by SQLite.
+            db.execute("""CREATE TABLE encodings (key BLOB PRIMARY KEY,
+                        pair TEXT NOT NULL REFERENCES pairs(id) ON DELETE CASCADE,
+                        info TEXT NOT NULL)""")
+            db.execute("CREATE INDEX encodings_pair ON encodings(pair)")
+            db.execute(f"PRAGMA user_version={self.SCHEMA}")
             db.commit()
 
     @contextmanager
     def _write(self):
         with closing(sqlite3.connect(self.path, timeout=0.1)) as db, db:
-            if not db.execute("PRAGMA user_version").fetchone()[0]:
+            db.execute("PRAGMA foreign_keys=ON")
+            if db.execute("PRAGMA user_version").fetchone()[0] < self.SCHEMA:
                 self._initialize(db)
             db.execute("BEGIN IMMEDIATE")
             yield db
@@ -53,7 +64,7 @@ class PreviewCache:
                           (SELECT 1 FROM pairs WHERE original=? OR processed=?)""",
                        ((key, key, key) for key in keys))
 
-    def save(self, pairs):
+    def save(self, pairs, encodings=()):
         if not pairs:
             return
         with self._write() as db:
@@ -66,6 +77,29 @@ class PreviewCache:
                         db.execute("INSERT INTO images VALUES (?,?)", (key, data))
                 db.execute("INSERT INTO pairs VALUES (?,?,?,?)", (pair, self.owner, original, processed))
                 self.last_revision = None
+            db.executemany("""INSERT INTO encodings VALUES (?,?,?)
+                            ON CONFLICT(key) DO UPDATE SET pair=excluded.pair,info=excluded.info
+                            WHERE pair!=excluded.pair OR info!=excluded.info""",
+                           (row for row in encodings if row[1] in pairs))
+
+    def encoding(self, key):
+        if self.path.is_file():
+            with closing(sqlite3.connect(self.path, timeout=0.1)) as db:
+                return db.execute("""SELECT p.id,e.info,i.data FROM encodings e
+                                    JOIN pairs p ON p.id=e.pair JOIN images i ON i.id=p.processed
+                                    WHERE e.key=? AND p.owner=?""", (key, self.owner)).fetchone()
+
+    def retained(self, keys):
+        if not keys or not self.path.is_file():
+            return set()
+        # Only check the bounded hot set, including after another worker's sweep.
+        with closing(sqlite3.connect(self.path, timeout=0.1)) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] < self.SCHEMA:
+                return set()
+            params = ",".join("?" for _ in keys)
+            return {row[0] for row in db.execute(
+                f"""SELECT e.key FROM encodings e JOIN pairs p ON e.pair=p.id
+                    WHERE e.key IN ({params}) AND p.owner=?""", (*keys, self.owner))}
 
     def read(self, pair, side):
         field = {"before": "original", "after": "processed"}[side]
@@ -78,12 +112,13 @@ class PreviewCache:
         raise KeyError("image_not_recorded")
 
     def maintenance(self):
+        """Return True when the in-memory cache should reconcile with disk."""
         now = time.monotonic()
         if now < self.next_cleanup:
-            return
+            return False
         self.next_cleanup = now + self.CLEANUP_INTERVAL
         if not self.path.is_file():
-            return
+            return True
         # A capture commits its packet before saving a pair. Scan summaries
         # outside the preview write lock and recheck the revision under it.
         revision_sql = "SELECT revision FROM packet_index_state WHERE singleton=1"
@@ -91,11 +126,11 @@ class PreviewCache:
             packets.execute("BEGIN")
             revision = packets.execute(revision_sql).fetchone()[0]
             if self.last_revision == revision:
-                return
+                return True
             with closing(sqlite3.connect(self.path, timeout=0.1)) as db:
                 unused = {row[0] for row in db.execute("SELECT id FROM pairs")}
             if not unused:
-                return
+                return True
             for row in packets.execute("""
                     SELECT json_extract(i.value, '$.comparison_id')
                     FROM packet_summaries s, json_each(s.meta,'$.image_upload_images') i
@@ -103,9 +138,10 @@ class PreviewCache:
                 unused.discard(row[0])
                 if not unused:
                     self.last_revision = revision
-                    return
+                    return True
         with self._write() as db, self.store.connect() as packets:
             if packets.execute(revision_sql).fetchone()[0] != revision:
-                return
+                return False
             self._remove(db, unused)
         self.last_revision = revision
+        return True

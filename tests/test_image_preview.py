@@ -133,6 +133,112 @@ class ImagePreviewTests(unittest.TestCase):
         batch.persist(meta["image_upload_images"])
         return packet, meta
 
+    def record_webp(self, direct, *, thread="thread", limit=50000, level=3):
+        batch = direct.comparisons.capture()
+        raw = json.dumps({"input": [{"type": "input_image", "image_url": self.uri(self.image)}]}).encode()
+        output, meta = direct.rewrite(raw, {}, limit, level=level, comparisons=batch)
+        packet = self.store.add({**meta, "thread_id": thread})
+        batch.persist(meta["image_upload_images"])
+        return packet, output, meta["image_upload_images"][0]
+
+    def test_webp_follows_last_request_across_threads_restart_and_detail_pruning(self):
+        pairs = self.backend.image_comparisons
+        direct = DirectImages(pairs)
+        direct.MAX_BYTES = 1
+        with patch("packet_inspector.image_routing.compress", wraps=compress) as encoder:
+            first, output, original = self.record_webp(direct, thread="other")
+            self.assertFalse(direct.cache)
+            second, again, from_disk = self.record_webp(direct)
+            self.assertTrue(output == again)
+            self.assertEqual(from_disk, {**original, "cached": True})
+            self.assertEqual(self.cache_counts()[:2], (1, 2))
+            self.store.add({"thread_id": "thread"})
+            self.store.configure_limits(10_000_000, 2, max_detail_count=0)
+            with self.assertRaises(KeyError):
+                self.store.get(first)
+            self.assertTrue(self.store.get(second)[0]["details_evicted"])
+            fresh = ImageComparisons(b"installation", Store(self.root))
+            fresh.disk.CLEANUP_INTERVAL = 0
+            direct = DirectImages(fresh)
+            direct.maintenance()
+            third, replay, after_restart = self.record_webp(direct)
+            self.assertTrue(replay == output)
+            self.assertEqual(after_restart, from_disk)
+            direct.maintenance()
+            self.assertTrue(direct.cache)
+            with patch("packet_inspector.preview_cache.time.monotonic", return_value=10**10):
+                direct.maintenance()
+            self.assertTrue(direct.cache)
+            self.assertEqual(encoder.call_count, 1)
+            # A plain-text request in the very same thread must not pin the image.
+            self.store.update(third, image_upload_images=[])
+            with patch("packet_inspector.preview_cache.time.monotonic", return_value=10**10 + 60):
+                direct.maintenance()
+            self.assertEqual(self.cache_counts(), (0, 0, 0))
+            with closing(sqlite3.connect(pairs.disk.path)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM encodings").fetchone()[0], 0)
+            self.assertFalse(direct.cache)
+            self.assertEqual(direct.size, 0)
+            _, _, new = self.record_webp(direct)
+            self.assertFalse(new.get("cached"))
+            self.assertEqual(encoder.call_count, 2)
+
+    def test_unrecorded_webp_expires_on_next_sweep_without_creating_files(self):
+        pairs = self.backend.image_comparisons
+        raw = json.dumps({"input": [{"type": "input_image", "image_url": self.uri(self.image)}]}).encode()
+        direct = DirectImages(pairs)
+        batch = pairs.capture()
+        direct.rewrite(raw, {}, comparisons=batch)
+        batch.persist([])
+        self.assertFalse(batch.encodings)
+        self.assertTrue(direct.cache)
+        direct.maintenance()
+        self.assertFalse(direct.cache)
+        self.assertFalse(pairs.disk.path.exists())
+
+    def test_webp_lookup_requires_same_settings_and_installation(self):
+        pairs = self.backend.image_comparisons
+        with patch("packet_inspector.image_routing.compress", wraps=compress) as encoder:
+            for limit, level in ((50000, 3), (None, 3), (100000, 3), (50000, 4)):
+                _, _, first = self.record_webp(DirectImages(pairs), limit=limit, level=level)
+                self.assertFalse(first.get("cached"))
+                _, _, repeat = self.record_webp(DirectImages(pairs), limit=limit, level=level)
+                self.assertEqual(repeat, {**first, "cached": True})
+            self.assertEqual(encoder.call_count, 4)
+            private = ImageComparisons(b"other", self.store)
+            _, _, separate = self.record_webp(DirectImages(private))
+            self.assertFalse(separate.get("cached"))
+            self.assertEqual(encoder.call_count, 5)
+
+    def test_wrong_bytes_in_preview_cache_cannot_replace_forwarded_webp(self):
+        pairs = self.backend.image_comparisons
+        _, expected, _ = self.record_webp(DirectImages(pairs))
+        read = pairs.disk.encoding
+
+        def corrupted(key):
+            pair, info, data = read(key)
+            return pair, info, bytes(len(data))
+
+        with patch.object(pairs.disk, "encoding", side_effect=corrupted):
+            _, output, part = self.record_webp(DirectImages(pairs))
+        self.assertFalse(part.get("cached"))
+        self.assertTrue(output == expected)
+
+    def test_preview_upgrade_keeps_old_pairs_and_learns_webp_settings_on_first_use(self):
+        pairs = self.backend.image_comparisons
+        _, meta = self.record(b"source", b"output")
+        with closing(sqlite3.connect(pairs.disk.path)) as db:
+            db.execute("DROP TABLE encodings")
+            db.execute("PRAGMA user_version=1")
+        _, _, part = self.record_webp(DirectImages(pairs))
+        self.assertFalse(part.get("cached"))
+        self.assertTrue(pairs.read(meta, 0, "after") == b"output")
+        with patch.object(pairs.disk, "encoding", side_effect=sqlite3.OperationalError):
+            _, _, fallback = self.record_webp(DirectImages(pairs))
+            self.assertFalse(fallback.get("cached"))
+        _, _, hit = self.record_webp(DirectImages(pairs))
+        self.assertTrue(hit["cached"])
+
     def test_deduplicates_both_sides_and_prunes_only_after_last_reference(self):
         pairs = self.backend.image_comparisons
         pairs.disk.CLEANUP_INTERVAL = 0

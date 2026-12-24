@@ -262,7 +262,6 @@ class InspectorServer(ThreadingHTTPServer):
         self.provider_next_scan = 0
         self.upgrade_draining = False
         self.session_label_updates = SessionLabelUpdates()
-        self.direct_images = DirectImages()
         self.token_windows = TokenWindows()
         self.cache_dir = resolve_directory(self.data_dir, self.settings["cache_dir"])
         self.log_dir = resolve_directory(self.data_dir, self.settings["log_dir"])
@@ -272,6 +271,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.store = Store(self.cache_dir, self.settings["max_storage_bytes"],
                            self.settings["max_packets"], capture_owner="relay:" + worker_id if worker_id else "relay")
         self.image_comparisons = ImageComparisons(self.settings["relay_token"].encode(), self.store)
+        self.direct_images = DirectImages(self.image_comparisons)
         self.image_windows = ImageWindows(self.store)
         self.retry_journal = RetryJournal(self.log_dir)
         if not worker_id:
@@ -402,7 +402,6 @@ class InspectorServer(ThreadingHTTPServer):
             self.overflow.maintenance()
             self.image_cache.maintenance(self.overflow.busy)
             self.direct_images.maintenance()
-            self.image_comparisons.maintenance()
             if time.monotonic() >= self.next_image_cleanup and self.worker_state != "standby":
                 self.next_image_cleanup = time.monotonic() + 600
                 with suppress(OSError, ValueError, TypeError, AttributeError):

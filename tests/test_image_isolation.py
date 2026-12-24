@@ -195,7 +195,7 @@ class DirectImagesTests(unittest.TestCase):
                     self.assertEqual([call.kwargs["method"] for call in encoder.call_args_list], [level] * attempts)
                     self.assertTrue(all(call.kwargs["lossless"] for call in encoder.call_args_list))
 
-    def test_repeated_original_uses_cache_until_limit_level_or_ttl_changes(self):
+    def test_hot_cache_uses_limit_level_and_capacity_but_not_age(self):
         images = DirectImages()
         body = encode(request_body())
         with patch("packet_inspector.image_routing.compress", wraps=compress) as fn:
@@ -209,13 +209,18 @@ class DirectImagesTests(unittest.TestCase):
                 self.assertEqual(info["webp_level"], level)
                 self.assertIs(info.get("cached", False), cached)
             self.assertEqual(fn.call_count, 4)
-            with patch("packet_inspector.image_routing.time.monotonic", return_value=time.monotonic()+3601):
+            with patch("packet_inspector.image_routing.time.monotonic", return_value=time.monotonic()+86400):
                 images.maintenance()
-            self.assertFalse(images.cache)
-            self.assertEqual(images.size, 0)
+                _, fields = images.rewrite(body, {}, 20000)
+            self.assertTrue(fields["image_upload_images"][0]["cached"])
+            self.assertEqual(fn.call_count, 4)
+            images.MAX_ENTRIES = 1
+            images.rewrite(body, {}, 25000)
+            self.assertEqual(len(images.cache), 1)
             images.MAX_BYTES = 1
             images.rewrite(body, {}, 20000)
             self.assertFalse(images.cache)
+            self.assertEqual(images.size, 0)
 
     def test_concurrent_repeated_image_shares_one_encoding_and_releases_failed_keys(self):
         images = DirectImages()
@@ -609,8 +614,10 @@ class ImageRelayTests(unittest.TestCase):
             if enabled:
                 opts["image_direct_limit_bytes"] = 35_000
             self.assertEqual(self.api("/api/settings", opts)[0], 200)
-            with patch.dict(self.server.settings, {"auto_detect_providers": True}):
-                # A first attachment in another session uses the current settings.
+            # A first attachment in another session uses the current settings.
+            # Drop the hot set between requests to exercise recorded WebP reuse.
+            with patch.dict(self.server.settings, {"auto_detect_providers": True}), \
+                    patch.object(self.server, "direct_images", DirectImages(self.server.image_comparisons)):
                 self.assertEqual(self.relay(raw, headers={"session_id": f"mode-{enabled}-{cached}"})[0], 200)
             meta, _ = self.latest()
             self.assertEqual(meta["transport_zstd_level"], self.server.settings["zstd_level"])
