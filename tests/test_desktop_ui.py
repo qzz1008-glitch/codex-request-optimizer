@@ -437,9 +437,115 @@ class DesktopUITests(unittest.TestCase):
     def test_backend_error_status_is_preserved(self):
         self.assertEqual(self.request("/api/packets/missing")[0], 404)
 
+    def enable_diagnostics(self):
+        self.ui.close()
+        storage = self.folder / "custom"
+        (self.folder / "settings.json").write_text(json.dumps({"storage_dir": str(storage)}), encoding="utf8")
+        self.ui = DesktopUI(self.backend.server_port, ui_dir=self.folder, exit_data_dir=self.folder).start()
+        journal = self.ui.network_diagnostics
+        self.assertEqual(journal.path, storage.resolve() / "logs" / "network-diagnostics.sqlite")
+        return journal
+
+    def test_only_local_forwarding_failures_log_the_trend_route(self):
+        journal = self.enable_diagnostics()
+        self.assertEqual(self.request("/api/packets?view=trend")[0], 200)
+        self.assertEqual(self.request("/api/packets/missing")[0], 404)
+        self.assertEqual(self.request("/api/status", headers={"Host": "outside.invalid"})[0], 403)
+        self.assertFalse(journal.path.exists())
+
+        def disconnect(handler):
+            handler.close_connection = True
+
+        with patch.object(RelayHandler, "do_GET", disconnect):
+            code, body, _ = self.request("/api/packets?view=trend&after=private-id&q=private-search")
+        self.assertEqual((code, json.loads(body)), (502, {"error": "forwarding_service_unavailable"}))
+        record, = journal.export()["records"]
+        self.assertEqual((record["kind"], record["error_code"]), ("desktop_forwarding_error", json.loads(body)["error"]))
+        self.assertEqual((record["method"], record["path"], record["view"], record["page"]),
+                         ("GET", "/api/packets", "trend", "next"))
+        self.assertEqual((record["phase"], record["relay_port"], record["timeout_seconds"]),
+                         ("response_headers", self.backend.server_port, 30))
+        self.assertGreaterEqual(record["timings_ms"]["total"], 0)
+        self.assertEqual(record["exception"][0]["type"], "RemoteDisconnected")
+        self.assertTrue(record["exception"][0]["message"])
+        self.assertNotIn("private-", json.dumps(record))
+
+    def test_forwarding_diagnostics_do_not_echo_bad_responses_or_packet_paths(self):
+        journal = self.enable_diagnostics()
+
+        def malformed(handler):
+            handler.close_connection = True
+            if handler.path == "/api/status":
+                handler.wfile.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nprivate-body")
+            else:
+                handler.wfile.write(b"private-status-line\r\n")
+
+        packet_id = "d" * 32
+        with patch.object(RelayHandler, "do_GET", malformed):
+            self.assertEqual(self.request(f"/api/packets/{packet_id}/image-preview?path=private-file")[0], 502)
+            self.assertEqual(self.request("/api/status")[0], 502)
+        records = {record["path"]: record for record in journal.export()["records"]}
+        preview = records["/api/packets/{id}/image-preview"]
+        self.assertEqual((preview["timeout_seconds"], preview["exception"][0]["type"]), (35, "BadStatusLine"))
+        status = records["/api/status"]
+        self.assertEqual((status["phase"], status["exception"][0]["type"]), ("decode_status", "JSONDecodeError"))
+        self.assertNotIn("private-", json.dumps(records))
+        self.assertNotIn(packet_id, json.dumps(records))
+
+    def test_forwarding_diagnostics_preserve_local_connection_error(self):
+        journal = self.enable_diagnostics()
+        connect = http.client.HTTPConnection.connect
+
+        def refuse_relay(connection):
+            if connection.port == self.backend.server_port:
+                raise ConnectionRefusedError(10061, "connection refused")
+            return connect(connection)
+
+        with patch.object(http.client.HTTPConnection, "connect", refuse_relay):
+            self.assertEqual(self.request("/api/packets?view=trend")[0], 502)
+        record, = journal.export()["records"]
+        self.assertEqual((record["phase"], record["page"]), ("connect_and_send", "first"))
+        error = record["exception"][0]
+        self.assertEqual((error["type"], error["errno"], error["message"]),
+                         ("ConnectionRefusedError", 10061, "[Errno 10061] connection refused"))
+
+    def test_forwarding_diagnostics_measure_a_response_header_timeout(self):
+        journal = self.enable_diagnostics()
+        getresponse = http.client.HTTPConnection.getresponse
+
+        def stall(handler):
+            handler.server.release.wait(2)
+            handler.close_connection = True
+
+        def short_read_timeout(connection):
+            if connection.port == self.backend.server_port:
+                connection.sock.settimeout(.05)
+            return getresponse(connection)
+
+        with patch.object(RelayHandler, "do_GET", stall), \
+                patch.object(http.client.HTTPConnection, "getresponse", short_read_timeout):
+            self.assertEqual(self.request("/api/packets?q=private-search")[0], 502)
+        record, = journal.export()["records"]
+        self.assertNotIn("view", record)
+        self.assertNotIn("private-search", json.dumps(record))
+        self.assertEqual((record["phase"], record["exception"][0]["type"]), ("response_headers", "TimeoutError"))
+        self.assertGreaterEqual(record["timings_ms"]["total"], 40)
+
     def test_failed_post_is_not_retried(self):
+        journal = self.enable_diagnostics()
         self.assertEqual(self.request("/api/settings", "POST", b"drop-response")[0], 502)
         self.assertEqual(len(self.backend.requests), 1)
+        record, = journal.export()["records"]
+        self.assertEqual((record["method"], record["path"]), ("POST", "/api/settings"))
+        self.assertNotIn("drop-response", json.dumps(record))
+
+    def test_diagnostic_write_failure_does_not_change_failed_post(self):
+        journal = self.enable_diagnostics()
+        with patch.object(journal, "_save", side_effect=OSError("log unavailable")):
+            code, body, _ = self.request("/api/settings", "POST", b"drop-response")
+        self.assertEqual((code, json.loads(body)), (502, {"error": "forwarding_service_unavailable"}))
+        self.assertEqual(len(self.backend.requests), 1)
+        self.assertEqual(journal.errors, 1)
 
     def test_file_changes_are_visible_and_change_live_reload_fingerprint(self):
         self.ui.live_reload = True

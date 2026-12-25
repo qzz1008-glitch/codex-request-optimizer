@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 import threading
+import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import VERSION
@@ -19,7 +20,9 @@ from .response_usage import packet_usage
 from .http_io import discard_small_body
 from .exit_flow import ExitError, ExitRequests, perform_exit
 from .frontend_dev import FIRST_RUN_PENDING
+from .network_diagnostics import NetworkDiagnostics
 from .service_restart import RestartRequests, perform_restart
+from .startup_diagnostics import log_directory
 from .storage_paths import resolve_directory
 from .request_context import local_image_path
 from .proxy_settings import MAX_PROXY_SETTINGS_BYTES
@@ -41,6 +44,19 @@ UI_FILES = {"/": ("index.html", "text/html; charset=utf-8"),
             "/tray.css": ("tray.css", "text/css; charset=utf-8")}
 POST_PATHS = {"/api/entry-port", "/api/updates", "/api/settings", "/api/proxy-settings", "/api/proxy-test", "/api/context-settings", "/api/link", "/api/sharing", "/api/restart-notice", "/api/connection/resume", "/api/connections"}
 GET_PATHS = {"/api/status", "/api/entry-port", "/api/updates", "/api/proxy-settings", "/api/tray-status", "/api/context-settings", "/api/packet-filters", "/api/packets", "/api/sharing", "/api/restart-notice", "/api/connections", "/api/session-summaries", "/api/session-labels/wait"}
+
+
+def _forwarding_route(target):
+    """Keep endpoint names, never packet IDs, search terms or file paths."""
+    path = target.path
+    if path == "/api/packets":
+        query = parse_qs(target.query)
+        if query.get("view") == ["trend"]:
+            return {"path": path, "view": "trend", "page": "next" if "after" in query else "first"}
+    if path in GET_PATHS or path in POST_PATHS or path == "/api/packets/wait":
+        return {"path": path}
+    packet = re.fullmatch(r"/api/packets/[0-9a-f]{32}(/(?:diff|export|image-preview|node|search|text))?", path)
+    return {"path": "/api/packets/{id}" + (packet[1] or "") if packet else "/api/packets/*"}
 
 
 def open_directory(value):
@@ -161,6 +177,7 @@ class DesktopUI(ThreadingHTTPServer):
         self.ui_dir = Path(ui_dir or UI_DIR)
         self.live_reload = bool(live_reload)
         self.token_windows = TokenWindows()
+        self.network_diagnostics = NetworkDiagnostics(log_directory(exit_data_dir), {}) if exit_data_dir is not None else None
         self.exit_requests = ExitRequests(exit_data_dir) if exit_data_dir is not None else None
         self.first_run_pending = Path(exit_data_dir) / FIRST_RUN_PENDING if exit_data_dir is not None else None
         self.appearance_path = Path(exit_data_dir) / "ui-appearance.json" if exit_data_dir is not None else None
@@ -560,18 +577,24 @@ class UIHandler(BaseHTTPRequestHandler):
                 return
         connection = http.client.HTTPConnection("127.0.0.1", self.server.relay_port, timeout=35 if image_preview else 30)
         sent = False
+        started = time.monotonic()
+        phase = "connect_and_send"
         try:
             headers = {"Origin": f"http://127.0.0.1:{self.server.relay_port}"}
             if body is not None:
                 headers["Content-Type"] = "application/json"
             connection.request(self.command, self.path, body, headers)
+            phase = "response_headers"
             response = connection.getresponse()
             kind = response.getheader("Content-Type", "application/json; charset=utf-8")
             if path == "/api/status" and response.status == 200:
+                phase = "read_status"
                 data = response.read(1024 * 1024 + 1)
                 if len(data) > 1024 * 1024:
                     raise ValueError("status response too large")
+                phase = "decode_status"
                 status = json.loads(data)
+                phase = "prepare_status"
                 status["ui_version"] = VERSION
                 status["ui_build"] = build_info()
                 status["ui_live_reload"] = self.server.live_reload
@@ -590,13 +613,18 @@ class UIHandler(BaseHTTPRequestHandler):
                 self._json(200, status)
             else:
                 length = response.getheader("Content-Length")
-                self._headers(response.status, kind, int(length) if length is not None else None,
-                              same_origin=image_preview)
+                length = int(length) if length is not None else None
+                phase = "send_ui_headers"
+                self._headers(response.status, kind, length, same_origin=image_preview)
                 sent = True
                 while chunk := response.read(65536):
                     self.wfile.write(chunk)
-        except (OSError, http.client.HTTPException, ValueError, TypeError):
+        except (OSError, http.client.HTTPException, ValueError, TypeError) as exc:
             if not sent:
+                if self.server.network_diagnostics is not None:
+                    self.server.network_diagnostics.desktop_forwarding_error(
+                        exc, method=self.command, route=_forwarding_route(target), phase=phase,
+                        relay_port=connection.port, timeout=connection.timeout, elapsed=time.monotonic() - started)
                 self._json(502, {"error": "forwarding_service_unavailable"})
         finally:
             connection.close()

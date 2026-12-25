@@ -420,6 +420,23 @@ class NetworkDiagnostics:
     def request(self, upstream, method, headers, body, *, packet_id=None, session_id=None, kind="responses", opener=None, **sizes):
         return RequestTrace(self, upstream, method, headers, body, packet_id, session_id, kind, sizes, opener)
 
+    def desktop_forwarding_error(self, exc, *, method, route, phase, relay_port, timeout, elapsed):
+        """Record failures between the desktop HTTP server and its local relay."""
+        try:
+            details = exception_detail(exc)
+            for detail in details:
+                # HTTP parsers can quote the entire request target, status line or header.
+                if detail["type"] in {"InvalidURL", "BadStatusLine", "UnknownProtocol", "ValueError"}:
+                    detail.pop("message", None)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._save({"id": uuid.uuid4().hex, "created": time.time(), "kind": "desktop_forwarding_error",
+                        "application_version": VERSION, "process_id": os.getpid(), "method": method, **route,
+                        "status": 502, "error_code": "forwarding_service_unavailable", "phase": phase,
+                        "relay_port": relay_port, "timeout_seconds": timeout,
+                        "timings_ms": {"total": round(elapsed * 1000, 1)}, "exception": details})
+        except Exception:
+            self.errors += 1
+
     def local_error(self, upstream, method, headers, body, exc, status, packet_id=None, *, error_code=None,
                     overflow_progress=None):
         try:
