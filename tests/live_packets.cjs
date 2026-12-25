@@ -735,8 +735,8 @@ async function run(browser){
     const file=new URL(route.request().url()).pathname.slice(1);
     if(route.request().isNavigationRequest())return route.fulfill({contentType:'text/html',body:html,
       headers:{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'"}});
-    if(file==='style.css'||file==='sharing.css')return route.fulfill({contentType:'text/css',body:read(file)});
-    if(file==='app.js'||file==='i18n.js')return route.fulfill({contentType:'application/javascript',body:file==='app.js'?app:read(file)});
+    if(file==='style.css'||file==='session_ui.css'||file==='sharing.css')return route.fulfill({contentType:'text/css',body:read(file)});
+    if(file==='app.js'||file==='session_ui.js'||file==='i18n.js')return route.fulfill({contentType:'application/javascript',body:file==='app.js'?app:read(file)});
     return route.abort();
   });
   await page.goto('http://live.test/');

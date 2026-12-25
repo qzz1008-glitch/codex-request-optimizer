@@ -25,3 +25,14 @@ class SessionConnectionContracts(unittest.TestCase):
         if "skipped" in summary:
             self.skipTest(summary["skipped"])
         self.assertEqual(summary["livePackets"], "passed")
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed for browser contracts")
+    def test_tray_shows_active_sessions_and_sidebar_meters_without_the_main_window(self):
+        result = subprocess.run([shutil.which("node"), "tests/tray_sessions.cjs"],
+                                cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                                text=True, encoding="utf8", timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        if "skipped" in summary:
+            self.skipTest(summary["skipped"])
+        self.assertEqual(summary["traySessions"], "passed")

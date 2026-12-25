@@ -221,6 +221,31 @@ class RuntimeSettingsTests(unittest.TestCase):
         self.assertEqual(result, {"connection_state": "connected", "relay_state": "running",
                                   "language": self.server.settings["ui_language"], **statistics})
 
+    def test_tray_reuses_session_summaries_and_checks_for_changes_before_reading_again(self):
+        summary = {"state": "available", "sessions": [{"thread_id": "test", "title": "Active", "in_flight": True}]}
+        context = {"model": "model", "default_context_tokens": 200000, "config_path": "private"}
+        with patch.object(self.server.session_summaries, "read", side_effect=lambda _: dict(summary)) as read, \
+                patch.object(self.server.link, "context_settings", return_value=context), \
+                patch.object(self.server.session_label_updates, "revision", return_value=5) as labels:
+            path = "/api/session-summaries?view=tray"
+            status, result = self.api(path)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["sessions"], summary["sessions"])
+            self.assertEqual(result["context"]["default_context_tokens"], 200000)
+            self.assertNotIn("config_path", result["context"])
+            self.assertEqual(result["budget_bytes"], self.server.settings["budget_bytes"])
+            self.assertEqual(result["packet_size_protection_enabled"], self.server.settings["packet_size_protection_enabled"])
+            after = path + "&after=" + result["version"]
+            self.assertEqual(self.api(after), (200, {"state": "unchanged"}))
+            read.assert_called_once()
+            labels.return_value = 6
+            _, changed = self.api(after)
+            self.assertNotEqual(changed["version"], result["version"])
+            with patch.object(self.server.store, "packet_revision", return_value=self.server.store.packet_revision() + 1):
+                _, latest = self.api(path + "&after=" + changed["version"])
+            self.assertNotEqual(latest["version"], changed["version"])
+            self.assertNotIn("context", self.api("/api/session-summaries")[1])
+
     def test_trend_projection_keeps_real_usage_and_markers_without_response_payloads(self):
         now = time.time()
         meta = {"thread_id": "trend-api-fixture", "method": "POST", "path": "/responses",

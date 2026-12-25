@@ -2,11 +2,9 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('packet_inspector/ui/app.js','utf8'),context={t:value=>value};
 vm.createContext(context);
-const declarations=['OTHER_SESSION_GROUP','auxiliaryLabels'].map(name=>source.match(new RegExp('^const '+name+'=.*$','m'))[0]);
-const kind=source.match(/^function auxiliarySessionKind\(row\).*$/m)[0];
-const titles=source.slice(source.indexOf('function sessionTitle('),source.indexOf('function sessionGroups('));
-vm.runInContext(declarations.join('\n')+'\n'+kind+'\n'+titles+'\n'+source.slice(source.indexOf('function sessionConnections('),source.indexOf('function renderSessionConnections(')),context);
-vm.runInContext(source.slice(source.indexOf('function sessionGroups('),source.indexOf('function purposeFromMetadata(')),context);
+vm.runInContext(fs.readFileSync('packet_inspector/ui/session_ui.js','utf8'),context);
+vm.runInContext(source.slice(source.indexOf('function sessionConnections('),source.indexOf('function renderSessionConnections(')),context);
+vm.runInContext(source.slice(source.indexOf('function preserveSessionTitles('),source.indexOf('function purposeFromMetadata(')),context);
 const group=(id,extra={})=>({thread_id:id,members:[{thread_id:id}],...extra});
 const links=(rows,selected)=>JSON.parse(JSON.stringify(context.sessionConnections(rows,selected)));
 const session=(id,extra={})=>({thread_id:id,packet_count:1,updated_at:100,...extra});

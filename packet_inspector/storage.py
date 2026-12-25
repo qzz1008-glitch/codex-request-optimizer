@@ -162,6 +162,10 @@ class Store:
             if not enabled:
                 self._writes.notify_all()
 
+    def packet_revision(self):
+        with self.connect() as c:
+            return c.execute("SELECT revision FROM packet_index_state WHERE singleton=1").fetchone()[0]
+
     def wait_for_revision(self, after, timeout=12):
         """Wait for committed packet changes without holding a DB handle or the writer lock."""
         deadline = time.monotonic() + timeout
@@ -172,8 +176,7 @@ class Store:
                 if not self._revision_waits_enabled:
                     return after
                 sequence = self._write_sequence
-            with self.connect() as c:
-                revision = c.execute("SELECT revision FROM packet_index_state WHERE singleton=1").fetchone()[0]
+            revision = self.packet_revision()
             remaining = deadline - time.monotonic()
             if revision != after or remaining <= 0:
                 return revision

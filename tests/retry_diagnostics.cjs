@@ -11,7 +11,7 @@ const context = {t:key=>english?(dictionary[key]||key):key};
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('const nf = '),source.indexOf('let workspaceView=')),context);
 vm.runInContext(source.slice(source.indexOf('function autoRetryCount('), source.indexOf('function listTokens(')), context);
-vm.runInContext(source.slice(source.indexOf('function sortInputTokens('),source.indexOf('function sortedTokenPackets(')),context);
+vm.runInContext(fs.readFileSync('packet_inspector/ui/session_ui.js','utf8'),context);
 vm.runInContext('class Trends {\n' + source.slice(source.indexOf('  static events(packet)'), source.indexOf('  static markerShape(')) + '\n}\nthis.events=Trends.events;', context);
 function packet(fields={}, count=0) {
   return {source:'live',capacity_retry_count:count, capacity_retry_diagnostic:{id:'request-1', journal_saved:true, journal_available:true,
@@ -53,7 +53,7 @@ Object.assign(context, {
   reconcileContent:(_,root)=>{rendered=root;},api:async(route,data)=>{opened.push([route,data.path]);return {opened:true};},
   fail:error=>{throw error;}
 });
-vm.runInContext(source.split(/\r?\n/).filter(line=>/^function (originalBytes|compressedBytes|auxiliarySessionKind|sessionTitle|compact|bytes|signed)\(|^const (states|auxiliaryLabels)\b/.test(line)).join('\n'),context);
+vm.runInContext(source.split(/\r?\n/).filter(line=>/^function (originalBytes|compressedBytes|compact|bytes|signed)\(|^const states\b/.test(line)).join('\n'),context);
 vm.runInContext(source.slice(source.indexOf('function panel('),source.indexOf('function table(')),context);
 vm.runInContext(source.slice(source.indexOf('function fact('),source.indexOf('function showTab(')),context);
 vm.runInContext(source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('const dateFormat =')),context);

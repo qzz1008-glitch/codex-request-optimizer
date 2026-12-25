@@ -74,6 +74,7 @@ class DesktopUITests(unittest.TestCase):
         self.folder = Path(self.temporary.name)
         for name, text in {"index.html": "<html><head></head><body>new UI</body></html>",
                            "app.js": "'use strict';", "i18n.js": "'use strict';", "style.css": "body { color: black; }",
+                           "session_ui.js": "'use strict';", "session_ui.css": ".session-meter { display: flex; }",
                            "sharing.js": "'use strict';", "sharing.css": ".sharing-workspace { display: block; }",
                            "tray.html": "<html><head></head><body>tray</body></html>",
                            "tray.js": "'use strict';", "tray.css": "body { background: white; }"}.items():

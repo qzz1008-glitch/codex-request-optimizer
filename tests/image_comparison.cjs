@@ -9,7 +9,7 @@ const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',na
 const source=read('app.js'),html=read('index.html');
 const chunk=(start,end)=>source.slice(source.indexOf('function '+start+'('),source.indexOf('function '+end+'('));
 const dialog=html.match(/<dialog id="image-preview-dialog"[\s\S]*?<\/dialog>/)[0];
-const common=source.split(/\r?\n/).filter(line=>/^function (bytes|compact|signed|el|originalBytes|compressedBytes|overflowApplied)\(/.test(line)).join('\n');
+const common=source.split(/\r?\n/).filter(line=>/^function (bytes|compact|signed|el|originalBytes|compressedBytes|overflowApplied)\(|^const kilobyteFormat=/.test(line)).join('\n');
 const fixture='<div class="detail-content" id="headers-content"></div>';
 let browser;
 async function run(){
@@ -40,7 +40,7 @@ async function run(){
   await page.addStyleTag({content:read('style.css')});
   await page.addScriptTag({content:read('i18n.js')});
   await page.addScriptTag({content:'const $=id=>document.getElementById(id), nf=new Intl.NumberFormat("en-US");\n'+
-    common+chunk('showLoading','setText')+chunk('renderNodeKey','bindSelectableRow')+chunk('panel','table')+chunk('fact','showTab')+
+    common+chunk('showLoading','setText')+read('session_ui.js')+'\n'+chunk('reconcileContent','bindSelectableRow')+chunk('panel','table')+chunk('fact','showTab')+
     chunk('forwardingHeader','renderRetryTime')+chunk('imageFileFormat','imagePathAction')+
     'const openImagePreview=bindImagePreview($("image-preview-dialog"));'});
   assert.deepEqual(errors,[]);

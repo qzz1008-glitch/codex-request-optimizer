@@ -37,7 +37,7 @@ let browser,cases=0;
   });
   await page.addScriptTag({content:source.slice(source.indexOf('function renderSettingsIndicator('),source.indexOf('const $ = (id)'))+
     '\n'+source.slice(source.indexOf('function motionEnabled('),source.indexOf('function renderWindowState('))+
-    '\n'+source.slice(source.indexOf('function setText('),source.indexOf('function renderNodeKey('))+
+    '\n'+source.slice(source.indexOf('function setText('),source.indexOf('function reconcileContent('))+
     '\n'+source.slice(source.indexOf('function fillImageTarget('),source.indexOf('function fillZstdLevel('))+
     '\n'+source.slice(source.indexOf('function storageDirectoryBytes('),source.indexOf('function fillDirectoryOpenButtons('))+
     '\n'+source.slice(source.indexOf('function readSettingsDraft('),source.indexOf('async function loadUpdates('))});

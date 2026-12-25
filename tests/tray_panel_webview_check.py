@@ -32,10 +32,13 @@ class StatusHandler(BaseHTTPRequestHandler):
         target=urlsplit(self.path)
         if target.path == "/api/tray-status":
             value=self.server.snapshot
+        elif target.path == "/api/session-summaries" and target.query == "view=tray":
+            value={"state":"available", "sessions":[]}
         else:
-            value={}
+            self.send_error(404)
+            return
         raw = json.dumps(value).encode()
-        self.send_response(200 if target.path == "/api/tray-status" else 404)
+        self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
@@ -183,7 +186,7 @@ def run():
                 wait_until(lambda: evaluate("document.documentElement.lang==='en'&&document.querySelector('[data-stat=recorded_requests]').textContent==='5,001'"))
                 assert evaluate("document.getElementById('tray-open').textContent.trim()") == "Open main window"
                 assert not evaluate("document.body.scrollWidth>document.body.getBoundingClientRect().width"), "English menu overflows"
-                assert set(backend.requests)=={"/api/tray-status"}
+                assert set(backend.requests)=={"/api/tray-status", "/api/session-summaries?view=tray"}
                 complete=dict(backend.snapshot)
                 result["stage"]="updated record scope"
                 backend.snapshot={**complete,"recorded_requests":5001,"recorded_sessions":13}
@@ -229,7 +232,7 @@ def run():
                 wait_until(lambda: len(actions) == 1)
                 evaluate("document.getElementById('tray-exit').click();true")
                 wait_until(lambda: len(actions) == 2 and (root / REQUEST_FILE).is_file())
-                assert set(backend.requests)=={"/api/tray-status"}, "tray queried unrelated endpoints"
+                assert set(backend.requests)=={"/api/tray-status", "/api/session-summaries?view=tray"}, "tray queried unrelated endpoints"
                 result.update(passed=True, checks=["tool window at first show", "hidden startup warmup", f"{expected_width}px layout", "content sizing", "Chinese/English", "responsive before statistics", "record scope",
                                                   "updated record scope", "empty store resets scope",
                                                   "visible polling", "hidden idle", "independent hot reload", "failed restart feedback",

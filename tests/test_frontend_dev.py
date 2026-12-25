@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from scripts import build_inspector
 from tests import test_desktop_ui as desktop_tests
-from packet_inspector.desktop_ui import DesktopUI, UI_DIR, UI_FILES
+from packet_inspector.desktop_ui import DesktopUI, UI_DIR
 from packet_inspector.frontend_dev import BuildProfile, RESOURCES, load_profile, resolve_profile, DESKTOP_PROFILE
 
 
@@ -140,20 +140,19 @@ class FixedFrontendHTTPTests(unittest.TestCase):
         self.assertEqual(self.request("/__dev__/state", headers={"Origin": "https://example.com"})[0], 403)
         self.assertEqual(self.fixture.backend.requests, [])
 
-    def test_current_page_scripts_load_through_existing_exe_routes(self):
+    def test_both_pages_load_all_bundled_scripts_and_styles(self):
         folder = self.developer_ui()
         for name in RESOURCES:
             (folder / name).write_bytes((UI_DIR / name).read_bytes())
-        legacy_files = {path: UI_FILES[path] for path in
-                        ("/", "/i18n.js", "/app.js", "/style.css", "/sharing.js", "/sharing.css")}
-        with patch.dict(UI_FILES, legacy_files, clear=True):
-            status, html, _ = self.request("/")
+        for page in ("/", "/tray.html"):
+            status, html, _ = self.request(page)
             self.assertEqual(status, 200)
-            scripts = re.findall(rb'<script\b[^>]*\bsrc="([^"]+)"', html)
-            self.assertTrue(scripts)
-            for script in scripts:
-                with self.subTest(script=script):
-                    self.assertEqual(self.request(script.decode("ascii"))[0], 200)
+            assets = re.findall(rb'<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"', html)
+            for shared in (b"/session_ui.js", b"/session_ui.css"):
+                self.assertIn(shared, assets)
+            for asset in assets:
+                with self.subTest(page=page, asset=asset):
+                    self.assertEqual(self.request(asset.decode("ascii"))[0], 200)
         self.assertEqual(self.fixture.backend.requests, [])
 
     def test_tray_resources_hot_reload_independently_of_main_window(self):
@@ -165,6 +164,10 @@ class FixedFrontendHTTPTests(unittest.TestCase):
         self.assertEqual(self.request("/tray.css")[1], b"body{background:white}")
         self.assertEqual(json.loads(self.request("/__dev__/state")[1])["build"], main)
         self.assertNotEqual(json.loads(self.request("/__dev__/state?view=tray")[1])["build"], tray)
+        tray = json.loads(self.request("/__dev__/state?view=tray")[1])["build"]
+        (folder / "session_ui.js").write_text("/* shared change */", encoding="utf8")
+        self.assertNotEqual(json.loads(self.request("/__dev__/state?view=tray")[1])["build"], tray)
+        self.assertNotEqual(json.loads(self.request("/__dev__/state")[1])["build"], main)
         self.assertIn(b'/__dev__/state?view=tray', self.request("/__dev__/reload.js?view=tray")[1])
         self.assertEqual(self.fixture.backend.requests, [])
 

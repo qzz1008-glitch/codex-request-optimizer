@@ -4,12 +4,11 @@ const source=fs.readFileSync('packet_inspector/ui/app.js','utf8');
 const classSource=source.slice(source.indexOf('function motionEnabled('),source.indexOf('function renderWindowState('))+
   source.slice(source.indexOf('function showLoading('),source.indexOf('function setText('))+
   source.slice(source.indexOf('function isTrendGeneration('),source.indexOf('tokenTrendView=new TokenTrendView('));
-const helpers=source.split(/\r?\n/).filter(line=>/^function (tokenVersion|compressedBytes|originalBytes|uploadBytes|compact)\(/.test(line)||/^const (auxiliaryLabels|OTHER_SESSION_GROUP)=/.test(line)).join('\n');
-const sessionHelpers=source.slice(source.indexOf('function auxiliarySessionKind('),source.indexOf('function purposeFromMetadata('));
+const helpers=source.split(/\r?\n/).filter(line=>/^function (tokenVersion|compressedBytes|originalBytes|uploadBytes|compact)\(/.test(line)).join('\n');
+const sessionHelpers=fs.readFileSync('packet_inspector/ui/session_ui.js','utf8')+'\n'+source.slice(source.indexOf('function preserveSessionTitles('),source.indexOf('function purposeFromMetadata('));
 const requestHelpers=source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('const dateFormat ='))+
   source.slice(source.indexOf('function hasModelTokenUsage('),source.indexOf('function requestKind('));
-const usageHelpers=source.slice(source.indexOf('function overflowApplied('),source.indexOf('function listTokens('))+
-  source.slice(source.indexOf('function sortInputTokens('),source.indexOf('function sortedTokenPackets('));
+const usageHelpers=source.slice(source.indexOf('function overflowApplied('),source.indexOf('function listTokens('));
 // Keep samples and viewports on one clock, including on slower CI runners.
 const fixtureNow=Date.now();
 class FixtureDate extends Date{static now(){return fixtureNow;}}

@@ -82,6 +82,8 @@ HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
        "te", "trailer", "transfer-encoding", "upgrade"}
 UI_FILES = {"/": ("index.html", "text/html; charset=utf-8"),
             "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
+            "/session_ui.js": ("session_ui.js", "text/javascript; charset=utf-8"),
+            "/session_ui.css": ("session_ui.css", "text/css; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/style.css": ("style.css", "text/css; charset=utf-8"),
             "/sharing.js": ("sharing.js", "text/javascript; charset=utf-8"),
@@ -1248,9 +1250,26 @@ class Handler(BaseHTTPRequestHandler):
             updates = self.server.session_label_updates
             # Capture the revision before reading so a fast lookup cannot race the subscription.
             revision = updates.revision()
+            tray = one("view") == "tray"
             try:
+                if tray:
+                    # Recheck activity deadlines in the panel without rereading history on every tick.
+                    version = f"{self.server.store.packet_revision()}.{revision}"
+                    if one("after") == version:
+                        self._json(200, {"state": "unchanged"})
+                        return
                 summary = self.server.session_summaries.read(self.server.cache_dir)
-                if updates.needs_wait(revision):
+                if tray:
+                    summary.update(version=version, budget_bytes=self.server.settings["budget_bytes"],
+                                   packet_size_protection_enabled=self.server.settings["packet_size_protection_enabled"])
+                    try:
+                        with self.server.guard:
+                            context = self.server.link.context_settings()
+                        summary["context"] = {key: context.get(key) for key in
+                                              ("model", "context_tokens", "default_context_tokens", "model_defaults")}
+                    except (OSError, ValueError):
+                        summary["context"] = None
+                elif updates.needs_wait(revision):
                     summary["label_revision"] = revision
             except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
                 summary = {"state": "unavailable", "sessions": []}

@@ -2,6 +2,9 @@
 (() => {
   let visible=false,timer=null,controller=null,sequence=0,busy=false,stateSync=0;
   const buttons=[document.getElementById("tray-open"),document.getElementById("tray-restart"),document.getElementById("tray-exit")];
+  const sessions=document.getElementById("tray-sessions"),list=document.getElementById("tray-session-list");
+  let snapshot=null,snapshotAt=0,sizes=new Map();
+  list.addEventListener("transitionrun",animateSessionMeter);
   uiI18n.floatingFeedback();
   uiI18n.hoverHints();
   const api=()=>window.pywebview?.api;
@@ -12,8 +15,45 @@
     if(!response.ok)throw Error("status unavailable");
     return response.json();
   }
+  function renderSessions(data) {
+    if(data?.state==="available"&&Array.isArray(data.sessions)) {
+      const rows=mergeSessionTitles(data.sessions,snapshot?.sessions||[]);
+      const ids=rows.filter(row=>row.packet_count!==0).map(row=>row.thread_id);
+      snapshot={version:data.version,sessions:rows,groups:groupSessionSummaries(rows,ids),
+        limits:data.context?sessionLimits(data.context):null,
+        budget:data.packet_size_protection_enabled?data.budget_bytes:null};
+      snapshotAt=Date.now();
+    } else if(data?.state!=="unchanged") {
+      snapshot=null;
+    }
+    // Inactive sessions can age out without any request or label changes.
+    const groups=orderSidebarSessions(snapshot?.groups||[]);
+    sizes=updatedSessionSizes(groups,sizes);
+    const activity={request:t("请求中"),tool:t("等待工具"),recent:t("刚完成")};
+    const content=document.createDocumentFragment();
+    for(const group of groups) {
+      if(!group.active||group.thread_id===OTHER_SESSION_GROUP)continue;
+      const row=document.createElement("li"),name=document.createElement("span");
+      row.className="session-row";
+      row.dataset.session=group.thread_id;
+      row.dataset.active=group.activity;
+      name.className="tray-session-name";
+      name.textContent=sidebarSessionTitle(group.title);
+      const meters=sessionMeters(group,snapshot.limits,sizes.get(group.thread_id),snapshot.budget);
+      row.dataset.hint=group.title+" · "+activity[group.activity]+"\n"+meters.dataset.hint;
+      row.setAttribute("aria-label",row.dataset.hint);
+      delete meters.dataset.hint;
+      row.append(name,meters);
+      content.append(row);
+    }
+    reconcileNodes(list,content);
+    sessions.hidden=!list.childElementCount;
+  }
   function render(status={}) {
-    if(status.language&&status.language!==uiI18n.language)uiI18n.setLanguage(status.language);
+    if(status.language&&status.language!==uiI18n.language) {
+      uiI18n.setLanguage(status.language);
+      if(snapshot)renderSessions({state:"unchanged"});
+    }
     const linked={connected:t("已接入"),disconnected:t("未接入")}[status.connection_state]||t("接入状态未知");
     const relay={running:t("中转正常"),switching:t("中转切换中")}[status.relay_state];
     setText(document.getElementById("tray-status"),relay?linked+" · "+relay:t("状态暂不可用"));
@@ -51,10 +91,15 @@
   async function refresh() {
     if(!visible||document.hidden)return;
     const request=++sequence,current=new AbortController();controller=current;const timeout=setTimeout(()=>current.abort(),2500);
+    const update=async(path,draw)=>{
+      const data=await readJSON(path,current.signal).catch(()=>null);
+      if(visible&&request===sequence)draw(data||{});
+    };
+    // Session names and native usage may change without a packet write.
+    const after=snapshot?.version&&Date.now()-snapshotAt<5000?"&after="+encodeURIComponent(snapshot.version):"";
     try {
-      const status=await readJSON("/api/tray-status",current.signal);
-      if(visible&&request===sequence)render(status);
-    } catch(_) {if(visible&&request===sequence)render({language:uiI18n.language});}
+      await Promise.all([update("/api/tray-status",render),update("/api/session-summaries?view=tray"+after,renderSessions)]);
+    }
     finally {clearTimeout(timeout);if(request===sequence){controller=null;if(visible&&!document.hidden)timer=setTimeout(refresh,1000);}}
   }
   function setVisible(value) {cancel();visible=!!value;if(visible)timer=setTimeout(refresh,0);}

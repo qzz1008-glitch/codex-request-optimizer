@@ -3,8 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../packet_inspector/ui/app.js'),'utf8');
-const helpers=source.match(/^const auxiliaryLabels=.*$/m)[0]+'\n'+
-  source.match(/^function auxiliarySessionKind\(row\).*$/m)[0]+'\n'+
+const helpers=fs.readFileSync(path.join(__dirname,'../packet_inspector/ui/session_ui.js'),'utf8')+'\n'+
   source.slice(source.indexOf('function purposeFromMetadata('),source.indexOf('const dateFormat ='))+
   source.slice(source.indexOf('async function sessionPacketPage('),source.indexOf('function originalBytes('))+
   source.slice(source.indexOf('function hasModelTokenUsage('),source.indexOf('function statusLabel('))+

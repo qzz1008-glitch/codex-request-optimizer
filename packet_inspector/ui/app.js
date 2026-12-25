@@ -733,100 +733,11 @@ let sessionSummaries = [], sessionMetadataAt = 0, sessionMetadataLoading = false
 let sessionMeterSizes=new Map();
 let sessionLabelWaiting = false, sessionLabelRevision = null, sessionMetadataRefreshQueued = false;
 const sessionConnectionObserver=new ResizeObserver(()=>renderSessionConnections());
-const OTHER_SESSION_GROUP="group:other";
-const auxiliaryLabels={image_analysis:"图片解析",next_message_suggestion:"消息建议",title_generation:"自动标题",session_index:"会话索引",ambient_suggestions:"任务推荐",subagent:"子任务"};
-function auxiliarySessionKind(row) {return Object.hasOwn(auxiliaryLabels,row?.session_kind)?row.session_kind:row?.title_source==="index_task"?"session_index":row?.title_source==="subagent"?"subagent":null;}
-function sessionTitle(row) {return typeof row?.title==="string"&&row.title.trim()?row.title:null;}
-function knownSessionTitle(row) {return row?.title_source==="input"?null:sessionTitle(row);}
-const SIDEBAR_SESSION_TITLE_LIMIT = 32;
-const sidebarTitleSegmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter() : null;
-function sidebarSessionTitle(title) {
-  const oneLine = title.replace(/\s+/g, " ").trim();
-  if (oneLine.length <= SIDEBAR_SESSION_TITLE_LIMIT) return oneLine;
-  const characters = sidebarTitleSegmenter
-    ? Array.from(sidebarTitleSegmenter.segment(oneLine), ({segment}) => segment)
-    : Array.from(oneLine);
-  if (characters.length <= SIDEBAR_SESSION_TITLE_LIMIT) return oneLine;
-  return characters.slice(0, SIDEBAR_SESSION_TITLE_LIMIT - 1).join("").trimEnd() + "…";
-}
-function sessionIdentifier(row) {
-  const id=row?.thread_id;
-  return typeof id==="string"&&id.trim()&&id!==OTHER_SESSION_GROUP?id:null;
-}
 function preserveSessionTitles(rows) {
-  // Capture records can load while native names are temporarily unreadable.
-  // Retain known names only for the same explicit session ID.
-  const previous=new Map(sessionSummaries.map(row=>[row.thread_id,row]));
-  return rows.map(row=>{
-    if(typeof row.thread_id!=="string"||!row.thread_id)return row;
-    const known=previous.get(row.thread_id),title=knownSessionTitle(row);
-    if(!knownSessionTitle(known))return row;
-    if(title&&!(row.title_source==="subagent"&&!["subagent","index_task"].includes(known.title_source)))return row;
-    const merged={...row,title:known.title,title_cached:true};
-    const kind=auxiliarySessionKind(row);if(kind)merged.session_kind=kind;
-    if(known.title_source)merged.title_source=known.title_source;else delete merged.title_source;
-    return merged;
-  });
+  return mergeSessionTitles(rows,sessionSummaries);
 }
 function sessionGroups() {
-  if(!sessionMetadataAt)return [];
-  const capturedIds=new Set(state.sessions);
-  const rows=new Map(sessionSummaries.map(row=>[row.thread_id,row]));
-  for(const id of capturedIds)if(!rows.has(id))rows.set(id,{thread_id:id});
-  const imageParents=new Set([...rows.values()].filter(row=>auxiliarySessionKind(row)==="image_analysis"&&
-    typeof row.parent_thread_id==="string"&&row.parent_thread_id&&row.parent_thread_id!==row.thread_id).map(row=>row.parent_thread_id));
-  for(const id of imageParents)if(!rows.has(id))rows.set(id,{thread_id:id,packet_count:0});
-  const groups=new Map();
-  for(const member of rows.values()) {
-    if(member.packet_count===0&&!capturedIds.has(member.thread_id))continue;
-    const memberId=sessionIdentifier(member);
-    let current=memberId?member:null,owner=null;const visited=new Set();
-    for(let depth=0;current&&depth<32;depth++) {
-      if(visited.has(current.thread_id))break;
-      visited.add(current.thread_id);
-      const kind=auxiliarySessionKind(current);
-      const named=knownSessionTitle(current);
-      if(sessionIdentifier(current)&&((kind==="subagent"&&named)||
-        (!kind&&(named||current.has_conversation===true||current.codex_exec===true||
-          imageParents.has(current.thread_id))))) {owner=current;break;}
-      current=rows.get(current.parent_thread_id);
-    }
-    const id=owner?.thread_id||OTHER_SESSION_GROUP;
-    if(!groups.has(id)) {
-      const title=owner?sessionTitle(owner)||id:t("其他");
-      groups.set(id,{...(owner||{}),thread_id:id,title,members:[],packet_count:0,updated_at:owner?.updated_at||0});
-    }
-    const group=groups.get(id);group.members.push(member);
-    group.packet_count+=Number.isFinite(member.packet_count)?member.packet_count:
-      state.status?.storage?.threads?.find(row=>(row.thread||"")===member.thread_id)?.count||0;
-    group.updated_at=Math.max(group.updated_at,member.updated_at||0);
-    if(member.latest_packet&&(!group.latest_packet||member.latest_packet.created>group.latest_packet.created))group.latest_packet=member.latest_packet;
-  }
-  return [...groups.values()];
-}
-const SESSION_IDLE_SECONDS=20,SESSION_TOOL_WAIT_SECONDS=300;
-const activeSessionOrder=new Map();
-function orderSidebarSessions(groups) {
-  const now=Date.now()/1000,recent=now-SESSION_IDLE_SECONDS;
-  const active=new Map(),idle=[];
-  groups.sort((a,b)=>(b.updated_at||0)-(a.updated_at||0));
-  for(const group of groups) {
-    const id=group.thread_id,latest=group.latest_packet;
-    // An older stream can outlive a newer short request in the same thread.
-    const pending=group.members.some(member=>member.in_flight||member.latest_packet?.in_flight);
-    const lastBusy=pending?now:(activeSessionOrder.get(id)??-Infinity);
-    const justFinished=group.members.some(({latest_packet:p})=>(p?.finished_at??p?.created)>=recent);
-    // Only the latest response can be waiting for a tool. Any follow-up supersedes it.
-    const waiting=latest?.tool_calls&&(latest.finished_at??latest.created)>=now-SESSION_TOOL_WAIT_SECONDS;
-    group.active=lastBusy>=recent||justFinished||!!waiting;
-    if(group.active) {
-      activeSessionOrder.set(id,lastBusy);
-      active.set(id,group);
-    } else idle.push(group);
-  }
-  // Map updates retain their insertion order. Only newly active groups join the tail.
-  for(const id of activeSessionOrder.keys())if(!active.has(id))activeSessionOrder.delete(id);
-  return [...Array.from(activeSessionOrder.keys(),id=>active.get(id)),...idle];
+  return sessionMetadataAt?groupSessionSummaries(sessionSummaries,state.sessions,state.status?.storage?.threads):[];
 }
 function sessionGroupMatchesQuery(group,query) {
   const memberSearch=group.members.map(member=>{
@@ -864,42 +775,6 @@ function showLoading(container,label) {
   container.replaceChildren(spinner);
 }
 function setText(node,text) {if(node.textContent!==String(text))node.textContent=text;}
-function renderNodeKey(node) {
-  if(node.nodeType!==Node.ELEMENT_NODE)return null;
-  if(node.id)return "id:"+node.id;
-  if(node.dataset.packetId)return "packet:"+node.dataset.packetId;
-  if(node.dataset.session!==undefined)return "session:"+node.dataset.session;
-  return node.dataset.renderKey||null;
-}
-function reconcileNodes(root,content) {
-  const keyed=new Map(Array.from(root.childNodes,node=>[renderNodeKey(node),node]).filter(([key])=>key!==null));
-  let cursor=root.firstChild;
-  for(const next of Array.from(content.childNodes)) {
-    const key=renderNodeKey(next);
-    let current=key!==null?keyed.get(key):cursor&&renderNodeKey(cursor)===null?cursor:null;
-    if(current?.nodeType!==next.nodeType || current?.nodeName!==next.nodeName)current=null;
-    if(!current) {root.insertBefore(next,cursor);current=next;}
-    else {
-      if(current!==cursor) {
-        if(root.moveBefore&&current.dataset?.session!==undefined)root.moveBefore(current,cursor);
-        else root.insertBefore(current,cursor);
-      }
-      if(current.nodeType===Node.ELEMENT_NODE) {
-        for(const attribute of Array.from(current.attributes))if(!next.hasAttribute(attribute.name))current.removeAttribute(attribute.name);
-        for(const {name,value} of next.attributes) {
-          if(current.getAttribute(name)===value)continue;
-          // Keep app-generated styles on the CSSOM path. The desktop CSP blocks inline style attributes.
-          if(name==="style")current.style.cssText=next.style.cssText;
-          else current.setAttribute(name,value);
-        }
-        current.onclick=next.onclick;current.onpointerdown=next.onpointerdown;
-        reconcileNodes(current,next);
-      } else if(current.nodeValue!==next.nodeValue)current.nodeValue=next.nodeValue;
-    }
-    cursor=current.nextSibling;
-  }
-  while(cursor) {const next=cursor.nextSibling;cursor.remove();cursor=next;}
-}
 function reconcileContent(root,...nodes) {
   const content=document.createDocumentFragment();content.append(...nodes);
   const selection=window.getSelection(),range=selection?.rangeCount&&!selection.isCollapsed?selection.getRangeAt(0):null;
@@ -1374,8 +1249,7 @@ function prepareSessionMotion(list,items,fragment) {
   };
 }
 function setSessionContext(data) {
-  const defaults=Object.fromEntries((data.model_defaults||[]).map(row=>[row.model,row.context_tokens]));
-  sessionContext={configured:data.context_tokens,model:data.model,fallback:data.default_context_tokens,defaults};
+  sessionContext=sessionLimits(data);
   renderSessions();
 }
 async function loadSessionContext() {
@@ -1386,67 +1260,7 @@ async function loadSessionContext() {
   } catch { return; } // Keep the recorded values visible without guessing the window size.
   if(!sessionContext)setSessionContext(data);
 }
-function sessionTokenLimit(model) {
-  if(!sessionContext)return null;
-  const {configured,defaults,fallback,model:current}=sessionContext;
-  return configured??defaults[model||current]??(!model||model===current?fallback:null);
-}
-function sessionTokenRing() {
-  const ring=document.createElementNS("http://www.w3.org/2000/svg","svg");
-  ring.setAttribute("viewBox","0 0 12 12");
-  ring.setAttribute("aria-hidden","true");
-  const track=document.createElementNS(ring.namespaceURI,"circle");
-  track.setAttribute("cx","6");track.setAttribute("cy","6");track.setAttribute("r","5");
-  const arc=track.cloneNode();
-  arc.setAttribute("pathLength","100");
-  arc.setAttribute("transform","rotate(-90 6 6)");
-  const light=arc.cloneNode();
-  light.classList.add("session-ring-light");
-  ring.append(track,arc,light);
-  return ring;
-}
-function sessionUsageBar(kind,value,limit,estimated=false) {
-  const tokens=kind==="token",bar=el("span","session-meter session-"+kind);
-  if(tokens)bar.append(sessionTokenRing());
-  const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
-  // Round like compact() before grouping the digits, including at half steps.
-  const format=n=>nf.format(tokens?n:(n/1000).toFixed(1));
-  const current=known?(tokens&&estimated?"≈":"")+format(value):"—";
-  const maximum=hasLimit?format(limit):"—";
-  if(known&&hasLimit) {
-    bar.style.setProperty("--session-fill",Math.min(100,value/limit*100));
-    if(value>limit)bar.classList.add("over-limit");
-  }
-  Object.assign(bar.dataset,{label:tokens?t("上下文窗口"):t("请求大小"),current,maximum,unit:tokens?"":"kB"});
-  return bar;
-}
-// Catch the moving edge on growth, then hand back to the next ambient sweep.
-$("session-list").addEventListener("transitionrun",event=>{
-  const meter=event.target;
-  if(event.propertyName!=="--session-fill"||!meter.matches(".session-row[data-active] .session-meters > .session-meter"))return;
-  const animations=meter.getAnimations();
-  const sweep=animations.find(a=>a.animationName==="session-sweep");
-  const fill=animations.find(a=>a.transitionProperty===event.propertyName);
-  if(!sweep||!fill)return;
-  const style=getComputedStyle(meter),phase=style.getPropertyValue("--session-sweep");
-  animations.find(a=>a.id==="session-advance")?.cancel();
-  if(Number(meter.style.getPropertyValue("--session-fill"))<=Number(style.getPropertyValue("--session-fill")))return;
-  // The transition delay gives the light time to reach the old tip. Follow
-  // the interpolated tip for the full transition, then leave over the same delay.
-  const {duration,delay}=fill.effect.getTiming();
-  const total=duration+2*delay;
-  const advance=meter.animate([
-    {"--session-sweep":phase,easing:"ease-out"},
-    {"--session-sweep":"var(--session-tip)",offset:delay/total},
-    {"--session-sweep":"var(--session-tip)",offset:1-delay/total,easing:"ease-in"},
-    {"--session-sweep":1}
-  ],{id:"session-advance",duration:total});
-  advance.startTime=fill.startTime;
-  sweep.startTime=fill.startTime+total-sweep.effect.getTiming().duration;
-});
-function sessionMeterSuffix(value,unit) {
-  return unit&&value!=="—"?" "+unit:"";
-}
+$("session-list").addEventListener("transitionrun",animateSessionMeter);
 function sessionMeterHint(node) {
   if(!node.classList.contains("session-meters"))return;
   const element=el("div","session-meter-layout"),table=el("table","session-meter-hint");
@@ -1504,16 +1318,7 @@ function renderSessions() {
   if(signature===state.sessionVersion)return;
   state.sessionVersion=signature;
   const summaries=new Map(groups.map(group=>[group.thread_id,group])),connections=sessionConnections(groups,selected);
-  // A new request is listed before its encoded size is known. Keep the last
-  // measurement for this sidebar group only, without changing the packet record.
-  const previousSizes=sessionMeterSizes;
-  sessionMeterSizes=new Map();
-  for(const {thread_id,latest_packet,active} of groups) {
-    if(!latest_packet||thread_id===OTHER_SESSION_GROUP)continue;
-    const pending=latest_packet.in_flight??active; // Older services expose only the request time.
-    const size=latest_packet.wire_bytes??(pending?previousSizes.get(thread_id):null);
-    if(Number.isSafeInteger(size)&&size>=0)sessionMeterSizes.set(thread_id,size);
-  }
+  sessionMeterSizes=updatedSessionSizes(groups,sessionMeterSizes);
   const items=Array.from(list.querySelectorAll(".session-item"));
   const focused=list.contains(document.activeElement)?document.activeElement:null;
   const focusedId=focused?.closest(".session-row")?.dataset.session;
@@ -1553,11 +1358,7 @@ function renderSessions() {
     const updated=Number.isFinite(data.updated_at)?new Date(data.updated_at*1000):null;
     const meta=el("div","session-meta");
     if(!otherGroup) {
-      const tokens=data.token_window,meters=el("span","session-meters");
-      meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(tokens?.model),tokens?.estimated));
-      if(protection)meters.append(sessionUsageBar("size",sessionMeterSizes.get(id),budget));
-      meters.dataset.hint=Array.from(meters.children,({dataset:{label,current,maximum,unit}})=>
-        label+" "+[current,maximum].map(value=>value+sessionMeterSuffix(value,unit)).join(" / ")).join("\n");
+      const meters=sessionMeters(data,sessionContext,sessionMeterSizes.get(id),protection?budget:null);
       item.setAttribute("aria-description",meters.dataset.hint);
       meta.append(meters);
       if(origin)meta.append(el("span","session-origin has-address",origin));
@@ -1919,9 +1720,6 @@ function renderSort() {
     b.closest("th").setAttribute("aria-sort",active?(state.direction==="asc"?"ascending":"descending"):"none");
     b.querySelector(".sort-arrow").textContent=active?(state.direction==="asc"?"↑":"↓"):"";
   }
-}
-function sortInputTokens(data) {
-  return data?.state==="available" && (!data.estimated||data.source==="codex_estimate") && Number.isSafeInteger(data.input_tokens) && data.input_tokens>=0?data.input_tokens:null;
 }
 function sortedTokenPackets(cache,direction) {
   if(cache.orders.has(direction))return cache.orders.get(direction);

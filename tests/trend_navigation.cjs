@@ -15,8 +15,8 @@ async function run(){
  const html=read('index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,'');
  await page.route('**/*',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:html}):route.abort());
  await page.goto('http://trends.test/');
- for(const name of ['style.css','sharing.css'])await page.addStyleTag({content:read(name)});
- await page.addScriptTag({content:read('i18n.js')});
+ for(const name of ['style.css','session_ui.css','sharing.css'])await page.addStyleTag({content:read(name)});
+ for(const name of ['i18n.js','session_ui.js'])await page.addScriptTag({content:read(name)});
  await page.addScriptTag({content:read('app.js').replace('initializePage().catch(fail);','clearInterval(pollTimer);')});
  await page.evaluate(()=>{
    const now=Date.now()/1000,thread='thread-a',other='thread-b';

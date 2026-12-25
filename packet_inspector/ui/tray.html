@@ -6,7 +6,9 @@
   <meta name="color-scheme" content="light">
   <title>Codex 请求优化器</title>
   <link rel="stylesheet" href="/tray.css">
+  <link rel="stylesheet" href="/session_ui.css">
   <script src="/i18n.js" defer></script>
+  <script src="/session_ui.js" defer></script>
   <script src="/tray.js" defer></script>
 </head>
 <body>
@@ -17,6 +19,11 @@
       <span id="tray-error" data-feedback-inline role="alert" hidden></span>
     </div>
     <hr>
+    <section class="tray-sessions" id="tray-sessions" aria-labelledby="tray-sessions-title" hidden>
+      <h2 id="tray-sessions-title">活跃会话</h2>
+      <ul id="tray-session-list"></ul>
+      <hr>
+    </section>
     <dl class="tray-statistics" aria-live="polite">
       <div class="record-stat"><dt>记录请求</dt><dd class="record-totals"><span><span data-stat="recorded_sessions">—</span> <span class="record-unit">个会话</span></span><span aria-hidden="true">·</span><span><span data-stat="recorded_requests">—</span> <span class="record-unit record-request-unit">条</span></span></dd>
         <dd class="record-scope"><span id="tray-record-range">—</span></dd>

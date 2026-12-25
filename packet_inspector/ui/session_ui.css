@@ -1,0 +1,63 @@
+@property --session-fill{syntax:"<number>";inherits:true;initial-value:0}
+@property --session-sweep{syntax:"<number>";inherits:true;initial-value:0}
+@keyframes session-sweep{from{--session-sweep:0}to{--session-sweep:1}}
+.session-meters{
+  grid-column:1;display:flex;align-self:stretch;align-items:center;gap:6px;
+  --meter-track:color-mix(in srgb,var(--muted) 18%,transparent);
+}
+.session-row[data-active] .session-meter{--meter-track:color-mix(in srgb,var(--meter-color) 18%,transparent)}
+.session-token{--meter-color:var(--accent);flex:none;inline-size:10px;block-size:10px}
+.session-token svg{
+  display:block;width:100%;height:100%;overflow:visible;pointer-events:none;
+  fill:none;stroke:var(--meter-track);stroke-width:2;shape-rendering:geometricPrecision
+}
+.session-token circle+circle{
+  /* Each round cap adds 1px on a 10π px circle. Account for both on the 0–100 scale. */
+  --cap:calc(10 / pi);
+  /* Close the seam over the last 1% so a full ring has no notch. */
+  --inset:calc(var(--cap) * min(1, 100 - var(--session-fill)));
+  stroke:var(--meter-color);stroke-linecap:round;
+  stroke-dashoffset:calc(-1 * var(--inset));
+  stroke-dasharray:max(0, var(--session-fill) - 2 * var(--inset)) 100;
+  opacity:min(1, var(--session-fill) / (2 * var(--cap)))
+}
+.session-size{
+  --meter-color:var(--green);
+  flex:0 0 42px;block-size:4px;border-radius:2px;background:var(--meter-track);
+}
+.session-size::before{
+  content:"";display:block;block-size:100%;width:calc(var(--session-fill) * 1%);
+  border-radius:inherit;background:var(--meter-color);
+}
+.session-meter.over-limit{--meter-color:var(--danger)}
+.session-ring-light{display:none}
+@container style(--ui-motion:full){
+  .session-meters .session-meter{transition:--session-fill .42s cubic-bezier(.22,.72,.25,1)}
+  :is(.workspace[data-view="records"],.tray-sessions) .session-row[data-active] .session-meter{
+    animation:session-sweep 1.8s linear infinite;
+    transition-delay:90ms;
+    transition-timing-function:cubic-bezier(.36,0,.24,1)
+  }
+  :is(.workspace[data-view="records"],.tray-sessions) .session-row[data-active] .session-size{
+    /* A 3x background puts the middle of the band on the fill edge at 75%. */
+    --session-tip:.75
+  }
+  :is(.workspace[data-view="records"],.tray-sessions) .session-row[data-active] .session-size::before{
+    background-image:linear-gradient(90deg,transparent 33.33%,#ffffff15 41%,#ffffff4d 50%,#ffffff15 59%,transparent 66.67%);
+    background-size:300% 100%;background-repeat:no-repeat;
+    background-position-x:calc(100% - var(--session-sweep) * 100%)
+  }
+  :is(.workspace[data-view="records"],.tray-sessions) .session-row[data-active] .session-token{
+    /* Express distances as percentages of the circle. Let the soft edges
+       wrap at the top when the gap is narrower than the band. */
+    --lead:min(14, (100 - var(--session-fill)) / 2);
+    --travel:calc(var(--session-fill) + 2 * var(--lead));
+    --session-tip:calc((var(--session-fill) + var(--lead)) / var(--travel))
+  }
+  :is(.workspace[data-view="records"],.tray-sessions) .session-row[data-active] .session-ring-light{
+    --center:calc(90deg + (var(--session-sweep) * var(--travel) - var(--lead)) * 3.6deg);
+    display:inline;stroke:white;
+    mask-image:conic-gradient(from calc(var(--center) - 50.4deg),transparent,#00000015 23deg,#0000004d 50.4deg,#00000015 78deg,transparent 100.8deg);
+    mask-origin:view-box;mask-clip:view-box;mask-repeat:no-repeat
+  }
+}
