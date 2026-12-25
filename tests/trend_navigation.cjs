@@ -82,6 +82,17 @@ async function run(){
  async function clickPoint(key,n,mechanism){
    await page.click('#view-trends');
    await checkTrendLayout();
+   const session=page.locator('#session-list .session-row[data-session="thread:thread-a"]');
+   const prior=await page.evaluate(()=>[state.filters.thread,state.selected,fixture.queries.length]);
+   const selection='#session-list :is(.session-item.selected,[aria-current],.session-connections)';
+   assert.equal(await page.locator(selection).count(),0,'The record selection stays out of trends');
+   await session.locator('.session-item').hover();
+   assert.notEqual(await session.getAttribute('data-trend-highlight'),null,'Hover still emphasizes the curve');
+   await session.locator('.session-item').click();
+   await page.locator('#session-search').hover();
+   assert.equal(await session.getAttribute('data-trend-highlight'),null);
+   assert.equal(await page.locator(selection).count(),0,'A one-off chart jump leaves no selected row');
+   assert.deepEqual(await page.evaluate(()=>[state.filters.thread,state.selected,fixture.queries.length]),prior);
    assert.deepEqual(await footer.allTextContents(),['保护次数 1,234','平均上下文窗口 146,790 Token']);
    const legend=page.locator('#trend-event-'+mechanism),slider=page.locator('#trend-range-slider');
    await legend.click();

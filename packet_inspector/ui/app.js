@@ -1176,6 +1176,7 @@ function renderSessionConnections() {
   const nodes=new Map(Array.from(items.querySelectorAll(".session-item"),item=>{
     item.classList.remove("session-linked");return [item.dataset.session,item];
   }));
+  if($("records-view").dataset.view==="trends")return;
   const connections=sessionConnections(sessionGroups(),state.filters.thread).filter(link=>nodes.has("thread:"+link.parent)&&nodes.has("thread:"+link.child));
   if(!connections.length)return;
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -1496,10 +1497,10 @@ function renderSessions() {
   if(!state.status&&!document.body.dataset.desktopStartup)return;
   const trends=$("records-view").dataset.view==="trends";
   const groups=orderSidebarSessions(sessionGroups()).filter(group=>!trends||group.thread_id!==OTHER_SESSION_GROUP);
-  const selected=state.filters.thread;
+  const selected=trends?null:state.filters.thread;
   const query=$("session-search").value.trim().toLowerCase();
   const protection=state.status?.packet_size_protection_enabled===true,budget=state.status?.budget_bytes;
-  const signature=JSON.stringify([selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query,sessionContext,protection,budget]);
+  const signature=JSON.stringify([trends,selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query,sessionContext,protection,budget]);
   if(signature===state.sessionVersion)return;
   state.sessionVersion=signature;
   const summaries=new Map(groups.map(group=>[group.thread_id,group])),connections=sessionConnections(groups,selected);
@@ -1565,7 +1566,7 @@ function renderSessions() {
     item.append(meta);
     bindSelectableRow(item,()=>{
       if(hasTextSelectionWithin($("session-list")))window.getSelection().removeAllRanges();
-      tokenTrendView?.revealSession(value);
+      if(trends)return tokenTrendView.revealSession(value);
       return selectSession(value);
     });
     row.append(item);

@@ -360,7 +360,6 @@ button.session-item{
 .session-item::before{content:"";position:absolute;inset-block:9px;inset-inline-start:4px;inline-size:3px;border-radius:999px;background:var(--trend-series-color,transparent);opacity:0;pointer-events:none;transition:opacity var(--workspace-switch-time)}
 .workspace[data-view="trends"] .session-item{border-color:transparent;border-radius:0;box-shadow:none;background:var(--panel);color:var(--ink)}
 .workspace[data-view="trends"] [data-trend-series] .session-item::before{opacity:1}
-.workspace[data-view="trends"] .session-item.selected{background:color-mix(in srgb,var(--trend-series-color,var(--accent)) 9%,var(--panel))}
 .workspace[data-view="trends"] .session-item:hover{background:var(--surface-hover,#eef0f2)}
 .workspace[data-view="trends"] [data-trend-highlight] .session-item{background:color-mix(in srgb,var(--trend-series-color) 15%,var(--panel))}
 .workspace[data-view="trends"] [data-trend-outside] .session-item{--muted:var(--ink-outside,#626c78);color:var(--muted)}
