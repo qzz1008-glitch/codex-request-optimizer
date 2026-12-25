@@ -1213,6 +1213,7 @@ const uiI18n = (() => {
     "记录":"Records",
     "趋势":"Trends",
     "会话请求趋势":"Session request trends",
+    "上下文窗口":"Context window",
     "请求大小":"Request size",
     "无请求时间段：{start} – {end}":"No requests: {start} – {end}",
     "已跳过空档":"Idle periods skipped",

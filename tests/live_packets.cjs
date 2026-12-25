@@ -536,6 +536,9 @@ async function checkSessionMeters(page){
       const connected=meters.every((meter,i)=>{
         const path=paths[i],source=meter.getBoundingClientRect();
         const label=labels[above?i:meters.length-1-i],target=label.getBoundingClientRect();
+        const text=document.createRange();
+        text.selectNodeContents(label);
+        const caption=text.getBoundingClientRect();
         const color=meter.matches('.session-token')?getComputedStyle(meter.querySelector('circle+circle')).stroke
           :getComputedStyle(meter,'::before').backgroundColor;
         const point=distance=>path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
@@ -543,10 +546,10 @@ async function checkSessionMeters(page){
         const anchorX=meter.matches('.session-token')?source.left+source.width/2:source.left+5;
         const line=path.getBoundingClientRect();
         return label.textContent===meter.dataset.label&&getComputedStyle(path).stroke===color
-          &&line.left>frame.left&&line.right<target.left&&line.top>frame.top+1&&line.bottom<frame.bottom-1
+          &&line.left>frame.left&&line.right<caption.left&&line.top>frame.top+1&&line.bottom<frame.bottom-1
           &&Math.abs(start.x-anchorX)<1&&Math.abs(start.y-(above?frame.bottom-2:frame.top+2))<1
           &&(i!==meters.length-1||Math.abs(target.left-start.x-18)<2)
-          &&Math.abs(end.x-target.left+6)<1&&Math.abs(end.y-target.top-target.height/2)<1;
+          &&Math.abs(end.x-caption.left+6)<1&&Math.abs(end.y-target.top-target.height/2)<1;
       });
       return {side:popup.dataset.side,placed,connected:connected&&paths.length===meters.length,icons:popup.querySelectorAll('.session-meter').length};
     });
@@ -554,7 +557,7 @@ async function checkSessionMeters(page){
   }
   await session.locator('.session-token').hover();
   await checkGuides();
-  assert.deepEqual(await hint.locator('th').allTextContents(),['Token']);
+  assert.deepEqual(await hint.locator('th').allTextContents(),['上下文窗口']);
   await hint.hover();
   await page.waitForTimeout(200); // Longer than the gap-crossing delay.
   assert.equal(await hint.isVisible(),true);
@@ -577,11 +580,11 @@ async function checkSessionMeters(page){
     };
     return {
       rows:[...table.rows].map(row=>[...row.cells].map(c=>c.textContent)),
-      aligned:[1,2,3].every(i=>Math.abs(textBounds(token.cells[i]).right-textBounds(size.cells[i]).right)<1),
+      aligned:[0,1,2,3].every(i=>Math.abs(textBounds(token.cells[i]).right-textBounds(size.cells[i]).right)<1),
       compact:[token,size].every(row=>textBounds(row.cells[3]).left-textBounds(row.cells[2]).right<=12)
     };
   });
-  assert.deepEqual(result,{rows:[['Token','125,000','/','1,000,000'],['请求','80.5 kB','/','1,000 kB']],aligned:true,compact:true});
+  assert.deepEqual(result,{rows:[['上下文窗口','125,000','/','1,000,000'],['请求大小','80.5 kB','/','1,000 kB']],aligned:true,compact:true});
   await page.keyboard.press('Escape');
   for(const edge of [{top:'0',bottom:'auto'},{top:'auto',bottom:'16px'}]){
     await page.mouse.move(600,400);

@@ -1416,7 +1416,7 @@ function sessionUsageBar(kind,value,limit,estimated=false) {
     bar.style.setProperty("--session-fill",Math.min(100,value/limit*100));
     if(value>limit)bar.classList.add("over-limit");
   }
-  Object.assign(bar.dataset,{label:tokens?"Token":t("请求"),current,maximum,unit:tokens?"":"kB"});
+  Object.assign(bar.dataset,{label:tokens?t("上下文窗口"):t("请求大小"),current,maximum,unit:tokens?"":"kB"});
   return bar;
 }
 // Catch the moving edge on growth, then hand back to the next ambient sweep.
@@ -1460,13 +1460,16 @@ function sessionMeterHint(node) {
       cell.textContent=value;
       if(suffix)cell.append(el("span","",suffix));
     }
-    row.append(el("th","",label));
+    const heading=el("th"),caption=el("span","",label);
+    heading.scope="row";
+    heading.append(caption);
+    row.append(heading);
     addValue(current);
     row.insertCell().textContent="/";
     addValue(maximum);
     const rect=bar.getBoundingClientRect();
     const anchorX=rect.left+(bar.classList.contains("session-size")?5:rect.width/2);
-    return {row,bar,anchorX};
+    return {row,caption,bar,anchorX};
   });
   const left=meters[0].anchorX-12;
   element.style.paddingLeft=(meters.at(-1).anchorX-left+18)+"px";
@@ -1474,9 +1477,9 @@ function sessionMeterHint(node) {
     // Keep the longer, leftmost guide on the outside when the popup flips.
     if(!above&&meters.length>1)table.tBodies[0].prepend(meters[1].row);
     const origin=guides.getBoundingClientRect();
-    const y=above?origin.height-1:1,endX=table.getBoundingClientRect().left-origin.left-6;
-    for(const {row,bar,anchorX} of meters) {
-      const target=row.getBoundingClientRect();
+    const y=above?origin.height-1:1;
+    for(const {caption,bar,anchorX} of meters) {
+      const target=caption.getBoundingClientRect(),endX=target.left-origin.left-6;
       const x=anchorX-origin.left,endY=target.top+target.height/2-origin.top;
       const path=document.createElementNS(guides.namespaceURI,"path");
       path.setAttribute("d",`M ${x} ${y} V ${endY+(above?6:-6)} Q ${x} ${endY} ${x+6} ${endY} H ${endX}`);

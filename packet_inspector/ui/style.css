@@ -615,7 +615,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .session-meter-hint{border-collapse:collapse;font:inherit;line-height:1.45;font-variant-numeric:tabular-nums;white-space:nowrap;color:inherit}
 .session-meter-hint :is(th,td){padding:0;text-align:right;vertical-align:middle;border:0}
-.session-meter-hint th{padding-right:12px;text-align:left;color:inherit;font-weight:500}
+.session-meter-hint th{padding-right:12px;color:inherit;font-weight:500}
+.session-meter-hint th span{display:inline-block}
 .session-meter-hint td:nth-child(3){padding-inline:4px;color:var(--muted)}
 .session-meter-hint td span{color:var(--muted)}
 .session-meta>span{grid-row:1}
