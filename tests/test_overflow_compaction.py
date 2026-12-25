@@ -126,7 +126,8 @@ class OverflowTests(unittest.TestCase):
         def monotonic():
             return COMPACTION_TIMEOUT_SECONDS if len(self.calls) >= rounds else 0.0
 
-        with patch("packet_inspector.overflow.time", SimpleNamespace(monotonic=monotonic, time=time.time)):
+        with patch("packet_inspector.overflow.time", SimpleNamespace(monotonic=monotonic, perf_counter=monotonic,
+                                                                    time=time.time)):
             progress = OverflowProgress(len(raw), "identity", 4000)
             with self.assertRaises(OverflowFailure) as failure:
                 self.run_prepare(raw, progress=progress)
@@ -150,7 +151,7 @@ class OverflowTests(unittest.TestCase):
         ticks = iter([1.0, 1.125, 11.0, 13.75])
         wall = iter([1000.0, 999.0])
         progress = OverflowProgress(10_000, "identity", 4000)
-        with patch("packet_inspector.overflow.time", SimpleNamespace(monotonic=ticks.__next__, time=wall.__next__)):
+        with patch("packet_inspector.overflow.time", SimpleNamespace(perf_counter=ticks.__next__, time=wall.__next__)):
             with progress.measure_round(10_000):
                 pending = progress.packet_fields()
                 progress.round_sizes[-1] = 6000
@@ -1245,6 +1246,10 @@ class OverflowRelayTests(unittest.TestCase):
                     time.sleep(.01)
                 self.assertEqual(sent["id"], pending["id"])
                 self.assertEqual((sent["state"], sent["request_stage"]), ("captured", "sent"))
+                self.assertGreater(sent["transport_compression_ms"], 0)
+                self.assertGreater(sent["overflow_compaction_ms"], 0)
+                self.assertLessEqual(sent["transport_compression_ms"] + sent["overflow_compaction_ms"],
+                                     sent["send_started_ms"])
                 self.assertGreater(sent["overflow_round"], 1)
                 self.assertEqual(sent["overflow_round"], sent["overflow_compaction_calls"])
                 self.assertEqual(len(sent["overflow_round_sizes"]), sent["overflow_round"] + 1)
@@ -1352,6 +1357,10 @@ class OverflowRelayTests(unittest.TestCase):
         status, body = self.post([message(i) for i in range(14)])
         self.assertEqual(status, 502)
         self.assertEqual(json.loads(body)["error"]["code"], "overflow_compaction_incomplete")
+        packet = self.server.store.list(limit=1)[0]
+        self.assertNotIn("send_started_ms", packet)
+        self.assertGreater(packet["overflow_compaction_ms"], 0)
+        self.assertLessEqual(packet["overflow_compaction_ms"], packet["duration_ms"])
         self.assertTrue(self.up.requests)
         self.assertTrue(all(compact for _, compact, _ in self.up.requests))
 

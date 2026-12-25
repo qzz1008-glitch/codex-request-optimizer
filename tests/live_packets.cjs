@@ -20,6 +20,7 @@ async function checkRequestColumns(page) {
           const total=n+(images?32:10);
           const packet={...saved,...sizes(n),inspection:'json',decoded_bytes:total,
             duration_ms:images?10821554:50,headers_ms:40,transport_input_bytes:total,transport_wire_bytes:Math.ceil(n/2),
+            send_started_ms:10,transport_compression_ms:.015,sent_ms:20,
             overflow_compaction_calls:1,overflow_round_sizes:[n,Math.ceil(n/2)],overflow_round_durations_ms:[30],
             image_upload_optimized:images,image_upload_images:images?[{original_bytes:551366,bytes:13032,
               original_format:'PNG',format:'WEBP',lossless:false,field:'/input/1/content/2/image_url'}]:[]};
@@ -54,6 +55,8 @@ async function checkRequestColumns(page) {
           $('tab-overview').hidden=true;$('tab-headers').hidden=false;
           renderHeaders(packet);
           const bar=$('headers-content').querySelector('.request-duration-bar'),time=document.createRange();
+          const compress=bar.querySelector('[data-phase="compress"]');
+          if(rect(compress).width<1||compress.dataset.share!=='<0.1%')throw Error('Tiny measured phases must remain visible');
           time.selectNodeContents(bar.parentElement.firstChild);
           if(rect(bar).width>100.5||rect(time).left-rect(bar).right<5.5||Math.abs(rect(time).right-rect(bar.parentElement).right)>.5)
             throw Error('Duration bar or time is out of alignment');
@@ -160,7 +163,8 @@ async function checkPacketProgress(page) {
   const durationBar=details.locator('.request-duration-bar');
   assert.equal(await durationBar.count(),0,'No invented timings while the request is pending');
   await refresh({...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
-    send_started_ms:8000,sent_ms:9000,headers_ms:13000,duration_ms:20000,
+    transport_compression_ms:1000,overflow_compaction_ms:8000,
+    send_started_ms:10000,sent_ms:11000,headers_ms:13000,duration_ms:20000,
     usage_override_applied:true,upstream_usage:{input_tokens:9456}});
   const viewport=page.viewportSize();
   await page.setViewportSize({width:1200,height:720});
@@ -171,12 +175,15 @@ async function checkPacketProgress(page) {
       segments:[...bar.children].map(part=>Math.round(part.getBoundingClientRect().width/width*100)),
       colors:new Set([...bar.children].map(part=>getComputedStyle(part).backgroundColor)).size};
   });
-  assert.deepEqual(timing,{label:'耗时',text:'20 秒',fit:true,segments:[40,5,20,35],colors:4});
+  assert.deepEqual(timing,{label:'耗时',text:'20 秒',fit:true,segments:[5,5,40,5,10,35],colors:6});
   await durationBar.hover();
   const breakdown=page.locator('.hover-hint .request-duration-hint');
   await breakdown.waitFor({state:'visible'});
   assert.deepEqual(await breakdown.locator('span').allTextContents(),
-    ['请求准备','8 秒','40%','连接与发送','1 秒','5%','等待响应','4 秒','20%','接收响应','7 秒','35%']);
+    ['请求准备','1 秒','5%','传输压缩','1 秒','5%','超限压缩','8 秒','40%',
+      '连接与发送','1 秒','5%','等待响应','2 秒','10%','接收响应','7 秒','35%']);
+  const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
+  assert.deepEqual(await breakdown.locator('i').evaluateAll(colors),await durationBar.locator('span').evaluateAll(colors));
   assert.ok(await breakdown.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
   await page.mouse.move(1,1);
   await page.setViewportSize(viewport);

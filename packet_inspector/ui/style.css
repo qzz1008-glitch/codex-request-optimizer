@@ -765,14 +765,18 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   gap:6px;flex:0 1 calc(100px + 6px + 8ch);white-space:nowrap
 }
 .request-duration-bar{grid-area:1/1;display:flex;align-items:center;height:18px;cursor:help}
-.request-duration-bar>span{flex-basis:0;min-width:0;height:7px}
+.request-duration-bar>span{flex-basis:0;min-width:1px;height:7px}
 .request-duration-bar>span:first-child{border-radius:8px 0 0 8px}
 .request-duration-bar>span:last-child{border-radius:0 8px 8px 0}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="prepare"]{background:#9d86d6}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="retry"]{background:#e4a248}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="send"]{background:#61b9dd}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="wait"]{background:#5c81da}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="receive"]{background:#36ae97}
+/* Use the packet row hues at higher contrast for the thin bar and its legend.
+   Green marks completion in the list, not time spent receiving the stream. */
+:is(.request-duration-bar,.request-duration-hint)>[data-phase="prepare"]{background:#b3bdcc}
+:is(.request-duration-bar,.request-duration-hint)>[data-phase="compress"]{background:#ac8ce8}
+:is(.request-duration-bar,.request-duration-hint)>[data-phase="compact"]{background:#7957c9}
+:is(.request-duration-bar,.request-duration-hint)>[data-phase="retry"]{background:var(--protection-retry,#167f8e)}
+:is(.request-duration-bar,.request-duration-hint)>[data-phase="send"]{background:#71849d}
+:is(.request-duration-bar,.request-duration-hint)>[data-phase="wait"]{background:#e4a248}
+:is(.request-duration-bar,.request-duration-hint)>[data-phase="receive"]{background:#548ee2}
 .request-duration-hint{display:grid;grid-template-columns:7px 1fr auto auto;align-items:center;gap:4px 8px;white-space:nowrap}
 .request-duration-hint i{width:7px;height:7px;border-radius:50%}
 .request-duration-hint span:nth-child(4n+3){text-align:end;margin-left:8px}

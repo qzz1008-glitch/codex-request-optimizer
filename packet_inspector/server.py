@@ -1698,10 +1698,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(426, {"error": {"code": "websocket_not_supported",
                                       "message": "Use HTTP POST for Responses API requests through this relay."}})
             return
-        started = time.monotonic()
-        # All phase boundaries are offsets from the same request start, including retries.
+        started = time.monotonic()  # Same clock as the retry deadline.
+        # Windows monotonic() can tick every 15.6 ms. Use the high-resolution
+        # counter for all displayed phase offsets, including sub-ms encodes.
+        timing_start = time.perf_counter()
+
         def elapsed_ms():
-            return round((time.monotonic() - started) * 1000, 1)
+            return round((time.perf_counter() - timing_start) * 1000, 3)
 
         response_path = urlsplit(suffix).path.rstrip("/")
         writes_responses = self.command == "POST" and response_path.endswith(("/responses", "/responses/compact"))
@@ -1775,13 +1778,23 @@ class Handler(BaseHTTPRequestHandler):
         applied_zstd_level = None
         overflow_progress = None
         overflow_meta = {}
-        compressing = False
+        transport_timing = {}
 
-        def mark_compressing():
-            nonlocal compressing
-            if not compressing:
-                compressing = True
+        def encode_transport(encoder, *args):
+            compression_started = None
+
+            def mark_compressing():
+                nonlocal compression_started
                 update(request_stage="compressing")
+                # Measure the encoding attempt, excluding the status write and any
+                # decoding or image work performed before the encoder is invoked.
+                compression_started = time.perf_counter()
+
+            try:
+                return encoder(*args, on_compress=mark_compressing)
+            finally:
+                if compression_started is not None:
+                    transport_timing["transport_compression_ms"] = round((time.perf_counter() - compression_started) * 1000, 3)
 
         def summarize(compact_body, encoding, deadline):
             # The summary has its own HTTP request. It must not mark the
@@ -1794,8 +1807,10 @@ class Handler(BaseHTTPRequestHandler):
 
         def preparation_failed(code, status):
             fields = overflow_progress.packet_fields() if overflow_progress else {}
+            if overflow_progress:
+                fields["overflow_compaction_ms"] = overflow_progress.elapsed_ms()
             update(state="relay_error", relay_error=code, status=status,
-                   duration_ms=elapsed_ms(), **fields)
+                   duration_ms=elapsed_ms(), **transport_timing, **fields)
 
         image_history = None
 
@@ -1819,15 +1834,13 @@ class Handler(BaseHTTPRequestHandler):
                         comparisons=comparisons,
                         history=image_history, parsed=parsed)
                     if rewritten is not None:
-                        encoded = encode_changed_info(rewritten[0], headers, suffix, compression, zstd_level,
-                                                      on_compress=mark_compressing)
+                        encoded = encode_transport(encode_changed_info, rewritten[0], headers, suffix, compression, zstd_level)
                 except (ImagePreparationError, ImportError):
                     raise
                 except Exception as exc:
                     raise ImagePreparationError("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from exc
             if rewritten is None:
-                encoded = prepare_request_info(body, headers, self.command, suffix, compression, zstd_level,
-                                               on_compress=mark_compressing)
+                encoded = encode_transport(prepare_request_info, body, headers, self.command, suffix, compression, zstd_level)
             outbound_body, outbound_encoding, applied_zstd_level = encoded
 
             source_body = body
@@ -1861,6 +1874,7 @@ class Handler(BaseHTTPRequestHandler):
             update(transport_content_encoding=outbound_encoding, transport_zstd_level=applied_zstd_level,
                    transport_input_bytes=transport_input_bytes, transport_wire_bytes=len(outbound_body),
                    request_stage="compacting" if overflow_progress else "preparing",
+                   **transport_timing,
                    **(overflow_progress.packet_fields() if overflow_progress else {}))
             if check_overflow:
                 trial_level = applied_zstd_level

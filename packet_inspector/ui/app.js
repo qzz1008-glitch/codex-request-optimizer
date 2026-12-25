@@ -3512,7 +3512,8 @@ async function openSettings() {
 }
 function packetDetailVersion(p) {
   return JSON.stringify([p.state,p.status,p.relay_error,transferVersion(p),p.overflow_round_sizes,p.overflow_round_durations_ms,
-    p.overflow_round_started_ms,p.send_started_ms,p.retry_started_ms,p.sent_ms,p.headers_ms,p.duration_ms,
+    p.overflow_round_started_ms,p.transport_compression_ms,p.overflow_compaction_ms,
+    p.send_started_ms,p.retry_started_ms,p.sent_ms,p.headers_ms,p.duration_ms,
     p.outbound_wire_bytes,p.outbound_content_encoding,
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
     p.decoded_bytes,p.transport_input_bytes,p.transport_wire_bytes,
@@ -3568,6 +3569,7 @@ function renderProtectionPanelState() {
 }
 function durationText(ms) {
   if(!Number.isFinite(ms)||ms<0)return "—";
+  if(ms>0&&ms<.1)return "<0.1 ms";
   return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":nf.format(Math.round(ms/10)/100)+" "+t("秒");
 }
 function requestDurationParts(m) {
@@ -3575,19 +3577,37 @@ function requestDurationParts(m) {
   if(!Number.isFinite(total)||total<=0||!Number.isFinite(headers)||headers<0||headers>total)return parts;
   let cursor=0;
   const valid=end=>Number.isFinite(end)&&end>=cursor&&end<=headers;
+  const part=(phase,label,ms)=>{
+    if(ms>0)parts.push({phase,label:t(label),ms});
+  };
   const through=(phase,label,end)=>{
-    if(end>cursor)parts.push({phase,label:t(label),ms:end-cursor});
+    part(phase,label,end-cursor);
     cursor=end;
   };
-  if(valid(m.send_started_ms)){
-    through("prepare","请求准备",m.send_started_ms);
+  const sending=valid(m.send_started_ms);
+  const failedBeforeSend=m.state==="relay_error"&&m.headers_ms==null&&
+    ["preparing","compressing","compacting"].includes(m.request_stage);
+  const before=sending?m.send_started_ms:headers;
+  // Both measurements are durations within preparation, not additional time.
+  // Overflow already includes every round, including any summary requests.
+  const measured=ms=>Number.isFinite(ms)&&ms>0&&ms<=before?ms:0;
+  const compression=measured(m.transport_compression_ms),compaction=measured(m.overflow_compaction_ms);
+  const combined=compression+compaction<=before?compression+compaction:0;
+  if(sending||failedBeforeSend)part("prepare","请求准备",before-combined);
+  if(combined){
+    part("compress","传输压缩",compression);
+    part("compact","超限压缩",compaction);
+  }
+  if(sending){
+    cursor=before;
     if(valid(m.retry_started_ms))through("retry","前序尝试",m.retry_started_ms);
     if(valid(m.sent_ms)){
       through("send","连接与发送",m.sent_ms);
       through("wait","等待响应",headers);
     } else through("wait","发送与等待",headers);
   } else {
-    // Older captures only have the boundary between headers and response data.
+    // Older captures have no upload boundary. Only split out measured work.
+    cursor=failedBeforeSend?before:combined;
     through("wait","响应前",headers);
   }
   through("receive","接收响应",total);

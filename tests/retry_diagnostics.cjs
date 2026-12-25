@@ -248,6 +248,17 @@ assert.equal(descendants(rendered).find(n=>n.className==='request-duration-bar')
 const phases=packet=>Array.from(context.requestDurationParts(packet),p=>[p.phase,p.ms]);
 const timed={duration_ms:2000,headers_ms:800,send_started_ms:100,retry_started_ms:300,sent_ms:500};
 assert.deepEqual(phases(timed),[['prepare',100],['retry',200],['send',200],['wait',300],['receive',1200]]);
+const compressed={...timed,transport_compression_ms:10,overflow_compaction_ms:60,overflow_round_durations_ms:[20,30]};
+assert.deepEqual(phases(compressed),[['prepare',30],['compress',10],['compact',60],['retry',200],
+  ['send',200],['wait',300],['receive',1200]]);
+assert.deepEqual(phases({...timed,transport_compression_ms:.011}).map(([key])=>key),
+  ['prepare','compress','retry','send','wait','receive']);
+assert.deepEqual(phases({...timed,transport_compression_ms:90,overflow_compaction_ms:50}),phases(timed));
+assert.deepEqual(phases({...timed,transport_compression_ms:-2,overflow_compaction_ms:101}),phases(timed));
+assert.deepEqual(phases({duration_ms:900,state:'relay_error',request_stage:'compacting',
+  transport_compression_ms:10,overflow_compaction_ms:850}),[['prepare',40],['compress',10],['compact',850]]);
+assert.deepEqual(phases({duration_ms:2000,headers_ms:800,overflow_compaction_ms:600}),
+  [['compact',600],['wait',200],['receive',1200]]);
 assert.deepEqual(phases({duration_ms:2000,headers_ms:800}),[['wait',800],['receive',1200]]);
 assert.deepEqual(phases({duration_ms:2000,headers_ms:800,send_started_ms:100}),[['prepare',100],['wait',700],['receive',1200]]);
 assert.deepEqual(phases({...timed,sent_ms:210}),[['prepare',100],['retry',200],['wait',500],['receive',1200]]);
@@ -256,8 +267,11 @@ for(const bad of [{duration_ms:0},{duration_ms:null},{headers_ms:-1},{headers_ms
   assert.deepEqual(phases({...timed,...bad}),[]);
 }
 assert.equal(context.durationText(87.1),'87.1 ms');
+assert.equal(context.durationText(.01),'<0.1 ms');
 assert.equal(context.durationText(null),'—');
 assert.notEqual(context.packetDetailVersion(timed),context.packetDetailVersion({...timed,sent_ms:510}));
+for(const field of ['transport_compression_ms','overflow_compaction_ms'])
+  assert.notEqual(context.packetDetailVersion(timed),context.packetDetailVersion({...timed,[field]:10}));
 english=true;
 context.renderHeaders({...historicalImageRequest,...timed});
 const durationBar=descendants(rendered).find(n=>n.className==='request-duration-bar');
@@ -266,6 +280,10 @@ assert.equal(durationBar.attributes['aria-label'],durationBar.dataset.hint);
 assert.deepEqual(durationBar.children.map(s=>Number(s.style.flexGrow)),[5,10,10,15,60]);
 assert.match(durationBar.dataset.hint,/Prior attempts · 200 ms · 10%/);
 assert.match(durationBar.dataset.hint,/Receive response · 1.2 s · 60%/);
+context.renderHeaders({...historicalImageRequest,...compressed});
+const hint=descendants(rendered).find(n=>n.className==='request-duration-bar').dataset.hint;
+assert.match(hint,/Transfer compression · 10 ms · 0.5%/);
+assert.match(hint,/Over-limit compaction · 60 ms · 3%/);
 english=false;
 context.renderHeaders(historicalImageRequest);
 assert.deepEqual(sizeRow(forwardingPart('forwarding-total')),['请求大小','2,806.1 KB','↓ 66.0%','954.7 KB']);

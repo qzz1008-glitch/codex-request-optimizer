@@ -47,7 +47,7 @@ class OverflowProgress:
     """Round measurements and a bounded, metadata-only failure diagnostic."""
 
     def __init__(self, wire_bytes, encoding, budget):
-        self.started = time.monotonic()
+        self.started = time.perf_counter()
         self.session_id = ""
         self.fields = {"stage": "validate_input", "initial_wire_bytes": wire_bytes,
                        "initial_encoding": encoding if encoding in {"identity", "gzip", "zstd", "deflate"} else "other",
@@ -61,6 +61,9 @@ class OverflowProgress:
         self.round_durations_ms: list[float] = []
         self.round_started_ms: int | None = None
 
+    def elapsed_ms(self):
+        return round((time.perf_counter() - self.started) * 1000, 3)
+
     @contextmanager
     def measure_round(self, before):
         if not self.round_sizes:
@@ -69,16 +72,16 @@ class OverflowProgress:
         # Only the live display needs a wall clock. Final timings include
         # reassembly and are independent of clock adjustments and UI refreshes.
         self.round_started_ms = round(time.time() * 1000)
-        started = time.monotonic()
+        started = time.perf_counter()
         try:
             yield started
         finally:
-            self.round_durations_ms.append(round((time.monotonic() - started) * 1000, 1))
+            self.round_durations_ms.append(round((time.perf_counter() - started) * 1000, 1))
             self.round_started_ms = None
 
     def snapshot(self):
         total_rounds = self.rounds[-1]["round"] if self.rounds else 0
-        return {"elapsed_ms": round((time.monotonic() - self.started) * 1000, 1), **self.fields,
+        return {"elapsed_ms": self.elapsed_ms(), **self.fields,
                 "rounds": list(self.rounds), "omitted_rounds": total_rounds - len(self.rounds)}
 
     def packet_fields(self):
@@ -731,8 +734,7 @@ class OverflowCompactor:
             metrics.update(overflow_strategy=detail["strategy"], overflow_target_wire_bytes=target)
             scope = digest({"model": value.get("model"), "instructions": value.get("instructions"),
                             "tools": value.get("tools"), "replacement_format": REPLACEMENT_FORMAT})
-            started = time.monotonic()
-            deadline = started + COMPACTION_TIMEOUT_SECONDS
+            deadline = time.monotonic() + COMPACTION_TIMEOUT_SECONDS
             try:
                 mapping, has_mapping = self._read(key, scope, items, progress)
             except OverflowFailure:
@@ -798,7 +800,7 @@ class OverflowCompactor:
                     try:
                         compaction = compact(request_wire, request_encoding, deadline)
                     finally:
-                        attempt["summary_wait_ms"] = round((time.monotonic() - summary_started) * 1000, 1)
+                        attempt["summary_wait_ms"] = round((time.perf_counter() - summary_started) * 1000, 1)
                     detail["stage"] = "reassemble"
                     next_replacement = rebuild_prefix(current[:cut], compaction)
                     if image_history is not None:
@@ -831,9 +833,9 @@ class OverflowCompactor:
                 detail["stage"] = "time_budget"
                 remaining_compaction_time(deadline)
             detail.update(stage="ready_to_forward", final_wire_bytes=len(result), final_encoding=encoding,
-                          elapsed_ms=round((time.monotonic() - progress.started) * 1000, 1))
+                          elapsed_ms=progress.elapsed_ms())
             metrics.update(overflow_covered_items=covered, overflow_final_wire_bytes=len(result),
-                           overflow_compaction_ms=round((time.monotonic() - started) * 1000, 1))
+                           overflow_compaction_ms=detail["elapsed_ms"])
             return result, encoding, metrics
 
     @staticmethod

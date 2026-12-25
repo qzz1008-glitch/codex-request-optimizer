@@ -975,9 +975,12 @@ class RelayTests(unittest.TestCase):
                 meta,_=self.latest()
                 self.assertEqual(meta["relay_wire_bytes"],len(forwarded["body"]))
                 self.assertEqual(meta["is_compaction"],compact)
+                self.assertGreater(meta["transport_compression_ms"],0)
+                self.assertLessEqual(meta["transport_compression_ms"],meta["send_started_ms"])
             self.assertEqual(self.api("/api/link",{"action":"restore"})[0],200)
             self.relay(raw)
             self.assertEqual(self.up.requests[-1]["body"],raw)
+            self.assertNotIn("transport_compression_ms",self.latest()[0])
             self.assertEqual(self.api("/api/settings",{"request_compression":"invalid"})[0],400)
             self.assertEqual(self.server.status()["connection_state"],"disconnected")
         finally:
@@ -1065,7 +1068,10 @@ class RelayTests(unittest.TestCase):
                                         (raw, {}, "/alpha/search")):
                 with self.subTest(path=path, encoding=headers.get("Content-Encoding", "identity")):
                     self.assertEqual(self.relay(body, path, headers)[0], 200)
-                    self.assertIsNone(self.latest()[0]["relay_zstd_level"])
+                    meta, _ = self.latest()
+                    self.assertIsNone(meta["relay_zstd_level"])
+                    # Even an unprofitable compression attempt takes time.
+                    self.assertEqual("transport_compression_ms" in meta, body == b"{}")
                     self.assertEqual(self.up.requests[-1]["body"], body)
 
             self.assertEqual(self.api("/api/link", {"action": "restore"})[0], 200)
