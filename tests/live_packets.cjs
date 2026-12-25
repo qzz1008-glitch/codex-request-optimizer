@@ -10,15 +10,19 @@ async function checkTypePicker(page) {
   if(!await page.evaluate(()=>CSS.supports('appearance:base-select')&&CSS.supports('selector(::picker(select))')))return;
   await page.emulateMedia({reducedMotion:'no-preference'});
   const filter=page.locator('#filter-kind'),rows=page.locator('#packet-rows');
-  const header=await filter.boundingBox(),top=(await rows.boundingBox()).y;
-  const open=async()=>{
+  const viewport=page.viewportSize();
+  const open=async width=>{
+    await page.setViewportSize({...viewport,width});
+    const header=await filter.boundingBox(),top=(await rows.boundingBox()).y;
     await filter.click();
     await page.waitForFunction(()=>$('filter-kind').matches(':open')&&getComputedStyle($('filter-kind'),'::picker(select)').opacity==='1');
+    const first=await filter.locator('option').first().boundingBox();
+    const menuWidth=await filter.evaluate(el=>parseFloat(getComputedStyle(el,'::picker(select)').width));
+    assert.ok(Math.abs(menuWidth-header.width)<1,'The type picker must match the column width');
+    assert.ok(first.y>=header.y+header.height&&Math.abs(first.x+first.width/2-header.x-header.width/2)<1);
+    assert.equal((await rows.boundingBox()).y,top,'Opening the picker must not move the list');
   };
-  await open();
-  const first=await filter.locator('option').first().boundingBox();
-  assert.ok(first.y>=header.y+header.height&&Math.abs(first.x+first.width/2-header.x-header.width/2)<1);
-  assert.equal((await rows.boundingBox()).y,top,'Opening the picker must not move the list');
+  await open(1200);
   assert.match(await filter.evaluate(el=>getComputedStyle(el,'::picker(select)').transitionProperty),/translate/);
   const count=await filter.locator('option').count();
   await page.evaluate(()=>setFilterOptions('kind',[]));
@@ -26,12 +30,13 @@ async function checkTypePicker(page) {
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await page.waitForFunction(()=>state.filters.kind==='generation'&&!$('filter-kind').options[0].getClientRects().length);
-  await open();
+  await open(1920);
   await filter.locator('option[value="compaction"]').hover();
   await page.waitForTimeout(380);
   assert.equal(await page.locator('.hover-hint:visible').count(),0,'The previous selection must not cover another option');
   await filter.locator('option').first().click();
   await page.waitForFunction(()=>!state.filters.kind&&!$('filter-kind').options[0].getClientRects().length);
+  await page.setViewportSize(viewport);
 }
 async function checkRequestColumns(page) {
   const viewport=page.viewportSize();
