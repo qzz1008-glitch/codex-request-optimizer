@@ -760,8 +760,9 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-result-success{color:var(--green);font-weight:600}
 .request-overview-facts .fact-row:has(.request-duration){align-items:center}
 .request-duration{
-  display:grid;grid-template-columns:minmax(0,210px) 11ch;align-items:center;justify-content:end;
-  gap:10px;flex:1;white-space:nowrap
+  /* Keep the bar start fixed and let unusually long times use part of the bar's space. */
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(8ch,max-content);align-items:center;
+  gap:6px;flex:0 1 calc(150px + 8ch);white-space:nowrap
 }
 .request-duration-bar{grid-area:1/1;display:flex;align-items:center;height:18px;cursor:help}
 .request-duration-bar>span{flex-basis:0;min-width:0;height:7px}

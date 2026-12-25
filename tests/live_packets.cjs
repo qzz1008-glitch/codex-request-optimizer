@@ -19,7 +19,7 @@ async function checkRequestColumns(page) {
         const measure=(n,previous,images=false)=>{
           const total=n+(images?32:10);
           const packet={...saved,...sizes(n),inspection:'json',decoded_bytes:total,
-            duration_ms:images?423456:50,headers_ms:40,transport_input_bytes:total,transport_wire_bytes:Math.ceil(n/2),
+            duration_ms:images?10821554:50,headers_ms:40,transport_input_bytes:total,transport_wire_bytes:Math.ceil(n/2),
             overflow_compaction_calls:1,overflow_round_sizes:[n,Math.ceil(n/2)],overflow_round_durations_ms:[30],
             image_upload_optimized:images,image_upload_images:images?[{original_bytes:551366,bytes:13032,
               original_format:'PNG',format:'WEBP',lossless:false,field:'/input/1/content/2/image_url'}]:[]};
@@ -53,6 +53,10 @@ async function checkRequestColumns(page) {
           }
           $('tab-overview').hidden=true;$('tab-headers').hidden=false;
           renderHeaders(packet);
+          const bar=$('headers-content').querySelector('.request-duration-bar'),time=document.createRange();
+          time.selectNodeContents(bar.parentElement.firstChild);
+          if(rect(bar).width>144.5||rect(time).left-rect(bar).right<5.5||Math.abs(rect(time).right-rect(bar.parentElement).right)>.5)
+            throw Error('Duration bar or time is out of alignment');
           const anchors=[...$('headers-content').querySelectorAll(
             '.request-duration-bar,.forwarding-table thead th,.overflow-round-after,.overflow-round-time'
           )].map(node=>rect(node).left);
