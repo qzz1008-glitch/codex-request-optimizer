@@ -536,10 +536,12 @@ async function checkSessionMeters(page){
           :getComputedStyle(meter,'::before').backgroundColor;
         const point=distance=>path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
         const start=point(0),end=point(path.getTotalLength());
+        const anchorX=meter.matches('.session-token')?source.left+source.width/2:source.left;
         const line=path.getBoundingClientRect();
         return label.textContent===meter.dataset.label&&getComputedStyle(path).stroke===color
           &&line.left>frame.left&&line.right<target.left&&line.top>frame.top+1&&line.bottom<frame.bottom-1
-          &&Math.abs(start.x-source.left-source.width/2)<1&&Math.abs(start.y-(above?frame.bottom-2:frame.top+2))<1
+          &&Math.abs(start.x-anchorX)<1&&Math.abs(start.y-(above?frame.bottom-2:frame.top+2))<1
+          &&(i!==meters.length-1||Math.abs(target.left-start.x-18)<2)
           &&Math.abs(end.x-target.left+6)<1&&Math.abs(end.y-target.top-target.height/2)<1;
       });
       return {side:popup.dataset.side,placed,connected:connected&&paths.length===meters.length,icons:popup.querySelectorAll('.session-meter').length};

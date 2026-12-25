@@ -1457,18 +1457,19 @@ function sessionMeterHint(node) {
     limit.textContent=maximum;
     if(unit)limit.append(el("span",""," "+unit));
     const rect=bar.getBoundingClientRect();
-    return {row,bar,center:rect.left+rect.width/2};
+    const anchorX=bar.classList.contains("session-size")?rect.left:rect.left+rect.width/2;
+    return {row,bar,anchorX};
   });
-  const left=meters[0].center-12;
-  element.style.paddingLeft=(meters.at(-1).center-left+18)+"px";
+  const left=meters[0].anchorX-12;
+  element.style.paddingLeft=(meters.at(-1).anchorX-left+18)+"px";
   function placed(above) {
     // Keep the longer, leftmost guide on the outside when the popup flips.
     if(!above&&meters.length>1)table.tBodies[0].prepend(meters[1].row);
     const origin=guides.getBoundingClientRect();
     const y=above?origin.height-1:1,endX=table.getBoundingClientRect().left-origin.left-6;
-    for(const {row,bar,center} of meters) {
+    for(const {row,bar,anchorX} of meters) {
       const target=row.getBoundingClientRect();
-      const x=center-origin.left,endY=target.top+target.height/2-origin.top;
+      const x=anchorX-origin.left,endY=target.top+target.height/2-origin.top;
       const path=document.createElementNS(guides.namespaceURI,"path");
       path.setAttribute("d",`M ${x} ${y} V ${endY+(above?6:-6)} Q ${x} ${endY} ${x+6} ${endY} H ${endX}`);
       path.setAttribute("stroke",getComputedStyle(bar).getPropertyValue("--meter-color"));
