@@ -187,8 +187,8 @@ class TrayMenuTests(unittest.TestCase):
         items = tray.menu_items()
         self.assertEqual([item[1] for item in items], ["已接入 · 中转正常", None,
             "记录请求：1,234 个", "触发保护：12 次", "平均上下文窗口：234,567 Token", None,
-            "打开主窗口", "重启服务", None, "退出程序"])
-        self.assertEqual([identity for identity, text, flags in items if not flags], [1, 3, 2])
+            "重启服务", None, "退出程序"])
+        self.assertEqual([identity for identity, text, flags in items if not flags], [3, 2])
         self.assertTrue(all(flags == 0x3 for identity, text, flags in items if identity >= 100))
 
     def test_language_connection_and_missing_values_are_independent_of_the_average(self):
@@ -241,7 +241,7 @@ class TrayMenuTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows popup menu integration")
     def test_native_menu_strings_update_through_the_window_message_queue(self):
         opened, exited = Mock(), Mock()
-        tray = NativeTray(opened, exited).start()
+        tray = NativeTray(opened, exited, restart_service=Mock()).start()
         self.addCleanup(tray.stop)
         user = tray.user
         user.GetMenuStringW.argtypes = [ctypes.wintypes.HMENU, ctypes.wintypes.UINT,
@@ -266,8 +266,9 @@ class TrayMenuTests(unittest.TestCase):
             self.assertEqual(text(101), "记录请求：1,234 个")
             self.assertEqual(text(103), "平均上下文窗口：234,567 Token")
             self.assertEqual(user.GetMenuState(menu, 101, 0) & 3, 3)
-            self.assertEqual(user.GetMenuState(menu, 1, 0) & 3, 0)
-            self.assertEqual(text(1), "打开主窗口")
+            self.assertEqual(text(1), "")
+            self.assertEqual(user.GetMenuState(menu, 3, 0) & 3, 0)
+            self.assertEqual(text(3), "重启服务")
             self.assertEqual(text(2), "退出程序")
             opened.assert_not_called()
             exited.assert_not_called()

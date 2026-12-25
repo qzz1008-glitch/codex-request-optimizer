@@ -23,6 +23,18 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     await page.goto('http://tray.test/tray.html');
     const section=page.locator('#tray-sessions'),rows=section.locator('.session-row');
     assert.equal(await section.isVisible(),false);
+    assert.deepEqual(await page.locator('.tray-panel button').evaluateAll(nodes=>nodes.map(n=>n.id)),['tray-restart','tray-exit']);
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'tray-exit');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'tray-restart');
+    await page.evaluate(()=>{
+      window.actions=[];
+      window.pywebview={api:{restart_service:async()=>actions.push('restart'),exit_app:async()=>actions.push('exit')}};
+    });
+    await page.locator('#tray-restart').click();
+    await page.locator('#tray-exit').click();
+    assert.deepEqual(await page.evaluate(()=>actions),['restart','exit']);
     await page.evaluate(()=>{
       const now=Date.now()/1000;
       window.clock=now;

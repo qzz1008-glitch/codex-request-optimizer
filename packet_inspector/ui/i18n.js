@@ -702,7 +702,6 @@ const uiI18n = (() => {
     "平均上下文窗口":"Avg. context window",
     "个":"requests",
     "次":"times",
-    "打开主窗口":"Open main window",
     "无法完成操作，请稍后重试。":"Unable to complete the action. Please try again.",
     "窗口操作":"Window controls",
     "开发版":"Dev",

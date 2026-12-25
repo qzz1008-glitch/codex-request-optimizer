@@ -82,8 +82,8 @@ class TrayActivationTests(unittest.TestCase):
         thread.assert_called_once_with(target=self.tray._launch_panel, daemon=True)
         self.tray.open_window.assert_not_called()
 
-    def test_native_open_exit_and_restart_actions_all_use_the_foreground_dispatch(self):
-        for selection, callback in ((1, self.tray.open_window), (2, self.tray.exit_app), (3, self.tray.restart_service)):
+    def test_native_exit_and_restart_actions_use_the_foreground_dispatch(self):
+        for selection, callback in ((2, self.tray.exit_app), (3, self.tray.restart_service)):
             with self.subTest(selection=selection), patch.object(self.tray, "_invoke_window_action", create=True) as invoke:
                 self.tray.user.TrackPopupMenu.return_value = selection
                 self.tray._show_native_menu()

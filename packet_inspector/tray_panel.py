@@ -125,9 +125,6 @@ class PanelAPI:
     def dismiss(self):
         self._panel.dismiss()
 
-    def open_main(self):
-        return self._panel.open_main()
-
     def exit_app(self):
         return self._panel.exit_app()
 
@@ -368,11 +365,6 @@ class TrayPanel:
             if self.window and not self._closed.is_set():
                 self.window.hide()
                 self._notify()
-
-    def open_main(self):
-        self.dismiss()
-        self.show_main()
-        return {"ok": True}
 
     def exit_app(self):
         from .exit_flow import request_exit

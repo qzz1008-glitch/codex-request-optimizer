@@ -147,7 +147,6 @@ class NativeTray:
         english = status.get("language") == "en"
         return [(100, header, 0x3), (0, None, 0x800),
                 (101, recorded, 0x3), (102, protected, 0x3), (103, context, 0x3), (0, None, 0x800),
-                (1, "Open main window" if english else "打开主窗口", 0),
                 (3, "Restart service" if english else "重启服务", 0 if self.restart_service else 0x3), (0, None, 0x800),
                 (2, "Exit" if english else "退出程序", 0)]
 
@@ -259,7 +258,7 @@ class NativeTray:
             self._menu_open, self._menu, self._menu_text = False, None, {}
             user.DestroyMenu(menu)
         user.PostMessageW(hwnd, 0, 0, 0)
-        callback = {1: self.open_window, 2: self.exit_app, 3: self.restart_service}.get(selection)
+        callback = {2: self.exit_app, 3: self.restart_service}.get(selection)
         if callback is not None:
             self._invoke_window_action(callback)
 

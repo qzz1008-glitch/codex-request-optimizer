@@ -1,7 +1,8 @@
 "use strict";
 (() => {
   let visible=false,timer=null,controller=null,sequence=0,busy=false,stateSync=0;
-  const buttons=[document.getElementById("tray-open"),document.getElementById("tray-restart"),document.getElementById("tray-exit")];
+  const restart=document.getElementById("tray-restart"),exit=document.getElementById("tray-exit");
+  const buttons=[restart,exit];
   const sessions=document.getElementById("tray-sessions"),list=document.getElementById("tray-session-list");
   let snapshot=null,snapshotAt=0,sizes=new Map();
   list.addEventListener("transitionrun",animateSessionMeter);
@@ -120,12 +121,14 @@
     catch(_) {setText(error,t("无法完成操作，请稍后重试。"));error.dataset.hintOverflow="";error.hidden=false;}
     finally {busy=false;for(const button of buttons)button.disabled=false;}
   }
-  buttons[0].addEventListener("click",()=>action("open_main"));buttons[1].addEventListener("click",()=>action("restart_service"));buttons[2].addEventListener("click",()=>action("exit_app"));
+  restart.addEventListener("click",()=>action("restart_service"));
+  exit.addEventListener("click",()=>action("exit_app"));
   document.addEventListener("keydown",event=>{
     if(event.key==="Escape"&&hostOptions().dismiss_escape){event.preventDefault();api()?.dismiss();}
     if(event.key==="ArrowDown"||event.key==="ArrowUp"){
       event.preventDefault();const current=buttons.indexOf(document.activeElement),delta=event.key==="ArrowDown"?1:-1;
-      buttons[(current+delta+buttons.length)%buttons.length].focus();
+      const next=current<0?(delta>0?0:buttons.length-1):(current+delta+buttons.length)%buttons.length;
+      buttons[next].focus();
     }
   });
   document.addEventListener("contextmenu",event=>event.preventDefault());

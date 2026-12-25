@@ -61,7 +61,7 @@ async function checkActionFocus(page,tray){
   await dialog.waitFor({state:'hidden'});
   await checkFocus(gear,false);
   const idle=await styles(tray,'#tray-restart');
-  await tray.locator('#tray-open').press('ArrowDown');
+  await tray.locator('#tray-exit').press('ArrowDown');
   await checkFocus(tray.locator('#tray-restart'));
   assert.deepEqual(await styles(tray,'#tray-restart'),idle,'Keyboard focus leaves tray button colors unchanged');
 }

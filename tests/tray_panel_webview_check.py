@@ -151,7 +151,7 @@ def run():
                 style = evaluate("({background:getComputedStyle(document.body).backgroundColor,"
                                  "width:document.body.getBoundingClientRect().width,"
                                  "overflow:document.body.scrollWidth>document.body.getBoundingClientRect().width,buttons:document.querySelectorAll('.tray-panel button').length})")
-                assert style == {"background": "rgb(255, 255, 255)", "width": expected_width, "overflow": False, "buttons": 3}, style
+                assert style == {"background": "rgb(255, 255, 255)", "width": expected_width, "overflow": False, "buttons": 2}, style
                 height = panel._size[1]
                 evaluate("const error=document.getElementById('tray-error');error.textContent='Test message';error.hidden=false;window.trayPanel.render({});true")
                 result["stage"] = "inline error without resize"
@@ -176,7 +176,7 @@ def run():
                 assert backend.started.wait(3), "status request did not start"
                 assert evaluate("document.querySelector('[data-stat=recorded_requests]').textContent") == "—"
                 evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown'}));true")
-                assert evaluate("document.activeElement.id") == "tray-open", "menu was not interactive during slow statistics"
+                assert evaluate("document.activeElement.id") == "tray-restart", "menu was not interactive during slow statistics"
                 backend.release.set()
                 wait_until(lambda: evaluate("document.querySelector('[data-stat=recorded_requests]').textContent==='5,000'"))
                 assert evaluate("document.querySelector('[data-stat=average_compact_input_tokens]').textContent") == "254,081"
@@ -184,7 +184,7 @@ def run():
                 assert " – " in evaluate("document.getElementById('tray-record-range').textContent")
                 backend.snapshot = {**backend.snapshot, "language": "en", "recorded_requests": 5001}
                 wait_until(lambda: evaluate("document.documentElement.lang==='en'&&document.querySelector('[data-stat=recorded_requests]').textContent==='5,001'"))
-                assert evaluate("document.getElementById('tray-open').textContent.trim()") == "Open main window"
+                assert evaluate("document.getElementById('tray-restart').textContent.trim()") == "Restart service"
                 assert not evaluate("document.body.scrollWidth>document.body.getBoundingClientRect().width"), "English menu overflows"
                 assert set(backend.requests)=={"/api/tray-status", "/api/session-summaries?view=tray"}
                 complete=dict(backend.snapshot)
@@ -228,15 +228,13 @@ def run():
                 panel.window.destroy()  # Alt+F4 closes a form through the same cancellable event.
                 wait_until(lambda: not panel.panel_state()["visible"])
                 assert not panel._closed.is_set(), "Alt+F4 permanently destroyed the reusable panel"
-                evaluate("document.getElementById('tray-open').click();true")
-                wait_until(lambda: len(actions) == 1)
                 evaluate("document.getElementById('tray-exit').click();true")
-                wait_until(lambda: len(actions) == 2 and (root / REQUEST_FILE).is_file())
+                wait_until(lambda: actions == ["main"] and (root / REQUEST_FILE).is_file())
                 assert set(backend.requests)=={"/api/tray-status", "/api/session-summaries?view=tray"}, "tray queried unrelated endpoints"
                 result.update(passed=True, checks=["tool window at first show", "hidden startup warmup", f"{expected_width}px layout", "content sizing", "Chinese/English", "responsive before statistics", "record scope",
                                                   "updated record scope", "empty store resets scope",
                                                   "visible polling", "hidden idle", "independent hot reload", "failed restart feedback",
-                                                  "restart desktop confirmation handoff", "Alt+F4 dismissal", "Open/Exit bridge"])
+                                                  "restart desktop confirmation handoff", "Alt+F4 dismissal", "Exit bridge"])
                 result.pop("stage", None)
             except Exception as exc:
                 result.update(passed=False, error=f"{type(exc).__name__}: {exc}")

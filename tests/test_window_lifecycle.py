@@ -103,7 +103,7 @@ class WindowLifecycleTests(unittest.TestCase):
         self.assertEqual([call[0] for call in calls.mock_calls], ["show", "restore", "activate"])
         self.assertFalse(self.lifecycle.hidden.is_set())
 
-    def test_custom_menu_open_exit_and_restart_all_activate_the_same_main_window(self):
+    def test_custom_menu_exit_and_restart_activate_the_same_main_window(self):
         panel = TrayPanel(Mock(), "http://127.0.0.1/", ".", self.lifecycle.show)
 
         def confirm_in_main_window(_folder, show):
@@ -112,7 +112,7 @@ class WindowLifecycleTests(unittest.TestCase):
 
         with patch("packet_inspector.exit_flow.request_exit", side_effect=confirm_in_main_window), \
                 patch("packet_inspector.service_restart.restart_from_tray", side_effect=confirm_in_main_window):
-            for action in (panel.open_main, panel.exit_app, panel.restart_service):
+            for action in (panel.exit_app, panel.restart_service):
                 with self.subTest(action=action.__name__):
                     self.window.native.Activate.reset_mock()
                     self.assertEqual(action(), {"ok": True})
