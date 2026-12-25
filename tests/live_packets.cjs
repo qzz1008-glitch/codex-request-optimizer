@@ -490,9 +490,9 @@ async function checkSessionMeters(page){
     check(Math.abs(parseFloat(getComputedStyle(bar,'::before').width)-rect.width*.8)<1,'Size bar follows budget');
     // Preparation and compression can span multiple refreshes before a measurement arrives.
     sessionSummaries[0].latest_packet={id:'next',created:Date.now()/1000};
-    for(const [wireBytes,shown,ratio] of [[null,'80.0',.8],[undefined,'80.0',.8],[72917,'72.9',.72917],
-      [null,'72.9',.72917],[84040,'84.0',.8404],[84076,'84.1',.84076],[73050,compact(73050).split(' ')[0],.7305],
-      [0,'0.0',0],[null,'0.0',0],[80000,'80.0',.8]]){
+    for(const [wireBytes,shown,ratio] of [[null,'80',.8],[undefined,'80',.8],[72917,'72.9',.72917],
+      [null,'72.9',.72917],[84040,'84',.8404],[84076,'84.1',.84076],[73050,'73',.7305],
+      [0,'0',0],[null,'0',0],[80000,'80',.8]]){
       sessionSummaries[0].latest_packet.wire_bytes=wireBytes;
       renderSessions();
       check(meter('regular','size')===bar,'Update the existing meter in place');
@@ -500,12 +500,12 @@ async function checkSessionMeters(page){
       check(getComputedStyle(bar,'::before').backgroundImage==='none'&&
         getComputedStyle(meter('regular','token').querySelector('.session-ring-light')).display==='none',
         'Reduced motion must not leave a stationary highlight');
-      check(hint('missing').includes('— / 100.0 kB'),'Never borrow a measurement from another session');
+      check(hint('missing').includes('— / 100 kB'),'Never borrow a measurement from another session');
       const width=parseFloat(getComputedStyle(bar,'::before').width);
-      check(hint('regular').includes(shown+' / 100.0 kB')&&Math.abs(width-rect.width*ratio)<.1,
+      check(hint('regular').includes(shown+' kB / 100 kB')&&Math.abs(width-rect.width*ratio)<.1,
         'Rendered fill must match the latest request size in the tooltip: '+shown);
     }
-    check(hint('other-model').includes('120.0 / 100.0 kB'),'Keep the actual size in decimal kB when over budget');
+    check(hint('other-model').includes('120 kB / 100 kB'),'Keep the actual size in decimal kB when over budget');
     check(meter('other-model','size').classList.contains('over-limit'),'Distinguish over-budget requests');
     for(const key of ['token','size']){
       check(fill('zero',key)===0&&fill('missing',key)===null&&hint('missing').includes('—'),'Distinguish unknown and zero');
@@ -578,11 +578,10 @@ async function checkSessionMeters(page){
     return {
       rows:[...table.rows].map(row=>[...row.cells].map(c=>c.textContent)),
       aligned:[1,2,3].every(i=>Math.abs(textBounds(token.cells[i]).right-textBounds(size.cells[i]).right)<1),
-      compact:textBounds(token.cells[3]).left-textBounds(token.cells[2]).right<=6,
-      unitGap:Math.round(textBounds(size.cells[4]).left-textBounds(size.cells[3]).right)
+      compact:[token,size].every(row=>textBounds(row.cells[3]).left-textBounds(row.cells[2]).right<=12)
     };
   });
-  assert.deepEqual(result,{rows:[['Token','125,000','/','1,000,000'],['请求','80.5','/','1,000.0','kB']],aligned:true,compact:true,unitGap:4});
+  assert.deepEqual(result,{rows:[['Token','125,000','/','1,000,000'],['请求','80.5 kB','/','1,000 kB']],aligned:true,compact:true});
   await page.keyboard.press('Escape');
   for(const edge of [{top:'0',bottom:'auto'},{top:'auto',bottom:'16px'}]){
     await page.mouse.move(600,400);
@@ -648,7 +647,7 @@ async function checkSessionMeterMotion(page){
     row.latest_packet={id:'preparing',created:Date.now()/1000,wire_bytes:null};
     renderSessions();
     check(transition(bar)===rising[1]&&advance(bar)===lights[1]&&sweep(bar)===barSweep,'A pending size must not clear or restart an in-progress change');
-    check(row.latest_packet.wire_bytes===null&&meters.dataset.hint.includes('740.0 / 1,000.0 kB'),'Only the display keeps the last reading');
+    check(row.latest_packet.wire_bytes===null&&meters.dataset.hint.includes('740 kB / 1,000 kB'),'Only the display keeps the last reading');
     [...rising,...lights].forEach(a=>a.finish());
     check(fill(ring)===65&&fill(bar)===74,'Both fills reach the higher readings');
     const sweepAt=phase=>{
@@ -672,7 +671,7 @@ async function checkSessionMeterMotion(page){
     check(fill(ring)===8&&fill(bar)===5,'Both fills shrink after compaction');
     row.latest_packet={id:'failed',created:Date.now()/1000,wire_bytes:null,in_flight:false};
     renderSessions();
-    check(meters.dataset.hint.includes('— / 1,000.0 kB'),'A finished request with no measurement must not reuse an earlier size');
+    check(meters.dataset.hint.includes('— / 1,000 kB'),'A finished request with no measurement must not reuse an earlier size');
     state.status.packet_size_protection_enabled=false;renderSessions();
     check(!meters.querySelector('.session-size')&&sweep(ring)===ringSweep,'Activity works with just the token ring');
     row.latest_packet.created=100;

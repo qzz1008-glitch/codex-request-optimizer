@@ -1409,7 +1409,7 @@ function sessionUsageBar(kind,value,limit,estimated=false) {
   if(tokens)bar.append(sessionTokenRing());
   const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
   // Round like compact() before grouping the digits, including at half steps.
-  const format=n=>tokens?nf.format(n):kilobyteFormat.format((n/1000).toFixed(1));
+  const format=n=>nf.format(tokens?n:(n/1000).toFixed(1));
   const current=known?(tokens&&estimated?"≈":"")+format(value):"—";
   const maximum=hasLimit?format(limit):"—";
   if(known&&hasLimit) {
@@ -1443,6 +1443,9 @@ $("session-list").addEventListener("transitionrun",event=>{
   advance.startTime=fill.startTime;
   sweep.startTime=fill.startTime+total-sweep.effect.getTiming().duration;
 });
+function sessionMeterSuffix(value,unit) {
+  return unit&&value!=="—"?" "+unit:"";
+}
 function sessionMeterHint(node) {
   if(!node.classList.contains("session-meters"))return;
   const element=el("div","session-meter-layout"),table=el("table","session-meter-hint");
@@ -1452,11 +1455,15 @@ function sessionMeterHint(node) {
   const meters=Array.from(node.children,bar=>{
     const {label,current,maximum,unit}=bar.dataset;
     const row=table.insertRow();
+    function addValue(value) {
+      const cell=row.insertCell(),suffix=sessionMeterSuffix(value,unit);
+      cell.textContent=value;
+      if(suffix)cell.append(el("span","",suffix));
+    }
     row.append(el("th","",label));
-    row.insertCell().textContent=current;
+    addValue(current);
     row.insertCell().textContent="/";
-    row.insertCell().textContent=maximum;
-    if(unit)row.insertCell().textContent=unit;
+    addValue(maximum);
     const rect=bar.getBoundingClientRect();
     const anchorX=rect.left+(bar.classList.contains("session-size")?5:rect.width/2);
     return {row,bar,anchorX};
@@ -1544,7 +1551,7 @@ function renderSessions() {
       meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(tokens?.model),tokens?.estimated));
       if(protection)meters.append(sessionUsageBar("size",sessionMeterSizes.get(id),budget));
       meters.dataset.hint=Array.from(meters.children,({dataset:{label,current,maximum,unit}})=>
-        [label,current,"/",maximum,unit].filter(Boolean).join(" ")).join("\n");
+        label+" "+[current,maximum].map(value=>value+sessionMeterSuffix(value,unit)).join(" / ")).join("\n");
       item.setAttribute("aria-description",meters.dataset.hint);
       meta.append(meters);
       if(origin)meta.append(el("span","session-origin has-address",origin));
