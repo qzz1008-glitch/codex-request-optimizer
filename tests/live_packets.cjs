@@ -176,6 +176,9 @@ async function checkPacketProgress(page) {
       colors:new Set([...bar.children].map(part=>getComputedStyle(part).backgroundColor)).size};
   });
   assert.deepEqual(timing,{label:'耗时',text:'20 秒',fit:true,segments:[5,5,40,5,10,35],colors:6});
+  const hintCursors=await details.locator('.request-duration-bar > span,.protection-status').evaluateAll(
+    nodes=>[...new Set(nodes.map(node=>getComputedStyle(node).cursor))]);
+  assert.deepEqual(hintCursors,['default'],'Time and protection hints keep the standard arrow');
   await durationBar.hover();
   const breakdown=page.locator('.hover-hint .request-duration-hint');
   await breakdown.waitFor({state:'visible'});
