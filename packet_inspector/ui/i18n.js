@@ -990,7 +990,7 @@ const uiI18n = (() => {
     "查看 {version} 的更新内容":"View release notes for {version}",
     "可检查 GitHub 上的最新版本。":"Check GitHub for the latest release.",
     "正在检查更新":"Checking for updates",
-    "已是最新版本。":"You are up to date.",
+    "已是最新版本":"You are up to date",
     "发现新版本，可以升级。":"A new version is available.",
     "正在下载并校验":"Downloading",
     "正在下载 {percent}%":"Download {percent}%",

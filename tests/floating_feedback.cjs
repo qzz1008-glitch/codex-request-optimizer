@@ -338,7 +338,7 @@ async function run(){
     }),'The latest version can scroll into view on a narrow row');
    }
    if(status==='current'){
-    assert.equal(feedbackText,language==='zh'?'已是最新版本。':'You are up to date.');
+    assert.equal(feedbackText,language==='zh'?'已是最新版本':'You are up to date');
     const {scrollWidth,clientWidth}=await feedback.evaluate(node=>({scrollWidth:node.scrollWidth,clientWidth:node.clientWidth}));
     assert.equal(scrollWidth,clientWidth,`The ${language} up-to-date message fits at ${width}px`);
    }
@@ -589,7 +589,7 @@ async function run(){
    await loadUpdates();
   });
   assert(await feedback.isVisible(),'a manual up-to-date result is visible after polling');
-  assert.equal((await feedback.textContent()).trim(),language==='zh'?'已是最新版本。':'You are up to date.');
+  assert.equal((await feedback.textContent()).trim(),language==='zh'?'已是最新版本':'You are up to date');
   assert.equal(await checkButton.isDisabled(),false);
   assert.equal(await installButton.isVisible(),false);cases++;
   const confirmationTimer=await page.evaluate(()=>manualUpdateCheck.timer);
