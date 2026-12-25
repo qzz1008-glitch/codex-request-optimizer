@@ -365,7 +365,15 @@ button.session-item{
 .workspace[data-view="trends"] [data-trend-outside] .session-item{--muted:var(--ink-outside,#626c78);color:var(--muted)}
 .workspace[data-view="trends"] [data-trend-emphasis] .session-row:not([data-trend-highlight],[data-trend-outside]) .session-item{opacity:.55}
 .session-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-width:0}
-.session-heading+.session-id{margin-block-start:2px}
+.session-heading+.session-id{
+  margin-block-start:2px;overflow:hidden;interpolate-size:allow-keywords;
+  transition:block-size var(--workspace-switch-time) var(--workspace-switch-easing),margin-block-start var(--workspace-switch-time) var(--workspace-switch-easing),opacity .16s,visibility 0s
+}
+.workspace[data-view="trends"] .session-heading+.session-id{
+  block-size:0;margin-block-start:0;opacity:0;visibility:hidden;
+  transition-delay:0s,0s,0s,var(--workspace-switch-time)
+}
+.workspace[data-view="trends"] .session-row:not(.session-row-id-only) :is([data-session-copy="id"],[data-session-copy="id"]+.session-copy-feedback){display:none}
 /* Let selection start in the left inset of each text row. */
 .session-heading,.session-id,.session-meta{padding-left:var(--session-left-inset)}
 .session-row:has(.session-copy) .session-heading{padding-right:24px}
@@ -576,9 +584,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-title{font-size:13px;font-weight:600;line-height:1.35}
 .session-title-tooltip{position:fixed;z-index:20;inset:auto;margin:0;width:max-content;max-width:min(440px,calc(100% - 16px));max-height:calc(100dvh - 16px);overflow:auto;padding:8px 11px;white-space:pre-wrap}
 .session-id{min-width:0;overflow-wrap:anywhere;font:calc(11rem / 14)/1.35 Consolas,"Cascadia Mono",monospace;color:var(--muted)}
-.session-meta{display:grid;grid-template-columns:minmax(90px,1.2fr) minmax(0,1fr) max-content;align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.35em;margin-block-start:2px;overflow:hidden;transition:block-size var(--workspace-switch-time) var(--workspace-switch-easing),margin-block-start var(--workspace-switch-time) var(--workspace-switch-easing),opacity .16s,visibility 0s}
-.workspace[data-view="trends"] .session-meta{block-size:0;margin-block-start:0;opacity:0;visibility:hidden;transition-delay:0s,0s,0s,var(--workspace-switch-time)}
-@container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-meta,.session-meter{transition:none}}
+.session-meta{display:grid;grid-template-columns:minmax(90px,1.2fr) minmax(0,1fr) max-content;align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.35em;margin-block-start:2px;overflow:hidden}
+@container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-heading+.session-id,.session-meter{transition:none}}
 @property --session-fill{syntax:"<number>";inherits:true;initial-value:0}
 @property --session-sweep{syntax:"<number>";inherits:true;initial-value:0}
 @keyframes session-sweep{from{--session-sweep:0}to{--session-sweep:1}}

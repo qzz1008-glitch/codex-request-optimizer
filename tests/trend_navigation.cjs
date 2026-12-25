@@ -83,6 +83,11 @@ async function run(){
    await page.click('#view-trends');
    await checkTrendLayout();
    const session=page.locator('#session-list .session-row[data-session="thread:thread-a"]');
+   await session.locator('.session-id').waitFor({state:'hidden'});
+   assert(await session.locator('[data-session-copy="id"]').isHidden());
+   assert(await session.locator('.session-heading').isVisible());
+   assert(await session.locator('.session-meta .session-meters').isVisible());
+   assert(await session.locator('.session-updated').isVisible());
    const prior=await page.evaluate(()=>[state.filters.thread,state.selected,fixture.queries.length]);
    const selection='#session-list :is(.session-item.selected,[aria-current],.session-connections)';
    assert.equal(await page.locator(selection).count(),0,'The record selection stays out of trends');
@@ -124,6 +129,7 @@ async function run(){
    })),{filter:mechanism,hovered:key==='size'?['size']:['size','token'],curves:true,guide:true,callouts:true});
    await page.mouse.click(x,y);
    await page.waitForFunction(n=>workspaceView==='records'&&state.detail?.id===fixture.rows[n].id&&!state.listController,n);
+   await session.locator('.session-id').waitFor({state:'visible'});
    assert.deepEqual(await footer.allTextContents(),recordsFooter);
    assert.deepEqual(await page.evaluate(()=>{
      const list=$('packet-list').getBoundingClientRect(),row=$('packet-rows').querySelector('tr.selected'),r=row.getBoundingClientRect();
@@ -149,6 +155,12 @@ async function run(){
  assert.equal(await page.evaluate(()=>state.packets.at(-1).id===state.selected&&state.packets[0].id===fixture.rows[179].id),true);
  assert.deepEqual(await page.evaluate(()=>fixture.opened),['test-180','test-22']);
  assert.equal(await page.evaluate(()=>fixture.summaryCalls),1);
+ await page.click('#view-trends');
+ await checkTrendLayout();
+ await page.fill('#session-search','THREAD-A');
+ assert.deepEqual(await page.locator('#session-list .session-title').allTextContents(),['A'],'Search still matches a hidden session ID');
+ await page.fill('#session-search','');
+ assert.equal(await page.locator('#session-list .session-row').count(),2);
  await page.setViewportSize({width:1200,height:720});
  await page.evaluate(()=>{
    uiI18n.setLanguage('en',{persist:false});
