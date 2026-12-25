@@ -41,6 +41,7 @@ async function run(browser) {
   const chatMode=page.locator('label[for="request-body-chat-mode"]');
   const dataMode=page.locator('label[for="request-body-json-mode"]'),json=page.locator("#json-tree");
   const settled=()=>page.waitForFunction(()=>!$("request-body-pages").slide);
+  const laidOut=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   async function checkOverlay(button) {
     const {withArrow,withoutArrow,edge,dy,message}=await button.evaluate(node=>{
       const header=node.parentElement;
@@ -71,23 +72,25 @@ async function run(browser) {
     await line.hover();
     assert.equal(await line.locator(".request-chat-jump").count(),0,"No separate return arrow on "+line);
   }
-  async function checkSelectedBlock(item) {
-    const block=await item.evaluate(node=>{
+  async function checkSelectedBlock(item,field="") {
+    await laidOut();
+    const block=await item.evaluate((node,field)=>{
       const rect=node.getBoundingClientRect(),header=node.firstElementChild.getBoundingClientRect();
       const overlay=node.querySelector(":scope > summary > .json-block-overlay");
       const bounds=overlay.getBoundingClientRect(),arrow=overlay.querySelector("button").getBoundingClientRect();
+      const line=field?node.querySelector(`[data-json-path="${node.dataset.jsonPath}/${field}"]`).jsonLine.getBoundingClientRect():header;
       return {
         selected:node.matches(".json-focused"),nested:node.querySelectorAll(".json-focused").length,
         background:getComputedStyle(node).backgroundColor,rail:getComputedStyle(overlay,"::before").width,
         height:rect.height,header:header.height,top:bounds.top-rect.top,bottom:bounds.bottom-rect.bottom,
-        center:arrow.top+arrow.height/2-rect.top-rect.height/2
+        center:arrow.top+arrow.height/2-line.top-line.height/2
       };
-    });
+    },field);
     assert(block.selected&&block.nested===0,"Only the containing JSON item should be highlighted");
     assert.notEqual(block.background,"rgba(0, 0, 0, 0)");
     assert.equal(block.rail,"2px");
     assert(Math.abs(block.top)<1&&Math.abs(block.bottom)<1,"The rail spans the entire block");
-    assert(Math.abs(block.center)<1,"The return arrow centers on the block, offset "+block.center);
+    assert(Math.abs(block.center)<1,"The return arrow follows "+(field||"the folded summary")+", offset "+block.center);
     return block;
   }
   async function returnToChat(line) {
@@ -143,17 +146,17 @@ async function run(browser) {
   await noReturn(entry.locator(":scope > .json-closing"));
   assert.equal(await entry.locator(".request-chat-jump").count(),1,"One jump for the entire message");
   await page.waitForFunction(()=>getComputedStyle(document.querySelector(".json-focused .request-chat-jump")).opacity==="1");
-  const expanded=await checkSelectedBlock(entry);
+  const expanded=await checkSelectedBlock(entry,"content");
   assert(expanded.height>expanded.header);
   await content.locator("summary").click();
   await noReturn(content.locator('[data-json-path="/input/117/content/0"]'));
-  assert((await checkSelectedBlock(entry)).height>expanded.height,"The highlight grows with nested fields");
+  assert((await checkSelectedBlock(entry,"content/0")).height>expanded.height,"The highlight grows with nested fields");
   const summary=entry.locator(":scope > summary");
   await summary.click();
   const folded=await checkSelectedBlock(entry);
   assert.equal(folded.height,folded.header,"Folding reduces the highlight to a single line");
   await summary.press("Enter");
-  assert((await checkSelectedBlock(entry)).height>expanded.height);
+  assert((await checkSelectedBlock(entry,"content/0")).height>expanded.height);
   await chatMode.click();
   await settled();
   assert.deepEqual(await page.evaluate(()=>directions),[
@@ -169,6 +172,7 @@ async function run(browser) {
   assert.equal(await query.inputValue(),"/input/118");
   assert.equal(await tool.evaluate(node=>node.open),false,"Jump must not also toggle the disclosure");
   await settled();
+  await checkSelectedBlock(json.locator('[data-json-path="/input/118"]'),"arguments");
   await query.fill("");
   await page.waitForFunction(()=>$("json-tree").scrollTop===0);
   await returnToChat(json.locator('[data-json-path="/input/118"]>summary'));
@@ -186,7 +190,7 @@ async function run(browser) {
 
   await settled();
   const nested=json.locator('[data-json-path="/input/121/output"]');
-  await checkSelectedBlock(json.locator('[data-json-path="/input/121"]'));
+  await checkSelectedBlock(json.locator('[data-json-path="/input/121"]'),"output");
   assert.equal(await json.locator(".json-root>.json-line").first().evaluate(line=>getComputedStyle(line).paddingLeft),
     "16px","The root keeps its original inset without an extra arrow column");
   const keyBefore=await nested.locator(".json-key").boundingBox();
@@ -330,8 +334,54 @@ async function run(browser) {
   await left.click();
   await settled();
   assert(await user.evaluate(node=>node===document.activeElement));
+
+  // A single message can span several screens in either view. Keep the pointer still
+  // while scrolling from the visible start, through the middle, to the visible end.
+  await page.evaluate(async()=>{
+    state.selected=5;state.detail={id:5};
+    const short={role:"assistant",content:"short"};
+    input.splice(0,input.length,...Array(12).fill(short),{role:"user",content:[
+      {type:"input_text",text:"<environment_context>hidden</environment_context>"},
+      {type:"input_text",text:"visible text\n".repeat(100)}
+    ],metadata:Array.from({length:90},(_,i)=>i)},...Array(12).fill(short));
+    await loadTree("");
+  });
+  async function checkVisibleCenter(root,block,arrow) {
+    const bounds=await root.boundingBox(),height=await root.evaluate(node=>node.clientHeight);
+    const size=(await block.boundingBox()).height;
+    assert(size>height*2);
+    for(const y of [height*.2,-height*.5,height*.8-size]) {
+      await block.evaluate((node,y)=>{
+        const scroll=node.closest(".json-content");
+        scroll.scrollTop+=node.getBoundingClientRect().top-scroll.getBoundingClientRect().top-y;
+      },y);
+      if(y>0)await page.mouse.move(bounds.x+bounds.width/2,bounds.y+height/2);
+      await laidOut();
+      const rect=await block.boundingBox(),btn=await arrow.boundingBox();
+      const center=(Math.max(bounds.y,rect.y)+Math.min(bounds.y+height,rect.y+rect.height))/2;
+      assert(Math.abs(btn.y+btn.height/2-center)<1,"The arrow follows the visible middle at "+y);
+      assert(await arrow.evaluate(node=>{
+        const r=node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+      }),"The floating arrow stays clickable");
+    }
+  }
+  const bubble=user.locator(".request-message-text");
+  await checkVisibleCenter(chat,bubble,user.locator("button"));
+  await user.locator("button").click();
+  await settled();
+  const long=json.locator('[data-json-path="/input/12"]');
+  await long.locator('[data-json-path="/input/12/content"]>summary').click();
+  await long.locator('[data-json-path="/input/12/content/1"]>summary').click();
+  await checkSelectedBlock(long,"content/1/text");
+  await long.locator('[data-json-path="/input/12/metadata"]>summary').click();
+  const backToMessage=long.locator(".request-chat-jump");
+  await checkVisibleCenter(json,long,backToMessage);
+  await backToMessage.click();
+  await settled();
+  assert(await user.evaluate(node=>node===document.activeElement));
   assert.deepEqual(errors,[]);
-  console.log("Request navigation: two-way slides, exact destinations, search, rapid reversal, keyboard and reduced motion passed.");
+  console.log("Request navigation: visible centers, field anchors, two-way slides, search, rapid reversal, keyboard and reduced motion passed.");
 }
 (async()=>{
   const browser=await chromium.launch({executablePath,headless:true});

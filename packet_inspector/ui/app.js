@@ -4201,7 +4201,7 @@ function requestTextMessages(body,sourceSizes) {
     }
     const toolLabel=requestToolLabels[callType];
     const name=typeof item.name==="string"&&item.name?item.name:toolLabel?t(toolLabel):"";
-    const key=["arguments","input","action","queries","revised_prompt"].find(name=>item[name]!=null);
+    const key=requestToolInputKey(item);
     const payload=key?item[key]:undefined;
     const text=requestToolDetailText(payload);
     const parts=text?[{label:requestEntryLabel({label:t("调用输入"),name}),path:path+"/"+key,text}]:[];
@@ -4215,6 +4215,9 @@ const requestToolLabels=Object.freeze({
   function_call:"",custom_tool_call:"",tool_search_call:"工具搜索",web_search_call:"网页搜索",
   file_search_call:"文件搜索",computer_call:"电脑操作",local_shell_call:"终端执行",image_generation_call:"图片生成"
 });
+function requestToolInputKey(item) {
+  return ["arguments","input","action","queries","revised_prompt"].find(name=>item[name]!=null);
+}
 function requestContentText(content,role) {
   // Codex can send workspace context and image markers as standalone user text parts.
   const nativeUserContext=/^(?:# AGENTS\.md instructions[^\r\n]*\s+<INSTRUCTIONS>[\s\S]*<\/INSTRUCTIONS>|<environment_context>[\s\S]*<\/environment_context>|<image(?: name=[^<>\r\n]+)? path="[^"\r\n]+">(?:\s*<\/image>)?|<\/image>)$/u;
@@ -4307,15 +4310,35 @@ function jsonBlockOverlay(node) {
   }
   return node.jsonOverlay;
 }
-function prepareRequestChatJump(event) {
+// Prefer the field actually shown in chat, skipping images and hidden context parts.
+function requestChatFields(item,entry) {
+  const call=entry.kind==="tool-call";
+  const key=call?requestToolInputKey(item)??(item.name?"name":"type"):
+    entry.role?"content":item.output!=null?"output":"tools";
+  const value=item[key];
+  if(Array.isArray(value)) {
+    const index=value.findIndex(part=>{
+      const text=requestContentText([part],entry.role);
+      // The execution header can be a separate part, displayed as status rather than output.
+      if(entry.execution?.body&&requestExecResult(text)?.body==="")return false;
+      return Boolean(text);
+    });
+    if(index>=0)return [key,index,value[index].type==="refusal"?"refusal":"text"];
+  }
+  if(call&&value?.cmd!=null)return [key,"cmd"];
+  if(call&&value?.command!=null)return [key,"command"];
+  return [key];
+}
+function prepareRequestChatJump(element) {
   const view=requestBodyView;
   if(requestBodyTextMode||!view||view.id!==state.selected)return;
   // Hovering a field or closing bracket belongs to its containing message or tool item.
-  const path=event.target.closest("[data-json-path]")?.dataset.jsonPath;
+  const field=element.closest("[data-json-path]"),path=field?.dataset.jsonPath;
+  if(field?.jsonOverlay?.firstElementChild)return field.jsonOverlay;
   const match=path?.match(/^\/(input|messages)(?:\/(\d+)(?=\/|$)|$)/);
   if(!match||(!match[2]&&typeof view.body[match[1]]!=="string"))return;
   const node=view.nodes.get(match[0]);
-  if(!node||node.jsonOverlay?.firstElementChild)return;
+  if(!node||node.jsonOverlay?.firstElementChild)return node?.jsonOverlay;
   if(!view.chatTargets) {
     // A request can be opened directly in data mode. Reuse the same filtered and paired entries.
     const entries=view.messages??(view.inputEntries=requestTextMessages(view.body,view.sourceSizes));
@@ -4327,7 +4350,68 @@ function prepareRequestChatJump(event) {
     });
   }
   const target=view.chatTargets.get(match[0]);
-  if(target)jsonBlockOverlay(node).append(requestViewJump(target.entry,target));
+  if(!target)return;
+  const overlay=jsonBlockOverlay(node);
+  if(match[2])overlay.fields=requestChatFields(view.body[match[1]][match[2]],target.entry);
+  overlay.append(requestViewJump(target.entry,target));
+  return overlay;
+}
+function positionRequestJump(block,top,bottom) {
+  const button=block.querySelector(".request-view-jump");
+  const box=(block.querySelector(".request-message-text")||block).getBoundingClientRect();
+  const start=Math.max(top,box.top),end=Math.min(bottom,box.bottom);
+  if(end<=start) {button.style.translate="";return;}
+  let center=(start+end)/2;
+  if(block.fields&&box.height<=bottom-top) {
+    // Even hidden details descendants can report a size. Only follow open, loaded levels.
+    let node=block.closest("[data-json-path]");
+    for(const key of block.fields) {
+      if(!node.open)break;
+      const child=requestBodyView?.nodes.get(node.dataset.jsonPath+"/"+key);
+      if(!child)break;
+      node=child;
+    }
+    const line=node.jsonLine.getBoundingClientRect();
+    if(line.top>=top&&line.bottom<=bottom)center=line.top+line.height/2;
+  }
+  const offset=center-box.top-box.height/2;
+  button.style.translate=offset?"0 "+offset+"px":"";
+}
+function trackRequestJumps(root,findBlock) {
+  // Only the hovered and keyboard-focused items can show arrows. Keep work independent of request size.
+  const active=new Set();
+  const resize=new ResizeObserver(update);
+  function update() {
+    if(!active.size)return;
+    const top=root.getBoundingClientRect().top+root.clientTop,bottom=top+root.clientHeight;
+    for(const block of active) {
+      if(block.isConnected)positionRequestJump(block,top,bottom);
+      else {resize.unobserve(block);active.delete(block);}
+    }
+  }
+  function track(event) {
+    const block=findBlock(event.target);
+    if(!block||active.has(block))return;
+    active.add(block);
+    resize.observe(block);
+    update();
+  }
+  function release(event) {
+    for(const block of active) {
+      const owner=block.closest(".request-message,[data-json-path]");
+      if(owner?.contains(event.relatedTarget)||owner?.matches(":hover,:focus-within"))continue;
+      block.querySelector(".request-view-jump").style.translate="";
+      active.delete(block);
+      resize.unobserve(block);
+    }
+  }
+  resize.observe(root);
+  root.addEventListener("pointerover",track);
+  root.addEventListener("focusin",track);
+  root.addEventListener("pointerout",release);
+  root.addEventListener("focusout",release);
+  root.addEventListener("scroll",update,{passive:true});
+  root.addEventListener("toggle",update,true);
 }
 function renderRequestTextEntry(entry) {
   if(entry.role) {
@@ -5600,8 +5684,8 @@ for(const select of document.querySelectorAll("[data-filter]")) select.addEventL
   loadPackets().catch(fail);
 });
 $("tree-query").addEventListener("input",scheduleTreeQuery);
-$("json-tree").addEventListener("pointerover",prepareRequestChatJump);
-$("json-tree").addEventListener("focusin",prepareRequestChatJump);
+trackRequestJumps($("json-tree"),prepareRequestChatJump);
+trackRequestJumps($("request-body-text"),element=>element.closest(".request-message"));
 $("tree-query").addEventListener("compositionend",scheduleTreeQuery);
 $("tree-query").addEventListener("keydown",e=>{if(e.key==="Enter" && !e.isComposing){e.preventDefault();Promise.resolve().then(submitTreeQuery).catch(fail);}});
 $("request-body-modes").addEventListener("change",event=>{
