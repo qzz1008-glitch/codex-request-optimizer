@@ -548,7 +548,8 @@ async function checkSessionMeters(page){
         return label.textContent===meter.dataset.label&&getComputedStyle(path).stroke===color
           &&line.left>frame.left&&line.right<caption.left&&line.top>frame.top+1&&line.bottom<frame.bottom-1
           &&Math.abs(start.x-anchorX)<1&&Math.abs(start.y-(above?frame.bottom-2:frame.top+2))<1
-          &&(i!==meters.length-1||Math.abs(target.left-start.x-18)<2)
+          &&end.x-start.x>6&&end.x-start.x<22
+          &&(i!==meters.length-1||Math.abs(target.left-start.x-(meters.length>1?8:14))<2)
           &&Math.abs(end.x-caption.left+6)<1&&Math.abs(end.y-target.top-target.height/2)<1;
       });
       return {side:popup.dataset.side,placed,connected:connected&&paths.length===meters.length,icons:popup.querySelectorAll('.session-meter').length};

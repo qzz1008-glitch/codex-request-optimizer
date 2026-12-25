@@ -1472,7 +1472,9 @@ function sessionMeterHint(node) {
     return {row,caption,bar,anchorX};
   });
   const left=meters[0].anchorX-12;
-  element.style.paddingLeft=(meters.at(-1).anchorX-left+18)+"px";
+  // The shorter, right-aligned request label leaves extra room for its bend.
+  const labelInset=meters.length>1?8:14;
+  element.style.paddingLeft=(meters.at(-1).anchorX-left+labelInset)+"px";
   function placed(above) {
     // Keep the longer, leftmost guide on the outside when the popup flips.
     if(!above&&meters.length>1)table.tBodies[0].prepend(meters[1].row);
