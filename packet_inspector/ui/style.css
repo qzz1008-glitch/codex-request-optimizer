@@ -762,7 +762,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-duration{
   /* Keep the bar start fixed and let unusually long times use part of the bar's space. */
   display:grid;grid-template-columns:minmax(0,1fr) minmax(8ch,max-content);align-items:center;
-  gap:6px;flex:0 1 calc(150px + 8ch);white-space:nowrap
+  gap:6px;flex:0 1 calc(100px + 6px + 8ch);white-space:nowrap
 }
 .request-duration-bar{grid-area:1/1;display:flex;align-items:center;height:18px;cursor:help}
 .request-duration-bar>span{flex-basis:0;min-width:0;height:7px}

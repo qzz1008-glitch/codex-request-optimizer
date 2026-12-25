@@ -55,7 +55,7 @@ async function checkRequestColumns(page) {
           renderHeaders(packet);
           const bar=$('headers-content').querySelector('.request-duration-bar'),time=document.createRange();
           time.selectNodeContents(bar.parentElement.firstChild);
-          if(rect(bar).width>144.5||rect(time).left-rect(bar).right<5.5||Math.abs(rect(time).right-rect(bar.parentElement).right)>.5)
+          if(rect(bar).width>100.5||rect(time).left-rect(bar).right<5.5||Math.abs(rect(time).right-rect(bar.parentElement).right)>.5)
             throw Error('Duration bar or time is out of alignment');
           const anchors=[...$('headers-content').querySelectorAll(
             '.request-duration-bar,.forwarding-table thead th,.overflow-round-after,.overflow-round-time'
@@ -167,7 +167,7 @@ async function checkPacketProgress(page) {
   const timing=await durationBar.evaluate(bar=>{
     const row=bar.closest('.fact-row'),width=bar.getBoundingClientRect().width;
     return {label:row.firstChild.textContent,text:row.lastChild.textContent,
-      fit:row.scrollWidth<=row.clientWidth&&row.offsetHeight===row.previousElementSibling.offsetHeight,
+      fit:Math.abs(width-100)<.5&&row.scrollWidth<=row.clientWidth&&row.offsetHeight===row.previousElementSibling.offsetHeight,
       segments:[...bar.children].map(part=>Math.round(part.getBoundingClientRect().width/width*100)),
       colors:new Set([...bar.children].map(part=>getComputedStyle(part).backgroundColor)).size};
   });
