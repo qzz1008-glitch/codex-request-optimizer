@@ -664,6 +664,7 @@ const state = { status: null, packets: [], sessions: [], selected: null, detail:
 let breakdownComparison=null;
 const expandedBreakdownRows=new Set();
 const nf = new Intl.NumberFormat("zh-CN");
+const kilobyteFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
 const storageUsageFormat = new Intl.NumberFormat("zh-CN", {minimumFractionDigits:2, maximumFractionDigits:2});
 let workspaceView="records",tokenTrendView=null,restoreSharingView=false;
 let requestBodyCache=null, requestBodyExportUrl="", requestBodySequence=0;
@@ -1407,7 +1408,8 @@ function sessionUsageBar(kind,value,limit,estimated=false) {
   const tokens=kind==="token",bar=el("span","session-meter session-"+kind);
   if(tokens)bar.append(sessionTokenRing());
   const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
-  const format=n=>nf.format(tokens?n:n/1000);
+  // Round like compact() before grouping the digits, including at half steps.
+  const format=n=>tokens?nf.format(n):kilobyteFormat.format((n/1000).toFixed(1));
   const current=known?(tokens&&estimated?"≈":"")+format(value):"—";
   const maximum=hasLimit?format(limit):"—";
   if(known&&hasLimit) {
@@ -1453,9 +1455,8 @@ function sessionMeterHint(node) {
     row.append(el("th","",label));
     row.insertCell().textContent=current;
     row.insertCell().textContent="/";
-    const limit=row.insertCell();
-    limit.textContent=maximum;
-    if(unit)limit.append(el("span",""," "+unit));
+    row.insertCell().textContent=maximum;
+    if(unit)row.insertCell().textContent=unit;
     const rect=bar.getBoundingClientRect();
     const anchorX=bar.classList.contains("session-size")?rect.left:rect.left+rect.width/2;
     return {row,bar,anchorX};
@@ -3695,9 +3696,8 @@ function forwardingHeader() {
   head.append(row);
   return head;
 }
-const forwardingKBFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
 function comparisonSizeFormatter(before,after) {
-  const kb=size=>forwardingKBFormat.format(size/1000)+" KB";
+  const kb=size=>kilobyteFormat.format(size/1000)+" KB";
   // Choose once for the pair so a small size or a rounded-away change uses bytes on both sides.
   if([before,after].some(size=>size!=null&&size<1000)||
      (before!=null&&after!=null&&before!==after&&kb(before)===kb(after)))return bytes;
