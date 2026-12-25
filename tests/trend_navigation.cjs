@@ -9,7 +9,7 @@ const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',na
 let browser;
 async function run(){
  browser=await chromium.launch({executablePath,headless:true});
- const page=await browser.newPage({viewport:{width:1280,height:830}}),errors=[];
+ const page=await browser.newPage({viewport:{width:1280,height:830},reducedMotion:'no-preference'}),errors=[];
  page.setDefaultTimeout(4000);
  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack.slice(0,400));});
  const html=read('index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,'');
@@ -29,7 +29,7 @@ async function run(){
    const oldest=rows.at(-1).created;
    state.status={storage:{revision:1,oldest_created:oldest,count:rows.length},budget_bytes:1000000,profile:{active:true}};
    state.sessions=[thread,other];sessionMetadataAt=Date.now();
-   sessionSummaries=[{thread_id:thread,title:'A',packet_count:rows.length,updated_at:now},{thread_id:other,title:'B',packet_count:1,updated_at:now}];
+   sessionSummaries=[{thread_id:thread,title:'A',packet_count:rows.length,updated_at:now,in_flight:true},{thread_id:other,title:'B',packet_count:1,updated_at:now}];
    state.filters.thread='thread:'+other;state.filters.kind='generation';
    setFilterOptions('kind',[{value:'generation',label:'Generation'}]);
    window.fixture={rows,opened:[],queries:[],summaryCalls:0};
@@ -60,8 +60,10 @@ async function run(){
  const footer=page.locator('.record-summary:not([inert]):visible > span');
  const recordsFooter=await footer.allTextContents();
  assert.equal(recordsFooter[1],'2 个会话');
+ const sidebarSettled=()=>page.waitForFunction(()=>!$('session-list').getAnimations({subtree:true}).some(a=>a instanceof CSSTransition));
  async function checkTrendLayout(){
    await page.waitForFunction(()=>workspaceView==='trends'&&$('token-trend-view').getBoundingClientRect().right<=innerWidth+1);
+   await sidebarSettled();
    const layout=await page.evaluate(()=>{
      const rect=selector=>document.querySelector(selector).getBoundingClientRect();
      const sidebar=rect('.sessions-sidebar'),charts=rect('#trend-charts');
@@ -78,6 +80,14 @@ async function run(){
      };
    });
    assert.deepEqual(layout,{flat:true,fullWidth:true,aboveCharts:true,sameLine:true,insetDivider:true});
+   const [active,idle]=await page.locator('#session-list .session-row').evaluateAll(rows=>rows.map(row=>{
+     const panel=getComputedStyle(row,'::before');
+     return [panel.backgroundImage,getComputedStyle(row.querySelector('.session-item')).backgroundImage,panel.bottom];
+   }));
+   assert.notEqual(active[0],'none','The active backdrop persists in trends');
+   assert.equal(active[1],active[0],'The active tint covers both the row and its margins');
+   assert.equal(active[2],'0px','The tint stops at the collapsed gap');
+   assert.deepEqual(idle.slice(0,2),['none','none']);
  }
  async function clickPoint(key,n,mechanism){
    await page.click('#view-trends');
@@ -155,7 +165,18 @@ async function run(){
  assert.equal(await page.evaluate(()=>state.packets.at(-1).id===state.selected&&state.packets[0].id===fixture.rows[179].id),true);
  assert.deepEqual(await page.evaluate(()=>fixture.opened),['test-180','test-22']);
  assert.equal(await page.evaluate(()=>fixture.summaryCalls),1);
- await page.click('#view-trends');
+ await sidebarSettled();
+ const fade=await page.evaluate(()=>{
+   const item=$('session-list').querySelector('.session-item.selected');
+   const shadow=getComputedStyle(item).boxShadow;
+   $('view-trends').click();
+   const animations=item.getAnimations();
+   const gap=item.closest('.session-items').getAnimations().find(a=>a.transitionProperty==='row-gap');
+   return {startsSelected:shadow!=='none'&&getComputedStyle(item).boxShadow===shadow,
+     synchronized:['box-shadow','color','background-color','border-top-color','border-top-left-radius','--session-wash'].every(property=>
+       animations.some(a=>a.transitionProperty===property&&a.effect.getTiming().duration===gap?.effect.getTiming().duration))};
+ });
+ assert.deepEqual(fade,{startsSelected:true,synchronized:true},'The selection fades as the sidebar contracts');
  await checkTrendLayout();
  await page.fill('#session-search','THREAD-A');
  assert.deepEqual(await page.locator('#session-list .session-title').allTextContents(),['A'],'Search still matches a hidden session ID');

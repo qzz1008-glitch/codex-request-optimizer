@@ -312,21 +312,22 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 .session-empty{margin:0;padding:18px 8px;color:var(--muted);font-size:12px;line-height:1.6}
 .session-list{--session-connection-gutter:9px;display:flex;flex-direction:column;gap:3px;flex:1;min-height:0;overflow-x:hidden;overflow-y:scroll;margin-right:calc(var(--session-edge-gap) - var(--view-inset));padding:2px 2px 8px var(--session-connection-gutter);scrollbar-gutter:stable;overflow-anchor:none}
 .session-items{--session-gap:6px;position:relative;display:flex;flex-direction:column;gap:var(--session-gap);flex:none;min-width:0;transition:row-gap var(--workspace-switch-time) var(--workspace-switch-easing)}
-/* Tint the panel and card separately, so the original surfaces and selection stay distinct. */
-.workspace[data-view="records"] .session-row[data-active]{
-  --session-wash:linear-gradient(color-mix(in srgb,var(--green) 5%,transparent) 0 0);
-  isolation:isolate
-}
-.workspace[data-view="records"] .session-row[data-active]::before{
+/* Keep the backdrop continuous while the selected card fades into the same tint. */
+@property --session-wash{syntax:"<color>";inherits:false;initial-value:transparent}
+.session-row[data-active]{isolation:isolate}
+.session-row[data-active]::before{
   content:"";position:absolute;z-index:-1;pointer-events:none;
   inset-block:calc(var(--session-gap) / -2);inset-inline:calc(-1 * var(--session-connection-gutter)) -2px;
-  background:var(--session-wash) var(--panel)
+  background-color:var(--panel)
 }
-.workspace[data-view="records"] .session-row[data-active]>.session-item:not(.selected){background-image:var(--session-wash)}
+.session-row[data-active]::before,.session-row[data-active]>.session-item:not(.selected){
+  --session-wash:color-mix(in srgb,var(--green) 5%,transparent);
+  background-image:linear-gradient(var(--session-wash) 0 0)
+}
 .workspace[data-view="records"] .session-row[data-active]>.session-item:not(.selected,.other-session-group){
   border-color:color-mix(in srgb,var(--green) 10%,transparent)
 }
-.workspace[data-view="trends"] .session-items{row-gap:0}
+.workspace[data-view="trends"] .session-items{--session-gap:0px}
 .workspace[data-view="trends"] .session-row + .session-row::after{content:"";position:absolute;inset-block-start:0;inset-inline:12px 4px;block-size:1px;background:var(--line-subtle,#e8edf3);pointer-events:none}
 .session-items.session-loading{flex:1;align-items:center;justify-content:center;min-height:0}
 .loading-spinner{
@@ -358,10 +359,18 @@ button.session-item{
 .session-item,.session-item *{-webkit-user-select:text;user-select:text}
 .session-item.selected{background:var(--soft);border-color:var(--line-selected,#cad7fa);color:var(--accent);box-shadow:inset 3px 0 var(--accent)}
 .session-item::before{content:"";position:absolute;inset-block:9px;inset-inline-start:4px;inline-size:3px;border-radius:999px;background:var(--trend-series-color,transparent);opacity:0;pointer-events:none;transition:opacity var(--workspace-switch-time)}
-.workspace[data-view="trends"] .session-item{border-color:transparent;border-radius:0;box-shadow:none;background:var(--panel);color:var(--ink)}
+.workspace[data-view="trends"] .session-item{border-color:transparent;border-radius:0;box-shadow:none;background-color:var(--panel);color:var(--ink)}
+@container style(--ui-motion:full){
+  .session-row[data-active]::before{transition:inset-block var(--workspace-switch-time) var(--workspace-switch-easing)}
+  .workspace[data-view="trends"] .session-item{
+    transition-property:background-color,border-color,border-radius,box-shadow,color,opacity,--session-wash;
+    transition-duration:var(--workspace-switch-time);
+    transition-timing-function:var(--workspace-switch-easing)
+  }
+}
 .workspace[data-view="trends"] [data-trend-series] .session-item::before{opacity:1}
-.workspace[data-view="trends"] .session-item:hover{background:var(--surface-hover,#eef0f2)}
-.workspace[data-view="trends"] [data-trend-highlight] .session-item{background:color-mix(in srgb,var(--trend-series-color) 15%,var(--panel))}
+.workspace[data-view="trends"] .session-item:hover{background-color:var(--surface-hover,#eef0f2)}
+.workspace[data-view="trends"] [data-trend-highlight] .session-item{background-color:color-mix(in srgb,var(--trend-series-color) 15%,var(--panel))}
 .workspace[data-view="trends"] [data-trend-outside] .session-item{--muted:var(--ink-outside,#626c78);color:var(--muted)}
 .workspace[data-view="trends"] [data-trend-emphasis] .session-row:not([data-trend-highlight],[data-trend-outside]) .session-item{opacity:.55}
 .session-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-width:0}
