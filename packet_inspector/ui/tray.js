@@ -40,8 +40,7 @@
       name.className="tray-session-name";
       name.textContent=sidebarSessionTitle(group.title);
       const meters=sessionMeters(group,snapshot.limits,sizes.get(group.thread_id),snapshot.budget);
-      row.dataset.hint=group.title+" · "+activity[group.activity]+"\n"+meters.dataset.hint;
-      row.setAttribute("aria-label",row.dataset.hint);
+      row.setAttribute("aria-label",group.title+" · "+activity[group.activity]+"\n"+meters.dataset.hint);
       delete meters.dataset.hint;
       row.append(name,meters);
       content.append(row);

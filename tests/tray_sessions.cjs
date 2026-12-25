@@ -63,9 +63,13 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     assert.equal(await rows.nth(1).locator('.session-size.over-limit').count(),1);
     assert.ok(await first.locator('.tray-session-name').evaluate(n=>n.scrollWidth>n.clientWidth));
     assert.ok(await first.evaluate(n=>n.scrollWidth===n.clientWidth&&n.querySelector('b')===null));
-    await first.hover();
-    await page.locator('.hover-hint').waitFor();
-    assert.match(await page.locator('.hover-hint').innerText(),/请求中[\s\S]*25,000 \/ 100,000[\s\S]*400 kB \/ 1,000 kB/);
+    assert.match(await first.getAttribute('aria-label'),/请求中[\s\S]*25,000 \/ 100,000[\s\S]*400 kB \/ 1,000 kB/);
+    assert.equal(await section.locator('[data-hint],[data-hint-overflow],[title]').count(),0);
+    for(const target of [first.locator('.tray-session-name'),ring,bar]){
+      await target.hover();
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator('.hover-hint').isVisible(),false);
+    }
     await page.mouse.move(0,0);
     await page.evaluate(()=>{window.originalRing=document.querySelector('.session-token');clock+=3;});
     // A heartbeat alone must expire the completed row, even on an unchanged response.
