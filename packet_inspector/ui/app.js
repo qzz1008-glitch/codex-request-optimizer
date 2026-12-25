@@ -1068,7 +1068,7 @@ function setFilterOptions(key, options) {
   if(current && !options.some(o=>o.value===current)) options.push({value:current,label:select.selectedOptions[0]?.textContent||current});
   const all=key==="kind"?t("全部类型"):t("全部");
   const signature=JSON.stringify([current,all,options]);
-  if(select.dataset.optionsVersion===signature || document.activeElement===select)return;
+  if(select.dataset.optionsVersion===signature || select.contains(document.activeElement))return;
   select.dataset.optionsVersion=signature;
   const entries=[{value:"",label:all},...options];
   select.replaceChildren(...entries.map(entry=>{const option=el("option","",entry.label);option.value=entry.value;return option;}));
@@ -1657,6 +1657,7 @@ action("notice-dismiss",()=>{$("notice").hidden=true;});
 uiI18n.floatingFeedback();
 uiI18n.hoverHints((node,hint)=>{
   if(node.closest("#request-compression.has-restart"))return "";
+  if(node.matches(":is(#filter-kind:open)"))return "";
   // The same byte count is already visible for the selected request in Request info.
   if(!node.matches(".packet-size,.packet-compressed"))return hint;
   const row=node.closest("[data-packet-id]");

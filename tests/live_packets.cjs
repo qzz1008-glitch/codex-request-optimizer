@@ -6,6 +6,33 @@ const edge=path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)',
 const executablePath=process.env.CRO_TEST_BROWSER||(fs.existsSync(edge)?edge:chromium.executablePath());
 if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser unavailable'}));process.exit(0);}
 const read=name=>fs.readFileSync(path.join(__dirname,'../packet_inspector/ui',name),'utf8');
+async function checkTypePicker(page) {
+  if(!await page.evaluate(()=>CSS.supports('appearance:base-select')&&CSS.supports('selector(::picker(select))')))return;
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const filter=page.locator('#filter-kind'),rows=page.locator('#packet-rows');
+  const header=await filter.boundingBox(),top=(await rows.boundingBox()).y;
+  const open=async()=>{
+    await filter.click();
+    await page.waitForFunction(()=>$('filter-kind').matches(':open')&&getComputedStyle($('filter-kind'),'::picker(select)').opacity==='1');
+  };
+  await open();
+  const first=await filter.locator('option').first().boundingBox();
+  assert.ok(first.y>=header.y+header.height&&Math.abs(first.x+first.width/2-header.x-header.width/2)<1);
+  assert.equal((await rows.boundingBox()).y,top,'Opening the picker must not move the list');
+  assert.match(await filter.evaluate(el=>getComputedStyle(el,'::picker(select)').transitionProperty),/translate/);
+  const count=await filter.locator('option').count();
+  await page.evaluate(()=>setFilterOptions('kind',[]));
+  assert.equal(await filter.locator('option').count(),count,'A live refresh must preserve the open options');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>state.filters.kind==='generation'&&!$('filter-kind').options[0].getClientRects().length);
+  await open();
+  await filter.locator('option[value="compaction"]').hover();
+  await page.waitForTimeout(380);
+  assert.equal(await page.locator('.hover-hint:visible').count(),0,'The previous selection must not cover another option');
+  await filter.locator('option').first().click();
+  await page.waitForFunction(()=>!state.filters.kind&&!$('filter-kind').options[0].getClientRects().length);
+}
 async function checkRequestColumns(page) {
   const viewport=page.viewportSize();
   for(const width of [1200,1440]) {
@@ -776,6 +803,7 @@ async function run(browser){
   assert.equal(await page.locator('#session-list').evaluate(el=>el.scrollTop),0);
   assert.equal(await page.locator('.session-item.selected').getAttribute('data-session'),'thread:s24');
   assert.equal(await page.evaluate(()=>data.snapshots),3,'Two writes during the first refresh coalesce');
+  await checkTypePicker(page);
   await checkRequestColumns(page);
   await checkPacketProgress(page);
   await page.evaluate(()=>{const p=data.rows.find(p=>p.thread_id==='s24');p.status=429;p.state='error';data.publish();});
