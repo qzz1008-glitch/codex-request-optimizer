@@ -994,7 +994,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   stroke-linejoin:round;
 }
 .request-view-jump:is(:hover,:focus-visible){background:color-mix(in srgb,var(--accent) 13%,var(--panel))}
-/* Tool arrows follow their headings. Message arrows center on the bubble's own grid row. */
+/* Tool arrows center on each input/result grid. Message arrows use the bubble's own grid row. */
 .request-data-jump{
   position:absolute;
   z-index:2;
@@ -1007,7 +1007,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   inset-inline-end:calc(-1 * var(--request-body-end-inset));
 }
 .request-message:has(>.request-message-text) .request-data-jump{grid-row:2 / 3}
-.request-tool-detail-heading>.request-data-jump::before{content:"";position:absolute;inset:0 100% 0 -12px}
+.request-tool-part>.request-data-jump::before{content:"";position:absolute;inset:0 100% 0 -12px}
 .json-block-overlay{
   position:absolute;
   inset:0;
@@ -1040,7 +1040,7 @@ button.bar-delta[aria-expanded="true"]::after{transform:translateY(-35%) rotate(
   .request-view-jump{opacity:0}
   .request-message:hover>.request-message-meta>.request-data-jump,
   .request-event-heading:hover>.request-data-jump,
-  .request-tool-detail-heading:is(:hover,:has(+.request-event-detail:hover))>.request-data-jump,
+  .request-tool-part:hover>.request-data-jump,
   .json-node:hover>summary>.json-block-overlay>.request-chat-jump,
   .json-line:hover>.json-block-overlay>.request-chat-jump,
   .request-view-jump:focus-visible{opacity:1}
@@ -1113,10 +1113,12 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
   margin-inline-start:auto;
   white-space:nowrap;
 }
-.request-tool-details{
+.request-tool-details,.request-tool-part{
   display:grid;
   grid-template-columns:minmax(0,1fr);
   gap:4px;
+}
+.request-tool-details{
   margin:0 8px 4px;
   padding:6px 8px;
   border:1px solid var(--line);
@@ -1124,8 +1126,8 @@ summary.request-event-heading:focus-visible{outline:2px solid var(--accent);outl
   background:var(--surface-raised,#f3f5f9);
 }
 .request-tool-detail-heading{display:flex;align-items:baseline;gap:8px}
-.request-tool-detail-heading:not(:first-child){
-  margin-block-start:4px;
+.request-tool-part+.request-tool-part{margin-block-start:4px}
+.request-tool-part+.request-tool-part>.request-tool-detail-heading{
   padding-block-start:4px;
   border-block-start:1px solid var(--line);
 }

@@ -131,21 +131,22 @@ vm.runInContext(source.slice(first, last), context);
   assert.deepEqual(Array.from(messages, entry => entry.path),
     ['/input/0','/input/1','/input/3','/input/6','/input/10','/input/12','/input/22']);
   assert.ok(rows.every(row => row.firstChild.children.at(-1).attributes['aria-controls'] === 'json-tree'));
-  const readLogHeadings = rows[1].children[1].children.filter(node => node.className === 'request-tool-detail-heading');
+  const readLogParts = rows[1].children[1].children;
+  const readLogHeadings = readLogParts.map(part => part.firstChild);
   assert.deepEqual(readLogHeadings.map(node => node.firstChild.textContent), ['调用输入 · read_log', '工具返回', '工具返回']);
-  assert.deepEqual(readLogHeadings.map(node => node.children.at(-1).attributes['aria-label']),
+  assert.deepEqual(readLogParts.map(part => part.children.at(-1).attributes['aria-label']),
     ['跳转到数据视图 · /input/1/arguments', '跳转到数据视图 · /input/4', '跳转到数据视图 · /input/9']);
   assert.deepEqual(readLogHeadings.slice(1).map(node => node.children[1].firstChild.attributes.datetime),
     ['2026-12-07T04:05:08.000Z', '2026-12-07T04:05:10.000Z']);
-  assert.deepEqual(rows[1].children[1].children.filter(node => node.tagName === 'PRE').map(node => node.firstChild.textContent),
-    ['{"line":10}', 'Result needle', 'Later tool output']);
-  assert.deepEqual(rows[5].children[1].children.filter(node => node.tagName === 'PRE').map(node => node.firstChild.textContent),
-    [execInput, otherToolResult]);
+  const details = row => row.children[1].children.flatMap(part => part.children)
+    .filter(node => node.tagName === 'PRE').map(node => node.firstChild.textContent);
+  assert.deepEqual(details(rows[1]), ['{"line":10}', 'Result needle', 'Later tool output']);
+  assert.deepEqual(details(rows[5]), [execInput, otherToolResult]);
   const execPanel = rows[2].children[1];
-  const resultHeading = execPanel.children[2];
+  const resultHeading = execPanel.children[1].firstChild;
   assert.equal(resultHeading.firstChild.textContent, '工具返回');
   assert.deepEqual(resultHeading.children[1].children.map(node => node.textContent), ['脚本完成', '0.6 s', '12/07 04:05:09']);
-  assert.equal(execPanel.children[3].firstChild.textContent, execOutput);
+  assert.equal(details(rows[2])[1], execOutput);
   const indentedBody = '\r\n  indented result';
   const indentedResult = [execHeader, indentedBody].map(text => ({ type: 'input_text', text }));
   assert.equal(context.requestExecResult(context.requestToolDetailText(indentedResult), indentedResult).body, indentedBody);

@@ -63,7 +63,7 @@ async function run(browser) {
     });
     assert.deepEqual(withArrow,withoutArrow,"The jump button must not reserve space or move the text");
     assert(Math.abs(edge)<1,"The arrow must sit directly against the chat scrollport, offset "+edge);
-    assert(Math.abs(dy)<(message?1:4),"The arrow must center on the message bubble or tool heading, offset "+dy);
+    assert(Math.abs(dy)<(message?1:4),"The arrow must center on the message bubble or tool block, offset "+dy);
     const rect=await button.boundingBox();
     await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2,{steps:10});
     assert(await button.evaluate(node=>node.matches(":hover")),"The arrow must stay reachable across the row");
@@ -179,7 +179,7 @@ async function run(browser) {
   assert(await tool.evaluate(node=>!node.open&&node.classList.contains("json-focused")&&document.activeElement===node.firstElementChild));
   assert(await json.locator('[data-json-path="/input/118"]').evaluate(node=>node.open),"Back must not close the JSON node");
   await tool.locator("summary").click();
-  const parts=tool.locator(".request-tool-detail-heading");
+  const parts=tool.locator(".request-tool-part");
   assert.equal(await parts.count(),3,"Two results without timestamps keep distinct targets");
   await parts.last().hover();
   await checkOverlay(parts.last().locator("button"));
@@ -204,7 +204,7 @@ async function run(browser) {
   assert(Math.abs((await back.boundingBox()).x-(await json.boundingBox()).x)<=2,"The output row uses the left gutter");
   const savedTop=await json.evaluate(node=>node.scrollTop);
   await returnToChat(output);
-  assert(await parts.last().evaluate(node=>node.classList.contains("json-focused")&&document.activeElement===node));
+  assert(await parts.last().locator(".request-tool-detail-heading").evaluate(node=>node.classList.contains("json-focused")&&document.activeElement===node));
   await parts.last().hover();
   await parts.last().locator("button").click();
   await settled();
@@ -305,7 +305,7 @@ async function run(browser) {
     "The exact search target stays selected when hovering sibling fields");
   await returnToChat(json.locator('[data-json-path="/input/120"]>summary'));
   assert(await tool.evaluate(node=>node.open),"Returning to a tool result expands the previously unopened call");
-  assert(await parts.nth(1).evaluate(node=>node===document.activeElement&&node.classList.contains("json-focused")));
+  assert(await parts.nth(1).locator(".request-tool-detail-heading").evaluate(node=>node===document.activeElement&&node.classList.contains("json-focused")));
   await page.evaluate(async()=>{
     state.selected=4;state.detail={id:4};
     await loadTree("");
@@ -340,22 +340,30 @@ async function run(browser) {
   await page.evaluate(async()=>{
     state.selected=5;state.detail={id:5};
     const short={role:"assistant",content:"short"};
+    const header="Script completed\nWall time 0.6 seconds\nOutput:\n";
     input.splice(0,input.length,...Array(12).fill(short),{role:"user",content:[
       {type:"input_text",text:"<environment_context>hidden</environment_context>"},
       {type:"input_text",text:"visible text\n".repeat(100)}
-    ],metadata:Array.from({length:90},(_,i)=>i)},...Array(12).fill(short));
+    ],metadata:Array.from({length:90},(_,i)=>i)},
+    {type:"custom_tool_call",name:"exec",call_id:"b",input:"command\n".repeat(24)},
+    {type:"custom_tool_call_output",call_id:"b",output:header+"result\n".repeat(24)},
+    {type:"custom_tool_call_output",call_id:"b",output:header},...Array(12).fill(short));
     await loadTree("");
   });
-  async function checkVisibleCenter(root,block,arrow) {
+  async function checkVisibleCenter(root,block,arrow,toolPart=false) {
     const bounds=await root.boundingBox(),height=await root.evaluate(node=>node.clientHeight);
     const size=(await block.boundingBox()).height;
-    assert(size>height*2);
-    for(const y of [height*.2,-height*.5,height*.8-size]) {
+    assert(toolPart?size>100&&size<height:size>height*2);
+    const positions=toolPart?[height-size/2,(height-size)/2,-size/2]:[height*.2,-height*.5,height*.8-size];
+    for(const y of positions) {
       await block.evaluate((node,y)=>{
         const scroll=node.closest(".json-content");
         scroll.scrollTop+=node.getBoundingClientRect().top-scroll.getBoundingClientRect().top-y;
       },y);
-      if(y>0)await page.mouse.move(bounds.x+bounds.width/2,bounds.y+height/2);
+      if(toolPart||y>0) {
+        const hoverY=toolPart?(Math.max(0,y)+Math.min(height,y+size))/2:height/2;
+        await page.mouse.move(bounds.x+bounds.width/2,bounds.y+hoverY);
+      }
       await laidOut();
       const rect=await block.boundingBox(),btn=await arrow.boundingBox();
       const center=(Math.max(bounds.y,rect.y)+Math.min(bounds.y+height,rect.y+rect.height))/2;
@@ -380,6 +388,17 @@ async function run(browser) {
   await backToMessage.click();
   await settled();
   assert(await user.evaluate(node=>node===document.activeElement));
+  // Each tool input or result owns its own arrow, even when its heading has scrolled away.
+  await tool.locator("summary").click();
+  assert.equal(await parts.count(),3);
+  for(const part of [parts.first(),parts.nth(1)]) {
+    await checkVisibleCenter(chat,part,part.locator("button"),true);
+  }
+  await parts.last().hover();
+  await checkOverlay(parts.last().locator("button"));
+  await parts.last().locator("button").click();
+  assert.equal(await query.inputValue(),"/input/15");
+  await settled();
   assert.deepEqual(errors,[]);
   console.log("Request navigation: visible centers, field anchors, two-way slides, search, rapid reversal, keyboard and reduced motion passed.");
 }

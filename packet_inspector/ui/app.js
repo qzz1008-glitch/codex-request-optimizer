@@ -4399,8 +4399,8 @@ function trackRequestJumps(root,findBlock) {
   }
   function release(event) {
     for(const block of active) {
-      const owner=block.closest(".request-message,[data-json-path]");
-      if(owner?.contains(event.relatedTarget)||owner?.matches(":hover,:focus-within"))continue;
+      const owner=block.closest("[data-json-path]")||block;
+      if(owner.contains(event.relatedTarget)||owner.matches(":hover,:focus-within"))continue;
       block.querySelector(".request-view-jump").style.translate="";
       active.delete(block);
       resize.unobserve(block);
@@ -4434,6 +4434,7 @@ function renderRequestTextEntry(entry) {
   if(expandable) {
     const panel=el("div","request-tool-details");
     for(const part of entry.parts) {
+      const block=el("div","request-tool-part");
       const header=el("div","request-tool-detail-heading");
       header.append(el("strong","request-tool-detail-label",part.label));
       if(part.execution||part.created!==undefined) {
@@ -4442,14 +4443,15 @@ function renderRequestTextEntry(entry) {
         if(part.created!==undefined)metadata.append(renderRequestEntryTime(part.created));
         header.append(metadata);
       }
-      header.append(requestViewJump(part));
-      panel.append(header);
+      block.append(header);
       const text=part.execution?.body??part.text;
       if(text) {
         const detail=el("pre","request-event-detail");
         detail.append(el("code","",text));
-        panel.append(detail);
+        block.append(detail);
       }
+      block.append(requestViewJump(part));
+      panel.append(block);
     }
     event.append(panel);
   }
@@ -5686,7 +5688,7 @@ for(const select of document.querySelectorAll("[data-filter]")) select.addEventL
 });
 $("tree-query").addEventListener("input",scheduleTreeQuery);
 trackRequestJumps($("json-tree"),prepareRequestChatJump);
-trackRequestJumps($("request-body-text"),element=>element.closest(".request-message"));
+trackRequestJumps($("request-body-text"),element=>element.closest(".request-message,.request-event-heading,.request-tool-part"));
 $("tree-query").addEventListener("compositionend",scheduleTreeQuery);
 $("tree-query").addEventListener("keydown",e=>{if(e.key==="Enter" && !e.isComposing){e.preventDefault();Promise.resolve().then(submitTreeQuery).catch(fail);}});
 $("request-body-modes").addEventListener("change",event=>{
