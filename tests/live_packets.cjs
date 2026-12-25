@@ -512,48 +512,39 @@ async function checkSessionMeters(page){
   });
   const session=page.locator('#session-list .session-item[data-session="thread:regular"]');
   const hint=page.locator('.hover-hint .session-meter-hint');
-  async function checkGuides() {
+  async function checkGuides(side='above') {
     await hint.waitFor({state:'visible'});
     const result=await session.evaluate(item=>{
       const popup=document.querySelector('.hover-hint'),paths=popup.querySelectorAll('.session-meter-layout path');
       const meters=[...item.querySelectorAll('.session-meter')];
       const frame=popup.getBoundingClientRect(),table=popup.querySelector('.session-meter-hint');
       const labels=[...table.querySelectorAll('th')];
-      const gap=frame.left-meters.at(-1).getBoundingClientRect().right;
-      const beside=gap>=10&&gap<=16&&frame.top>=0&&frame.bottom<=innerHeight&&frame.right<=innerWidth;
-      const text=[...item.querySelectorAll('.session-heading,.session-id,.session-origin,.session-updated')];
-      const next=item.parentElement.nextElementSibling?.querySelector('.session-heading');
-      if(next)text.push(next);
-      const clear=[...paths].every(path=>{
-        const line=path.getBoundingClientRect();
-        return text.every(node=>{
-          const rect=node.getBoundingClientRect();
-          return line.top>rect.bottom+1||line.bottom<rect.top-1||line.right<rect.left-1||line.left>rect.right+1;
-        });
-      });
+      const anchor=item.querySelector('.session-meters').getBoundingClientRect(),above=popup.dataset.side==='above';
+      const gap=above?anchor.top-frame.bottom:frame.top-anchor.bottom;
+      const placed=gap>=2&&gap<=4&&frame.top>=0&&frame.bottom<=innerHeight&&frame.left>=0&&frame.right<=innerWidth;
       const connected=meters.every((meter,i)=>{
         const path=paths[i],source=meter.getBoundingClientRect();
-        const target=labels.find(label=>label.textContent===meter.dataset.label).getBoundingClientRect();
+        const label=labels[above?i:meters.length-1-i],target=label.getBoundingClientRect();
         const color=meter.matches('.session-token')?getComputedStyle(meter.querySelector('circle+circle')).stroke
           :getComputedStyle(meter,'::before').backgroundColor;
         const point=distance=>path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
         const start=point(0),end=point(path.getTotalLength());
-        const fromMeter=i===0
-          ?start.x>=source.right-1&&Math.abs(start.y-(source.top+(meters.length===1?source.height/2:0)))<1&&
-            (meters.length===1||path.getBoundingClientRect().bottom<meters[1].getBoundingClientRect().top-1)
-          :Math.abs(start.x-source.left-source.width/2)<1&&Math.abs(start.y-source.bottom-2)<1;
-        return fromMeter
-          &&Math.abs(end.x-frame.left)<1&&Math.abs(end.y-target.top-target.height/2)<1
-          &&start.x<frame.left&&path.getBoundingClientRect().right<=frame.left+1&&getComputedStyle(path).stroke===color;
+        const line=path.getBoundingClientRect();
+        return label.textContent===meter.dataset.label&&getComputedStyle(path).stroke===color
+          &&line.left>frame.left&&line.right<target.left&&line.top>frame.top+1&&line.bottom<frame.bottom-1
+          &&Math.abs(start.x-source.left-source.width/2)<1&&Math.abs(start.y-(above?frame.bottom-2:frame.top+2))<1
+          &&Math.abs(end.x-target.left+6)<1&&Math.abs(end.y-target.top-target.height/2)<1;
       });
-      const textOnly=!popup.querySelector('.session-meter')&&table.querySelector('th').getBoundingClientRect().left-frame.left<=12;
-      return {side:popup.dataset.side,beside,clear,connected:connected&&paths.length===meters.length,textOnly};
+      return {side:popup.dataset.side,placed,connected:connected&&paths.length===meters.length,icons:popup.querySelectorAll('.session-meter').length};
     });
-    assert.deepEqual(result,{side:'right',beside:true,clear:true,connected:true,textOnly:true});
+    assert.deepEqual(result,{side,placed:true,connected:true,icons:0});
   }
   await session.locator('.session-token').hover();
   await checkGuides();
   assert.deepEqual(await hint.locator('th').allTextContents(),['Token']);
+  await hint.hover();
+  await page.waitForTimeout(200); // Longer than the gap-crossing delay.
+  assert.equal(await hint.isVisible(),true);
   await page.keyboard.press('Escape');
   await hint.waitFor({state:'hidden'});
   await page.evaluate(()=>{
@@ -583,8 +574,7 @@ async function checkSessionMeters(page){
     await page.mouse.move(600,400);
     await session.evaluate((el,edge)=>Object.assign(el.style,{position:'fixed',left:'20px',width:'260px',zIndex:999},edge),edge);
     await session.locator('.session-token').hover();
-    await checkGuides();
-    assert.deepEqual(await hint.locator('th').allTextContents(),['Token','请求']);
+    await checkGuides(edge.top==='0'?'below':'above');
     await page.keyboard.press('Escape');
   }
   await session.evaluate(el=>el.removeAttribute('style'));

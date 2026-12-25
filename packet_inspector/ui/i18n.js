@@ -1649,8 +1649,8 @@ const uiI18n = (() => {
       const text=parts.filter(Boolean).join("\n");
       return text&&(clipped||text!==node.textContent.trim())?filter(node,text):"";
     }
-    function placement(node) {
-      const rect=node.getBoundingClientRect(),gap=9,iconGap=12;
+    function placement(node,gap=9) {
+      const rect=node.getBoundingClientRect(),iconGap=12;
       let upper=rect.top-gap,lower=rect.bottom+gap;
       // A wide row can be several columns across. Freeze its anchor when shown.
       let center=rect.width>120?Math.max(rect.left,Math.min(pointerX,rect.right)):rect.left+rect.width/2;
@@ -1672,27 +1672,25 @@ const uiI18n = (() => {
       anchor.removeEventListener("pointermove",rememberPoint);
       const text=read(anchor);
       if(!text)return hide();
-      const {center,upper,lower}=placement(anchor),margin=8;
+      const hint=render?.(anchor);
+      const {center,upper,lower}=placement(anchor,hint?.gap),margin=8;
       const parent=anchor.closest("dialog[open]")||document.body;
       if(popup.parentNode!==parent)parent.append(popup);
       shownText=text;
-      const hint=render?.(anchor);
       content.replaceChildren(hint?.element??text);
       popup.hidden=false;
       if(popup.hasAttribute("popover")&&!popup.matches(":popover-open")){
         try {popup.showPopover();} catch {popup.removeAttribute("popover");}
       }
       const width=popup.offsetWidth,height=popup.offsetHeight;
-      const position=hint?.position?.(popup);
-      const left=Math.max(margin,Math.min(position?.left??(center-width/2),innerWidth-width-margin));
+      const left=Math.max(margin,Math.min(hint?.left??(center-width/2),innerWidth-width-margin));
       const above=upper-height>=margin||(lower+height>innerHeight-margin&&upper>innerHeight-lower);
-      const top=position?.top??(above?upper-height:lower);
-      popup.dataset.side=position?.side??(above?"above":"below");
-      const inset=popup.dataset.side==="right"?2:margin;
+      const top=above?upper-height:lower;
+      popup.dataset.side=above?"above":"below";
       popup.style.setProperty("--hint-pointer",Math.max(11,Math.min(width-11,center-left))+"px");
       popup.style.left=Math.round(left)+"px";
-      popup.style.top=Math.round(Math.max(inset,Math.min(top,innerHeight-height-inset)))+"px";
-      hint?.placed?.(popup);
+      popup.style.top=Math.round(Math.max(margin,Math.min(top,innerHeight-height-margin)))+"px";
+      hint?.placed?.(above);
       observer.observe(anchor,{attributes:true,attributeFilter:["data-hint","data-hint-overflow"],childList:true,characterData:true,subtree:true});
     }
     // Observe only the currently visible source, never the whole request list.

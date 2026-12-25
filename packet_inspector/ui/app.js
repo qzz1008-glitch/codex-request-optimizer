@@ -1456,34 +1456,26 @@ function sessionMeterHint(node) {
     const limit=row.insertCell();
     limit.textContent=maximum;
     if(unit)limit.append(el("span",""," "+unit));
-    return {row,bar,rect:bar.getBoundingClientRect()};
+    const rect=bar.getBoundingClientRect();
+    return {row,bar,center:rect.left+rect.width/2};
   });
-  const [token,size]=meters;
-  // Run the first guide just above the size bar, or directly out of a lone ring.
-  const tokenY=token.rect.top+(size?0:token.rect.height/2);
-  function position(popup) {
-    const first=token.row.getBoundingClientRect();
-    const offset=first.top+first.height/2-popup.getBoundingClientRect().top;
-    return {side:"right",left:meters.at(-1).rect.right+12,top:tokenY-offset};
-  }
-  function placed(popup) {
+  const left=meters[0].center-12;
+  element.style.paddingLeft=(meters.at(-1).center-left+18)+"px";
+  function placed(above) {
+    // Keep the longer, leftmost guide on the outside when the popup flips.
+    if(!above&&meters.length>1)table.tBodies[0].prepend(meters[1].row);
     const origin=guides.getBoundingClientRect();
-    const endX=popup.getBoundingClientRect().left-origin.left;
-    function guide(bar,d) {
+    const y=above?origin.height-1:1,endX=table.getBoundingClientRect().left-origin.left-6;
+    for(const {row,bar,center} of meters) {
+      const target=row.getBoundingClientRect();
+      const x=center-origin.left,endY=target.top+target.height/2-origin.top;
       const path=document.createElementNS(guides.namespaceURI,"path");
-      path.setAttribute("d",d+" H "+endX);
+      path.setAttribute("d",`M ${x} ${y} V ${endY+(above?6:-6)} Q ${x} ${endY} ${x+6} ${endY} H ${endX}`);
       path.setAttribute("stroke",getComputedStyle(bar).getPropertyValue("--meter-color"));
       guides.append(path);
     }
-    guide(token.bar,`M ${token.rect.right+(size?0:2)-origin.left} ${tokenY-origin.top}`);
-    if(!size)return;
-    const target=size.row.getBoundingClientRect();
-    const x=size.rect.left+size.rect.width/2-origin.left,y=size.rect.bottom+2-origin.top;
-    const endY=Math.max(y,target.top+target.height/2-origin.top);
-    const bend=Math.min(5,endY-y);
-    guide(size.bar,`M ${x} ${y} V ${endY-bend} Q ${x} ${endY} ${x+bend} ${endY}`);
   }
-  return {element,position,placed};
+  return {element,left,gap:3,placed};
 }
 function renderSessions() {
   const list=$("session-list");
