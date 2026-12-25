@@ -537,7 +537,7 @@ async function checkSessionMeters(page){
           :getComputedStyle(meter,'::before').backgroundColor;
         const point=distance=>path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
         const start=point(0),end=point(path.getTotalLength());
-        const anchorX=meter.matches('.session-token')?source.left+source.width/2:source.left;
+        const anchorX=meter.matches('.session-token')?source.left+source.width/2:source.left+5;
         const line=path.getBoundingClientRect();
         return label.textContent===meter.dataset.label&&getComputedStyle(path).stroke===color
           &&line.left>frame.left&&line.right<target.left&&line.top>frame.top+1&&line.bottom<frame.bottom-1

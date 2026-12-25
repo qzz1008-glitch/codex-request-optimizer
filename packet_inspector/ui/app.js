@@ -1458,7 +1458,7 @@ function sessionMeterHint(node) {
     row.insertCell().textContent=maximum;
     if(unit)row.insertCell().textContent=unit;
     const rect=bar.getBoundingClientRect();
-    const anchorX=bar.classList.contains("session-size")?rect.left:rect.left+rect.width/2;
+    const anchorX=rect.left+(bar.classList.contains("session-size")?5:rect.width/2);
     return {row,bar,anchorX};
   });
   const left=meters[0].anchorX-12;
