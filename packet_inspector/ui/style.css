@@ -759,17 +759,19 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   display:grid;grid-template-columns:minmax(0,1fr) minmax(8ch,max-content);align-items:center;
   gap:6px;flex:0 1 calc(100px + 6px + 8ch);white-space:nowrap
 }
-.request-token-value{flex:auto}
 .token-subset{
   --token-color:var(--green);
-  grid-area:1/1;display:grid;align-items:center;
-  grid-template-columns:minmax(4.75em,1fr) 9ch 6.5ch minmax(0,100px);
-  gap:6px;color:var(--muted);cursor:default
+  grid-area:1/1;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;
+  height:18px;text-align:center;color:var(--muted);cursor:default
 }
 .token-subset[data-kind="output"]{--token-color:var(--accent-purple,#7957c9)}
-.token-part-count{color:var(--ink)}
-.token-share{color:var(--token-color);font-weight:500}
-.token-subset progress{--accent:var(--token-color);height:7px;min-width:0}
+.token-share{grid-area:1/1;z-index:1;font-size:11px;line-height:18px}
+.token-subset:has(progress){color:var(--ink)}
+.token-subset progress{
+  grid-area:1/1;min-width:0;height:100%;appearance:none;border-radius:4px;overflow:hidden;
+  --accent:color-mix(in srgb,var(--token-color) 18%,transparent)
+}
+.token-subset progress::-webkit-progress-value{border-radius:0;border-bottom:2px solid var(--token-color)}
 .request-duration-bar{grid-area:1/1;display:flex;align-items:center;height:18px;cursor:default}
 .request-duration-bar>span{flex-basis:0;min-width:1px;height:7px}
 .request-duration-bar>span:first-child{border-radius:8px 0 0 8px}

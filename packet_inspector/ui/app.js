@@ -3554,18 +3554,21 @@ function renderRequestTokens(facts,m) {
     const row=fact(facts,label,valid(total)?nf.format(total):"—");
     if(!valid(total))return row;
     const known=valid(part)&&part<=total;
-    const split=el("span","token-subset");
+    const split=el("span","token-subset"),caption=el("span","token-share");
     split.dataset.kind=kind;
-    split.append(el("span","",partLabel),el("span","token-part-count",known?nf.format(part):"—"));
+    split.append(caption);
     if(known&&total>0) {
       const percent=part/total*100;
       const rate=percent>0&&percent<.1?"<0.1%":percent<100&&percent>99.9?">99.9%":percent.toFixed(1)+"%";
       const bar=el("progress");
       bar.max=total;bar.value=part;
       bar.setAttribute("aria-hidden","true");
-      split.append(el("span","token-share",rate),bar);
+      caption.textContent=partLabel+" "+rate;
+      split.append(bar);
       split.dataset.hint=partLabel+" "+nf.format(part)+" · "+otherLabel+" "+nf.format(total-part);
-    }
+      split.setAttribute("role","img");
+      split.setAttribute("aria-label",caption.textContent+" · "+split.dataset.hint);
+    } else caption.textContent=partLabel+" "+(known?"0":"—");
     row.lastChild.classList.add("request-token-value");
     row.lastChild.append(split);
     return row;

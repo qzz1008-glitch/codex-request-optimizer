@@ -237,17 +237,20 @@ async function checkPacketProgress(page) {
     send_started_ms:10000,sent_ms:11000,headers_ms:13000,duration_ms:20000,
     usage_override_applied:true,reported_usage:{input_tokens:500000},upstream_usage:{input_tokens:9456,
       input_tokens_details:{cached_tokens:7092},output_tokens:460,output_tokens_details:{reasoning_tokens:125}}});
-  assert.deepEqual(await details.locator('.token-share').allTextContents(),['75.0%','27.2%']);
-  assert.deepEqual(await details.locator('.token-part-count').allTextContents(),['7,092','125']);
+  assert.deepEqual(await details.locator('.token-share').allTextContents(),['缓存命中 75.0%','推理 27.2%']);
+  for(const [kind,counts] of [['input','缓存命中 7,092 · 未命中 2,364'],['output','推理 125 · 非推理输出 335']]){
+    await details.locator(`.token-subset[data-kind="${kind}"] .token-share`).hover();
+    await page.locator('.hover-hint').filter({hasText:counts}).waitFor({state:'visible'});
+  }
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
   assert.equal(await durationBar.locator('.running').count(),0);
   const viewport=page.viewportSize();
   await page.setViewportSize({width:1200,height:720});
   const tokenBars=await details.locator('.token-subset progress').evaluateAll(bars=>bars.map(bar=>{
     const row=bar.closest('.fact-row'),time=row.closest('dl').querySelector('.request-duration-bar').getBoundingClientRect();
-    const rect=bar.getBoundingClientRect();
+    const rect=bar.getBoundingClientRect(),caption=bar.previousElementSibling;
     return {value:bar.value,max:bar.max,aligned:Math.abs(rect.right-time.right)<1&&Math.abs(rect.left-time.left)<1,
-      fits:row.scrollWidth<=row.clientWidth&&row.offsetHeight===row.previousElementSibling.offsetHeight};
+      fits:caption.scrollWidth<=rect.width&&row.scrollWidth<=row.clientWidth&&row.offsetHeight===row.previousElementSibling.offsetHeight};
   }));
   assert.deepEqual(tokenBars,[{value:7092,max:9456,aligned:true,fits:true},{value:125,max:460,aligned:true,fits:true}]);
   const timing=await durationBar.evaluate(bar=>{
