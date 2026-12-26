@@ -94,6 +94,10 @@ async function checkRequestColumns(page) {
           const edges=$('headers-content').querySelectorAll('.token-subset[data-kind="input"]>span:last-child,.token-subset[data-kind="output"]>span:first-child');
           if(edges.length!==2||[...edges].some(s=>edgeTokens===0?rect(s).width!==0:rect(s).width<3||s.dataset.share!=='<0.1%'))
             throw Error('Keep small token shares visible at both ends without showing zero counts');
+          for(const segment of $('headers-content').querySelectorAll(':is(.token-subset,.request-duration-bar)>span:not([hidden])+span:not([hidden])')){
+            if(rect(segment).left!==rect(segment.previousElementSibling).right||getComputedStyle(segment).boxShadow!=='none')
+              throw Error('Adjacent segments must meet without a gap or separator');
+          }
           time.selectNodeContents(bar.parentElement.firstChild);
           if(rect(bar).width>100.5||rect(time).left-rect(bar).right<5.5||Math.abs(rect(time).right-rect(bar.parentElement).right)>.5)
             throw Error('Duration bar or time is out of alignment');

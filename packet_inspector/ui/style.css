@@ -762,9 +762,6 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 :is(.request-duration-bar,.token-subset){grid-area:1/1;display:flex;align-items:center;height:18px;cursor:default}
 /* Leave enough of the rounded ends visible even for a very small share. */
 :is(.request-duration-bar,.token-subset)>span{flex-basis:0;min-width:3px;height:7px}
-:is(.request-duration-bar,.token-subset)>span:not([hidden])+span{
-  box-shadow:inset 1px 0 color-mix(in srgb,var(--panel) 45%,transparent)
-}
 :is(.request-duration-bar,.token-subset)>span:first-child{border-radius:8px 0 0 8px}
 :is(.request-duration-bar,.token-subset)>span:last-child{border-radius:0 8px 8px 0}
 :is(.request-duration-bar,.token-subset)>span:only-child,.token-subset:has([hidden])>span{border-radius:8px}
