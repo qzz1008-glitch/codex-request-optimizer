@@ -1900,6 +1900,21 @@ function shouldFollowNewPacket(next) {
   // Use the same tie-break as the list. Losing the first row to retention isn't an arrival.
   return next.created>latest.created||next.created===latest.created&&next.id.localeCompare(latest.id)>0;
 }
+function clearPacketPin() {
+  const table=$("packet-rows").parentElement;
+  delete table.dataset.pinnedPacket;
+  table.style.removeProperty("--pinned-packet-height");
+}
+function pinLatestPacket(id,slide,selection) {
+  // The header stays still while the entire tbody slides beneath it. Keep
+  // its outline until both the first row and the new selection are in place.
+  const body=$("packet-rows"),table=body.parentElement;
+  table.style.setProperty("--pinned-packet-height",body.firstElementChild.getBoundingClientRect().height+"px");
+  table.dataset.pinnedPacket=id;
+  Promise.allSettled([slide?.finished,selection]).then(()=>{
+    if(table.dataset.pinnedPacket===id)clearPacketPin();
+  });
+}
 function loadMorePackets() {
   if(state.listController || document.hidden)return;
   const list=$("packet-list");
@@ -1938,7 +1953,7 @@ function preparePacketScroll(list,packets,live) {
     const distance=Math.min(shift,list.clientHeight);
     if(distance<.5)return;
     // Move the rows together under the sticky header, using the actual inserted height.
-    body.animate([{transform:`translateY(-${distance}px)`},{transform:"none"}],{...listMoveTiming,id:"packet-scroll"});
+    return body.animate([{transform:`translateY(-${distance}px)`},{transform:"none"}],{...listMoveTiming,id:"packet-scroll"});
   };
 }
 async function loadPackets({page="first",background=false,targetId=null}={}) {
@@ -1952,7 +1967,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
   const controller=new AbortController();state.listController=controller;
   const requestId=++state.listRequest;
   const list=$("packet-list");
-  if(!append && !background)list.scrollTop=0;
+  if(!append && !background){clearPacketPin();list.scrollTop=0;}
   list.setAttribute("aria-busy","true");
   renderListEmpty();
   renderListLoading(append||state.sort==="input_tokens");
@@ -1996,7 +2011,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
       else{state.packets=values;state.canLoadPrevious=q.has("after");state.older=state.canLoadPrevious;}
     }
     renderList();
-    playScroll?.();
+    const slide=playScroll?.();
     if(anchor) {
       const shift=$("packet-rows").children[values.length].getBoundingClientRect().top-anchorTop;
       list.scrollTop+=shift;
@@ -2005,8 +2020,12 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     if(targetId&&!values.some(packet=>packet.id===targetId))throw Error(t("记录或字段不存在"));
     // A click takes precedence even while its detail response is still in flight.
     if(state.manualPacketRequest===state.detailRequest)return;
-    if((!state.selected||follow)&&state.packets.length)await selectPacket(targetId||state.packets[0].id,false,{expectedListRequest:requestId,reveal:!!targetId});
-    else if (state.selected) { const p=state.packets.find(p=>p.id===state.selected); if(p) {const ver=packetDetailVersion(p);if(ver!==state.detailVersion) await selectPacket(state.selected,true);} else await selectPacket(state.selected,true); }
+    if((!state.selected||follow)&&state.packets.length) {
+      const id=targetId||state.packets[0].id;
+      const selection=selectPacket(id,false,{expectedListRequest:requestId,reveal:!!targetId});
+      if(follow&&list.scrollTop<1)pinLatestPacket(id,slide,selection);
+      await selection;
+    } else if (state.selected) { const p=state.packets.find(p=>p.id===state.selected); if(p) {const ver=packetDetailVersion(p);if(ver!==state.detailVersion) await selectPacket(state.selected,true);} else await selectPacket(state.selected,true); }
   } catch(e) {if(e.name!=="AbortError")throw e;}
   finally {
     if(state.listController===controller) {
@@ -3369,7 +3388,7 @@ function transferVersion(p) {
 }
 async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=false}={}) {
   const requestId=++state.detailRequest;
-  if(!refresh&&expectedListRequest===null)state.manualPacketRequest=requestId;
+  if(!refresh&&expectedListRequest===null){clearPacketPin();state.manualPacketRequest=requestId;}
   let m;
   try {m=await api("/api/packets/"+id);}
   catch(error) {

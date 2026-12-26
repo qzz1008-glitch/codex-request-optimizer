@@ -332,28 +332,46 @@ async function checkPacketMotion(page) {
     const live=()=>loadPackets({background:true});
     for(let n=32;n<=68;n++)data.add(n,'s24');
     await loadPackets();
+    await selectPacket(state.packets[0].id);
     check(!slide(),'Initial page loads must not slide');
     const first=body.firstElementChild,origin=top(first),headerTop=top(header);
+    const table=body.parentElement,head=table.tHead,outline=getComputedStyle(first).outline;
+    const checkPin=()=>{
+      const frame=getComputedStyle(head,'::after'),target=body.firstElementChild.getBoundingClientRect();
+      check(table.dataset.pinnedPacket===body.firstElementChild.dataset.packetId,'The pin must track the newest request');
+      check(frame.outlineStyle==='solid'&&frame.outline===outline&&frame.pointerEvents==='none','The fixed outline must match the original and allow clicks');
+      check(getComputedStyle(body.querySelector('tr.selected')).outlineStyle==='none','Moving rows must not carry another outline');
+      const box=head.getBoundingClientRect();
+      check(Math.abs(box.top+parseFloat(frame.top)-origin)<1&&Math.abs(box.left+parseFloat(frame.left)-target.left)<1&&
+        Math.abs(parseFloat(frame.width)-target.width)<1&&Math.abs(parseFloat(frame.height)-target.height)<1,
+        'The fixed outline must match the first row below the header');
+    };
     first.querySelector('button').focus({preventScroll:true});
     data.add(69,'s24');data.add(70,'s24');await live();
     const batch=slide();
     check(batch&&body.children[2]===first&&Math.abs(top(first)-origin)<1,'A batch must start at the old visual position');
     check(top(body.firstElementChild)<origin&&top(header)===headerTop,'New packets must enter under the fixed header');
+    checkPin();
     batch.currentTime=batch.effect.getTiming().duration/3;
     const midway=top(first);
     check(midway>origin&&top(body.firstElementChild)<origin,'Existing rows must move down');
+    checkPin();
     const rect=header.getBoundingClientRect();
     check(header.contains(document.elementFromPoint(rect.left+rect.width/2,rect.bottom-4)),'Sliding rows must not cover header controls');
     data.rows[0].status=429;await live();
     check(slide()===batch,'A status-only update must not restart scrolling');
     data.add(71,'s24');await live();
     check(slide()!==batch&&Math.abs(top(first)-midway)<1,'A second arrival must continue from the current offset');
+    checkPin();
     await slide().finished;
+    await Promise.resolve();
+    check(!table.hasAttribute('data-pinned-packet')&&getComputedStyle(body.firstElementChild).outline===outline,'The first row must reclaim the outline');
     check(Math.abs(top(body.firstElementChild)-origin)<1&&list.scrollTop===0,'Newest packet must settle below the header');
     check(document.activeElement===first.querySelector('button'),'Live arrivals must preserve focus');
     list.scrollTop=240;
     const anchor=body.children[10],position=top(anchor);
     data.add(72,'s24');await live();await new Promise(requestAnimationFrame);
+    check(!table.hasAttribute('data-pinned-packet'),'Reading history must not pin the first row');
     check(!slide()&&Math.abs(top(anchor)-position)<1,'Reading history must not scroll to the new packet');
     list.scrollTop=0;
     document.documentElement.dataset.clientAnimations='false';
@@ -386,6 +404,7 @@ async function checkPacketFollowing(page) {
     await selectPacket(historical);
     add();await live();
     selected(historical,'Reading a historical request must stop following');
+    if($('packet-rows').parentElement.hasAttribute('data-pinned-packet'))throw Error('A historical selection must move with its row');
     await pickFirst();
     add();add();await live();
     selected(data.rows[0].id,'A burst should go directly to the newest request');
@@ -398,6 +417,7 @@ async function checkPacketFollowing(page) {
       add();await live();
       if(state.packets.at(direction==='desc'?0:-1).id!==data.rows[0].id)throw Error('Expected arrival under '+sort);
       selected(previous.id,'Do not follow under '+[sort,direction,kind].join(' '));
+      if($('packet-rows').parentElement.hasAttribute('data-pinned-packet'))throw Error('Only the default view may pin the first row');
     }
     state.direction='desc';await loadPackets();
     await pickFirst();
@@ -411,9 +431,29 @@ async function checkPacketFollowing(page) {
     };
     try{
       const click=selectPacket(old);
+      if($('packet-rows').parentElement.hasAttribute('data-pinned-packet'))throw Error('A click must immediately release the fixed outline');
       add();await live();
       release();await click;
       selected(old,'A newer packet cannot override a pending manual selection');
+    }finally{api=read;}
+    await pickFirst();
+    add();
+    const latest=data.rows[0].id,body=$('packet-rows');
+    let resume,started;
+    const pending=new Promise(resolve=>started=resolve);
+    api=async(path,...args)=>{
+      if(path==='/api/packets/'+latest){started();await new Promise(resolve=>resume=resolve);}
+      return read(path,...args);
+    };
+    try{
+      const update=live();
+      await Promise.race([pending,update]);
+      const motion=body.getAnimations().find(a=>a.id==='packet-scroll');
+      motion.finish();await motion.finished;await Promise.resolve();
+      if(body.parentElement.dataset.pinnedPacket!==latest||state.selected===latest)throw Error('The outline must stay fixed until delayed details arrive');
+      resume();await update;
+      selected(latest,'Delayed selection must land on the newest request');
+      if(body.parentElement.hasAttribute('data-pinned-packet'))throw Error('The outline must return to the selected row once ready');
     }finally{api=read;}
   });
 }
