@@ -1247,7 +1247,7 @@ function eventRows(){return [
   const activations=[],start=source.indexOf('function setWorkspaceView(');
   const {setWorkspaceView}=vm.runInNewContext(source.slice(start,source.indexOf('$("view-records").onclick=',start))+'\nthis;',{
    workspaceView:'records',restoreSharingView:false,tokenTrendView:{active:false,setActive(active){this.active=active;activations.push(active);}},state:{tab:'headers'},
-   $:id=>elements.get(id),hideSessionTitleTooltip(){},cancelTokenRead(){},localStorage:{setItem(){}},InspectorSharing:{setActive(){}}
+   $:id=>elements.get(id),hideSessionTitleTooltip(){},cancelTokenRead(){},refreshRequestClocks(){},localStorage:{setItem(){}},InspectorSharing:{setActive(){}}
   });
   setWorkspaceView('trends');setWorkspaceView('trends');
   assert.equal(elements.get('view-trends').attrs['aria-pressed'],'true');

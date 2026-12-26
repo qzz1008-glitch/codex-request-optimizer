@@ -3705,14 +3705,37 @@ function requestForwardingPanel(m) {
     table.append(group);
   }
   section.append(table);
-  if(summaryTriggered) {
-    const facts=el("dl","request-overview-facts");
+  return section;
+}
+function requestTokenPanel(m) {
+  // Only the upstream response describes cache hits. The pre-compaction estimate
+  // and the value reported for predictive protection have different meanings.
+  const usage=m.upstream_usage,compacted=overflowApplied(m);
+  if(!usage&&!compacted&&!hasModelTokenUsage(m))return null;
+  const section=panel(t("Token 用量"),{headingTag:"h2"}),facts=el("dl","request-overview-facts");
+  const valid=value=>Number.isSafeInteger(value)&&value>=0;
+  const count=value=>valid(value)?nf.format(value):"—";
+  const subset=(label,value,total)=>{
+    const known=valid(value)&&valid(total)&&value<=total;
+    const row=fact(facts,label,known?count(value):"—");
+    row.classList.add("token-subset");
+    return known?row:null;
+  };
+  if(compacted) {
     const estimate=requestTokenUsage(m);
-    const actual=m.upstream_usage?.input_tokens;
     fact(facts,t("输入 Token（估算）"),sortInputTokens(estimate)!==null?"≈ "+nf.format(estimate.input_tokens):"—").dataset.hint=t("超限摘要前估算值");
-    fact(facts,t("上游实际输入 Token"),Number.isSafeInteger(actual)&&actual>=0?nf.format(actual):"—");
-    section.append(facts);
   }
+  const input=usage?.input_tokens,output=usage?.output_tokens,cached=usage?.input_tokens_details?.cached_tokens;
+  fact(facts,compacted?t("上游实际输入 Token"):t("输入总数"),count(input));
+  const hits=subset(t("缓存命中"),cached,input);
+  if(hits&&input>0) {
+    const rate=el("span","token-cache-rate",(cached/input*100).toFixed(1)+"%");
+    rate.dataset.hint=t("缓存命中 Token 占上游输入总数的比例");
+    hits.children[0].append(rate);
+  }
+  fact(facts,t("输出总数"),count(output));
+  subset(t("推理"),usage?.output_tokens_details?.reasoning_tokens,output);
+  section.append(facts);
   return section;
 }
 function renderRetryTime(details,m) {
@@ -5347,7 +5370,10 @@ function renderImagePaths(paths,{remote=false,packetId}={}) {
 }
 function renderHeaders(m) {
   const root=document.createDocumentFragment();
-  root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
+  root.append(requestBasicsPanel(m),requestForwardingPanel(m));
+  const usage=requestTokenPanel(m);
+  if(usage)root.append(usage);
+  root.append(requestProtectionPanel(m));
   reconcileContent($("headers-content"),root);renderProtectionPanelState();
   refreshRequestClocks();
 }

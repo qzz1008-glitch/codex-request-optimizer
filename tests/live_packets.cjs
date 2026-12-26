@@ -231,14 +231,20 @@ async function checkPacketProgress(page) {
   await page.evaluate(()=>showTab('headers'));
   assert.equal(await activePhase(),'receive');
   assert.equal(await page.evaluate(()=>requestClockTimer!==null),true);
+  assert.equal(await details.locator('.token-cache-rate').count(),0);
   await refresh({...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
     transport_compression_ms:1000,overflow_compaction_ms:8000,
     send_started_ms:10000,sent_ms:11000,headers_ms:13000,duration_ms:20000,
-    usage_override_applied:true,upstream_usage:{input_tokens:9456}});
+    usage_override_applied:true,reported_usage:{input_tokens:500000},upstream_usage:{input_tokens:9456,
+      input_tokens_details:{cached_tokens:7092},output_tokens:460,output_tokens_details:{reasoning_tokens:125}}});
+  assert.equal(await details.locator('.token-cache-rate').textContent(),'75.0%');
+  assert.deepEqual(await details.locator('.token-subset dd').allTextContents(),['7,092','125']);
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
   assert.equal(await durationBar.locator('.running').count(),0);
   const viewport=page.viewportSize();
   await page.setViewportSize({width:1200,height:720});
+  assert.ok(await details.locator('.token-subset').evaluateAll(rows=>rows.every(row=>
+    row.scrollWidth<=row.clientWidth&&row.offsetHeight===row.previousElementSibling.offsetHeight)));
   const timing=await durationBar.evaluate(bar=>{
     const row=bar.closest('.fact-row'),width=bar.getBoundingClientRect().width;
     return {label:row.firstChild.textContent,text:row.lastChild.textContent,

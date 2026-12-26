@@ -745,6 +745,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-overview-facts dt,.forwarding-table tbody th{color:var(--muted);font-size:12px;font-weight:400}
 .request-overview-facts dt{flex:none;white-space:nowrap}
 .request-overview-facts dd{margin:0}
+.request-overview-facts .token-subset{padding-inline-start:var(--detail-subgroup-indent)}
+.token-cache-rate{margin-inline-start:8px;color:var(--accent);font-variant-numeric:tabular-nums}
 .detail-content .fact-row>.image-path-value{text-align:start}
 .image-path-value .image-path-item{padding-block:2px}
 .request-result-success{color:var(--green);font-weight:600}
