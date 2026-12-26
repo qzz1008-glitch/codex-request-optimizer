@@ -740,8 +740,8 @@ async function checkSessionMeters(page){
         const anchorX=meter.matches('.session-token')?source.left+source.width/2:source.left+5;
         const line=path.getBoundingClientRect();
         return label.textContent===meter.dataset.label&&getComputedStyle(path).stroke===color
-          &&line.left>frame.left&&line.right<caption.left&&line.top>frame.top+1&&line.bottom<frame.bottom-1
-          &&Math.abs(start.x-anchorX)<1&&Math.abs(start.y-(above?frame.bottom-2:frame.top+2))<1
+          &&line.left>frame.left&&line.right<caption.left&&end.y>frame.top&&end.y<frame.bottom
+          &&Math.abs(start.x-anchorX)<1&&Math.abs(start.y-(above?source.top-1.5:source.bottom+1.5))<1
           &&end.x-start.x>6&&end.x-start.x<22
           &&(i!==meters.length-1||Math.abs(target.left-start.x-(meters.length>1?8:14))<2)
           &&Math.abs(end.x-caption.left+6)<1&&Math.abs(end.y-target.top-target.height/2)<1;
@@ -752,6 +752,8 @@ async function checkSessionMeters(page){
   }
   await session.locator('.session-token').hover();
   await checkGuides();
+  assert.equal(await hint.evaluate(table=>table.closest('.hover-hint').getAnimations({subtree:true}).length),0,
+    'Reduced motion must expose the entire hint immediately');
   assert.deepEqual(await hint.locator('th').allTextContents(),['上下文窗口']);
   await hint.hover();
   await page.waitForTimeout(200); // Longer than the gap-crossing delay.
@@ -764,6 +766,7 @@ async function checkSessionMeters(page){
     state.status.budget_bytes=1000000;
     setSessionContext({context_tokens:1000000});
   });
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await session.locator('.session-size').hover();
   await checkGuides();
   const result=await hint.evaluate(table=>{
@@ -780,7 +783,42 @@ async function checkSessionMeters(page){
     };
   });
   assert.deepEqual(result,{rows:[['上下文窗口','125,000','/','1,000,000'],['请求大小','80.5 kB','/','1,000 kB']],aligned:true,compact:true});
-  await page.keyboard.press('Escape');
+  await hint.evaluate(async table=>{
+    const check=(ok,message)=>{if(!ok)throw Error(message);};
+    const layout=table.parentElement,host=layout.parentElement;
+    const motion=host.getAnimations().find(a=>a.id==='meter-reveal');
+    check(motion&&motion.effect.getTiming().duration===320,'Expected a single 320ms meter reveal');
+    motion.pause();
+    const [long,short]=layout.querySelectorAll('path');
+    const drawn=path=>path.getTotalLength()-parseFloat(getComputedStyle(path).strokeDashoffset);
+    motion.currentTime=14;
+    const step=drawn(long),start=getComputedStyle(layout,'::before');
+    const height=parseFloat(start.height);
+    check(step>0&&Math.abs(step-drawn(short))<1,'Both guides must start at the same speed');
+    motion.currentTime=28;
+    check(Math.abs(drawn(long)-step*2)<1&&parseFloat(start.height)>height,'The panel must follow the advancing lines');
+    for(const time of [112,168,224]){
+      motion.currentTime=time;
+      const right=layout.getBoundingClientRect().left+parseFloat(start.width)-12;
+      const distance=time/14*step;
+      for(const [i,path] of [long,short].entries()){
+        const row=table.rows[i],rect=row.getBoundingClientRect(),length=path.getTotalLength();
+        const end=path.getPointAtLength(length).matrixTransform(path.getScreenCTM());
+        const x=end.x+distance-length,y=rect.top+rect.height/2;
+        check(row.contains(document.elementFromPoint(x-2,y))&&!row.contains(document.elementFromPoint(x+2,y)),
+          'Each row must reveal text at the same speed as its guide');
+        if(path===short)check(Math.abs(right-x)<1,'The panel must follow the leading text with constant padding');
+      }
+    }
+    const packet=sessionSummaries[0].latest_packet;
+    packet.wire_bytes=81500;renderSessions();await Promise.resolve();
+    check(host.textContent.includes('81.5 kB')&&host.getAnimations().includes(motion)&&motion.currentTime===224,
+      'Live values must not restart the reveal');
+    motion.finish();
+    packet.wire_bytes=80500;renderSessions();
+  });
+  await page.mouse.move(600,400);
+  await hint.waitFor({state:'hidden'});
   for(const edge of [{top:'0',bottom:'auto'},{top:'auto',bottom:'16px'}]){
     await page.mouse.move(600,400);
     await session.evaluate((el,edge)=>Object.assign(el.style,{position:'fixed',left:'20px',width:'260px',zIndex:999},edge),edge);

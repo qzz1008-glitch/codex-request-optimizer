@@ -1637,14 +1637,25 @@ const uiI18n = (() => {
     popup.className="hover-hint";popup.hidden=true;popup.setAttribute("role","tooltip");
     if(typeof popup.showPopover==="function")popup.setAttribute("popover","manual");
     popup.append(content);
-    let anchor=null,openTimer,closeTimer,pointerX,shownText,live;
+    let anchor=null,openTimer,closeTimer,pointerX,shownText,live,motion;
     function rememberPoint(event) {pointerX=event.clientX;}
     function hide() {
       anchor?.removeEventListener("pointermove",rememberPoint);
       clearTimeout(openTimer);clearTimeout(closeTimer);anchor=null;
       observer.disconnect();
+      if(motion){motion.onfinish=null;motion.cancel();motion=null;}
       if(popup.hasAttribute("popover")&&popup.matches(":popover-open"))popup.hidePopover();
       popup.hidden=true;
+    }
+    function keepOpen() {
+      clearTimeout(closeTimer);
+      if(motion?.playbackRate<0){motion.onfinish=null;motion.playbackRate=1;motion.play();}
+    }
+    function leave() {
+      if(!motion)return hide();
+      motion.onfinish=hide;
+      motion.playbackRate=-2.3;
+      motion.play();
     }
     function read(node) {
       const parts=[],data=node.dataset;
@@ -1697,6 +1708,8 @@ const uiI18n = (() => {
       popup.style.left=Math.round(left)+"px";
       popup.style.top=Math.round(Math.max(margin,Math.min(top,innerHeight-height-margin)))+"px";
       hint?.placed?.(above);
+      // Animate the persistent wrapper, so live content updates keep their progress.
+      motion??=hint?.enter?.(content);
       observer.observe(anchor,{attributes:true,attributeFilter:["data-hint","data-hint-overflow"],childList:true,characterData:true,subtree:true});
     }
     // Observe only the currently visible source, never the whole request list.
@@ -1706,13 +1719,13 @@ const uiI18n = (() => {
     });
     document.addEventListener("pointerover",event=>{
       if(event.pointerType==="touch"||event.buttons)return;
-      if(popup.contains(event.target)){clearTimeout(closeTimer);return;}
+      if(popup.contains(event.target)){keepOpen();return;}
       const node=event.target.closest(selector);
       if(!node)return;
-      if(node===anchor){clearTimeout(closeTimer);return;}
+      if(node===anchor){keepOpen();return;}
       hide();anchor=node;rememberPoint(event);
       anchor.addEventListener("pointermove",rememberPoint,{passive:true});
-      openTimer=setTimeout(show,320);
+      openTimer=setTimeout(show,node.dataset.hintDelay??320);
     });
     document.addEventListener("pointerout",event=>{
       if(!anchor||(!anchor.contains(event.target)&&!popup.contains(event.target)))return;
@@ -1720,7 +1733,7 @@ const uiI18n = (() => {
       if(next&&(next.closest?.(selector)===anchor||popup.contains(next)))return;
       clearTimeout(openTimer);clearTimeout(closeTimer);
       if(popup.hidden||!next)hide();
-      else closeTimer=setTimeout(hide,150);
+      else closeTimer=setTimeout(leave,motion?85:150);
     });
     document.addEventListener("keydown",event=>{
       if(!anchor||event.key!=="Escape")return;

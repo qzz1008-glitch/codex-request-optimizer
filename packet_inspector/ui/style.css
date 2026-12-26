@@ -564,7 +564,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .trend-empty{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:max-content;max-width:90%;color:var(--muted);font-size:13px;pointer-events:none;padding:6px 10px;text-align:center;border-radius:6px;background:var(--chart-wash,#ffffffd9)}
 .trend-empty:has(>.loading-spinner){background:none;padding:0}
 .trend-tooltip,.trend-time-tooltip{position:absolute;z-index:2;width:max-content;max-width:calc(100% - 16px);pointer-events:none;white-space:nowrap;font-variant-numeric:tabular-nums}
-.hover-hint,.session-title-tooltip,.pending-settings-hint,.trend-tooltip,.trend-time-tooltip{
+.hover-hint,.session-title-tooltip,.pending-settings-hint,.trend-tooltip,.trend-time-tooltip,.session-meter-layout::before{
   --hint-border:var(--line-control,#d8e0ed);
   background:var(--panel);color:var(--ink);border:1px solid var(--hint-border);border-radius:9px;
   box-shadow:0 2px 5px var(--shadow-edge,#11274c0a),0 6px 18px var(--shadow-edge,#19325714);
@@ -600,14 +600,33 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .session-id{min-width:0;overflow-wrap:anywhere;font:calc(11rem / 14)/1.35 Consolas,"Cascadia Mono",monospace;color:var(--muted)}
 .session-meta{display:grid;grid-template-columns:minmax(90px,1.2fr) minmax(0,1fr) max-content;align-items:center;gap:4px;font-size:10px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums;block-size:1.35em;margin-block-start:2px;overflow:hidden}
 @container style(--ui-motion:reduce){.trend-main,.trend-series-line,.trend-curve,.session-items,button.session-item,.session-item::before,.session-heading+.session-id,.session-meter{transition:none}}
+@property --meter-progress{syntax:"<number>";inherits:true;initial-value:1}
+.hover-hint:has(.session-meter-layout){
+  background:transparent;border-color:transparent;box-shadow:none;animation:none
+}
 .hover-hint:has(.session-meter-layout)::after{display:none}
-.hover-hint>div:has(.session-meter-layout){padding:0}
-.session-meter-layout{position:relative;padding:6px 10px}
+.hover-hint>div:has(.session-meter-layout){padding:0;overflow:visible}
+.session-meter-layout{
+  --meter-distance:calc(var(--meter-progress,1) * var(--meter-travel));
+  position:relative;isolation:isolate;padding:6px 10px
+}
+/* Keep the original padding around the furthest visible line or character. */
+.session-meter-layout::before{
+  content:"";position:absolute;z-index:-1;left:-1px;bottom:-1px;padding:0;box-sizing:border-box;
+  width:min(100% + 2px,12px + max(var(--meter-anchor),var(--meter-distance) + var(--meter-leading)));
+  height:min(100% + 2px,var(--meter-distance));opacity:min(1,calc(var(--meter-progress,1) * 30))
+}
+.hover-hint[data-side=below] .session-meter-layout::before{top:-1px;bottom:auto}
 .session-meter-layout>svg{
-  position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
+  position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;
   fill:none;stroke-width:1.5;stroke-linecap:round
 }
+.session-meter-layout path{
+  stroke-dasharray:var(--guide-length);
+  stroke-dashoffset:max(0px,var(--guide-length) - var(--meter-distance))
+}
 .session-meter-hint{border-collapse:collapse;font:inherit;line-height:1.45;font-variant-numeric:tabular-nums;white-space:nowrap;color:inherit}
+.session-meter-hint tr{clip-path:inset(0 clamp(0px,100% + var(--row-start) - var(--meter-distance),100%) 0 0)}
 .session-meter-hint :is(th,td){padding:0;text-align:right;vertical-align:middle;border:0}
 .session-meter-hint th{padding-right:12px;color:inherit;font-weight:500}
 .session-meter-hint th span{display:inline-block}

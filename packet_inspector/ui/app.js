@@ -1290,7 +1290,7 @@ function sessionMeterHint(node) {
     addValue(maximum);
     const rect=bar.getBoundingClientRect();
     const anchorX=rect.left+(bar.classList.contains("session-size")?5:rect.width/2);
-    return {row,caption,bar,anchorX};
+    return {row,caption,bar,rect,anchorX};
   });
   const left=meters[0].anchorX-12;
   // The shorter, right-aligned request label leaves extra room for its bend.
@@ -1299,18 +1299,32 @@ function sessionMeterHint(node) {
   function placed(above) {
     // Keep the longer, leftmost guide on the outside when the popup flips.
     if(!above&&meters.length>1)table.tBodies[0].prepend(meters[1].row);
-    const origin=guides.getBoundingClientRect();
-    const y=above?origin.height-1:1;
-    for(const {caption,bar,anchorX} of meters) {
+    const origin=guides.getBoundingClientRect(),bounds=table.getBoundingClientRect();
+    let travel=0,leading=-Infinity;
+    for(const {row,caption,bar,rect,anchorX} of meters) {
       const target=caption.getBoundingClientRect(),endX=target.left-origin.left-6;
+      const y=(above?rect.top-1.5:rect.bottom+1.5)-origin.top;
       const x=anchorX-origin.left,endY=target.top+target.height/2-origin.top;
       const path=document.createElementNS(guides.namespaceURI,"path");
       path.setAttribute("d",`M ${x} ${y} V ${endY+(above?6:-6)} Q ${x} ${endY} ${x+6} ${endY} H ${endX}`);
       path.setAttribute("stroke",getComputedStyle(bar).getPropertyValue("--meter-color"));
       guides.append(path);
+      // Once the bend is past, each additional pixel reveals one pixel of the row.
+      const length=path.getTotalLength(),offset=endX-length;
+      path.style.setProperty("--guide-length",length+"px");
+      row.style.setProperty("--row-start",(bounds.left-origin.left-offset)+"px");
+      travel=Math.max(travel,bounds.right-origin.left-offset);
+      leading=Math.max(leading,offset);
     }
+    element.style.setProperty("--meter-travel",travel+"px");
+    element.style.setProperty("--meter-leading",leading+"px");
+    element.style.setProperty("--meter-anchor",(meters.at(-1).anchorX-origin.left)+"px");
   }
-  return {element,left,gap:3,placed};
+  function enter(content) {
+    if(motionEnabled()&&content.animate&&window.CSS?.registerProperty)
+      return content.animate({"--meter-progress":[0,1]},{duration:320,easing:"linear",fill:"both",id:"meter-reveal"});
+  }
+  return {element,left,gap:3,placed,enter,live:true};
 }
 function renderSessions() {
   const list=$("session-list");
@@ -1365,6 +1379,7 @@ function renderSessions() {
     const meta=el("div","session-meta");
     if(!otherGroup) {
       const meters=sessionMeters(data,sessionContext,sessionMeterSizes.get(id),protection?budget:null);
+      meters.dataset.hintDelay="65";
       item.setAttribute("aria-description",meters.dataset.hint);
       meta.append(meters);
       if(origin)meta.append(el("span","session-origin has-address",origin));
