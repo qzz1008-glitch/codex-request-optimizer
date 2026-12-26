@@ -787,20 +787,22 @@ async function checkSessionMeters(page){
     const check=(ok,message)=>{if(!ok)throw Error(message);};
     const layout=table.parentElement,host=layout.parentElement;
     const motion=host.getAnimations().find(a=>a.id==='meter-reveal');
-    check(motion&&motion.effect.getTiming().duration===320,'Expected a single 320ms meter reveal');
+    const duration=motion?.effect.getTiming().duration;
+    check(duration===500,'Expected a single 500ms meter reveal');
     motion.pause();
     const [long,short]=layout.querySelectorAll('path');
     const drawn=path=>path.getTotalLength()-parseFloat(getComputedStyle(path).strokeDashoffset);
-    motion.currentTime=14;
+    const interval=duration*.04;
+    motion.currentTime=interval;
     const step=drawn(long),start=getComputedStyle(layout,'::before');
     const height=parseFloat(start.height);
     check(step>0&&Math.abs(step-drawn(short))<1,'Both guides must start at the same speed');
-    motion.currentTime=28;
+    motion.currentTime=interval*2;
     check(Math.abs(drawn(long)-step*2)<1&&parseFloat(start.height)>height,'The panel must follow the advancing lines');
-    for(const time of [112,168,224]){
-      motion.currentTime=time;
+    for(const fraction of [.35,.5,.7]){
+      motion.currentTime=duration*fraction;
       const right=layout.getBoundingClientRect().left+parseFloat(start.width)-12;
-      const distance=time/14*step;
+      const distance=motion.currentTime/interval*step;
       for(const [i,path] of [long,short].entries()){
         const row=table.rows[i],rect=row.getBoundingClientRect(),length=path.getTotalLength();
         const end=path.getPointAtLength(length).matrixTransform(path.getScreenCTM());
@@ -810,9 +812,9 @@ async function checkSessionMeters(page){
         if(path===short)check(Math.abs(right-x)<1,'The panel must follow the leading text with constant padding');
       }
     }
-    const packet=sessionSummaries[0].latest_packet;
+    const packet=sessionSummaries[0].latest_packet,pausedAt=motion.currentTime;
     packet.wire_bytes=81500;renderSessions();await Promise.resolve();
-    check(host.textContent.includes('81.5 kB')&&host.getAnimations().includes(motion)&&motion.currentTime===224,
+    check(host.textContent.includes('81.5 kB')&&host.getAnimations().includes(motion)&&motion.currentTime===pausedAt,
       'Live values must not restart the reveal');
     motion.finish();
     packet.wire_bytes=80500;renderSessions();

@@ -1653,7 +1653,8 @@ const uiI18n = (() => {
     function leave() {
       if(!motion)return hide();
       motion.onfinish=hide;
-      motion.playbackRate=-2.3;
+      // A full close takes 140 ms independently of the opening duration.
+      motion.playbackRate=-motion.effect.getTiming().duration/140;
       motion.play();
     }
     function read(node) {

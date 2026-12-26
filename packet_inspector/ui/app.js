@@ -1322,7 +1322,7 @@ function sessionMeterHint(node) {
   }
   function enter(content) {
     if(motionEnabled()&&content.animate&&window.CSS?.registerProperty)
-      return content.animate({"--meter-progress":[0,1]},{duration:320,easing:"linear",fill:"both",id:"meter-reveal"});
+      return content.animate({"--meter-progress":[0,1]},{duration:500,easing:"linear",fill:"both",id:"meter-reveal"});
   }
   return {element,left,gap:3,placed,enter,live:true};
 }
