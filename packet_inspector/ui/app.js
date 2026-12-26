@@ -3577,7 +3577,7 @@ function renderRequestTokens(facts,m) {
     bar.dataset.kind=kind;
     updateRequestBar(bar,[
       {phase:kind==="input"?"cached":"reasoning",label:partLabel,value:part},
-      {phase:"remainder",label:otherLabel,value:total-part}
+      {phase:kind==="input"?"uncached":"remainder",label:otherLabel,value:total-part}
     ],total,nf.format);
     row.lastChild.classList.add("request-token-value");
     row.lastChild.append(bar);
