@@ -250,6 +250,18 @@ class TrayPanelTests(unittest.TestCase):
         self.assertEqual(self.factory.call_count, 1)
         self.window.destroy.assert_not_called()
 
+    def test_open_session_dismisses_the_menu_before_showing_the_selected_thread(self):
+        self.load()
+        api = PanelAPI(self.panel)
+        for invalid in ("", "   ", None, "group:other", ["active"]):
+            self.assertFalse(api.open_session(invalid)["ok"])
+        self.open_main.assert_not_called()
+        self.assertTrue(self.panel.visible)
+        self.open_main.side_effect = lambda _: self.assertFalse(self.panel.visible)
+        self.assertEqual(api.open_session("active"), {"ok": True})
+        self.open_main.assert_called_once_with("active")
+        self.window.hide.assert_called_once()
+
     def test_exit_uses_existing_main_window_and_confirmation_flow(self):
         self.load()
         with patch("packet_inspector.exit_flow.request_exit") as request:
@@ -268,7 +280,7 @@ class TrayPanelTests(unittest.TestCase):
         self.load()
         self.resize_panel_window.reset_mock()
         methods = {name for name in dir(PanelAPI) if not name.startswith("_")}
-        self.assertEqual(methods, {"panel_ready", "panel_state", "configure_window", "resize_panel", "dismiss", "exit_app", "restart_service"})
+        self.assertEqual(methods, {"panel_ready", "panel_state", "configure_window", "resize_panel", "dismiss", "open_session", "exit_app", "restart_service"})
         for values in ((True, 200), (400, float("nan")), ("400", 200)):
             self.assertFalse(self.panel.resize_panel(*values))
         self.assertTrue(self.panel.resize_panel(9999, 9999))

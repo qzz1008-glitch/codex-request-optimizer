@@ -1011,15 +1011,22 @@ async function refreshSessionSummaries(fromLabels=false) {
     sessionMetadataFailed=true;
   } finally {
     sessionMetadataAt=Date.now();sessionMetadataLoading=false;
-    if(sessionMetadataRefreshQueued) {
+    const queued=sessionMetadataRefreshQueued;
+    if(queued) {
       sessionMetadataRefreshQueued=false;
       queueMicrotask(()=>refreshSessionSummaries(true).catch(fail));
     }
     const groups=sessionGroups();
-    const group=selectedSessionGroup(groups)||groups.find(group=>group.members.some(row=>row.thread_id===state.detail?.thread_id))||
+    const requested=state.traySession&&groups.find(group=>group.thread_id===state.traySession);
+    if(state.traySession&&!requested&&!queued&&!sessionMetadataFailed) {
+      state.traySession=null;
+      message(t("记录或字段不存在"),true);
+    }
+    const group=requested||selectedSessionGroup(groups)||groups.find(group=>group.members.some(row=>row.thread_id===state.detail?.thread_id))||
       orderSidebarSessions(groups)[0];
     const selection=group?(group.thread_id===OTHER_SESSION_GROUP?OTHER_SESSION_GROUP:"thread:"+group.thread_id):"";
-    if(selection!==state.filters.thread)await selectSession(selection);
+    if(requested)await openTraySession(requested);
+    else if(selection!==state.filters.thread)await selectSession(selection);
     else {
       renderSessions();
       if(state.filters.thread&&previousMembers!==membership())state.listRevision=null;
@@ -1415,8 +1422,22 @@ function renderSessions() {
   if(sessionItems)sessionConnectionObserver.observe(sessionItems);
   tokenTrendView?.scheduleRender();
 }
-async function selectSession(value,targetId=null) {
-  if(value===state.filters.thread&&!targetId)return;
+function revealSessionRow(value) {
+  const row=Array.from($("session-list").querySelectorAll(".session-row")).find(node=>node.dataset.session===value);
+  if(!row)return;
+  // Leaving trends expands every preceding row. Track the selection while the
+  // row gap and ID lines expand together, without following the looping meters.
+  const moves=[...row.parentElement.getAnimations(),...row.getAnimations()]
+    .filter(animation=>animation.transitionProperty==="row-gap"||animation.id==="session-row");
+  function follow() {
+    if(!row.isConnected||workspaceView!=="records"||state.filters.thread!==value)return;
+    row.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+    if(moves.some(animation=>animation.playState==="running"))requestAnimationFrame(follow);
+  }
+  follow();
+}
+async function selectSession(value,targetId=null,{reveal=false}={}) {
+  if(value===state.filters.thread&&!targetId&&!reveal)return;
   cancelTokenRead();tokenWindow=null;
   state.filters.thread=value;
   state.listController?.abort();state.listRequest++;
@@ -1428,6 +1449,7 @@ async function selectSession(value,targetId=null) {
   $("packet-detail").hidden=true;$("empty-state").hidden=false;
   $("packet-list").scrollTop=0;
   renderSessions();renderList();
+  if(reveal)revealSessionRow(value);
   await loadPackets({targetId});
 }
 function message(text, error=false) {
@@ -6507,9 +6529,32 @@ function openTrendRecord(packet) {
   if(kind&&kind!==requestFilterKind(packet)){
     const filter=$("filter-kind");filter.value="";syncPacketFilter(filter);
   }
-  selectSession(session,packet.id).catch(fail);
-  const row=Array.from($("session-list").querySelectorAll(".session-row")).find(node=>node.dataset.session===session);
-  row?.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+  selectSession(session,packet.id,{reveal:true}).catch(fail);
+}
+function openTraySession(group) {
+  state.traySession=null;
+  const search=$("session-search"),query=search.value.trim().toLowerCase();
+  if(query&&!sessionGroupMatchesQuery(group,query)) {
+    search.value="";
+    search.dispatchEvent(new Event("input"));
+  }
+  // Open the whole session, even if the previous one was filtered to a single request type.
+  if(state.filters.kind) {
+    const filter=$("filter-kind");filter.value="";syncPacketFilter(filter);
+  }
+  return selectSession("thread:"+group.thread_id,null,{reveal:true});
+}
+async function receiveTraySession() {
+  const bridge=window.pywebview?.api;
+  if(typeof bridge?.take_session_request!=="function")return;
+  const thread=await bridge.take_session_request();
+  if(!thread||thread===OTHER_SESSION_GROUP)return;
+  state.traySession=thread;
+  if(workspaceView!=="records"||restoreSharingView)setWorkspaceView("records");
+  if(!state.status)return; // Startup will resolve the ID against its first session snapshot.
+  const group=sessionGroups().find(item=>item.thread_id===thread);
+  if(group)await openTraySession(group);
+  else await refreshSessionSummaries(true);
 }
 function setWorkspaceView(view,packet=null,{preserveSharing=false}={}) {
   if(view==="sharing"&&$("view-sharing").hidden)return;
@@ -6542,7 +6587,7 @@ function setWorkspaceView(view,packet=null,{preserveSharing=false}={}) {
   if(wasSharing&&!sharing&&state.status)void poll(true);
   if(workspaceView!=="records"){cancelTokenRead();state.listController?.abort();}
   else if(packet)openTrendRecord(packet);
-  else if(state.status){loadPackets({background:true}).catch(fail);loadTokenWindow();loadListTokens();}
+  else if(state.status&&!state.traySession){loadPackets({background:true}).catch(fail);loadTokenWindow();loadListTokens();}
 }
 $("view-records").onclick=()=>setWorkspaceView("records");$("view-trends").onclick=()=>setWorkspaceView("trends");
 $("view-sharing")?.addEventListener("click",()=>setWorkspaceView("sharing"));
@@ -6645,4 +6690,8 @@ async function initializePage() {
     finishPoll();
   }
 }
+const onTraySession=()=>receiveTraySession().catch(fail);
+window.addEventListener("desktop-session-request",onTraySession);
+window.addEventListener("pywebviewready",onTraySession);
+if(window.pywebview?.api)onTraySession();
 initializePage().catch(fail);

@@ -125,6 +125,9 @@ class PanelAPI:
     def dismiss(self):
         self._panel.dismiss()
 
+    def open_session(self, thread_id):
+        return self._panel.open_session(thread_id)
+
     def exit_app(self):
         return self._panel.exit_app()
 
@@ -365,6 +368,13 @@ class TrayPanel:
             if self.window and not self._closed.is_set():
                 self.window.hide()
                 self._notify()
+
+    def open_session(self, thread_id):
+        if not isinstance(thread_id, str) or not thread_id.strip() or thread_id == "group:other":
+            return {"ok": False}
+        self.dismiss()
+        self.show_main(thread_id)
+        return {"ok": True}
 
     def exit_app(self):
         from .exit_flow import request_exit

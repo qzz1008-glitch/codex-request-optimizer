@@ -10,6 +10,23 @@ from packet_inspector import window_chrome as chrome
 
 
 class DisplayTests(unittest.TestCase):
+    def test_tray_session_survives_main_page_startup_and_is_consumed_only_once(self):
+        bridge = chrome.WindowChrome()
+        bridge._window = Mock()
+        bridge._window.evaluate_js.side_effect = RuntimeError("navigating")
+        bridge._request_session("first")
+        bridge._request_session("latest")
+        self.assertEqual(bridge.take_session_request(), "latest")
+        self.assertIsNone(bridge.take_session_request())
+        bridge._window.evaluate_js.side_effect = None
+        thread_id = "session with 'quotes'"
+        bridge._request_session(thread_id)
+        event = bridge._window.evaluate_js.call_args.args[0]
+        self.assertIn("desktop-session-request", event)
+        self.assertNotIn(thread_id, event)
+        self.assertEqual(bridge.take_session_request(), thread_id)
+        self.assertIsNone(bridge.take_session_request())
+
     def test_per_monitor_v2_or_platform_fallback(self):
         user = Mock()
         user.SetProcessDpiAwarenessContext.return_value = 1

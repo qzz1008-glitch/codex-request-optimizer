@@ -309,9 +309,11 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
             trace.step("desktop.activate", main_loaded=main_loaded)
             trace.fail(exc)
 
-        def show():
+        def show(thread_id=None):
             try:
                 lifecycle.show(prepare=load_main, displayed=displayed, failed=activation_failed)
+                if thread_id is not None:
+                    chrome._request_session(thread_id)
             except Exception as exc:
                 activation_failed(exc)
 

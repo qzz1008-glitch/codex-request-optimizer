@@ -2,7 +2,7 @@
 (() => {
   let visible=false,timer=null,controller=null,sequence=0,busy=false,stateSync=0;
   const restart=document.getElementById("tray-restart"),exit=document.getElementById("tray-exit");
-  const buttons=[restart,exit];
+  const menuButtons=()=>[...document.querySelectorAll(".tray-panel button")];
   const sessions=document.getElementById("tray-sessions"),list=document.getElementById("tray-session-list");
   let snapshot=null,snapshotAt=0,sizes=new Map();
   list.addEventListener("transitionrun",animateSessionMeter);
@@ -34,16 +34,19 @@
     const content=document.createDocumentFragment();
     for(const group of groups) {
       if(!group.active||group.thread_id===OTHER_SESSION_GROUP)continue;
-      const row=document.createElement("li"),name=document.createElement("span");
+      const row=document.createElement("li"),item=document.createElement("button"),name=document.createElement("span");
       row.className="session-row";
       row.dataset.session=group.thread_id;
       row.dataset.active=group.activity;
+      item.type="button";
+      item.className="tray-session-item";
       name.className="tray-session-name";
       name.textContent=sidebarSessionTitle(group.title);
       const meters=sessionMeters(group,snapshot.limits,sizes.get(group.thread_id),snapshot.budget);
-      row.setAttribute("aria-label",group.title+" · "+activity[group.activity]+"\n"+meters.dataset.hint);
+      item.setAttribute("aria-label",group.title+" · "+activity[group.activity]+"\n"+meters.dataset.hint);
       delete meters.dataset.hint;
-      row.append(name,meters);
+      item.append(name,meters);
+      row.append(item);
       content.append(row);
     }
     reconcileNodes(list,content);
@@ -112,21 +115,25 @@
       measure();setVisible(state.visible);
     } catch(_) {}
   }
-  async function action(name) {
+  async function action(name,...args) {
     if(busy)return;
     const error=document.getElementById("tray-error");error.hidden=true;
-    const bridge=api();
+    const bridge=api(),buttons=menuButtons();
     busy=true;for(const button of buttons)button.disabled=true;
-    try {const result=await bridge[name]();if(result?.ok===false)throw Error(result.error);}
+    try {const result=await bridge[name](...args);if(result?.ok===false)throw Error(result.error);}
     catch(_) {setText(error,t("无法完成操作，请稍后重试。"));error.dataset.hintOverflow="";error.hidden=false;}
     finally {busy=false;for(const button of buttons)button.disabled=false;}
   }
+  list.addEventListener("click",event=>{
+    const row=event.target.closest(".session-row");
+    if(row?.dataset.session)action("open_session",row.dataset.session);
+  });
   restart.addEventListener("click",()=>action("restart_service"));
   exit.addEventListener("click",()=>action("exit_app"));
   document.addEventListener("keydown",event=>{
     if(event.key==="Escape"&&hostOptions().dismiss_escape){event.preventDefault();api()?.dismiss();}
     if(event.key==="ArrowDown"||event.key==="ArrowUp"){
-      event.preventDefault();const current=buttons.indexOf(document.activeElement),delta=event.key==="ArrowDown"?1:-1;
+      event.preventDefault();const buttons=menuButtons(),current=buttons.indexOf(document.activeElement),delta=event.key==="ArrowDown"?1:-1;
       const next=current<0?(delta>0?0:buttons.length-1):(current+delta+buttons.length)%buttons.length;
       buttons[next].focus();
     }

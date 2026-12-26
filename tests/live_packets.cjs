@@ -724,10 +724,18 @@ async function checkSessionMeterMotion(page){
       'Disabling motion mid-growth shows the final reading immediately');
   });
 }
-async function run(browser){
+async function openPage(browser,initialSession=null){
   const page=await browser.newPage({viewport:{width:1280,height:760}}),errors=[];
   page.setDefaultTimeout(4000);
   page.on('pageerror',error=>errors.push(error.message));
+  if(initialSession)await page.addInitScript(id=>{
+    let pending=id;
+    window.pywebview={api:{take_session_request:async()=>{const value=pending;pending=null;return value;}}};
+    window.pickSession=thread=>{
+      pending=thread;
+      window.dispatchEvent(new Event('desktop-session-request'));
+    };
+  },initialSession);
   // Match the desktop page's same-origin stylesheet policy, including on subsequent renders.
   const html=read('index.html').replace(/^.*\/sharing\.js".*$/gm,'');
   const app=read('app.js').replace('initializePage().catch(fail);','clearInterval(pollTimer);');
@@ -778,7 +786,7 @@ async function run(browser){
         data.snapshots++;
         const sessions=ids.map(thread_id=>{
           const group=rows.filter(p=>p.thread_id===thread_id),latest=group[0];
-          return {thread_id,title:thread_id,updated_at:latest.created,packet_count:group.length,
+          return {thread_id,title:data.titles?.[thread_id]||thread_id,updated_at:latest.created,packet_count:group.length,
             token_window:{state:'available',input_tokens:latest.upstream_usage.input_tokens}};
         });
         if(data.hold){data.hold=false;await new Promise(resolve=>data.release=resolve);}
@@ -795,6 +803,67 @@ async function run(browser){
     };
     await poll();
   });
+  return {page,errors,sessionLoading};
+}
+async function checkTrayNavigation(browser){
+  const {page,errors}=await openPage(browser,'s2');
+  const selected=async id=>{
+    await page.waitForFunction(thread=>workspaceView==='records'&&state.detail?.thread_id===thread&&
+      state.packets[0]?.thread_id===thread&&$('session-list').querySelector('.session-item.selected')?.dataset.session==='thread:'+thread,id);
+    await page.waitForFunction(()=>{
+      const list=$('session-list'),row=list.querySelector('.session-item.selected').getBoundingClientRect(),bounds=list.getBoundingClientRect();
+      return row.top>=bounds.top-1&&row.bottom<=bounds.bottom+1;
+    });
+  };
+  // A tray-only startup must select the requested session before loading a default packet.
+  await selected('s2');
+  await page.evaluate(()=>{
+    $('session-search').value='s24';$('session-search').dispatchEvent(new Event('input'));
+    $('filter-kind').value='compaction';syncPacketFilter($('filter-kind'));
+    setWorkspaceView('trends');
+    pickSession('s1');
+  });
+  await selected('s1');
+  assert.deepEqual(await page.evaluate(()=>[$('session-search').value,tokenTrendView.query,state.filters.kind]),['','','']);
+  await page.evaluate(()=>{
+    $('session-search').value='s2';$('session-search').dispatchEvent(new Event('input'));
+    $('view-sharing').hidden=false;setWorkspaceView('sharing');
+    pickSession('s24');
+  });
+  await selected('s24');
+  assert.equal(await page.inputValue('#session-search'),'s2','A matching search can stay in place');
+  await page.evaluate(()=>{
+    $('session-search').value='';$('session-search').dispatchEvent(new Event('input'));
+    setWorkspaceView('trends');$('session-list').scrollTop=0;
+  });
+  const settled=()=>page.waitForFunction(()=>!$('session-list').getAnimations({subtree:true}).some(a=>a instanceof CSSTransition));
+  await settled();
+  await page.evaluate(()=>pickSession('s1'));
+  await page.waitForFunction(()=>state.detail?.thread_id==='s1');
+  await settled();
+  await selected('s1');
+  // The tray may know about a session that arrived after the main window began reading.
+  await page.evaluate(()=>{data.hold=true;void refreshSessionSummaries(true);});
+  await page.waitForFunction(()=>!!data.release);
+  await page.evaluate(()=>{
+    data.titles={s24:'Same title',fresh:'Same title'};
+    data.rows.unshift({...data.rows[0],id:'a'.repeat(32),thread_id:'fresh'});
+    pickSession('fresh');
+  });
+  await page.waitForFunction(()=>sessionMetadataRefreshQueued);
+  await page.evaluate(()=>data.release());
+  await selected('fresh');
+  assert.equal(await page.locator('#session-list .session-title:text-is("Same title")').count(),2);
+  await page.evaluate(()=>{pickSession('s1');pickSession('s12');});
+  await selected('s12');
+  await page.evaluate(()=>window.dispatchEvent(new Event('pywebviewready')));
+  assert.equal(await page.evaluate(()=>state.filters.thread),'thread:s12');
+  assert.deepEqual(await page.evaluate(()=>data.errors),[]);
+  assert.deepEqual(errors,[]);
+  await page.close();
+}
+async function run(browser){
+  const {page,errors,sessionLoading}=await openPage(browser);
   const first=page.locator('#session-list .session-item').first();
   await page.waitForFunction(()=>data.wake&&state.detail);
   assert.equal(await sessionLoading.count(),0);
@@ -847,5 +916,5 @@ async function run(browser){
   console.log(JSON.stringify({livePackets:'passed'}));
 }
 (async()=>{const browser=await chromium.launch({executablePath,headless:true});
-  try{await run(browser);}finally{await browser.close();}
+  try{await checkTrayNavigation(browser);await run(browser);}finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

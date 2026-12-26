@@ -30,7 +30,8 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     assert.equal(await page.evaluate(()=>document.activeElement.id),'tray-restart');
     await page.evaluate(()=>{
       window.actions=[];
-      window.pywebview={api:{restart_service:async()=>actions.push('restart'),exit_app:async()=>actions.push('exit')}};
+      window.pywebview={api:{restart_service:async()=>actions.push('restart'),exit_app:async()=>actions.push('exit'),
+        open_session:async id=>actions.push(id)}};
     });
     await page.locator('#tray-restart').click();
     await page.locator('#tray-exit').click();
@@ -75,13 +76,17 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     assert.equal(await rows.nth(1).locator('.session-size.over-limit').count(),1);
     assert.ok(await first.locator('.tray-session-name').evaluate(n=>n.scrollWidth>n.clientWidth));
     assert.ok(await first.evaluate(n=>n.scrollWidth===n.clientWidth&&n.querySelector('b')===null));
-    assert.match(await first.getAttribute('aria-label'),/请求中[\s\S]*25,000 \/ 100,000[\s\S]*400 kB \/ 1,000 kB/);
+    assert.match(await first.locator('button').getAttribute('aria-label'),/请求中[\s\S]*25,000 \/ 100,000[\s\S]*400 kB \/ 1,000 kB/);
     assert.equal(await section.locator('[data-hint],[data-hint-overflow],[title]').count(),0);
     for(const target of [first.locator('.tray-session-name'),ring,bar]){
       await target.hover();
       await page.waitForTimeout(400);
       assert.equal(await page.locator('.hover-hint').isVisible(),false);
+      await target.click();
     }
+    await first.locator('button').press('ArrowDown');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(()=>actions.slice(2)),['a','a','a','b']);
     await page.mouse.move(0,0);
     await page.evaluate(()=>{window.originalRing=document.querySelector('.session-token');clock+=3;});
     // A heartbeat alone must expire the completed row, even on an unchanged response.
@@ -105,7 +110,7 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     });
     await page.waitForFunction(()=>document.querySelectorAll('.session-row').length===8);
     assert.equal(await section.locator('h2').innerText(),'Active sessions');
-    assert.match(await first.getAttribute('aria-label'),/In progress/);
+    assert.match(await first.locator('button').getAttribute('aria-label'),/In progress/);
     assert.equal(await rows.locator('.session-size').count(),0);
     assert.ok(await page.locator('#tray-session-list').evaluate(list=>list.clientHeight===5*list.firstChild.offsetHeight&&
       list.scrollHeight>list.clientHeight&&list.scrollWidth===list.clientWidth&&document.body.scrollWidth<=240));
@@ -116,6 +121,8 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     });
     await page.waitForFunction(()=>document.querySelector('.session-row:last-child .tray-session-name')?.textContent==='Renamed');
     assert.equal(await page.locator('#tray-session-list').evaluate(n=>n.scrollTop),52);
+    await rows.last().locator('button').click();
+    assert.equal(await page.evaluate(()=>actions.at(-1)),'new5');
     const requests=await page.evaluate(()=>{trayPanel.setVisible(false);return paths.length;});
     await page.waitForTimeout(1100);
     assert.equal(await page.evaluate(()=>paths.length),requests);

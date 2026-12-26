@@ -1,6 +1,7 @@
 """Use the HTML header as the title bar while retaining native resize borders."""
 from __future__ import annotations
 
+from collections import deque
 import ctypes
 from ctypes import wintypes
 from functools import lru_cache
@@ -162,6 +163,7 @@ def _apply_monitor_dpi(user, hwnd, window, dpi, bounds):
 class WindowChrome:
     def __init__(self):
         self._window = None
+        self._session_requests = deque(maxlen=1)
         self._enabled = False
         self._native_drag = False
         self._subclass_hwnd = None
@@ -310,6 +312,21 @@ class WindowChrome:
         set_attribute.restype = ctypes.c_long
         color = wintypes.DWORD(DWMWA_COLOR_NONE)
         set_attribute(hwnd, DWMWA_BORDER_COLOR, ctypes.byref(color), ctypes.sizeof(color))
+
+    def _request_session(self, thread_id):
+        # A tray-only launch starts on about:blank. Wake the live page, or
+        # let the next ready page take the latest selection through its bridge.
+        self._session_requests.append(thread_id)
+        try:
+            self._window.evaluate_js("window.dispatchEvent(new Event('desktop-session-request')); true")
+        except Exception:
+            pass  # The main WebView may still be navigating.
+
+    def take_session_request(self):
+        try:
+            return self._session_requests.pop()
+        except IndexError:
+            return None
 
     def window_state(self):
         return {"enabled": self._enabled,

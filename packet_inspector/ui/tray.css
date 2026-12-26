@@ -52,7 +52,8 @@ hr{height:1px;border:0;background:var(--tray-line,#edf0f3);margin:5px 6px}
   --row-height:26px;max-height:calc(5 * var(--row-height));overflow:auto;overscroll-behavior:contain;
   margin:0;padding:0;list-style:none;scrollbar-width:thin;scrollbar-color:var(--tray-neutral,#bac4d2) transparent
 }
-.tray-sessions .session-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;height:var(--row-height);padding:0 var(--row-inset)}
+.tray-session-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;height:var(--row-height);min-height:0;cursor:pointer}
+.tray-session-item:focus-visible{background:var(--tray-hover,#f2f4f7)}
 .tray-session-name{margin-inline-start:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
 .tray-sessions .session-meters{grid-column:2}
 .tray-statistics{margin:3px 0;padding:0 var(--row-inset)}
