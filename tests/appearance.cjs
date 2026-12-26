@@ -23,6 +23,30 @@ function contrastRatio(first,second){
   return (Math.max(...levels)+.05)/(Math.min(...levels)+.05);
 }
 
+async function checkRequestBarContrast(page,theme){
+  const bars=await page.evaluate(()=>{
+    const panel=requestBasicsPanel({source:'live',state:'complete',duration_ms:7000,headers_ms:6000,
+      send_started_ms:3000,retry_started_ms:4000,sent_ms:5000,transport_compression_ms:1000,overflow_compaction_ms:1000,
+      upstream_usage:{input_tokens:10000,input_tokens_details:{cached_tokens:9999},
+        output_tokens:10000,output_tokens_details:{reasoning_tokens:1}}});
+    document.body.append(panel);
+    try{
+      return [...panel.querySelectorAll('.request-duration-bar,.token-subset')].map(bar=>{
+        const edge=getComputedStyle(bar,'::after');
+        return {kind:bar.dataset.kind||'duration',outline:edge.borderTopWidth,
+          colors:[...bar.children].map(part=>getComputedStyle(part).backgroundColor)};
+      });
+    }finally{panel.remove();}
+  });
+  assert.deepEqual(bars.map(b=>b.colors.length),[7,2,2]);
+  for(const {kind,outline,colors} of bars){
+    assert.equal(outline,'1px',theme+' '+kind+' has one outer contour');
+    for(let i=1;i<colors.length;i++){
+      assert(contrastRatio(colors[i-1],colors[i])>=(kind==='duration'?2:3),theme+' '+kind+' adjacent fills at '+i);
+    }
+  }
+}
+
 async function checkActionFocus(page,tray){
   const gear=page.locator('#settings-open'),close=page.locator('#settings-close');
   const dialog=page.locator('#settings-dialog');
@@ -86,6 +110,7 @@ async function checkActionPalette(context){
     assert.equal(fadingOnThemeChange,false,'Theme changes swap button text and fill without passing through low contrast');
     for(const theme of ['light','dark']){
       await page.evaluate(theme=>uiAppearance.previewTheme(theme),theme);
+      await checkRequestBarContrast(page,theme);
       for(const reduced of [false,true]){
         await page.emulateMedia({reducedMotion:reduced?'reduce':'no-preference'});
         const result=await page.evaluate(()=>{

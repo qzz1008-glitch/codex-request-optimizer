@@ -759,9 +759,19 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   display:grid;grid-template-columns:minmax(0,1fr) minmax(8ch,max-content);align-items:center;
   gap:6px;flex:0 1 calc(100px + 6px + 8ch);white-space:nowrap
 }
-:is(.request-duration-bar,.token-subset){grid-area:1/1;display:flex;align-items:center;height:18px;cursor:default}
+:is(.request-duration-bar,.token-subset){
+  --bar-height:7px;
+  grid-area:1/1;position:relative;display:flex;align-items:center;height:18px;cursor:default
+}
+/* Outline the whole track once so adjacent fills meet without a seam. */
+:is(.request-duration-bar,.token-subset)::after{
+  content:"";position:absolute;inset-inline:0;height:var(--bar-height);border-radius:8px;pointer-events:none
+}
+:is(.request-duration-bar,.token-subset)::after,.request-breakdown-hint i{
+  box-sizing:border-box;border:1px solid color-mix(in srgb,var(--ink) 40%,transparent)
+}
 /* Leave enough of the rounded ends visible even for a very small share. */
-:is(.request-duration-bar,.token-subset)>span{flex-basis:0;min-width:3px;height:7px}
+:is(.request-duration-bar,.token-subset)>span{flex-basis:0;min-width:3px;height:var(--bar-height)}
 :is(.request-duration-bar,.token-subset)>span:first-child{border-radius:8px 0 0 8px}
 :is(.request-duration-bar,.token-subset)>span:last-child{border-radius:0 8px 8px 0}
 :is(.request-duration-bar,.token-subset)>span:only-child,.token-subset:has([hidden])>span{border-radius:8px}
@@ -777,13 +787,13 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 @keyframes duration-sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 /* Use the packet row hues at higher contrast for the thin bar and its legend.
    Green marks completion in the list, not time spent receiving the stream. */
-:is(.request-duration-bar,.token-subset,.request-breakdown-hint)>[data-phase]{background:light-dark(#7d8fa6,#697e95)}
-:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compress"]{background:light-dark(#a17ddc,#ac8ce8)}
-:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compact"]{background:#7957c9}
-:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="retry"]{background:var(--protection-retry,#167f8e)}
-:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="send"]{background:light-dark(#506580,#a0b6d1)}
-:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="wait"]{background:light-dark(#c38324,#e4a248)}
-:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="receive"]{background:#548ee2}
+:is(.request-duration-bar,.token-subset,.request-breakdown-hint)>[data-phase]{background:light-dark(#bfccdc,#40546d)}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compress"]{background:light-dark(#996bd7,#c1a2f6)}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compact"]{background:light-dark(#503198,#7952c9)}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="retry"]{background:light-dark(#12a5a9,#6adecf)}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="send"]{background:light-dark(#425573,#768cab)}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="wait"]{background:light-dark(#eca834,#ffbf53)}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="receive"]{background:light-dark(#316ac0,#4c87e8)}
 :is(.token-subset,.request-breakdown-hint)>[data-phase="cached"]{background:var(--green)}
 :is(.token-subset,.request-breakdown-hint)>[data-phase="reasoning"]{background:var(--accent-purple,#7957c9)}
 .request-breakdown-hint{display:grid;grid-template-columns:7px 1fr auto auto;align-items:center;gap:4px 8px;white-space:nowrap}
