@@ -48,11 +48,13 @@ async function checkRequestColumns(page) {
         const saved=state.detail,comparison=breakdownComparison;
         const sizes=n=>({top_fields:[{name:'input',bytes:n}],input_groups:{message:n}});
         const rect=node=>node.getBoundingClientRect();
-        const measure=(n,previous,images=false)=>{
+        const measure=(n,previous,{images=false,edgeTokens=1}={})=>{
           const total=n+(images?32:10);
           const packet={...saved,...sizes(n),inspection:'json',decoded_bytes:total,
             duration_ms:images?10821554:50,headers_ms:40,transport_input_bytes:total,transport_wire_bytes:Math.ceil(n/2),
             send_started_ms:10,transport_compression_ms:.015,sent_ms:20,
+            upstream_usage:{input_tokens:50000,input_tokens_details:{cached_tokens:50000-edgeTokens},
+              output_tokens:2000,output_tokens_details:{reasoning_tokens:edgeTokens}},
             overflow_compaction_calls:1,overflow_round_sizes:[n,Math.ceil(n/2)],overflow_round_durations_ms:[30],
             image_upload_optimized:images,image_upload_images:images?[{original_bytes:551366,bytes:13032,
               original_format:'PNG',format:'WEBP',lossless:false,field:'/input/1/content/2/image_url'}]:[]};
@@ -88,7 +90,10 @@ async function checkRequestColumns(page) {
           renderHeaders(packet);
           const bar=$('headers-content').querySelector('.request-duration-bar'),time=document.createRange();
           const compress=bar.querySelector('[data-phase="compress"]');
-          if(rect(compress).width<1||compress.dataset.share!=='<0.1%')throw Error('Tiny measured phases must remain visible');
+          if(rect(compress).width<3||compress.dataset.share!=='<0.1%')throw Error('Tiny measured phases must remain visible');
+          const edges=$('headers-content').querySelectorAll('.token-subset[data-kind="input"]>span:last-child,.token-subset[data-kind="output"]>span:first-child');
+          if(edges.length!==2||[...edges].some(s=>edgeTokens===0?rect(s).width!==0:rect(s).width<3||s.dataset.share!=='<0.1%'))
+            throw Error('Keep small token shares visible at both ends without showing zero counts');
           time.selectNodeContents(bar.parentElement.firstChild);
           if(rect(bar).width>100.5||rect(time).left-rect(bar).right<5.5||Math.abs(rect(time).right-rect(bar.parentElement).right)>.5)
             throw Error('Duration bar or time is out of alignment');
@@ -97,7 +102,7 @@ async function checkRequestColumns(page) {
           )].map(node=>rect(node).left);
           return {tracks,anchors};
         };
-        const values=[measure(5),measure(128*1024*1024-32,1,true),measure(328,134217728),measure(328,328)];
+        const values=[measure(5),measure(128*1024*1024-32,1,{images:true}),measure(328,134217728),measure(328,328,{edgeTokens:0})];
         state.detail=saved;breakdownComparison=comparison;
         renderOverview(saved);renderHeaders(saved);
         return values;

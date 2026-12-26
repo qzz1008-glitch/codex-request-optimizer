@@ -760,7 +760,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   gap:6px;flex:0 1 calc(100px + 6px + 8ch);white-space:nowrap
 }
 :is(.request-duration-bar,.token-subset){grid-area:1/1;display:flex;align-items:center;height:18px;cursor:default}
-:is(.request-duration-bar,.token-subset)>span{flex-basis:0;min-width:1px;height:7px}
+/* Leave enough of the rounded ends visible even for a very small share. */
+:is(.request-duration-bar,.token-subset)>span{flex-basis:0;min-width:3px;height:7px}
+:is(.request-duration-bar,.token-subset)>span:not([hidden])+span{
+  box-shadow:inset 1px 0 color-mix(in srgb,var(--panel) 45%,transparent)
+}
 :is(.request-duration-bar,.token-subset)>span:first-child{border-radius:8px 0 0 8px}
 :is(.request-duration-bar,.token-subset)>span:last-child{border-radius:0 8px 8px 0}
 :is(.request-duration-bar,.token-subset)>span:only-child,.token-subset:has([hidden])>span{border-radius:8px}
@@ -776,16 +780,15 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 @keyframes duration-sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 /* Use the packet row hues at higher contrast for the thin bar and its legend.
    Green marks completion in the list, not time spent receiving the stream. */
-:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="prepare"]{background:#b3bdcc}
-:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compress"]{background:#ac8ce8}
+:is(.request-duration-bar,.token-subset,.request-breakdown-hint)>[data-phase]{background:light-dark(#7d8fa6,#697e95)}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compress"]{background:light-dark(#a17ddc,#ac8ce8)}
 :is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compact"]{background:#7957c9}
 :is(.request-duration-bar,.request-breakdown-hint)>[data-phase="retry"]{background:var(--protection-retry,#167f8e)}
-:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="send"]{background:#71849d}
-:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="wait"]{background:#e4a248}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="send"]{background:light-dark(#506580,#a0b6d1)}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="wait"]{background:light-dark(#c38324,#e4a248)}
 :is(.request-duration-bar,.request-breakdown-hint)>[data-phase="receive"]{background:#548ee2}
 :is(.token-subset,.request-breakdown-hint)>[data-phase="cached"]{background:var(--green)}
 :is(.token-subset,.request-breakdown-hint)>[data-phase="reasoning"]{background:var(--accent-purple,#7957c9)}
-:is(.token-subset,.request-breakdown-hint)>[data-phase="remainder"]{background:#b3bdcc}
 .request-breakdown-hint{display:grid;grid-template-columns:7px 1fr auto auto;align-items:center;gap:4px 8px;white-space:nowrap}
 .request-breakdown-hint i{width:7px;height:7px;border-radius:50%}
 .request-breakdown-hint span:nth-child(4n+3){text-align:end;margin-left:8px}
