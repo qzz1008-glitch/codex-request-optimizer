@@ -130,7 +130,7 @@ async function checkPacketProgress(page) {
   const baseline=await height();
   const durationBar=details.locator('.request-duration-bar'),elapsed=details.locator('#request-duration-value');
   const activePhase=()=>durationBar.locator('.running').getAttribute('data-phase');
-  const breakdown=page.locator('.hover-hint .request-duration-hint');
+  const breakdown=page.locator('.hover-hint .request-breakdown-hint');
   const started_at_ms=Date.now()-13500;
   const p={...original,state:'captured',status:null,upstream_usage:null,outbound_wire_bytes:null,request_stage:'preparing',
     live_timing:{started_at_ms,stage_started_ms:0}};
@@ -217,10 +217,10 @@ async function checkPacketProgress(page) {
   const live=await durationBar.evaluate(bar=>{
     data.durationBar=bar;
     return {time:bar.parentElement.textContent,grow:Number(bar.lastChild.style.flexGrow),
-      hint:document.querySelector('.request-duration-hint').textContent};
+      hint:document.querySelector('.request-breakdown-hint').textContent};
   });
   await page.waitForFunction(previous=>{
-    const bar=data.durationBar,hint=document.querySelector('.request-duration-hint');
+    const bar=data.durationBar,hint=document.querySelector('.request-breakdown-hint');
     return bar.parentElement.textContent!==previous.time&&Number(bar.lastChild.style.flexGrow)>previous.grow&&
       hint?.getClientRects().length&&hint.textContent!==previous.hint;
   },live);
@@ -231,28 +231,39 @@ async function checkPacketProgress(page) {
   await page.evaluate(()=>showTab('headers'));
   assert.equal(await activePhase(),'receive');
   assert.equal(await page.evaluate(()=>requestClockTimer!==null),true);
-  assert.equal(await details.locator('.token-subset progress').count(),0);
+  assert.equal(await details.locator('.token-subset').count(),0);
   await refresh({...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
     transport_compression_ms:1000,overflow_compaction_ms:8000,
     send_started_ms:10000,sent_ms:11000,headers_ms:13000,duration_ms:20000,
     usage_override_applied:true,reported_usage:{input_tokens:500000},upstream_usage:{input_tokens:9456,
       input_tokens_details:{cached_tokens:7092},output_tokens:460,output_tokens_details:{reasoning_tokens:125}}});
-  assert.deepEqual(await details.locator('.token-share').allTextContents(),['缓存命中 75.0%','推理 27.2%']);
-  for(const [kind,counts] of [['input','缓存命中 7,092 · 未命中 2,364'],['output','推理 125 · 非推理输出 335']]){
-    await details.locator(`.token-subset[data-kind="${kind}"] .token-share`).hover();
-    await page.locator('.hover-hint').filter({hasText:counts}).waitFor({state:'visible'});
+  assert.deepEqual(await details.locator('.request-token-value').allTextContents(),['9,456','460']);
+  const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
+  for(const [kind,parts] of [
+    ['input',['缓存命中','7,092','75%','未命中','2,364','25%']],
+    ['output',['推理','125','27.2%','非推理输出','335','72.8%']]
+  ]){
+    const bar=details.locator(`.token-subset[data-kind="${kind}"]`);
+    await bar.hover();
+    await breakdown.waitFor({state:'visible'});
+    assert.deepEqual(await breakdown.locator('span').allTextContents(),parts);
+    assert.deepEqual(await breakdown.locator('i').evaluateAll(colors),await bar.locator('span').evaluateAll(colors));
+    await page.mouse.move(1,1);
+    await breakdown.waitFor({state:'hidden'});
   }
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
   assert.equal(await durationBar.locator('.running').count(),0);
   const viewport=page.viewportSize();
   await page.setViewportSize({width:1200,height:720});
-  const tokenBars=await details.locator('.token-subset progress').evaluateAll(bars=>bars.map(bar=>{
-    const row=bar.closest('.fact-row'),time=row.closest('dl').querySelector('.request-duration-bar').getBoundingClientRect();
-    const rect=bar.getBoundingClientRect(),caption=bar.previousElementSibling;
-    return {value:bar.value,max:bar.max,aligned:Math.abs(rect.right-time.right)<1&&Math.abs(rect.left-time.left)<1,
-      fits:caption.scrollWidth<=rect.width&&row.scrollWidth<=row.clientWidth&&row.offsetHeight===row.previousElementSibling.offsetHeight};
+  const tokenBars=await details.locator('.token-subset').evaluateAll(bars=>bars.map(bar=>{
+    const row=bar.closest('.fact-row'),time=row.closest('dl').querySelector('.request-duration-bar');
+    const rect=bar.getBoundingClientRect(),reference=time.getBoundingClientRect();
+    return {widths:[...bar.children].map(s=>Math.round(s.getBoundingClientRect().width)),
+      aligned:Math.abs(rect.right-reference.right)<1&&Math.abs(rect.left-reference.left)<1,
+      thin:[...bar.children].every(s=>s.offsetHeight===time.firstChild.offsetHeight),
+      fits:row.scrollWidth<=row.clientWidth&&row.offsetHeight===row.previousElementSibling.offsetHeight};
   }));
-  assert.deepEqual(tokenBars,[{value:7092,max:9456,aligned:true,fits:true},{value:125,max:460,aligned:true,fits:true}]);
+  assert.deepEqual(tokenBars,[[75,25],[27,73]].map(widths=>({widths,aligned:true,thin:true,fits:true})));
   const timing=await durationBar.evaluate(bar=>{
     const row=bar.closest('.fact-row'),width=bar.getBoundingClientRect().width;
     return {label:row.firstChild.textContent,text:row.lastChild.textContent,
@@ -269,7 +280,6 @@ async function checkPacketProgress(page) {
   assert.deepEqual(await breakdown.locator('span').allTextContents(),
     ['请求准备','1.0 秒','5%','传输压缩','1.0 秒','5%','超限压缩','8.0 秒','40%',
       '连接与发送','1.0 秒','5%','等待响应','2.0 秒','10%','接收响应','7.0 秒','35%']);
-  const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
   assert.deepEqual(await breakdown.locator('i').evaluateAll(colors),await durationBar.locator('span').evaluateAll(colors));
   assert.ok(await breakdown.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
   await page.mouse.move(1,1);

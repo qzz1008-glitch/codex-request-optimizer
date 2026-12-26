@@ -759,24 +759,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   display:grid;grid-template-columns:minmax(0,1fr) minmax(8ch,max-content);align-items:center;
   gap:6px;flex:0 1 calc(100px + 6px + 8ch);white-space:nowrap
 }
-.token-subset{
-  --token-color:var(--green);
-  grid-area:1/1;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;
-  height:18px;text-align:center;color:var(--muted);cursor:default
-}
-.token-subset[data-kind="output"]{--token-color:var(--accent-purple,#7957c9)}
-.token-share{grid-area:1/1;z-index:1;font-size:11px;line-height:18px}
-.token-subset:has(progress){color:var(--ink)}
-.token-subset progress{
-  grid-area:1/1;min-width:0;height:100%;appearance:none;border-radius:4px;overflow:hidden;
-  --accent:color-mix(in srgb,var(--token-color) 18%,transparent)
-}
-.token-subset progress::-webkit-progress-value{border-radius:0;border-bottom:2px solid var(--token-color)}
-.request-duration-bar{grid-area:1/1;display:flex;align-items:center;height:18px;cursor:default}
-.request-duration-bar>span{flex-basis:0;min-width:1px;height:7px}
-.request-duration-bar>span:first-child{border-radius:8px 0 0 8px}
-.request-duration-bar>span:last-child{border-radius:0 8px 8px 0}
-.request-duration-bar>span:only-child{border-radius:8px}
+:is(.request-duration-bar,.token-subset){grid-area:1/1;display:flex;align-items:center;height:18px;cursor:default}
+:is(.request-duration-bar,.token-subset)>span{flex-basis:0;min-width:1px;height:7px}
+:is(.request-duration-bar,.token-subset)>span:first-child{border-radius:8px 0 0 8px}
+:is(.request-duration-bar,.token-subset)>span:last-child{border-radius:0 8px 8px 0}
+:is(.request-duration-bar,.token-subset)>span:only-child,.token-subset:has([hidden])>span{border-radius:8px}
 @container style(--ui-motion:full){
   [data-running-request] .request-duration-bar>span{transition:flex-grow .1s linear}
   .request-duration-bar>.running{position:relative;overflow:hidden}
@@ -789,17 +776,20 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 @keyframes duration-sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 /* Use the packet row hues at higher contrast for the thin bar and its legend.
    Green marks completion in the list, not time spent receiving the stream. */
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="prepare"]{background:#b3bdcc}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="compress"]{background:#ac8ce8}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="compact"]{background:#7957c9}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="retry"]{background:var(--protection-retry,#167f8e)}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="send"]{background:#71849d}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="wait"]{background:#e4a248}
-:is(.request-duration-bar,.request-duration-hint)>[data-phase="receive"]{background:#548ee2}
-.request-duration-hint{display:grid;grid-template-columns:7px 1fr auto auto;align-items:center;gap:4px 8px;white-space:nowrap}
-.request-duration-hint i{width:7px;height:7px;border-radius:50%}
-.request-duration-hint span:nth-child(4n+3){text-align:end;margin-left:8px}
-.request-duration-hint span:nth-child(4n){text-align:end;color:var(--muted)}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="prepare"]{background:#b3bdcc}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compress"]{background:#ac8ce8}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compact"]{background:#7957c9}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="retry"]{background:var(--protection-retry,#167f8e)}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="send"]{background:#71849d}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="wait"]{background:#e4a248}
+:is(.request-duration-bar,.request-breakdown-hint)>[data-phase="receive"]{background:#548ee2}
+:is(.token-subset,.request-breakdown-hint)>[data-phase="cached"]{background:var(--green)}
+:is(.token-subset,.request-breakdown-hint)>[data-phase="reasoning"]{background:var(--accent-purple,#7957c9)}
+:is(.token-subset,.request-breakdown-hint)>[data-phase="remainder"]{background:#b3bdcc}
+.request-breakdown-hint{display:grid;grid-template-columns:7px 1fr auto auto;align-items:center;gap:4px 8px;white-space:nowrap}
+.request-breakdown-hint i{width:7px;height:7px;border-radius:50%}
+.request-breakdown-hint span:nth-child(4n+3){text-align:end;margin-left:8px}
+.request-breakdown-hint span:nth-child(4n){text-align:end;color:var(--muted)}
 .detail-content .request-error-detail>dd{text-align:start;white-space:pre-wrap;color:var(--danger)}
 .detail-content>.tab-panel:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .size-breakdown{

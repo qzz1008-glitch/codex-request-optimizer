@@ -1487,7 +1487,7 @@ uiI18n.hoverHints((node,hint)=>{
   if(!row||row.dataset.packetId!==state.detail?.id||!$("tab-headers").getClientRects().length)return hint;
   const value=node.closest(".packet-compressed")?compressedBytes(state.detail):originalBytes(state.detail);
   return hint===bytes(value)?"":hint;
-},node=>node.classList.contains("request-duration-bar")?requestDurationHint(node):sessionMeterHint(node));
+},node=>node.matches(".request-duration-bar,.token-subset")?requestBreakdownHint(node):sessionMeterHint(node));
 function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.request_token_estimate?.state,packet.request_token_estimate?.input_tokens,packet.upstream_usage?.input_tokens].join(":"); }
 function cancelTokenRead() {
   clearTimeout(tokenTimer);tokenTimer=null;
@@ -3447,7 +3447,7 @@ function requestDurationParts(m,total=m.duration_ms) {
   let cursor=0;
   const valid=end=>Number.isFinite(end)&&end>=cursor&&end<=headers;
   const part=(phase,label,ms)=>{
-    if(ms>0)parts.push({phase,label:t(label),ms});
+    if(ms>0)parts.push({phase,label:t(label),value:ms});
   };
   const through=(phase,label,end)=>{
     part(phase,label,end-cursor);
@@ -3502,27 +3502,32 @@ function updateRequestDuration(value,m,start) {
   if(!bar) {
     bar=el("span","request-duration-bar");
     bar.dataset.renderKey="duration:"+m.id;
-    bar.setAttribute("role","img");
     value.classList.add("request-duration");
     value.append(bar);
   }
   const active=m.state==="streaming"?"receive":liveDurationPhases[m.request_stage];
+  updateRequestBar(bar,parts,total,durationText,running?active:null);
+}
+function updateRequestBar(bar,parts,total,format,active=null) {
   const labels=[];
-  for(const [index,{phase,label,ms}] of parts.entries()){
+  for(const [index,{phase,label,value}] of parts.entries()){
     let segment=bar.children[index];
     if(!segment){segment=el("span");bar.append(segment);}
-    const percent=ms/total*100,time=durationText(ms);
-    const share=percent<.1?"<0.1%":nf.format(Math.round(percent*10)/10)+"%";
+    const percent=value/total*100,amount=format(value);
+    const share=percent>0&&percent<.1?"<0.1%":percent<100&&percent>99.9?">99.9%":nf.format(Math.round(percent*10)/10)+"%";
     if(segment.dataset.phase!==phase)Object.assign(segment.dataset,{phase,label});
-    segment.classList.toggle("running",running&&phase===active);
-    if(segment.dataset.time!==time)segment.dataset.time=time;
+    // Zero counts belong in the tooltip but must not use any bar width.
+    if(segment.hidden!==(value===0))segment.hidden=value===0;
+    segment.classList.toggle("running",phase===active);
+    if(segment.dataset.amount!==amount)segment.dataset.amount=amount;
     if(segment.dataset.share!==share)segment.dataset.share=share;
     segment.style.flexGrow=String(percent);
-    labels.push(label+" · "+time+" · "+share);
+    labels.push(label+" · "+amount+" · "+share);
   }
   const hint=labels.join("\n");
   if(bar.dataset.hint!==hint){
     bar.dataset.hint=hint;
+    bar.setAttribute("role","img");
     bar.setAttribute("aria-label",hint);
   }
 }
@@ -3532,11 +3537,11 @@ function renderRequestDuration(facts,m) {
   if(start!==null)value.dataset.runningRequest=m.id;
   updateRequestDuration(value,m,start);
 }
-function requestDurationHint(bar) {
-  const element=el("div","request-duration-hint");
-  for(const {dataset:{phase,label,time,share}} of bar.children){
+function requestBreakdownHint(bar) {
+  const element=el("div","request-breakdown-hint");
+  for(const {dataset:{phase,label,amount,share}} of bar.children){
     const dot=el("i");dot.dataset.phase=phase;
-    element.append(dot,el("span","",label),el("span","",time),el("span","",share));
+    element.append(dot,el("span","",label),el("span","",amount),el("span","",share));
   }
   return {element,live:!!bar.parentElement.dataset.runningRequest};
 }
@@ -3552,25 +3557,15 @@ function renderRequestTokens(facts,m) {
   const valid=value=>Number.isSafeInteger(value)&&value>=0;
   function addRow(kind,label,total,partLabel,part,otherLabel) {
     const row=fact(facts,label,valid(total)?nf.format(total):"—");
-    if(!valid(total))return row;
-    const known=valid(part)&&part<=total;
-    const split=el("span","token-subset"),caption=el("span","token-share");
-    split.dataset.kind=kind;
-    split.append(caption);
-    if(known&&total>0) {
-      const percent=part/total*100;
-      const rate=percent>0&&percent<.1?"<0.1%":percent<100&&percent>99.9?">99.9%":percent.toFixed(1)+"%";
-      const bar=el("progress");
-      bar.max=total;bar.value=part;
-      bar.setAttribute("aria-hidden","true");
-      caption.textContent=partLabel+" "+rate;
-      split.append(bar);
-      split.dataset.hint=partLabel+" "+nf.format(part)+" · "+otherLabel+" "+nf.format(total-part);
-      split.setAttribute("role","img");
-      split.setAttribute("aria-label",caption.textContent+" · "+split.dataset.hint);
-    } else caption.textContent=partLabel+" "+(known?"0":"—");
+    if(!valid(total)||!total||!valid(part)||part>total)return row;
+    const bar=el("span","token-subset");
+    bar.dataset.kind=kind;
+    updateRequestBar(bar,[
+      {phase:kind==="input"?"cached":"reasoning",label:partLabel,value:part},
+      {phase:"remainder",label:otherLabel,value:total-part}
+    ],total,nf.format);
     row.lastChild.classList.add("request-token-value");
-    row.lastChild.append(split);
+    row.lastChild.append(bar);
     return row;
   }
   const input=addRow("input",t("输入 Token"),usage?.input_tokens,t("缓存命中"),usage?.input_tokens_details?.cached_tokens,t("未命中"));

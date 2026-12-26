@@ -98,7 +98,6 @@ function overviewTitles(){return rendered.children.map(section=>{
 function basicFacts(){return fields(rendered.children[0]);}
 function forwardedFacts(){return fields(rendered.children[1]);}
 function tokenPart(kind){return descendants(rendered.children[0]).find(node=>node.className==='token-subset'&&node.dataset.kind===kind);}
-function tokenCaption(kind){return tokenPart(kind)?.children[0].textContent;}
 function forwardingPart(cls,root=rendered.children[1]){return descendants(root).find(node=>node.className===cls);}
 function compressionMethod(){
   const transport=forwardingPart('forwarding-transport')||forwardingPart('forwarding-total');
@@ -188,39 +187,34 @@ context.renderHeaders({...modelCall,upstream_usage:usage,usage_override_applied:
 assert.deepEqual(overviewTitles(),['基本信息','转发处理','请求保护']);
 assert.equal(basicFacts()['输入 Token'],'105,604');
 assert.equal(basicFacts()['输出 Token'],'413');
-assert.equal(tokenCaption('input'),'缓存命中 97.8%');
-assert.equal(tokenCaption('output'),'推理 4.4%');
-assert.equal(tokenPart('input').children.length,2);
-assert.equal(tokenPart('input').dataset.hint,'缓存命中 103,267 · 未命中 2,337');
-assert.equal(tokenPart('output').dataset.hint,'推理 18 · 非推理输出 395');
-assert.equal(tokenPart('input').lastChild.value,103267);
-assert.equal(tokenPart('input').lastChild.max,105604);
+assert.equal(tokenPart('input').dataset.hint,'缓存命中 · 103,267 · 97.8%\n未命中 · 2,337 · 2.2%');
+assert.equal(tokenPart('output').dataset.hint,'推理 · 18 · 4.4%\n非推理输出 · 395 · 95.6%');
+assert.equal(tokenPart('input').attributes['aria-label'],tokenPart('input').dataset.hint);
 context.renderHeaders({...modelCall,reported_usage:usage});
 assert.equal(basicFacts()['输入 Token'],'—');
 assert.equal(basicFacts()['输出 Token'],'—');
 assert.equal(tokenPart('input'),undefined);
 context.renderHeaders({...modelCall,upstream_usage:{input_tokens:0,input_tokens_details:{cached_tokens:0},output_tokens:0}});
 assert.equal(basicFacts()['输入 Token'],'0');
-assert.equal(tokenCaption('input'),'缓存命中 0');
-assert.equal(tokenCaption('output'),'推理 —');
-assert.equal(tokenPart('input').children.length,1);
+assert.equal(tokenPart('input'),undefined);
+assert.equal(tokenPart('output'),undefined);
 context.renderHeaders({...modelCall,upstream_usage:{...usage,input_tokens_details:{cached_tokens:105605},
   output_tokens_details:{reasoning_tokens:-1}}});
-assert.equal(tokenCaption('input'),'缓存命中 —');
-assert.equal(tokenCaption('output'),'推理 —');
+assert.equal(tokenPart('input'),undefined);
+assert.equal(tokenPart('output'),undefined);
 context.renderHeaders({...modelCall,upstream_usage:{...usage,input_tokens_details:{cached_tokens:105603},
   output_tokens:5000,output_tokens_details:{reasoning_tokens:1}}});
-assert.equal(tokenCaption('input'),'缓存命中 >99.9%');
-assert.equal(tokenCaption('output'),'推理 <0.1%');
+assert.equal(tokenPart('input').dataset.hint,'缓存命中 · 105,603 · >99.9%\n未命中 · 1 · <0.1%');
+assert.equal(tokenPart('output').dataset.hint,'推理 · 1 · <0.1%\n非推理输出 · 4,999 · >99.9%');
 context.renderHeaders({...modelCall,path:'/alpha/search',request_kind:'tool_search'});
 assert.equal(basicFacts()['输入 Token'],undefined);
 english=true;
 context.renderHeaders({...modelCall,is_compaction:true,upstream_usage:{...usage,input_tokens_details:{cached_tokens:0}}});
 assert.equal(basicFacts()['Input tokens'],'105,604');
 assert.equal(basicFacts()['Output tokens'],'413');
-assert.equal(tokenCaption('input'),'Cache hits 0.0%');
-assert.equal(tokenPart('input').lastChild.value,0);
-assert.equal(tokenCaption('output'),'Reasoning 4.4%');
+assert.equal(tokenPart('input').dataset.hint,'Cache hits · 0 · 0%\nCache misses · 105,604 · 100%');
+assert.equal(tokenPart('input').children[0].hidden,true);
+assert.equal(tokenPart('output').children[0].dataset.label,'Reasoning');
 english=false;
 // A summary can turn a compressed packet into a small identity upload. The
 // encoding/level displayed next to the pre-summary size must describe that size.
@@ -244,7 +238,7 @@ context.renderHeaders({...interrupted,state:'complete',usage_override_applied:tr
   upstream_usage:{input_tokens:19643,input_tokens_details:{cached_tokens:15000}},reported_usage:{input_tokens:500000},relay_wire_bytes:95000,outbound_wire_bytes:91000});
 assert.equal(basicFacts()['输入 Token（估算）'],'≈ 230,000');
 assert.equal(basicFacts()['输入 Token'],'19,643');
-assert.equal(tokenCaption('input'),'缓存命中 76.4%');
+assert.match(tokenPart('input').dataset.hint,/缓存命中 · 15,000 · 76.4%/);
 assert.equal(forwardedFacts()['上游实际输入 Token'],undefined);
 assert.equal(descendants(rendered.children[0]).find(row=>row.children[0]?.text==='输入 Token（估算）').dataset.hint,'超限摘要前估算值');
 assert.equal(protectionFacts()['大小预测'],'✓');
@@ -291,10 +285,10 @@ const historicalImageRequest={source:'live',model:'example',state:'complete',sta
 context.renderHeaders(historicalImageRequest);
 assert.deepEqual(basicFacts(),{'模型':'example','结果':'完成 · HTTP 200','耗时':'1.3 秒'});
 assert.equal(descendants(rendered).find(n=>n.className==='request-duration-bar'),undefined);
-const phases=packet=>Array.from(context.requestDurationParts(packet),p=>[p.phase,p.ms]);
+const phases=packet=>Array.from(context.requestDurationParts(packet),p=>[p.phase,p.value]);
 const active={state:'captured',created:123,live_timing:{started_at_ms:122000,stage_started_ms:50}};
 const liveParts=(stage,extra={})=>Array.from(context.requestDurationParts({...active,request_stage:stage,...extra},500),
-  p=>[p.phase,p.ms]);
+  p=>[p.phase,p.value]);
 assert.equal(context.liveRequestStart(active),122000);
 assert.equal(context.liveRequestStart({state:'streaming',created:123}),123000);
 for(const state of ['interrupted','client_disconnected','complete','relay_error'])
