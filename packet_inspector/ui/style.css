@@ -778,19 +778,9 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   display:grid;grid-template-columns:minmax(0,1fr) minmax(8ch,max-content);align-items:center;
   gap:6px;flex:0 1 calc(100px + 6px + 8ch);white-space:nowrap
 }
-:is(.request-duration-bar,.token-subset){
-  --bar-height:7px;
-  grid-area:1/1;position:relative;display:flex;align-items:center;height:18px;cursor:default
-}
-/* Outline the whole track once so adjacent fills meet without a seam. */
-:is(.request-duration-bar,.token-subset)::after{
-  content:"";position:absolute;inset-inline:0;height:var(--bar-height);border-radius:8px;pointer-events:none
-}
-:is(.request-duration-bar,.token-subset)::after,.request-breakdown-hint i{
-  box-sizing:border-box;border:1px solid color-mix(in srgb,var(--ink) 40%,transparent)
-}
+:is(.request-duration-bar,.token-subset){grid-area:1/1;display:flex;align-items:center;height:18px;cursor:default}
 /* Leave enough of the rounded ends visible even for a very small share. */
-:is(.request-duration-bar,.token-subset)>span{flex-basis:0;min-width:3px;height:var(--bar-height)}
+:is(.request-duration-bar,.token-subset)>span{flex-basis:0;min-width:3px;height:7px}
 :is(.request-duration-bar,.token-subset)>span:first-child{border-radius:8px 0 0 8px}
 :is(.request-duration-bar,.token-subset)>span:last-child{border-radius:0 8px 8px 0}
 :is(.request-duration-bar,.token-subset)>span:only-child,.token-subset:has([hidden])>span{border-radius:8px}

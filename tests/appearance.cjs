@@ -40,7 +40,7 @@ async function checkRequestBarContrast(page,theme){
   });
   assert.deepEqual(bars.map(b=>b.colors.length),[7,2,2]);
   for(const {kind,outline,colors} of bars){
-    assert.equal(outline,'1px',theme+' '+kind+' has one outer contour');
+    assert.equal(outline,'0px',theme+' '+kind+' has no outer contour');
     for(let i=1;i<colors.length;i++){
       assert(contrastRatio(colors[i-1],colors[i])>=(kind==='duration'?2:3),theme+' '+kind+' adjacent fills at '+i);
     }
