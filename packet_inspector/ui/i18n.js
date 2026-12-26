@@ -1159,7 +1159,7 @@ const uiI18n = (() => {
     "观察设置":"Capture settings",
     "上传预算（字节）":"Upload budget (bytes)",
     "存储容量":"Storage capacity",
-    "请求记录可占用的最大空间，不含日志和图片缓存":"Maximum space for request records, excluding logs and cached images",
+    "用于缓存请求记录的最大空间。":"Maximum space for caching request records.",
     "超出预算时标记超额，记录满后自动清理旧记录。":"Flag uploads over budget and remove older records when storage is full.",
     "保存观察设置":"Save capture settings",
     "用户消息":"User message",
