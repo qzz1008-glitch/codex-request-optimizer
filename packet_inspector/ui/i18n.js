@@ -1159,7 +1159,7 @@ const uiI18n = (() => {
     "观察设置":"Capture settings",
     "上传预算（字节）":"Upload budget (bytes)",
     "存储容量":"Storage capacity",
-    "超过容量时，整条删除最早已结束的请求":"When storage is full, the oldest finished requests are deleted in full",
+    "超出上限时，优先清理已结束的旧请求":"When the limit is exceeded, the oldest completed requests are removed first",
     "超出预算时标记超额，记录满后自动清理旧记录。":"Flag uploads over budget and remove older records when storage is full.",
     "保存观察设置":"Save capture settings",
     "用户消息":"User message",
