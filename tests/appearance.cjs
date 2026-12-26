@@ -33,15 +33,25 @@ async function checkRequestBarContrast(page,theme){
     try{
       return [...panel.querySelectorAll('.request-duration-bar,.token-subset')].map(bar=>{
         const edge=getComputedStyle(bar,'::after');
+        const legend=requestBreakdownHint(bar).element;
+        panel.append(legend);
         return {kind:bar.dataset.kind||'duration',outline:edge.borderTopWidth,
+          legend:[...legend.querySelectorAll('i')].map(dot=>getComputedStyle(dot).backgroundColor),
           colors:[...bar.children].map(part=>getComputedStyle(part).backgroundColor)};
       });
     }finally{panel.remove();}
   });
   assert.deepEqual(bars.map(b=>b.colors.length),[7,2,2]);
-  for(const {kind,outline,colors} of bars){
+  for(const {kind,outline,colors,legend} of bars){
     assert.equal(outline,'0px',theme+' '+kind+' has no outer contour');
-    if(kind==='input')assert(luminance(colors[0])>luminance(colors[1]),theme+' cache hits are lighter than misses');
+    assert.deepEqual(legend,colors,theme+' '+kind+' legend matches the bar');
+    if(theme==='light'){
+      const gray='rgb(132, 146, 162)';
+      assert.equal(colors[kind==='duration'?0:1],gray,kind+' uses the shared neutral fill');
+      assert(colors.every(color=>luminance(color)<=luminance(gray)),kind+' fills are no lighter than the neutral');
+    }else if(kind==='input'){
+      assert(luminance(colors[0])>luminance(colors[1]),'Dark theme cache hits are lighter than misses');
+    }
     for(let i=1;i<colors.length;i++){
       assert(contrastRatio(colors[i-1],colors[i])>=(kind==='duration'?2:3),theme+' '+kind+' adjacent fills at '+i);
     }
