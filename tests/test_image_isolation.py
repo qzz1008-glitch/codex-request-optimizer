@@ -542,7 +542,7 @@ class ImageRelayTests(unittest.TestCase):
             with patch.dict(self.server.settings, {"capture_enabled": False}):
                 self.assertEqual(self.relay(body, "/responses")[0], 200)
             self.assertFalse(previews.disk.path.exists())
-            store.configure_limits(1, 10)
+            store.configure_limits(1)
             self.assertEqual(self.relay(body, "/responses")[0], 200)
             self.assertFalse(previews.disk.path.exists())
 

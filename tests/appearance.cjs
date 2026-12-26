@@ -548,18 +548,18 @@ async function checkSettingsOpening(context){
       api=(path,data,signal)=>['/api/status','/api/context-settings','/api/connections','/api/updates'].includes(path)
         ?new Promise(resolve=>holds.push({path,signal,resolve})):request(path,data,signal);
       const pending=path=>holds.filter(request=>request.path==='/api/'+path).at(-1);
-      const status={...state.status,max_packets:1200,linux_data_directories:{server:'/cache'}};
+      const status={...state.status,max_storage_bytes:1200_000_000,linux_data_directories:{server:'/cache'}};
       state.status=status;state.statusUpdatedAt=Date.now();
       $('settings-open').click();
       await Promise.resolve();
-      const immediate=dialog.open&&settingsEditing&&!content.inert&&!$('packet-limit').disabled&&
-        $('packet-limit').value==='1200'&&$('context-custom').disabled&&!pending('status');
+      const immediate=dialog.open&&settingsEditing&&!content.inert&&!$('storage-limit').disabled&&
+        $('storage-limit').value==='1200'&&$('context-custom').disabled&&!pending('status');
       const firstContext=pending('context-settings'),firstServers=pending('connections');
       closeSettings();
       const cancelled=firstContext.signal.aborted&&firstServers.signal.aborted;
       const second=openSettings();
-      $('packet-limit').value='1300';
-      $('packet-limit').dispatchEvent(new Event('input',{bubbles:true}));
+      $('storage-limit').value='1300';
+      $('storage-limit').dispatchEvent(new Event('input',{bubbles:true}));
       const readyToSave=!$('settings-save').disabled;
       const contextData={context_tokens:240000,compact_tokens:null,max_context_tokens:500000};
       pending('context-settings').resolve(contextData);
@@ -569,14 +569,14 @@ async function checkSettingsOpening(context){
       pending('connections').resolve({targets:[{kind:'ssh',id:'server',name:'Example'}]});
       await second;
       const directory=$('linux-storage-targets').querySelector('input');
-      const initialized=directory.value==='/cache'&&changedSettings().join()==='max_packets';
+      const initialized=directory.value==='/cache'&&changedSettings().join()==='max_storage_mb';
       directory.value='/draft';$('context-tokens').value='260';
       firstContext.resolve({...contextData,context_tokens:100000});
       firstServers.resolve({targets:[]});
       pending('updates').resolve({state:'idle'});
       await new Promise(resolve=>setTimeout(resolve,0));
       const preserved=directory.isConnected&&directory.value==='/draft'&&$('context-tokens').value==='260'&&
-        $('packet-limit').value==='1300'&&changedSettings().length===3;
+        $('storage-limit').value==='1300'&&changedSettings().length===3;
       closeSettings();
       // Reopen before the old close event fires, while the resume poll is still pending.
       holds.length=0;
@@ -585,7 +585,7 @@ async function checkSettingsOpening(context){
       const editing=openSettings();
       const singlePoll=holds.filter(request=>request.path==='/api/status').length===1;
       $('record-storage-settings-tab').click();
-      const limit=$('packet-limit');
+      const limit=$('storage-limit');
       limit.focus();
       const interactive=dialog.open&&settingsEditing&&!content.inert&&document.activeElement===limit&&
         limit.value==='1200'&&!$('settings-close').disabled;
@@ -597,22 +597,22 @@ async function checkSettingsOpening(context){
       pending('connections').resolve({targets:[]});pending('updates').resolve({state:'idle'});
       await editing;
       const usable=!$('settings-save').disabled&&!$('context-custom').disabled;
-      pending('status').resolve({...status,max_packets:1250,bad_request_retry_max_retries:7,
+      pending('status').resolve({...status,max_storage_bytes:1250_000_000,bad_request_retry_max_retries:7,
         linux_data_directories:{server:'/updated'}});
       await resume;
-      const keptEdit=state.status.max_packets===1250&&limit.value==='1350'&&document.activeElement===limit&&
-        changedSettings().join()==='max_packets'&&!$('settings-save').disabled;
+      const keptEdit=state.status.max_storage_bytes===1250_000_000&&limit.value==='1350'&&document.activeElement===limit&&
+        changedSettings().join()==='max_storage_mb'&&!$('settings-save').disabled;
       closeSettings();
       state.statusUpdatedAt=0;
       const stale=openSettings();
       const reopened=dialog.open&&settingsEditing&&!content.inert&&limit.value==='1250'&&!changedSettings().length&&
         holds.filter(request=>request.path==='/api/status').length===2;
-      pending('status').resolve({...status,max_packets:1400});
+      pending('status').resolve({...status,max_storage_bytes:1400_000_000});
       await new Promise(resolve=>setTimeout(resolve,0));
       pending('context-settings').resolve(contextData);
       pending('connections').resolve({targets:[]});pending('updates').resolve({state:'idle'});
       await stale;
-      const refreshed=!content.inert&&$('packet-limit').value==='1400'&&!changedSettings().length;
+      const refreshed=!content.inert&&$('storage-limit').value==='1400'&&!changedSettings().length;
       return {immediate,cancelled,readyToSave,independent,initialized,preserved,usable,keptEdit,reopened,refreshed};
     });
     for(const [name,passed] of Object.entries(checks))assert.ok(passed,'Settings open: '+name);
@@ -990,7 +990,7 @@ async function run(){
   const browser=await chromium.launch({executablePath,headless:true});
   try {
     const context=await browser.newContext({viewport:{width:1280,height:760},colorScheme:'dark',reducedMotion:'no-preference'});
-    const status={profile:{active:false},sharing_tab_enabled:true,storage:{count:0,stored:0,revision:1},max_packets:2000,ui_language:'zh'};
+    const status={profile:{active:false},sharing_tab_enabled:true,storage:{count:0,stored:0,revision:1},max_storage_bytes:2000_000_000,ui_language:'zh'};
     const responses={
       '/api/status':status,'/api/context-settings':{context_tokens:null,compact_tokens:null,max_context_tokens:500000},
       '/api/packet-filters':{statuses:[],kinds:[],threads:[]},'/api/packets':[],

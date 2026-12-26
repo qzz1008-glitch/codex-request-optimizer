@@ -509,15 +509,14 @@ class UsageRelayTests(unittest.TestCase):
         self.assertEqual(packet["predicted_wire_bytes"], len(raw) + 1 + len(encode(self.up.output_items[0])))
         self.assertEqual(response["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
 
-    def test_history_growth_and_detail_retention_cannot_change_the_threshold(self):
+    def test_history_growth_cannot_change_the_threshold(self):
         self.server.settings.update(auto_detect_providers=True, zstd_enabled=True,
                                     zstd_level=1, budget_bytes=1_000_000)
         self.up.output_items = []
-        for thread, details, lengths, signal in (
-            ("fast-growth", 0, (1_640_000, 1_740_000, 1_840_000, 1_925_000), False),
-            ("slow-growth", 20, (1_910_000, 1_920_000, 1_930_000, 1_950_000), True),
+        for thread, lengths, signal in (
+            ("fast-growth", (1_640_000, 1_740_000, 1_840_000, 1_925_000), False),
+            ("slow-growth", (1_910_000, 1_920_000, 1_930_000, 1_950_000), True),
         ):
-            self.server.store.max_detail_count = details
             for size in lengths:
                 client, reply = self.post(request_body(text_bytes=size), {"session_id": thread})
                 try:
@@ -534,11 +533,10 @@ class UsageRelayTests(unittest.TestCase):
             self.assertEqual(response["usage"]["input_tokens"],
                              REPORTED_INPUT_TOKENS if signal else USAGE["input_tokens"])
 
-    def test_relay_calibrates_only_after_replacement_with_summary_only_storage(self):
+    def test_relay_calibrates_only_after_replacement_with_full_storage(self):
         from tests.test_overflow_compaction import make_body, message
         store = self.server.store
         self.server.settings.update(budget_bytes=100_000, zstd_enabled=False)
-        store.max_detail_count = 0
         items = [message(i, 30_000) for i in range(8)]
         with patch.object(store, "_input_estimate", wraps=store._input_estimate) as estimate:
             for count in (1, 8):
@@ -549,7 +547,8 @@ class UsageRelayTests(unittest.TestCase):
                 finally:
                     client.close()
                 packet = store.list(limit=1)[0]
-                self.assertTrue(packet["details_evicted"])
+                self.assertNotIn("details_evicted", packet)
+                self.assertIsNotNone(store.get(packet["id"], True)[1])
                 self.assertNotIn("estimate_body", packet)
                 basis = packet["request_token_estimate"]
                 if count == 1:

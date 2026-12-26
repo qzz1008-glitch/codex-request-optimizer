@@ -215,7 +215,7 @@ class RetryDiagnosticsTests(unittest.TestCase):
             self.assertIn(record["outcome"], {"success", "unobserved"})
 
     def test_audit_survives_packet_and_summary_eviction_and_process_reopen(self):
-        store = Store(self.root, max_count=1)
+        store = Store(self.root)
         packet_id = store.add({"thread_id": "test-thread"}, {"private": "body"})
         trace = self.trace(packet_id=packet_id)
         trace.record("attempt_started", attempt=1)
@@ -223,6 +223,7 @@ class RetryDiagnosticsTests(unittest.TestCase):
         trace.finish("complete")
         store.update(packet_id, state="complete")
         store.add({"thread_id": "other-thread"})
+        store.configure_limits(store.stats()["stored"] - 1)
         with closing(sqlite3.connect(store.path)) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM packets WHERE id=?", (packet_id,)).fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM packet_summaries WHERE id=?", (packet_id,)).fetchone()[0], 0)

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from packet_inspector.token_estimate import estimate_request_tokens, request_basis, calibrate
 from packet_inspector.storage import Store
+from tests.storage_fixtures import legacy_summary
 from packet_inspector.token_window import TokenWindows
 from packet_inspector.session_summary import SessionSummaries
 from packet_inspector.request_context import trend_packet_metadata
@@ -85,11 +86,12 @@ class StoredEstimateTests(unittest.TestCase):
             estimate.assert_not_called()
 
     def test_replacement_calibrates_once_without_retained_details(self):
-        self.store.max_detail_count = 0
         old = self.add(self.old)
+        legacy_summary(self.store, old)
         for protection in ({"overflow_compaction_calls": 1}, {"overflow_cache_hit": True}):
             with self.subTest(protection=protection):
                 current = self.store.add(self.meta, {"body": self.new})
+                legacy_summary(self.store, current)
                 with patch("packet_inspector.storage.request_basis", side_effect=AssertionError("basis already stored")), \
                         patch.object(self.store, "_input_estimate", wraps=self.store._input_estimate) as estimate:
                     self.store.update(current, estimate_body=self.new, **protection)

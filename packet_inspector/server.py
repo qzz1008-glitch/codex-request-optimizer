@@ -106,7 +106,6 @@ MAX_LEGACY_STORAGE_MB = 8192
 MIN_LEGACY_STORAGE_BYTES = MIN_LEGACY_STORAGE_MB * STORAGE_LEGACY_BYTES
 MIN_STORAGE_BYTES = 17 * STORAGE_MB_BYTES
 MAX_STORAGE_BYTES = 8590 * STORAGE_MB_BYTES
-MAX_PACKETS = 100_000
 
 
 def legacy_storage_limit(size):
@@ -122,7 +121,7 @@ def storage_settings(saved):
     if (type(size) is not int or not MIN_LEGACY_STORAGE_BYTES <= size <= MAX_STORAGE_BYTES
             or (legacy is not None and legacy_storage_limit(size) != legacy)):
         size = legacy * STORAGE_LEGACY_BYTES if legacy is not None else DEFAULT_STORAGE_BYTES
-    if values.get("retention_policy") != "records_first" and size == 512 * STORAGE_LEGACY_BYTES:
+    if values.get("retention_policy") not in ("records_first", "capacity_only") and size == 512 * STORAGE_LEGACY_BYTES:
         # Apply the previous factory-default migration before rounding custom limits.
         size = DEFAULT_STORAGE_BYTES
     size = (size + STORAGE_MB_BYTES - 1) // STORAGE_MB_BYTES * STORAGE_MB_BYTES
@@ -133,9 +132,9 @@ def storage_settings(saved):
 
 def retention_settings(saved):
     values = storage_settings(saved)
-    values["retention_policy"] = "records_first"
-    # Read compatibility for older clients; details have no separate product limit.
-    values["max_detail_packets"] = values.get("max_packets", 2000)
+    values["retention_policy"] = "capacity_only"
+    values.pop("max_detail_packets", None)
+    values.pop("max_packets", None)
     return values
 
 
@@ -205,7 +204,6 @@ class InspectorServer(ThreadingHTTPServer):
         saved = json.loads(self.settings_path.read_text(encoding="utf8")) if settings_exist else {}
         self.settings = {"relay_token": secrets.token_urlsafe(32),
                          "capture_enabled": True, "budget_bytes": DEFAULT_BUDGET_BYTES,
-                         "max_packets": 2000,
                          "packet_size_protection_enabled": False,
                          "ui_language": "zh",
                          "start_on_login": False, "capacity_retry_enabled": False,
@@ -271,7 +269,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self._startup_step("records.open")
         self.store = Store(self.cache_dir, self.settings["max_storage_bytes"],
-                           self.settings["max_packets"], capture_owner="relay:" + worker_id if worker_id else "relay")
+                           capture_owner="relay:" + worker_id if worker_id else "relay")
         self.image_comparisons = ImageComparisons(self.settings["relay_token"].encode(), self.store)
         self.direct_images = DirectImages(self.image_comparisons)
         self.image_windows = ImageWindows(self.store)
@@ -409,6 +407,8 @@ class InspectorServer(ThreadingHTTPServer):
                 with suppress(OSError, ValueError, TypeError, AttributeError):
                     cleanup_retired_tool(self.link.config, self.data_dir)
             self.updates.poll()
+            if self.worker_state != "standby" and not self.overflow.busy.is_set():
+                processed += self.store.migrate_snapshot()
             self.store.reclaimer.run(self.overflow.busy)
             self.retry_journal.prune()
             self.retry_journal.reclaimer.run(self.overflow.busy)
@@ -473,8 +473,7 @@ class InspectorServer(ThreadingHTTPServer):
                     # an unchanged settings file still open in a reader.
                     if saved != self.settings:
                         self.save_settings()
-                    self.store.configure_limits(self.settings["max_storage_bytes"],
-                                                self.settings["max_packets"])
+                    self.store.configure_limits(self.settings["max_storage_bytes"])
                 # ConnectionResume reconciles configured routes once the
                 # router commits this worker. A TOML error is not a failed boot.
                 self.worker_state = "active"
@@ -842,11 +841,9 @@ class InspectorServer(ThreadingHTTPServer):
                 "image_save_dir": str(self.image_cache.directory),
                 "image_save_dir_default": str(self.default_image_save_dir), "image_save_dir_supported": True,
                 "budget_bytes": self.settings["budget_bytes"], "upstream": self.settings["upstream"],
-                "max_storage_mb": self.settings["max_storage_mb"], "max_packets": self.settings["max_packets"],
-                "packet_limit_max": MAX_PACKETS,
+                "max_storage_mb": self.settings["max_storage_mb"],
                 "max_storage_bytes": self.settings["max_storage_bytes"],
                 "storage_limit_min_bytes": MIN_STORAGE_BYTES, "storage_limit_max_bytes": MAX_STORAGE_BYTES,
-                "max_detail_packets": self.settings["max_detail_packets"],
                 "retention_policy": self.settings["retention_policy"],
                 "capture_errors": self.capture_errors, "analysis_errors": self.analysis_errors,
                 "maintenance_errors": self.maintenance_errors, "overflow_cache": self.overflow.cache_status(),
@@ -1395,7 +1392,6 @@ class Handler(BaseHTTPRequestHandler):
                                        ("image_direct_limit_bytes", 1, MAX_IMAGE_BYTES),
                                        ("max_storage_mb", MIN_LEGACY_STORAGE_MB, MAX_LEGACY_STORAGE_MB),
                                        ("max_storage_bytes", MIN_LEGACY_STORAGE_BYTES, MAX_STORAGE_BYTES),
-                                       ("max_packets", 10, MAX_PACKETS), ("max_detail_packets", 0, MAX_PACKETS),
                                        ("sharing_port", 1, 65535), ("egress_port", 1, 65535),
                                        ("capacity_retry_max_retries", 1, MAX_RETRIES),
                                        ("bad_request_retry_max_retries", 1, MAX_BAD_REQUEST_RETRIES),
@@ -1414,9 +1410,6 @@ class Handler(BaseHTTPRequestHandler):
                     candidate["max_storage_mb"] = legacy
                 elif "max_storage_mb" in data:
                     candidate["max_storage_bytes"] = candidate["max_storage_mb"] * STORAGE_LEGACY_BYTES
-                if "max_detail_packets" in data and candidate["max_detail_packets"] > candidate["max_packets"]:
-                    raise ValueError("详情上限不能大于记录上限")
-                candidate["max_detail_packets"] = candidate["max_packets"]
                 previous = self.server.settings
                 self.server.save_settings(candidate)
                 retry_config_applied = False
@@ -1446,8 +1439,7 @@ class Handler(BaseHTTPRequestHandler):
                                                        capacity_retry_limit(candidate))
                 if retry_changed and retry_config_applied:
                     self.server.connection_resume.schedule()
-                self.server.store.configure_limits(self.server.settings["max_storage_bytes"],
-                                                   self.server.settings["max_packets"])
+                self.server.store.configure_limits(self.server.settings["max_storage_bytes"])
             self.server.refresh_remote_settings(previous, candidate)
             self._json(200, self.server.status())
         elif path == "/api/link" and self.command == "POST":
@@ -2053,7 +2045,7 @@ class Handler(BaseHTTPRequestHandler):
                 watch_images = status == 200 and image_history and image_history.observe()
                 if packet_id or watch_images:
                     # None follows the packet retention limit. Only zero disables details.
-                    response_summary = ResponseSummary(response, keep_detail=bool(packet_id and self.server.store.max_detail_count != 0))
+                    response_summary = ResponseSummary(response, keep_detail=bool(packet_id))
                 usage_stream = NativeRetryStream(response, update, prediction=prediction,
                                                 policy=native_policy, on_event=diagnostic.record if diagnostic else None) if observe_usage else None
                 rewrite_response = bool(getattr(response, "changed", False) or (

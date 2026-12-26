@@ -19,16 +19,16 @@ Object.assign(context,{state:{},$:id=>id,setText:(id,value)=>{usage[id]=String(v
 const formats=source.slice(source.indexOf('const nf = '),source.indexOf('let workspaceView='));
 const renderStart=source.indexOf('function renderStorageInfo()'),renderEnd=source.indexOf('function signed(',renderStart);
 vm.runInContext(formats+source.slice(renderStart,renderEnd),context);
-for(const [storage,count,size] of [
-  [{count:10000,stored:711_120_000},'10,000','711.12'],
-  [{count:10250,stored:1_711_120_000},'10,250','1,711.12'],
-  [{count:0,stored:250_000},'0','0.25'],
-  [{count:-1,stored:NaN},'—','—'],
-  [{},'—','—']
+for(const [storage,size] of [
+  [{stored:711_120_000},'711.12'],
+  [{stored:1_711_120_000},'1,711.12'],
+  [{stored:250_000},'0.25'],
+  [{stored:NaN},'—'],
+  [{},'—']
 ]){
   context.state.status={storage};
   context.renderStorageInfo();
-  assert.equal(usage['packet-limit-usage'],count);
+  assert.equal(usage['packet-limit-usage'],undefined);
   assert.equal(usage['storage-limit-usage'],size);
 }
 const parentElement={querySelector:()=> 'formatted'};
@@ -37,10 +37,9 @@ for(const [valueAsNumber,valid,formatted] of [[10000,true,'10,000'],[1000,true,'
   assert.equal(usage.formatted,formatted);
 }
 const html=fs.readFileSync('packet_inspector/ui/index.html','utf8'),i18n=fs.readFileSync('packet_inspector/ui/i18n.js','utf8');
+assert.doesNotMatch(html,/id="packet-limit|data-settings-field="max_packets"/);
 assert.match(html,/id="budget-unit"[^>]*>KB<\/span>/);
-assert.match(html,/<span id="packet-limit-label" class="settings-key">记录条数<\/span>/);
 assert.match(html,/<span id="storage-limit-label" class="settings-key">存储容量<\/span>/);
-assert.match(html,/<span id="packet-limit-unit" data-i18n="settings.unit.requests">条<\/span>/);
 assert.match(html,/<input id="storage-limit" type="number" min="17" max="8590" step="1"/);
 assert.match(html,/<span id="storage-limit-unit">MB<\/span>/);
 assert(!/\b(?:KiB|MiB|GiB|kB)\b/.test(html+i18n));

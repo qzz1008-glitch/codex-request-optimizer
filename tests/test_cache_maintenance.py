@@ -245,7 +245,6 @@ class CleanupRelayTests(unittest.TestCase):
             server = InspectorServer(("127.0.0.1", 0), root / "data", config,
                                      "http://127.0.0.1:" + str(upstream.server_port))
             server.settings.update(packet_size_protection_enabled=False, auto_detect_providers=False)
-            server.store.max_count = 1
             results, errors = [], []
             def post():
                 client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=8)
@@ -268,6 +267,7 @@ class CleanupRelayTests(unittest.TestCase):
                 packet = server.store.list()[0]
                 self.assertIn(packet["state"], {"captured", "streaming"})
                 recent = server.store.add({"method": "POST", "thread_id": "newer"})
+                server.store.configure_limits(server.store.stats()["stored"] - 1)
                 server.store.update(recent, state="complete", status=200)
                 with self.assertRaises(KeyError):
                     server.store.get(packet["id"])

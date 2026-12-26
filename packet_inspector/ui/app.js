@@ -905,8 +905,7 @@ async function refreshRecordScope(storage) {
   }
 }
 function renderStorageInfo() {
-  const {count, stored} = state.status?.storage ?? {};
-  setText($("packet-limit-usage"), Number.isSafeInteger(count) && count >= 0 ? nf.format(count) : "—");
+  const {stored} = state.status?.storage ?? {};
   setText($("storage-limit-usage"), Number.isFinite(stored) && stored >= 0
     ? storageUsageFormat.format(stored / 1_000_000) : "—");
   renderRecordScope();
@@ -2073,20 +2072,16 @@ function fillSettings() {
   const storage=storageLimitSettings(s),storageInput=$("storage-limit");
   const sharingTab=$("sharing-tab-enabled");
   storageInput.min=storage.min;storageInput.max=storage.max;
-  $("packet-limit").max=s.packet_limit_max??20000;
   fillEntryPort();
   if(!settingsEditing) {
-    storageInput.value=storage.value;$("packet-limit").value=s.max_packets;
+    storageInput.value=storage.value;
     $("start-on-login").checked=!!s.start_on_login;
     sharingTab.checked=s.sharing_tab_enabled===true;
     $("sharing-port").value=s.sharing_port??47846;
     $("exit-port").value=s.egress_port??47847;
   }
-  for(const id of ["storage-limit","packet-limit"]){
-    const input=$(id);
-    input.disabled=settingsSaving;
-    renderRecordLimit(input);
-  }
+  storageInput.disabled=settingsSaving;
+  renderRecordLimit(storageInput);
   for(const id of ["sharing-port","exit-port","sharing-tab-enabled"])$(id).disabled=settingsSaving;
   renderSharingTabSetting();
   $("start-on-login").disabled=settingsSaving||!s.start_on_login_supported;
@@ -2858,7 +2853,6 @@ function readSettingsDraft() {
     storage_dir:$("storage-dir").value,
     linux_data_directories:state.status.linux_data_directories?JSON.stringify(linuxStorageDraft()):"{}",
     max_storage_mb:$("storage-limit").value,
-    max_packets:$("packet-limit").value,
     language:settingsLanguage??uiI18n.language,
     theme:uiAppearance.activeTheme
   };
@@ -2943,8 +2937,7 @@ async function saveSettings() {
     ["image_direct_limit_bytes","image_direct_limit_bytes",Math.round(Number(draft.image_direct_limit_bytes)*1000)],
     ["storage_dir","storage_dir",draft.storage_dir===s.data_dir?"":draft.storage_dir],
     ["linux_data_directories","linux_data_directories",s.linux_data_directories&&linuxStorageDraft({forSave:true}),!!s.linux_data_directories],
-    ["max_storage_mb","max_storage_bytes",storage.toBackend(draft.max_storage_mb)],
-    ["max_packets","max_packets",Number(draft.max_packets)]
+    ["max_storage_mb","max_storage_bytes",storage.toBackend(draft.max_storage_mb)]
   ].filter(([field,,,supported=true])=>supported&&changed.has(field));
   const contextChanged=contextSettings&&["context_tokens","compact_tokens"].some(key=>changed.has(key));
   const portChanged=s.entry_port&&changed.has("entry_port");
@@ -5499,7 +5492,7 @@ for(const id of ["capacity-retry-count","capacity-retry-delay"])$(id).addEventLi
 });
 bindStorageDirectoryLimit($("storage-dir"));
 $("settings-dialog").querySelector(".settings-content").addEventListener("input",event=>{
-  if(event.target.matches("#packet-limit, #storage-limit"))renderRecordLimit(event.target);
+  if(event.target.matches("#storage-limit"))renderRecordLimit(event.target);
   updateSettingsSaveState();
 });
 $("settings-dialog").querySelector(".settings-content").addEventListener("change",()=>updateSettingsSaveState());

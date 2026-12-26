@@ -12,10 +12,12 @@ import time
 import uuid
 import zlib
 
-from .analyzer import CLASSIFICATION_VERSION, classify_request, compare_packets, encode, reasoning_ciphertext_bytes
+from . import packet_chunks
+from .analyzer import CLASSIFICATION_VERSION, classify_request, compare_packets, reasoning_ciphertext_bytes
 from .maintenance import SQLiteReclaimer
 from .request_context import (AUTOMATED_REQUEST_KINDS, comparison_group, input_title_from_labels,
-                              is_conversation_generation, packet_metadata, request_input_title, request_session_context,
+                              is_conversation_generation,
+                              packet_metadata, request_input_title, request_session_context,
                               temporary_request_kind, trend_packet_metadata)
 from .response_usage import compact_packet_usage, packet_usage
 from .token_estimate import SOURCE, request_basis, calibrate, overflow_applied, unavailable
@@ -25,7 +27,6 @@ from .request_types import image_request_kind
 SUMMARY_COLUMNS = "id,created,thread,status,method,kind,status_key,state,capture_owner,wire_bytes,stored_bytes,meta"
 COMPRESSED_SIZE_SQL = "coalesce(json_extract(meta,'$.overflow_original_wire_bytes'),json_extract(meta,'$.usage_override_request_bytes'),json_extract(meta,'$.outbound_wire_bytes'),-1)"
 PENDING_CLASSIFICATION = f"coalesce(json_extract(meta,'$.classification_version'),0)<{CLASSIFICATION_VERSION}"
-RETAINED_DETAILS = "coalesce(json_extract(meta,'$.details_evicted'),0)=0"
 LEGACY_USAGE = """instr(meta,'"attribution"')>0 AND (
     json_type(meta,'$.upstream_usage.attribution') IS NOT NULL OR
     json_type(meta,'$.reported_usage.attribution') IS NOT NULL)"""
@@ -50,14 +51,12 @@ def summary_values(row):
 
 
 class Store:
-    def __init__(self, directory: Path, max_bytes=DEFAULT_STORAGE_BYTES, max_count=2000,
-                 capture_owner="relay", timeout=10, max_detail_count=None):
+    def __init__(self, directory: Path, max_bytes=DEFAULT_STORAGE_BYTES, capture_owner="relay", timeout=10):
         directory.mkdir(parents=True, exist_ok=True)
         self.directory = directory
         self.path = directory / "packets.sqlite"
         self.max_bytes = max_bytes
-        self.max_count = max_count
-        self.max_detail_count = max_detail_count
+        self._migration_cursor = (time.time(), "")
         self.capture_owner = capture_owner
         self.timeout = timeout
         self.lock = threading.RLock()
@@ -74,8 +73,9 @@ class Store:
                 status INTEGER, fingerprint TEXT, meta TEXT NOT NULL, content BLOB)""")
             c.execute("CREATE INDEX IF NOT EXISTS packets_created ON packets(created DESC)")
             c.execute("CREATE INDEX IF NOT EXISTS packets_thread ON packets(thread, created DESC)")
-            c.execute(f"CREATE INDEX IF NOT EXISTS packets_retained_details ON packets(created,id) WHERE {RETAINED_DETAILS}")
             self._init_summaries(c)
+            c.execute("DROP INDEX IF EXISTS packets_retained_details")
+            packet_chunks.initialize(c)
             self._compact_usage(c, limit=64)
             # Other relay workers may still be streaming during an upgrade.
             self._recover_owner(c, self.capture_owner)
@@ -146,6 +146,7 @@ class Store:
     def connect(self):
         c = sqlite3.connect(self.path, timeout=self.timeout)
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA foreign_keys=ON")
         try:
             yield c
             c.commit()
@@ -207,27 +208,14 @@ class Store:
                                                       if overflow_applied(meta) else request_basis(body))
                 except (ValueError, TypeError, KeyError):
                     meta["request_token_estimate"] = unavailable("estimation_failed")
-        if self.max_detail_count == 0:
-            meta = self._basic_metadata(meta)
-            content = None
-        blob = zlib.compress(encode(content), 3) if content is not None else None
+        snapshot = packet_chunks.prepare(meta, content)
         with self.lock, self.connect() as c:
             c.execute("INSERT INTO packets VALUES(?,?,?,?,?,?,?)",
                       (packet_id, created, meta.get("thread_id", ""), meta.get("status"),
-                       meta.get("sha256", ""), json.dumps(meta, ensure_ascii=False), blob))
-            self._prune(c)
+                       meta.get("sha256", ""), snapshot.meta, snapshot.content))
+            snapshot.link(c, packet_id)
+            self._prune(c, changed=packet_id)
         return packet_id
-
-    @staticmethod
-    def _basic_metadata(meta):
-        meta = compact_packet_usage(packet_metadata(meta))
-        basic = {key: value for key, value in meta.items() if key not in DETAIL_META_FIELDS}
-        basic["details_evicted"] = True
-        if meta.get("thread_id") and not basic.get("title") and is_conversation_generation(meta):
-            title = input_title_from_labels(meta.get("input_items"))
-            if title:
-                basic["title"] = title
-        return basic
 
     @staticmethod
     def _compact_usage(c, limit):
@@ -240,62 +228,81 @@ class Store:
         with self.lock, self.connect() as c:
             return self._compact_usage(c, limit)
 
-    def _discard_details(self, c, row):
-        meta = json.dumps(self._basic_metadata(json.loads(row["meta"])), ensure_ascii=False)
-        c.execute("UPDATE packets SET meta=?,content=NULL WHERE id=?", (meta, row["id"]))
-        saved = row["stored_bytes"] - len(meta.encode("utf-8"))
-        if saved > 0:
-            self.reclaimer.request()
-        return saved
-
-    def configure_limits(self, max_bytes, max_count, max_detail_count=None):
+    def configure_limits(self, max_bytes):
         with self.lock:
-            previous = self.max_bytes, self.max_count, self.max_detail_count
-            self.max_bytes, self.max_count, self.max_detail_count = max_bytes, max_count, max_detail_count
-            try:
-                with self.connect() as c:
-                    c.execute("BEGIN IMMEDIATE")
-                    self._prune(c)
-            except Exception:
-                self.max_bytes, self.max_count, self.max_detail_count = previous
-                raise
+            with self.connect() as c:
+                c.execute("BEGIN IMMEDIATE")
+                self._prune(c, max_bytes)
+            self.max_bytes = max_bytes
 
-    def _prune(self, c):
-        count, total = c.execute("SELECT count(*),coalesce(sum(stored_bytes),0) FROM packet_summaries").fetchone()
-        if count > self.max_count:
-            old = c.execute("SELECT id,stored_bytes FROM packet_summaries ORDER BY created DESC,id DESC LIMIT -1 OFFSET ?",
-                            (max(0, self.max_count),)).fetchall()
-            c.executemany("DELETE FROM packets WHERE id=?", [(row["id"],) for row in old])
-            self.reclaimer.request()
-            count -= len(old)
-            total -= sum(row["stored_bytes"] for row in old)
-        detail_limit = max(0, min(self.max_count, self.max_count if self.max_detail_count is None else self.max_detail_count))
-        boundary = (c.execute("SELECT created,id FROM packet_summaries ORDER BY created DESC,id DESC LIMIT 1 OFFSET ?",
-                              (detail_limit,)).fetchone() if count > detail_limit else None)
-        detail_rows = f"SELECT id,meta,coalesce(length(content),0)+length(cast(meta AS BLOB)) AS stored_bytes FROM packets WHERE {RETAINED_DETAILS}"
-        if boundary:
-            for row in c.execute(detail_rows + " AND (created,id)<=(?,?) ORDER BY created,id", tuple(boundary)):
-                total -= self._discard_details(c, row)
-        # Keep list, chart and size statistics before sacrificing a basic record.
-        while total > self.max_bytes:
-            row = c.execute(detail_rows + " ORDER BY created,id LIMIT 1").fetchone()
+    def _prune(self, c, limit=None, changed=None):
+        limit = self.max_bytes if limit is None else limit
+        if changed and packet_chunks.stored_bytes(c) > limit:
+            # A snapshot that cannot fit by itself must not flush the whole archive.
+            cost = c.execute("""SELECT stored_bytes + coalesce((
+                SELECT sum(length(b.digest)+length(b.body)+length(b.labels)+?)
+                FROM packet_blocks r JOIN input_blocks b ON b.id=r.block WHERE r.packet=s.id),0)
+                FROM packet_summaries s WHERE s.id=?""", (packet_chunks.LINK_BYTES, changed)).fetchone()
+            if cost and cost[0] > limit:
+                c.execute("DELETE FROM packets WHERE id=?", (changed,))
+                self.reclaimer.request()
+        while packet_chunks.stored_bytes(c) > limit:
+            row = c.execute("""SELECT id FROM packet_summaries
+                WHERE state NOT IN ('captured','streaming') ORDER BY created,id LIMIT 1""").fetchone()
             if row is None:
-                break
-            total -= self._discard_details(c, row)
-        while total > self.max_bytes:
-            row = c.execute("SELECT id,stored_bytes AS size FROM packet_summaries ORDER BY created,id LIMIT 1").fetchone()
-            if row is None:
-                break
-            c.execute("DELETE FROM packets WHERE id=?", (row["id"],))
+                # All remaining copies are in flight. Evicting a copy never cancels forwarding.
+                row = c.execute("SELECT id FROM packet_summaries ORDER BY created,id LIMIT 1").fetchone()
+                if row is None:
+                    break
+            c.execute("DELETE FROM packets WHERE id=?", (row[0],))
             self.reclaimer.request()
-            total -= row["size"] or 0
+
+    def migrate_snapshot(self):
+        """Convert one old, complete copy per maintenance step without rewriting active traffic."""
+        if not self._migration_cursor:
+            return 0
+        with self.connect() as c:
+            row = c.execute("""SELECT s.id,s.created,p.meta,p.content FROM packet_summaries s
+                JOIN packets p ON p.id=s.id WHERE (s.created,s.id)<(?,?) AND s.method='POST'
+                AND s.state NOT IN ('captured','streaming') AND p.content IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM packet_blocks WHERE packet=s.id)
+                ORDER BY s.created DESC,s.id DESC LIMIT 1""", self._migration_cursor).fetchone()
+        if not row:
+            self._migration_cursor = None
+            # Check the freelist once after the batch, not after every row.
+            self.reclaimer.request()
+            return 0
+        self._migration_cursor = (row["created"], row["id"])
+        meta = json.loads(row["meta"])
+        if not meta.get("input_items") or not meta.get("thread_id"):
+            return 1
+        content = json.loads(zlib.decompress(row["content"]))
+        meta = packet_metadata(meta)
+        if not meta.get("title") and is_conversation_generation(meta):
+            title = input_title_from_labels(meta["input_items"])
+            if title:
+                meta["title"] = title
+        snapshot = packet_chunks.prepare(meta, content)
+        if not snapshot.blocks:
+            return 1
+        with self.lock, self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            # Another worker may have updated or deleted the copy during compression.
+            before = packet_chunks.stored_bytes(c)
+            changed = c.execute("UPDATE packets SET meta=?,content=? WHERE id=? AND meta=? AND content=?",
+                                (snapshot.meta, snapshot.content, row["id"], row["meta"], row["content"]))
+            if changed.rowcount:
+                snapshot.link(c, row["id"])
+                if packet_chunks.stored_bytes(c) > before:
+                    c.rollback()  # A conversion must never evict a neighbouring record.
+        return 1
 
     def update(self, packet_id, *, estimate_body=None, **fields):
         """Report whether the record survived retention before saving related data."""
         if overflow_applied(fields) and "request_token_estimate" not in fields:
             # Calibrate only on the first replacement. Do the history read and
             # prefix hashing outside the write lock. The relay still has the
-            # redacted input even when request details were never retained.
+            # redacted input while the response is in progress.
             try:
                 current, retained = self.get(packet_id, content=estimate_body is None)
                 if estimate_body is None and retained:
@@ -322,24 +329,28 @@ class Store:
                 c.execute("UPDATE packets SET status=?,meta=? WHERE id=?",
                           (meta.get("status"), json.dumps(meta, ensure_ascii=False), packet_id))
                 before_prune = c.total_changes
-                self._prune(c)
+                self._prune(c, changed=packet_id)
                 return (c.total_changes == before_prune or
                         c.execute("SELECT 1 FROM packets WHERE id=?", (packet_id,)).fetchone() is not None)
             return False
 
     def get(self, packet_id, content=False):
         with self.connect() as c:
+            c.execute("BEGIN")
             row = c.execute("SELECT meta" + (",content" if content else "") + " FROM packets WHERE id=?", (packet_id,)).fetchone()
-        if row is None:
-            raise KeyError("packet_not_found")
-        meta = packet_metadata(json.loads(row["meta"]))
-        body = json.loads(zlib.decompress(row["content"])) if content and row["content"] else None
+            if row is None:
+                raise KeyError("packet_not_found")
+            meta = json.loads(row["meta"])
+            packet_chunks.restore_labels(c, packet_id, meta)
+            meta = packet_metadata(meta)
+            body = packet_chunks.restore(c, packet_id, row["content"]) if content else None
         if overflow_applied(meta) and "request_token_estimate" not in meta:
             try:
                 if not content:
                     with self.connect() as c:
+                        c.execute("BEGIN")
                         saved = c.execute("SELECT content FROM packets WHERE id=?", (packet_id,)).fetchone()
-                    retained = json.loads(zlib.decompress(saved[0])) if saved and saved[0] else None
+                        retained = packet_chunks.restore(c, packet_id, saved[0]) if saved else None
                 else:
                     retained = body
                 estimate = (self._input_estimate(meta, retained["body"])
@@ -363,6 +374,7 @@ class Store:
             if basis["state"] != "available" or not meta.get("thread_id"):
                 return basis
             with self.connect() as c:
+                c.execute("BEGIN")
                 rows = c.execute("""SELECT id,meta FROM packet_summaries
                     WHERE thread=? AND created<? AND method='POST' AND kind='generation'
                     AND status=200 AND state='complete'
@@ -387,7 +399,7 @@ class Store:
                         saved = c.execute("SELECT content FROM packets WHERE id=?", (row["id"],)).fetchone()
                         if not saved or not saved[0]:
                             continue
-                        retained = json.loads(zlib.decompress(saved[0]))
+                        retained = packet_chunks.restore(c, row["id"], saved[0])
                         previous = request_basis(retained.get("body"))
                     result = calibrate(basis, body, previous, usage["input_tokens"], row["id"])
                     if "basis_packet_id" in result:
@@ -398,7 +410,7 @@ class Store:
 
     def reclassify_pending(self, limit=8):
         with self.connect() as c:
-            rows = c.execute(f"""SELECT p.id,p.meta,p.content FROM
+            rows = c.execute(f"""SELECT p.id,p.meta,p.content IS NOT NULL AS has_content FROM
                 (SELECT id FROM packet_summaries WHERE {PENDING_CLASSIFICATION}
                  ORDER BY created DESC,id DESC LIMIT ?) s JOIN packets p ON p.id=s.id""", (limit,)).fetchall()
         for row in rows:
@@ -406,15 +418,17 @@ class Store:
             fields = {"classification_version": CLASSIFICATION_VERSION}
             if image_request_kind(meta.get("path", "")):
                 fields.update(classify_request(None, path=meta["path"]))
-            elif row["content"]:
+            elif row["has_content"]:
                 try:
-                    view = json.loads(zlib.decompress(row["content"]))
+                    _, view = self.get(row["id"], content=True)
                     body = view.get("body")
                     fields.update(classify_request(body, meta.get("headers"), meta.get("path", "")))
                     fields.update(request_session_context(body, meta.get("headers")))
                     kind = temporary_request_kind(body)
                     if kind:
                         fields["request_kind"] = kind
+                except KeyError:
+                    continue
                 except (ValueError, zlib.error, AttributeError) as exc:
                     fields["classification_error"] = type(exc).__name__
             elif meta.get("path", "").split("?", 1)[0].rstrip("/").endswith(("/compact", "/alpha/search")):
@@ -496,9 +510,10 @@ class Store:
 
     def stats(self):
         with self.connect() as c:
-            row = c.execute("SELECT count(*) AS count,coalesce(sum(stored_bytes),0) AS stored,coalesce(sum(CASE WHEN capture_owner='existing_exit' AND state IN ('captured','streaming') THEN 1 ELSE 0 END),0) AS observed_active,(SELECT revision FROM packet_index_state WHERE singleton=1) AS revision FROM packet_summaries").fetchone()
+            c.execute("BEGIN")
+            row = c.execute("SELECT count(*) AS count,coalesce(sum(CASE WHEN capture_owner='existing_exit' AND state IN ('captured','streaming') THEN 1 ELSE 0 END),0) AS observed_active,(SELECT revision FROM packet_index_state WHERE singleton=1) AS revision FROM packet_summaries").fetchone()
             oldest_created = c.execute("SELECT min(created) FROM packet_summaries WHERE method!='GET'").fetchone()[0]
-            detail_count = c.execute(f"SELECT count(*) FROM packets WHERE {RETAINED_DETAILS}").fetchone()[0]
+            stored = packet_chunks.stored_bytes(c)
             threads = c.execute("SELECT thread,count(*) AS count FROM packet_summaries GROUP BY thread ORDER BY max(created) DESC LIMIT 120").fetchall()
         disk_bytes = 0
         for path in self.directory.glob("packets.sqlite*"):
@@ -507,9 +522,8 @@ class Store:
                     disk_bytes += path.stat().st_size
             except FileNotFoundError:
                 pass  # A concurrent SQLite close can checkpoint and unlink WAL files.
-        return {**dict(row), "oldest_created": oldest_created, "disk_bytes": disk_bytes, "max_bytes": self.max_bytes, "max_count": self.max_count,
-                "detail_count": detail_count,
-                "max_detail_count": max(0, min(self.max_count, self.max_count if self.max_detail_count is None else self.max_detail_count)),
+        return {**dict(row), "oldest_created": oldest_created, "disk_bytes": disk_bytes,
+                "max_bytes": self.max_bytes, "stored": stored,
                 "threads": [dict(r) for r in threads]}
 
     def tray_statistics(self):
@@ -571,7 +585,7 @@ class Store:
         if row is None or not row["content"]:
             return
         try:
-            view = json.loads(zlib.decompress(row["content"]))
+            view = packet_chunks.restore(c, meta["id"], row["content"])
         except (ValueError, zlib.error):
             return
         if not isinstance(view, dict) or not isinstance(view.get("body"), dict):
@@ -607,6 +621,7 @@ class Store:
             if row is None:
                 continue
             previous = json.loads(row["meta"])
+            packet_chunks.restore_labels(c, summary["id"], previous)
             # Older records may identify an automated request only by its input.
             if comparison_group(previous) != group:
                 continue
@@ -618,6 +633,7 @@ class Store:
     def compare(self, packet_id):
         current, _ = self.get(packet_id)
         with self.connect() as c:
+            c.execute("BEGIN")
             previous = self._previous_for_comparison(c, current)
             if previous is None:
                 return None

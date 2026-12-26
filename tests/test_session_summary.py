@@ -12,6 +12,7 @@ from packet_inspector.token_window import TokenWindows
 from packet_inspector.analyzer import inspect_request
 from packet_inspector.request_context import INDEX_TASK_PREFIX, NEXT_MESSAGE_PREFIX, TITLE_REQUEST_PREFIX
 from packet_inspector.storage import Store
+from tests.storage_fixtures import legacy_summary
 from packet_inspector.usage_trigger import REPORTED_INPUT_TOKENS
 from tests.test_token_window import THREAD, event
 
@@ -426,7 +427,7 @@ class SessionSummaryTests(unittest.TestCase):
         title = prefix + "文" * (48 - len(prefix)) + "…"
         self.assertEqual(store.get(first)[0]["title"], title)
         with store.connect() as db:
-            meta = json.loads(db.execute("SELECT meta FROM packets WHERE id=?", (first,)).fetchone()[0])
+            meta = store.get(first)[0]
             meta.pop("title")
             meta["input_items"] = [None, "legacy metadata", {"kind": "reasoning", "label": "Hidden detail"},
                                    *meta["input_items"]]
@@ -476,7 +477,7 @@ class SessionSummaryTests(unittest.TestCase):
         self.assertEqual([(row["thread_id"], row.get("title_source")) for row in sessions],
                          [(THREAD, None), (older, "input")])
         self.assertEqual(sessions[1]["title"], "First request")
-        store.configure_limits(1_000_000, 10, 0)
+        legacy_summary(store)
         self.assertIsNone(store.get(older_packet, content=True)[1])
         saved = next(row for row in self.reader.read(capture)["sessions"] if row["thread_id"] == older)
         self.assertEqual(saved["title"], "First request")
@@ -518,7 +519,7 @@ class SessionSummaryTests(unittest.TestCase):
         self.assertEqual({thread for thread, row in sessions.items() if row.get("has_conversation")}, conversations)
         self.assertIsNone(sessions[summary_only]["title"])
         self.assertEqual(sessions[title]["session_kind"], "title_generation")
-        store.configure_limits(1_000_000, 25, 0)
+        legacy_summary(store)
         saved, body = store.get(first, content=True)
         self.assertIsNone(body)
         self.assertNotIn("headers", saved)
@@ -757,12 +758,13 @@ class SessionSummaryTests(unittest.TestCase):
     def test_image_parent_survives_metadata_only_retention_without_native_child_history(self):
         child = "00000000-0000-0000-0000-000000000001"
         capture = self.root / "image-capture"
-        store = Store(capture, max_count=10, max_detail_count=0)
+        store = Store(capture)
         body = {"input": [{"role": "user", "content": "Describe the attachment."}],
                 "client_metadata": {"x-codex-turn-metadata": json.dumps({
                     "codex_inspector_request_kind": "image_analysis", "codex_inspector_parent_thread_id": THREAD})}}
         meta, content = inspect_request(json.dumps(body).encode(), {"x-codex-thread-id": child}, "/responses")
         packet_id = store.add({**meta, "method": "POST"}, content)
+        legacy_summary(store, packet_id)
         saved, content = store.get(packet_id, content=True)
         self.assertTrue(saved["details_evicted"])
         self.assertIsNone(content)
@@ -777,12 +779,13 @@ class SessionSummaryTests(unittest.TestCase):
     def test_recommendation_purpose_survives_metadata_only_retention(self):
         child = "00000000-0000-0000-0000-000000000001"
         capture = self.root / "recommendation-capture"
-        store = Store(capture, max_detail_count=0)
+        store = Store(capture)
         body = {"input": [{"type": "custom_tool_call_output", "output": "repository details"}],
                 "client_metadata": {"x-codex-turn-metadata": json.dumps({
                     "request_kind": "turn", "thread_source": "ambient_suggestions"})}}
         meta, content = inspect_request(json.dumps(body).encode(), {"x-codex-thread-id": child}, "/responses")
         packet_id = store.add({**meta, "method": "POST"}, content)
+        legacy_summary(store, packet_id)
         self.assertIsNone(store.get(packet_id, content=True)[1])
         row = self.reader.read(capture)["sessions"][0]
         self.assertEqual(row["thread_id"], child)
@@ -793,12 +796,13 @@ class SessionSummaryTests(unittest.TestCase):
     def test_title_purpose_survives_metadata_only_retention_without_inventing_a_parent(self):
         child = "00000000-0000-0000-0000-000000000001"
         capture = self.root / "title-capture"
-        store = Store(capture, max_detail_count=0)
+        store = Store(capture)
         body = {"input": [{"role": "user", "content": "用新版提示生成标题。"}],
                 "client_metadata": {"x-codex-turn-metadata": json.dumps({
                     "thread_source": "thread_title"})}}
         meta, content = inspect_request(json.dumps(body).encode(), {"x-codex-thread-id": child}, "/responses")
         packet_id = store.add({**meta, "method": "POST"}, content)
+        legacy_summary(store, packet_id)
         self.assertIsNone(store.get(packet_id, content=True)[1])
         rows = {r["thread_id"]: r for r in self.reader.read(capture)["sessions"]}
         self.assertEqual(rows[child]["session_kind"], "title_generation")

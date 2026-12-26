@@ -86,8 +86,8 @@ async function run(){
       {model:'partial',context_tokens:null,compact_tokens:12345},
     ]});
     state.status.storage={count:10000,stored:711120000};
-    $('packet-limit').value='100000';$('storage-limit').value='1000';
-    renderStorageInfo();renderRecordLimit($('packet-limit'));renderRecordLimit($('storage-limit'));
+    $('storage-limit').value='1000';
+    renderStorageInfo();renderRecordLimit($('storage-limit'));
     settingsEditing=true;settingsBaseline=readSettingsDraft();
     $('sharing-settings').hidden=false;$('proxy-settings').hidden=false;
     $('sharing-tab-setting').hidden=false;$('sharing-tab-enabled').disabled=false;
@@ -327,11 +327,10 @@ async function run(){
     await go('connection');
     assert.equal(await page.getByRole('spinbutton',{name:language==='zh'?'中转入口':'Relay entry',exact:true}).getAttribute('id'),'entry-port');
     await go('record-storage');
-    assert.equal(await page.getByRole('spinbutton',{name:language==='zh'?'记录条数':'Request count',exact:true}).getAttribute('id'),'packet-limit');
+    assert.equal(await page.locator('#packet-limit').count(),0);
     assert.equal(await page.getByRole('spinbutton',{name:language==='zh'?'存储容量':'Storage capacity',exact:true}).getAttribute('id'),'storage-limit');
     assert.equal(await page.locator('#budget-label').textContent(),language==='zh'?'大小上限':'Size limit');
     assert.deepEqual(await settings.locator('#context-unit,#compact-unit').allTextContents(),['k','k']);
-    assert.equal(await page.locator('#packet-limit-unit').textContent(),language==='zh'?'条':'req.');
     for(const width of [320,540,600,1120]){
       await page.setViewportSize({width,height:900});
       await go('compression');
@@ -498,7 +497,7 @@ async function run(){
           &&Math.abs(box.right-suffix.right-border-parseFloat(style.paddingRight))<1;
         return {id,width,height,segmented,unitIsInside};
       }));
-      assert.equal(controls.filter(field=>'unitIsInside' in field).length,9);
+      assert.equal(controls.filter(field=>'unitIsInside' in field).length,8);
       for(const {id,width:controlWidth,height,segmented,unitIsInside} of controls){
         assert.equal(height,30,id+' matches the height of the other settings controls');
         if(width>=1120)assert.equal(controlWidth,segmented?140:96,id+' shares its control column width');
@@ -514,7 +513,6 @@ async function run(){
           separate:getComputedStyle(field).borderInlineEndWidth==='0px'&&parseFloat(getComputedStyle(edit).borderInlineEndWidth)>0};
       }));
       assert.deepEqual(limits,[
-        {prefix:'10,000/',formatted:'100,000',fits:true,separate:true},
         {prefix:'711.12/',formatted:'1,000',fits:true,separate:true},
       ],`Only the limit and unit share a field at ${width}px in ${language}`);
       cases++;

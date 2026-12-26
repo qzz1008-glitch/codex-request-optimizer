@@ -8,6 +8,7 @@ import unittest
 from packet_inspector.analyzer import encode
 from packet_inspector.response_summary import ResponseSummary, MAX_DETAIL_TEXT, MAX_EVENT_BYTES, MAX_SUMMARY_BYTES
 from packet_inspector.storage import Store
+from tests.storage_fixtures import evict_oldest, legacy_summary
 from packet_inspector.usage_trigger import UsageStream
 from tests.response_fixtures import Response, frame
 
@@ -147,23 +148,23 @@ class SummaryRetentionTests(unittest.TestCase):
         self.root = Path(temp.name)
 
     def test_long_reply_is_only_kept_with_request_details(self):
-        store = Store(self.root, max_detail_count=1)
+        store = Store(self.root)
         packet = store.add({"method": "POST"}, {"body": {"input": "question"}})
         detail = {"text": "visible " * 150, "text_truncated": False}
         summary = collect(frame("response.completed", response={"output": [message(detail["text"])]}))
         store.update(packet, state="complete", status=200, response_summary=summary, response_detail=detail)
         self.assertEqual(store.get(packet)[0]["response_detail"], detail)
         self.assertNotIn("response_detail", store.list()[0])
-        store.configure_limits(store.max_bytes, store.max_count, max_detail_count=0)
-        meta, _ = store.get(packet)
-        self.assertNotIn("response_detail", meta)
-        self.assertEqual(meta["response_summary"], summary)
+        store.configure_limits(1)
+        with self.assertRaises(KeyError):
+            store.get(packet)
 
     def test_summary_survives_detail_eviction_and_is_deleted_with_its_request(self):
-        store = Store(self.root, max_count=2, max_detail_count=0)
+        store = Store(self.root)
         summary = collect(frame("response.completed", response={"id": "resp-retain", "output": [message("saved excerpt")]}))
         first = store.add({"method": "POST", "thread_id": "a", "upstream_usage": USAGE}, {"body": {"input": "private"}})
         store.update(first, state="complete", status=200, response_summary=summary, reported_usage=USAGE)
+        legacy_summary(store, first)
         meta, content = store.get(first, content=True)
         self.assertIsNone(content)
         self.assertTrue(meta["details_evicted"])
@@ -172,6 +173,7 @@ class SummaryRetentionTests(unittest.TestCase):
         self.assertEqual(store.stats()["count"], 1)
         store.add({"method": "POST", "thread_id": "b"})
         store.add({"method": "POST", "thread_id": "c"})
+        evict_oldest(store)
         with self.assertRaises(KeyError):
             store.get(first)
         self.assertEqual(store.stats()["count"], 2)

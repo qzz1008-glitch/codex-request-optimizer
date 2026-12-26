@@ -1,16 +1,19 @@
-"""Retain chart metadata independently of bounded request details."""
+"""Retain whole request snapshots under a shared byte budget."""
 import json
 from pathlib import Path
 import random
 import tempfile
 import unittest
+import zlib
 from unittest.mock import patch
 
+from packet_inspector import packet_chunks
 from packet_inspector.analyzer import encode, inspect_request
 from packet_inspector.storage import Store
+from tests.storage_fixtures import evict_oldest, legacy_summary
 
 
-class TieredRetentionTests(unittest.TestCase):
+class CapacityRetentionTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -31,7 +34,7 @@ class TieredRetentionTests(unittest.TestCase):
         return packet, content
 
     def test_chart_range_tracks_retained_requests_without_loading_details(self):
-        store = Store(self.root, max_count=5, max_detail_count=0)
+        store = Store(self.root)
         self.assertIsNone(store.stats()["oldest_created"])
         with patch("packet_inspector.storage.time.time", return_value=900):
             store.add({"method": "GET", "path": "/models"})
@@ -40,170 +43,174 @@ class TieredRetentionTests(unittest.TestCase):
             self.add(store, index)
         with patch("packet_inspector.storage.json.loads", side_effect=AssertionError("loaded request JSON")):
             self.assertEqual(store.stats()["oldest_created"], 1001)
-        store.configure_limits(1_000_000, 2, 0)
+        evict_oldest(store)
         self.assertEqual(store.stats()["oldest_created"], 1002)
-        store.configure_limits(1, 2, 0)
+        store.configure_limits(1)
         self.assertIsNone(store.stats()["oldest_created"])
 
-    def test_basic_records_keep_the_short_title_and_statistics_after_details_are_evicted(self):
-        store = Store(self.root, max_count=5, max_detail_count=2)
-        packets = [self.add(store, index) for index in range(5)]
-        meta, body = store.get(packets[0][0], content=True)
-        self.assertIsNone(body)
-        self.assertTrue(meta["details_evicted"])
-        self.assertNotIn("input_items", meta)
-        self.assertNotIn("headers", meta)
-        original = packets[0][1]["body"]["input"][0]["content"]
-        self.assertEqual(meta["title"], original[:48] + "…")
-        self.assertNotIn(original[48:110], json.dumps(meta))
-        for field in ("id", "created", "time", "thread_id", "parent_thread_id", "model", "method", "path",
-                      "state", "status", "wire_bytes", "decoded_bytes", "outbound_wire_bytes", "top_fields",
-                      "input_groups", "json_envelope_bytes", "pairing", "upstream_usage", "usage_override_applied",
-                      "relay_zstd_level", "classification_version"):
-            self.assertIn(field, meta, field)
-        self.assertEqual(meta["upstream_usage"]["input_tokens"], 100)
-        for packet, expected in packets[-2:]:
-            recent, actual = store.get(packet, content=True)
-            self.assertEqual(actual, expected)
-            self.assertIn("input_items", recent)
-            self.assertNotIn("details_evicted", recent)
-        rows = store.list(thread="retained-session", sort="created", direction="asc")
-        self.assertEqual([row["id"] for row in rows], [packet for packet, _ in packets])
-        self.assertEqual([row["upstream_usage"]["input_tokens"] for row in rows], list(range(100, 105)))
-        self.assertEqual((store.stats()["count"], store.stats()["detail_count"]), (5, 2))
-
-    def test_record_limit_is_global_and_ignores_request_state(self):
-        store = Store(self.root, max_count=4, max_detail_count=1)
-        packets = [self.add(store, index, state) for index, state in enumerate(
-            ("streaming", "captured", "relay_error", "complete", "captured", "streaming"))]
-        self.assertEqual(store.stats()["count"], 4)
-        self.assertEqual(store.stats()["detail_count"], 1)
-        self.assertEqual([row["id"] for row in store.list()], [packet for packet, _ in reversed(packets[-4:])])
-        for packet, _ in packets[:2]:
-            with self.assertRaises(KeyError):
-                store.get(packet)
-
-    def test_storage_pressure_discards_old_details_before_basic_records(self):
-        store = Store(self.root, max_count=4, max_detail_count=4)
-        packets = [self.add(store, index) for index in range(4)]
-        budget = store.stats()["stored"] - 1
-        store.configure_limits(budget, 4, 4)
-        self.assertEqual(store.stats()["count"], 4)
-        self.assertEqual(store.stats()["detail_count"], 3)
-        self.assertLessEqual(store.stats()["stored"], budget)
-        self.assertIsNone(store.get(packets[0][0], content=True)[1])
-        for packet, content in packets[1:]:
-            self.assertEqual(store.get(packet, content=True)[1], content)
-
-    def test_storage_budget_keeps_target_record_count_as_new_requests_arrive(self):
-        store = Store(self.root, max_count=5)
-        packets = [self.add(store, index) for index in range(5)]
-        budget = store.stats()["stored"] - 1
-        store.configure_limits(budget, 5)
-        for index in range(5, 10):
-            packets.append(self.add(store, index))
-            stats = store.stats()
-            self.assertEqual(stats["count"], 5)
-            self.assertLessEqual(stats["stored"], budget)
-            self.assertGreater(stats["detail_count"], 0)
-            self.assertLess(stats["detail_count"], stats["count"])
-            self.assertEqual([row["id"] for row in store.list()],
-                             [packet for packet, _ in reversed(packets[-5:])])
-
-    def test_more_space_keeps_more_new_details_without_a_separate_count_limit(self):
-        store = Store(self.root, max_count=20)
-        packets = [self.add(store, index) for index in range(5)]
-        store.configure_limits(store.stats()["stored"] - 1, 20)
-        self.assertEqual(store.stats()["detail_count"], 4)
-        store.configure_limits(2_000_000, 20)
-        for index in range(5, 10):
-            self.add(store, index)
-        stats = store.stats()
-        self.assertEqual((stats["count"], stats["detail_count"]), (10, 9))
-        self.assertIsNone(store.get(packets[0][0], content=True)[1])
-
-    def test_basic_records_are_also_bounded_when_no_details_fit(self):
-        store = Store(self.root, max_count=8, max_detail_count=8)
-        packets = [self.add(store, index, "streaming") for index in range(8)]
-        store.configure_limits(2200, 8, 8)
-        stats = store.stats()
-        self.assertGreater(stats["count"], 0)
-        self.assertLess(stats["count"], 8)
-        self.assertEqual(stats["detail_count"], 0)
-        self.assertLessEqual(stats["stored"], 2200)
-        self.assertEqual(store.list()[0]["id"], packets[-1][0])
-        self.assertTrue(all(row.get("details_evicted") for row in store.list()))
-
-    def test_zero_details_skips_body_storage_but_keeps_usage_and_statistics(self):
-        store = Store(self.root, max_count=5, max_detail_count=0)
-        with patch("packet_inspector.storage.zlib.compress") as compress:
-            packet, _ = self.add(store, 1, "streaming")
-        compress.assert_not_called()
-        meta, body = store.get(packet, content=True)
-        self.assertIsNone(body)
-        self.assertEqual(meta["upstream_usage"]["input_tokens"], 101)
-        self.assertTrue(meta["title"].startswith("private-body-1:"))
-        self.assertIn("top_fields", meta)
-        self.assertNotIn("input_items", meta)
-        self.assertEqual(store.stats()["detail_count"], 0)
-
-    def test_limit_changes_apply_immediately_and_never_restore_removed_details(self):
-        store = Store(self.root, max_count=5, max_detail_count=5)
-        packets = [self.add(store, index) for index in range(4)]
-        store.configure_limits(1024 * 1024, 5, 1)
-        self.assertEqual(store.stats()["detail_count"], 1)
-        store.configure_limits(1024 * 1024, 5, 5)
-        self.assertEqual(store.stats()["detail_count"], 1)
-        old = packets[0][0]
-        store.update(old, state="complete", headers={"secret": "old header"},
-                     input_items=[{"label": "private-body-0"}], details_evicted=False,
-                     upstream_usage={"input_tokens": 999})
-        meta, body = store.get(old, content=True)
-        self.assertIsNone(body)
-        self.assertTrue(meta["details_evicted"])
-        self.assertNotIn("headers", meta)
-        self.assertNotIn("input_items", meta)
-        self.assertEqual(meta["upstream_usage"]["input_tokens"], 999)
-        self.add(store, 5)
-        self.assertEqual(store.stats()["detail_count"], 2)
-
-    def test_only_latest_m_requests_are_eligible_even_after_details_are_missing(self):
-        store = Store(self.root, max_count=10, max_detail_count=3)
-        first, _ = self.add(store, 1)
-        store.configure_limits(1024 * 1024, 10, 0)
-        store.configure_limits(1024 * 1024, 10, 2)
-        second, _ = self.add(store, 2)
+    def snapshot(self, store, items, thread="shared", **extra):
+        raw = encode({"model": "demo", "input": items, "stream": True})
+        meta, view = inspect_request(raw, {"session_id": thread}, "/responses")
         self.clock += 1
         with patch("packet_inspector.storage.time.time", return_value=self.clock):
-            empty = store.add({"method": "GET", "path": "/models"})
-        self.assertIsNone(store.get(first, content=True)[1])
-        self.assertFalse(store.get(second)[0].get("details_evicted", False))
-        self.assertFalse(store.get(empty)[0].get("details_evicted", False))
-        self.add(store, 4)
-        self.assertTrue(store.get(second)[0]["details_evicted"])
-        self.assertEqual(store.stats()["detail_count"], 2)
+            packet = store.add(dict(meta, method="POST", path="/responses", **extra), view)
+        store.update(packet, status=200, state="complete")
+        restored, body = store.get(packet, content=True)
+        self.assertEqual(encode(body), encode(view))
+        self.assertEqual(restored["input_items"], meta["input_items"])
+        return packet, view
 
-    def test_restart_migrates_existing_records_without_changing_chart_metadata(self):
-        store = Store(self.root, max_count=5)
-        packets = [self.add(store, index) for index in range(4)]
-        before = store.get(packets[0][0])[0]
-        reopened = Store(self.root, max_count=5, max_detail_count=1)
-        after, body = reopened.get(packets[0][0], content=True)
-        self.assertIsNone(body)
-        for key in ("created", "thread_id", "top_fields", "input_groups", "upstream_usage", "outbound_wire_bytes"):
-            self.assertEqual(after[key], before[key])
-        self.assertEqual(reopened.stats()["count"], 4)
-        self.assertEqual(reopened.stats()["detail_count"], 1)
+    @staticmethod
+    def items(n):
+        return [{"role": "user", "content": f"消息{i} " + random.Random(i).randbytes(512).hex()}
+                for i in range(n)]
+
+    def test_shared_prefix_and_edited_history_survive_deletion_of_earlier_requests(self):
+        store = Store(self.root)
+        items = self.items(34)
+        first, _ = self.snapshot(store, items[:32])
+        initial = store.stats()["stored"]
+        second, original = self.snapshot(store, items)
+        self.assertLess(store.stats()["stored"], 2 * initial)
+        changed = [*items]
+        changed[20] = {"role": "user", "content": "edited"}
+        third, edited = self.snapshot(store, changed)
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM input_blocks").fetchone()[0], 4)
+            self.assertEqual(db.execute("SELECT count(*) FROM packet_blocks").fetchone()[0], 8)
+        with self.assertRaises(RuntimeError), store.connect() as db:
+            db.execute("DELETE FROM packets")
+            raise RuntimeError("rollback")
+        before = store.stats()["stored"]
+        evict_oldest(store)
+        with self.assertRaises(KeyError):
+            store.get(first)
+        self.assertEqual(store.get(second, True)[1], original)
+        self.assertEqual(store.compare(third)["previous_id"], second)
+        evict_oldest(store)
+        retained = store.stats()["stored"]
+        self.assertLess(retained, before)
+        reopened = Store(self.root)
+        self.assertEqual(reopened.stats()["stored"], retained)
+        self.assertEqual(reopened.get(third, True)[1], edited)
+        self.assertIsNone(reopened.compare(third))
         with reopened.connect() as db:
-            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-            total = db.execute("SELECT sum(coalesce(length(content),0)+length(cast(meta AS BLOB))) FROM packets").fetchone()[0]
-            self.assertEqual(total, reopened.stats()["stored"])
-            self.assertEqual(len(db.execute("PRAGMA table_info(packets)").fetchall()), 7)
+            self.assertEqual(db.execute("SELECT count(*) FROM input_blocks").fetchone()[0], 3)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+        reopened.configure_limits(1)
+        self.assertEqual(reopened.stats()["stored"], 0)
+        with reopened.connect() as db:
+            for table in ("packets", "packet_summaries", "packet_blocks", "input_blocks"):
+                self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+
+    def test_scope_is_per_thread_and_host(self):
+        store = Store(self.root)
+        for thread, host in (("one", "abc"), ("one", "abc"), ("one", "def"), ("two", "abc")):
+            self.snapshot(store, self.items(16), thread, ssh_connection_key=host)
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM input_blocks").fetchone()[0], 3)
+
+    def test_time_and_previous_default_record_count_do_not_limit_retention(self):
+        store = Store(self.root)
+        first, view = self.add(store, 1)
+        with store.connect() as db:
+            db.executemany("INSERT INTO packets VALUES(?,?,'',200,'',?,NULL)",
+                           ((str(i), 2000 + i, '{"method":"GET","state":"complete"}') for i in range(2001)))
+        reopened = Store(self.root, max_bytes=store.stats()["stored"])
+        self.assertEqual(reopened.stats()["count"], 2002)
+        self.assertEqual(reopened.get(first, True)[1], view)
+
+    def test_reader_keeps_a_consistent_snapshot_during_eviction(self):
+        store = Store(self.root)
+        first, view = self.snapshot(store, self.items(32))
+        with store.connect() as reader:
+            reader.execute("BEGIN")
+            meta, blob = reader.execute("SELECT meta,content FROM packets WHERE id=?", (first,)).fetchone()
+            store.configure_limits(1)
+            self.assertEqual(store.stats()["stored"], 0)
+            saved = json.loads(meta)
+            packet_chunks.restore_labels(reader, first, saved)
+            self.assertEqual(len(saved["input_items"]), 32)
+            self.assertEqual(packet_chunks.restore(reader, first, blob), view)
+        with self.assertRaises(KeyError):
+            store.get(first)
+
+    def test_incomplete_block_list_never_returns_a_shortened_view(self):
+        store = Store(self.root)
+        first, _ = self.snapshot(store, self.items(20))
+        with store.connect() as db:
+            db.execute("DELETE FROM packet_blocks WHERE packet=? AND position=0", (first,))
+        with self.assertRaisesRegex(ValueError, "incomplete packet item index"):
+            store.get(first)
+        with store.connect() as db:
+            blob = db.execute("SELECT content FROM packets WHERE id=?", (first,)).fetchone()[0]
+            with self.assertRaisesRegex(ValueError, "incomplete packet snapshot"):
+                packet_chunks.restore(db, first, blob)
+
+    def test_oversized_copy_does_not_flush_other_records(self):
+        store = Store(self.root)
+        retained, view = self.add(store, 2)
+        store.configure_limits(store.stats()["stored"] + 10)
+        huge = store.add({"thread_id": "other"}, {"data": random.Random(12).randbytes(32000).hex()})
+        self.assertFalse(store.update(huge, state="complete"))
+        self.assertEqual(store.get(retained, True)[1], view)
+        self.assertEqual(store.stats()["count"], 1)
+
+    def test_response_growth_and_limits_remove_only_complete_records(self):
+        store = Store(self.root)
+        live, live_body = self.add(store, 1, "streaming")
+        first, _ = self.add(store, 2)
+        last, last_body = self.add(store, 3)
+        store.configure_limits(store.stats()["stored"])
+        self.assertTrue(store.update(last, response_detail={"text": "later" * 16}))
+        with self.assertRaises(KeyError):
+            store.get(first)
+        for key, body in ((live, live_body), (last, last_body)):
+            meta, saved = store.get(key, True)
+            self.assertEqual(saved, body)
+            self.assertIn("input_items", meta)
+            self.assertNotIn("details_evicted", meta)
+        self.assertLessEqual(store.stats()["stored"], store.max_bytes)
+        store.configure_limits(1)
+        self.assertEqual(store.stats()["count"], 0)
+
+    def test_legacy_migration_converts_full_requests_in_place_and_preserves_summaries(self):
+        store = Store(self.root)
+        first, view = self.snapshot(store, self.items(48))
+        second, _ = self.snapshot(store, self.items(49))
+        summary, _ = self.add(store, 5)
+        legacy_summary(store, summary)
+        meta = store.get(first)[0]
+        with store.connect() as db:
+            db.execute("DELETE FROM packet_blocks WHERE packet=?", (first,))
+            db.execute("UPDATE packets SET meta=?,content=? WHERE id=?",
+                       (json.dumps(meta), zlib.compress(encode(view), 3), first))
+        before = store.stats()["stored"]
+        reopened = Store(self.root)
+        self.assertEqual(reopened.get(first, True)[1], view)
+        self.assertEqual(reopened.migrate_snapshot(), 1)
+        self.assertEqual(reopened.migrate_snapshot(), 0)
+        self.assertLess(reopened.stats()["stored"], before)
+        self.assertEqual(reopened.get(first, True), (meta, view))
+        self.assertEqual(encode(reopened.get(first)[0]), encode(meta))
+        self.assertEqual(reopened.compare(second)["previous_id"], first)
+        self.assertTrue(reopened.get(summary)[0]["details_evicted"])
+        self.assertEqual(reopened.stats()["count"], 3)
+
+    def test_unsupported_input_remains_a_complete_independent_copy(self):
+        store = Store(self.root)
+        for data in ({"input": "保留原文"}, {"input": []}, {"model": "demo"}):
+            meta, view = inspect_request(encode(data), {"session_id": "test"}, "/responses")
+            packet = store.add(dict(meta, method="POST"), view)
+            self.assertEqual(store.get(packet, True)[1], view)
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM packet_blocks").fetchone()[0], 0)
 
     def test_basic_records_compare_statistics_without_inventing_item_changes(self):
-        store = Store(self.root, max_count=5, max_detail_count=1)
+        store = Store(self.root)
         first, _ = self.add(store, 1)
         second, _ = self.add(store, 22)
+        legacy_summary(store, first)
         self.assertIsNone(store.compare(first))
         stored = store.stats()["stored"]
         diff = store.compare(second)
@@ -215,8 +222,8 @@ class TieredRetentionTests(unittest.TestCase):
         self.assertEqual(store.stats()["stored"], stored)
         self.assertNotIn("added", diff)
         self.assertNotIn("removed", diff)
-        store.configure_limits(1_000_000, 5, 0)
-        reopened = Store(self.root, max_count=5, max_detail_count=0)
+        legacy_summary(store, second)
+        reopened = Store(self.root)
         self.assertEqual(reopened.compare(second), diff)
 
     def record(self, store, items, path="/responses", **fields):

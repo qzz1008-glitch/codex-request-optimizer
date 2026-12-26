@@ -143,7 +143,7 @@ class RuntimeSettingsTests(unittest.TestCase):
         previous = dict(self.server.settings)
         def restore():
             self.server.save_settings(previous)
-            self.server.store.configure_limits(previous["max_storage_bytes"], previous["max_packets"], previous["max_detail_packets"])
+            self.server.store.configure_limits(previous["max_storage_bytes"])
         self.addCleanup(restore)
         status, result = self.api("/api/settings", {"max_storage_bytes": 512000123})
         self.assertEqual(status, 200)
@@ -167,34 +167,16 @@ class RuntimeSettingsTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(self.server.settings, previous)
 
-    def test_record_limit_accepts_and_persists_one_hundred_thousand(self):
-        previous = dict(self.server.settings)
-        def restore():
-            self.server.save_settings(previous)
-            self.server.store.configure_limits(previous["max_storage_bytes"], previous["max_packets"])
-        self.addCleanup(restore)
-        for value in (20001, 50000, 100000):
-            with self.subTest(value=value):
-                status, result = self.api("/api/settings", {"max_packets": value})
-                self.assertEqual(status, 200)
-                self.assertEqual(result["max_packets"], value)
-                self.assertEqual(result["max_detail_packets"], value)
-                self.assertEqual(self.server.store.max_count, value)
-                self.assertEqual(json.loads(self.server.settings_path.read_text(encoding="utf8"))["max_packets"], value)
-        status, result = self.api("/api/settings", {"max_packets": 100000, "max_detail_packets": 100000})
+    def test_retired_limit_fields_from_old_clients_are_ignored(self):
+        before = self.server.store.max_bytes
+        status, result = self.api("/api/settings", {"max_packets": 1, "max_detail_packets": 0})
         self.assertEqual(status, 200)
-        self.assertEqual(result["max_packets"], 100000)
-        self.assertEqual(result["max_storage_bytes"], previous["max_storage_bytes"])
-
-    def test_invalid_record_limits_reject_the_entire_update(self):
-        previous = dict(self.server.settings)
-        for value in (9, 100001, True, "100000", 100000.0):
-            with self.subTest(value=value):
-                status, _ = self.api("/api/settings", {"max_packets": value,
-                                                       "capture_enabled": not previous["capture_enabled"]})
-                self.assertEqual(status, 400)
-                self.assertEqual(self.server.settings, previous)
-                self.assertEqual(self.server.store.max_count, previous["max_packets"])
+        self.assertEqual(self.server.store.max_bytes, before)
+        saved = json.loads(self.server.settings_path.read_text(encoding="utf8"))
+        for values in (result, self.server.settings, saved):
+            self.assertNotIn("max_packets", values)
+            self.assertNotIn("max_detail_packets", values)
+            self.assertEqual(values["retention_policy"], "capacity_only")
 
     def test_defaults_and_capabilities(self):
         status, result = self.api("/api/status")
@@ -205,9 +187,9 @@ class RuntimeSettingsTests(unittest.TestCase):
         self.assertFalse(result["start_on_login_supported"])
         self.assertTrue(result["capacity_retry_supported"])
         self.assertTrue(result["capacity_retry_diagnostics_supported"])
-        self.assertEqual(result["packet_limit_max"], 100000)
-        self.assertIsInstance(result["max_detail_packets"], int)
-        self.assertLessEqual(result["max_detail_packets"], result["max_packets"])
+        self.assertNotIn("packet_limit_max", result)
+        self.assertNotIn("max_detail_packets", result)
+        self.assertNotIn("max_packets", result)
         oldest = self.server.store.list(limit=1, sort="created", direction="asc")
         self.assertEqual(result["storage"]["oldest_created"], oldest[0]["created"] if oldest else None)
 
@@ -298,20 +280,17 @@ class RuntimeSettingsTests(unittest.TestCase):
         self.assertEqual(rows[0]["request_purpose"], "image_analysis")
         self.assertTrue(rows[0]["is_compaction"])
 
-    def test_automatic_details_use_the_storage_budget_and_keep_basic_information(self):
+    def test_storage_budget_removes_the_whole_request_and_keeps_remaining_exports(self):
         previous = dict(self.server.settings)
         def restore():
             self.server.save_settings(previous)
-            self.server.store.configure_limits(previous["max_storage_bytes"],
-                                               previous["max_packets"], previous["max_detail_packets"])
+            self.server.store.configure_limits(previous["max_storage_bytes"])
         self.addCleanup(restore)
+        self.server.store.configure_limits(1)  # Clear records from the shared relay fixture.
         status, result = self.api("/api/settings", {"max_packets": 10, "max_detail_packets": 1, "max_storage_mb": 16})
         self.assertEqual(status, 200)
-        self.assertEqual((result["max_packets"], result["max_detail_packets"], result["max_storage_bytes"]), (10, 10, 17_000_000))
-        self.assertEqual(result["retention_policy"], "records_first")
-        self.assertIsNone(self.server.store.max_detail_count)
-        saved = json.loads(self.server.settings_path.read_text(encoding="utf8"))
-        self.assertEqual(saved["max_detail_packets"], 10)
+        self.assertEqual(result["max_storage_bytes"], 17_000_000)
+        self.assertEqual(result["retention_policy"], "capacity_only")
         packets = []
         for index in range(10):
             meta, content = inspect_request(encode({"model": "test", "input": [{"role": "user", "content": "private body"}]}),
@@ -324,27 +303,15 @@ class RuntimeSettingsTests(unittest.TestCase):
         self.assertTrue(all(self.server.store.get(packet, content=True)[1] is not None for packet in packets))
         self.assertEqual(self.server.store.stats()["count"], 10)
         budget = self.server.store.stats()["stored"] - 1
-        self.server.store.configure_limits(budget, 10)
-        status, meta = self.api("/api/packets/" + packets[0])
-        self.assertEqual(status, 200)
-        self.assertTrue(meta["details_evicted"])
-        self.assertIn("top_fields", meta)
-        self.assertIn("input_groups", meta)
-        self.assertNotIn("input_items", meta)
-        status, export = self.api("/api/packets/" + packets[0] + "/export")
-        self.assertEqual(status, 200)
-        self.assertIsNone(export["view"])
-        self.assertNotIn("private body", json.dumps(export))
-        status, usage = self.api("/api/packets/" + packets[0] + "/token-window")
+        self.server.store.configure_limits(budget)
+        for suffix in ("", "/export", "/token-window"):
+            status, _ = self.api("/api/packets/" + packets[0] + suffix)
+            self.assertEqual(status, 404)
+        self.assertEqual(self.server.store.stats()["count"], 9)
+        status, usage = self.api("/api/packets/" + packets[1] + "/token-window")
         self.assertEqual(status, 200)
         self.assertEqual(usage["input_tokens"], 456)
-        status, diff = self.api("/api/packets/" + packets[1] + "/diff")
-        self.assertEqual(status, 200)
-        self.assertEqual(diff["state"], "summary_only")
-        self.assertEqual(diff["previous_id"], packets[0])
-        self.assertEqual(diff["decoded_delta"], 0)
-        self.assertEqual(diff["fields"], [])
-        self.assertNotIn("added", diff)
+        self.assertIsNone(self.server.store.compare(packets[1]))
         status, diff = self.api("/api/packets/" + packets[-1] + "/diff")
         self.assertEqual(status, 200)
         self.assertEqual(diff["previous_id"], packets[-2])
@@ -354,16 +321,16 @@ class RuntimeSettingsTests(unittest.TestCase):
         self.assertIsNotNone(export["view"])
         status, result = self.api("/api/settings", {"max_detail_packets": 0})
         self.assertEqual(status, 200)
-        self.assertEqual(result["max_detail_packets"], 10)
-        self.assertGreater(result["storage"]["detail_count"], 0)
+        self.assertNotIn("max_detail_packets", result)
+        self.assertNotIn("detail_count", result["storage"])
+        self.assertIn("private body", json.dumps(export))
         self.assertLessEqual(result["storage"]["stored"], result["storage"]["max_bytes"])
 
     def test_legacy_zero_detail_limit_keeps_full_capture_and_forwarding(self):
         before = dict(self.server.settings)
         def restore():
             self.server.save_settings(before)
-            self.server.store.configure_limits(before["max_storage_mb"] * 1024 * 1024,
-                                               before["max_packets"], before["max_detail_packets"])
+            self.server.store.configure_limits(before["max_storage_bytes"])
         self.addCleanup(restore)
         status, _ = self.api("/api/settings", {"max_detail_packets": 0})
         self.assertEqual(status, 200)
@@ -377,31 +344,6 @@ class RuntimeSettingsTests(unittest.TestCase):
         self.assertIsNotNone(content)
         self.assertFalse(meta.get("details_evicted", False))
         self.assertEqual(meta["wire_bytes"], len(raw))
-
-    def test_invalid_detail_limits_do_not_partially_save_settings(self):
-        before = dict(self.server.settings)
-        for value in (-1, True, 1.5, 100001, before["max_packets"] + 1):
-            with self.subTest(value=value):
-                status, _ = self.api("/api/settings", {"max_detail_packets": value, "max_storage_mb": 32})
-                self.assertEqual(status, 400)
-                self.assertEqual(self.server.settings, before)
-
-    def test_record_limit_changes_always_release_the_legacy_detail_cap(self):
-        before = dict(self.server.settings)
-        def restore():
-            self.server.save_settings(before)
-            self.server.store.configure_limits(before["max_storage_mb"] * 1024 * 1024,
-                                               before["max_packets"], before["max_detail_packets"])
-        self.addCleanup(restore)
-        status, result = self.api("/api/settings", {"max_packets": 20, "max_detail_packets": 20})
-        self.assertEqual(status, 200)
-        status, result = self.api("/api/settings", {"max_packets": 10})
-        self.assertEqual(status, 200)
-        self.assertEqual(result["max_detail_packets"], 10)
-        status, result = self.api("/api/settings", {"max_packets": 30})
-        self.assertEqual(status, 200)
-        self.assertEqual(result["max_detail_packets"], 30)
-        self.assertIsNone(self.server.store.max_detail_count)
 
     def test_capacity_setting_is_persisted_and_can_be_disabled(self):
         for enabled in [True, False]:

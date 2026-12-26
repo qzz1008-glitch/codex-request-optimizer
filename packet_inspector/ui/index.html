@@ -799,28 +799,10 @@
         <p id="storage-paths-hint" class="settings-note" hidden></p>
       </div>
       <div class="record-limit-grid">
-        <div class="settings-row" data-settings-field="max_packets">
-          <div class="settings-caption">
-            <span id="packet-limit-label" class="settings-key">记录条数</span>
-            <p id="packet-limit-hint" class="settings-note">保留请求记录的数量上限</p>
-          </div>
-          <div class="settings-controls">
-            <div class="record-limit-value">
-              <span class="record-limit-prefix"><span id="packet-limit-usage">—</span><span aria-hidden="true">/</span></span>
-              <label class="settings-value-unit record-limit-field">
-                <span class="record-limit-edit">
-                  <input id="packet-limit" type="number" min="10" max="100000" inputmode="numeric" aria-labelledby="packet-limit-label" aria-describedby="packet-limit-usage packet-limit-unit packet-limit-hint" required>
-                  <span class="record-limit-formatted" aria-hidden="true"></span>
-                </span>
-                <span id="packet-limit-unit" data-i18n="settings.unit.requests">条</span>
-              </label>
-            </div>
-          </div>
-        </div>
         <div class="settings-row" data-settings-field="max_storage_mb">
           <div class="settings-caption">
             <span id="storage-limit-label" class="settings-key">存储容量</span>
-            <p id="storage-limit-hint" class="settings-note">请求记录占用的空间上限</p>
+            <p id="storage-limit-hint" class="settings-note">超过容量时，整条删除最早已结束的请求</p>
           </div>
           <div class="settings-controls">
             <div class="record-limit-value">

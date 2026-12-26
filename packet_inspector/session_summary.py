@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import zlib
 
+from . import packet_chunks
 from .analyzer import compressed_packet_size
 from .request_context import (AUTOMATED_REQUEST_KINDS, INDEX_TASK_PREFIX, input_title_from_labels,
                               is_conversation_generation, last_user_text, request_session_context,
@@ -588,11 +589,14 @@ class SessionSummaries:
         try:
             with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=.2)) as db:
                 db.execute("PRAGMA query_only=ON")
-                row = db.execute("SELECT substr(meta,1,1048577) FROM packets WHERE id=? AND thread=?",
+                db.execute("BEGIN")
+                row = db.execute("SELECT substr(meta,1,1048577),substr(content,1,4) FROM packets WHERE id=? AND thread=?",
                                  (packet_id, thread)).fetchone()
                 if not row or len(row[0]) > 1048576:
                     return None
                 meta = json.loads(row[0])
+                if row[1] == packet_chunks.FORMAT:
+                    packet_chunks.restore_labels(db, packet_id, meta, limit=1024 * 1024)
                 kind = temporary_kind_from_metadata(meta)
                 context = {"session_kind": kind} if kind else {}
                 parent = session_id(meta.get("parent_thread_id"))
@@ -607,13 +611,9 @@ class SessionSummaries:
                     return context or None
                 content_row = db.execute("SELECT CASE WHEN length(content)<=2097152 THEN content END "
                                          "FROM packets WHERE id=? AND thread=?", (packet_id, thread)).fetchone()
-            if not content_row or not content_row[0]:
-                return None
-            inflater = zlib.decompressobj()
-            raw = inflater.decompress(content_row[0], 8 * 1024 * 1024 + 1)
-            if len(raw) > 8 * 1024 * 1024 or not inflater.eof:
-                return None
-            content = json.loads(raw)
+                if not content_row or not content_row[0]:
+                    return None
+                content = packet_chunks.restore(db, packet_id, content_row[0], limit=8 * 1024 * 1024)
             body = content.get("body") if isinstance(content, dict) else None
             context.update(request_session_context(body))
             source_title = index_task_title(body)

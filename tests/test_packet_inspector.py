@@ -566,7 +566,7 @@ class StorageTests(unittest.TestCase):
         self.path=Path(self.temp.name)
 
     def test_revision_wait_catches_commits_before_and_during_subscription(self):
-        store = Store(self.path, max_count=1)
+        store = Store(self.path)
         initial = store.stats()["revision"]
         packet = store.add({"method": "POST", "thread_id": "active"})
         after = store.wait_for_revision(initial, timeout=0)
@@ -589,34 +589,40 @@ class StorageTests(unittest.TestCase):
             db.execute("DELETE FROM packets")
             raise RuntimeError("rollback")
         self.assertEqual(store.wait_for_revision(revision, timeout=0.01), revision)
+        store.configure_limits(store.stats()["stored"] + 10)
         store.add({"method": "POST", "thread_id": "next"})
         self.assertEqual(store.stats()["count"], 1)
         self.assertGreater(store.wait_for_revision(revision, timeout=0), revision)
 
     def test_null_body_metadata_is_bounded_and_newest_records_survive(self):
-        s=Store(self.path,max_count=2,max_bytes=1000000)
+        s=Store(self.path,max_bytes=1000000)
         live=s.add({"wire_bytes":0},None)
+        s.update(live,state="complete")
         recent=[]
         for _ in range(4):
             p=s.add({"wire_bytes":0},None);s.update(p,state="complete",status=200);recent.append(p)
+        with s.connect() as db:
+            costs=[row[0] for row in db.execute("SELECT stored_bytes FROM packet_summaries ORDER BY created DESC,id DESC LIMIT 2")]
+        s.configure_limits(sum(costs))
         self.assertEqual(s.stats()["count"],2)
         self.assertGreater(s.stats()["stored"],0)
         with self.assertRaises(KeyError):
             s.get(live)
         self.assertCountEqual([p["id"] for p in s.list()],recent[-2:])
-        reopened=Store(self.path,max_count=1)
+        reopened=Store(self.path,max_bytes=costs[0])
         self.assertEqual(reopened.stats()["count"],1)
         self.assertEqual(reopened.list()[0]["id"],recent[-1])
 
-    def test_count_limit_evicts_oldest_request_in_every_state(self):
+    def test_capacity_limit_evicts_oldest_request_if_no_older_completed_copy(self):
         for state in ("captured","streaming","complete","client_disconnected","relay_error","interrupted"):
             with self.subTest(state=state):
-                store=Store(self.path/state,max_count=1)
+                store=Store(self.path/state)
                 with patch("packet_inspector.storage.time.time",return_value=1):
                     old=store.add({"method":"POST","thread_id":"old"})
                 store.update(old,state=state)
                 with patch("packet_inspector.storage.time.time",return_value=2):
                     recent=store.add({"method":"POST","thread_id":"recent"})
+                store.configure_limits(store.stats()["stored"]-1)
                 self.assertEqual(store.stats()["count"],1)
                 self.assertEqual(store.list()[0]["id"],recent)
                 with self.assertRaises(KeyError):
@@ -1171,7 +1177,7 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(self.api("/api/status",extra={"Origin":"https://external.example"})[0],403)
         self.assertEqual(self.api("/api/status",extra={"Host":"untrusted.example"})[0],403)
         before=self.server.settings["capture_enabled"]
-        status,_=self.api("/api/settings",{"capture_enabled":not before,"max_packets":-1})
+        status,_=self.api("/api/settings",{"capture_enabled":not before,"max_storage_bytes":-1})
         self.assertEqual(status,400)
         self.assertEqual(self.server.settings["capture_enabled"],before)
 

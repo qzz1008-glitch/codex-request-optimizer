@@ -49,9 +49,9 @@ const linux=html.slice(html.indexOf('<section id="linux-settings"')).split('</se
 assert(linux.includes('id="linux-storage-targets"'));
 for(const id of ['storage-dir','storage-dir-open'])assert(!linux.includes(`id="${id}"`));
 const section=html.slice(html.indexOf('<section id="record-storage-settings"')).split('</section>')[0];
-assert.equal((section.match(/<input /g)||[]).length,3);
+assert.equal((section.match(/<input /g)||[]).length,2);
 assert(!section.includes('id="linux-storage-targets"'));
-for(const id of ['storage-dir','storage-dir-open','packet-limit','storage-limit'])assert(section.includes(`id="${id}"`));
+for(const id of ['storage-dir','storage-dir-open','storage-limit'])assert(section.includes(`id="${id}"`));
 for(const id of ['log-dir','cache-dir','image-save-dir'])assert(!html.includes(`id="${id}"`));
 
 (async()=>{

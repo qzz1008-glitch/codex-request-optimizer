@@ -109,7 +109,7 @@ class StoragePathTests(unittest.TestCase):
             self.assertEqual(server.store.get(packet, content=True)[1]["body"]["value"], "history")
             self.assertFalse(server.status()["storage_paths_pending"])
             self.assertEqual(server.image_cache.directory, self.data / "images")
-            self.assertEqual(server.settings["max_packets"], 7890)
+            self.assertNotIn("max_packets", server.settings)
             self.assertEqual(server.log_dir, self.data / "logs")
         trace.ready()
         self.assertEqual(trace.path.parent, self.data / "logs" / "startup")

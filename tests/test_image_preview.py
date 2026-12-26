@@ -26,6 +26,7 @@ from packet_inspector.image_webp import compress
 from packet_inspector.linux_images import LinuxImageTarget
 from packet_inspector.server import Handler
 from packet_inspector.storage import Store
+from tests.storage_fixtures import evict_oldest, legacy_summary
 
 
 class ImageComparisonBrowserTests(unittest.TestCase):
@@ -105,7 +106,7 @@ class ImagePreviewTests(unittest.TestCase):
                 self.assertEqual(self.request_image(packet, query, {"Sec-Fetch-Site":"cross-site"})[0], 403)
             for bad in ({"index":-1}, {"index":1}, {"side":"invalid"}, {"path":"unrelated"}):
                 self.assertEqual(self.request_image(packet, {**query, **bad})[0], 404)
-            self.store.configure_limits(10_000_000, 10, max_detail_count=0)
+            legacy_summary(self.store, packet)
             self.backend.store = Store(self.root)
             fresh = self.backend.image_comparisons = ImageComparisons(b"installation", self.backend.store)
             with patch("packet_inspector.preview_cache.time.monotonic", return_value=10**10):
@@ -153,7 +154,8 @@ class ImagePreviewTests(unittest.TestCase):
             self.assertEqual(from_disk, {**original, "cached": True})
             self.assertEqual(self.cache_counts()[:2], (1, 2))
             self.store.add({"thread_id": "thread"})
-            self.store.configure_limits(10_000_000, 2, max_detail_count=0)
+            evict_oldest(self.store)
+            legacy_summary(self.store, second)
             with self.assertRaises(KeyError):
                 self.store.get(first)
             self.assertTrue(self.store.get(second)[0]["details_evicted"])
@@ -162,6 +164,7 @@ class ImagePreviewTests(unittest.TestCase):
             direct = DirectImages(fresh)
             direct.maintenance()
             third, replay, after_restart = self.record_webp(direct)
+            evict_oldest(self.store)  # Drop the previous reference to the same image.
             self.assertTrue(replay == output)
             self.assertEqual(after_restart, from_disk)
             direct.maintenance()
@@ -281,7 +284,7 @@ class ImagePreviewTests(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA data_version").fetchone()[0], version)
         third, variant = self.record(b"source", b"other")
         self.assertEqual(self.cache_counts(), (2, 3, 17))
-        self.store.configure_limits(10_000_000, 2)
+        evict_oldest(self.store)
         pairs.maintenance()
         with self.assertRaises(KeyError):
             self.store.get(first)
@@ -293,7 +296,8 @@ class ImagePreviewTests(unittest.TestCase):
         self.assertTrue(pairs.read(variant, 0, "before") == b"source")
         self.assertTrue(pairs.read(variant, 0, "after") == b"other")
         self.store.add({})
-        self.store.configure_limits(10_000_000, 1)
+        evict_oldest(self.store)
+        evict_oldest(self.store)
         pairs.maintenance()
         with self.assertRaises(KeyError):
             self.store.get(third)

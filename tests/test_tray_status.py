@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from packet_inspector.storage import Store
+from tests.storage_fixtures import evict_oldest
 from packet_inspector.tray import NativeTray, tray_status_lines
 
 
@@ -27,7 +28,7 @@ class TrayStatisticsTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.store = Store(self.root, max_count=100, max_detail_count=0)
+        self.store = Store(self.root)
 
     def record(self, *, compact=False, state="complete", status=200, **fields):
         packet = self.store.add({"method": "POST", "path": "/responses/compact" if compact else "/responses",
@@ -54,7 +55,7 @@ class TrayStatisticsTests(unittest.TestCase):
         expected = {"recorded_requests": 12, "protected_requests": 5,
                     "compaction_samples": 2, "average_compact_input_tokens": 300000}
         self.assertEqual({key: result[key] for key in expected}, expected)
-        reopened = Store(self.root, max_count=100, max_detail_count=0)
+        reopened = Store(self.root)
         self.assertEqual(reopened.tray_statistics(), result)
 
     def test_compaction_average_gives_each_session_equal_weight(self):
@@ -144,9 +145,9 @@ class TrayStatisticsTests(unittest.TestCase):
         self.assertEqual(self.store.tray_statistics()["average_compact_input_tokens"], 400000)
         self.record(compact=True, upstream_usage=usage(200000))
         self.assertEqual(self.store.tray_statistics()["average_compact_input_tokens"], 300000)
-        self.store.configure_limits(1_000_000, 1, 0)
+        evict_oldest(self.store)
         self.assertEqual(self.store.tray_statistics()["average_compact_input_tokens"], 200000)
-        self.store.configure_limits(1, 1, 0)
+        self.store.configure_limits(1)
         self.assertEqual(self.store.tray_statistics(), {"recorded_requests": 0, "protected_requests": 0,
                                                        "recorded_sessions": 0, "first_recorded_at": None, "last_recorded_at": None,
                                                        "compaction_samples": 0, "average_compact_input_tokens": None})
@@ -158,7 +159,8 @@ class TrayStatisticsTests(unittest.TestCase):
         result = self.store.tray_statistics()
         self.assertEqual((result["recorded_requests"], result["recorded_sessions"], result["first_recorded_at"], result["last_recorded_at"]),
                          (5, 2, 1000, 5000))
-        self.store.configure_limits(1_000_000, 2, 0)
+        for _ in range(3):
+            evict_oldest(self.store)
         result = self.store.tray_statistics()
         self.assertEqual((result["recorded_requests"], result["recorded_sessions"], result["first_recorded_at"], result["last_recorded_at"]),
                          (2, 0, 4000, 5000))

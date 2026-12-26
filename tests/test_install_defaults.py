@@ -33,11 +33,11 @@ class InstallationSettingsTests(unittest.TestCase):
         status = server.status()
         self.assertEqual(status["connection_state"], "disconnected")
         self.assertNotIn("request_compression", server.settings)
-        self.assertEqual(status["max_detail_packets"], status["max_packets"])
+        self.assertNotIn("max_detail_packets", status)
         self.assertEqual(status["max_storage_bytes"], 500_000_000)
         self.assertEqual(status["storage"]["max_bytes"], 500_000_000)
-        self.assertEqual(status["retention_policy"], "records_first")
-        self.assertIsNone(server.store.max_detail_count)
+        self.assertEqual(status["retention_policy"], "capacity_only")
+        self.assertNotIn("max_packets", server.settings)
         self.assertNotIn("image_isolation_enabled", status)
         self.assertIs(status["image_lossy_compression_enabled"], True)
         self.assertEqual(status["webp_level"], 3)
@@ -51,16 +51,16 @@ class InstallationSettingsTests(unittest.TestCase):
         self.assertEqual(server.auto_sync_providers(), {"enabled": False})
         self.assertEqual(self.config.read_bytes(), original)
 
-    def test_legacy_retention_defaults_details_to_the_saved_record_limit(self):
+    def test_legacy_count_limits_are_retired_and_capacity_is_kept(self):
         self.data.mkdir()
         (self.data / "settings.json").write_text(json.dumps({"max_packets": 1234, "max_storage_mb": 97,
                                                             "auto_detect_providers": False}), encoding="utf8")
         server = self.server()
-        self.assertEqual(server.settings["max_packets"], 1234)
+        self.assertNotIn("max_packets", server.settings)
         self.assertEqual(server.settings["max_storage_bytes"], 102_000_000)
-        self.assertEqual(server.settings["max_detail_packets"], 1234)
+        self.assertNotIn("max_detail_packets", server.settings)
         saved = json.loads(server.settings_path.read_text(encoding="utf8"))
-        self.assertEqual(saved["max_detail_packets"], 1234)
+        self.assertNotIn("max_detail_packets", saved)
 
     def test_restart_and_worker_activation_preserve_all_saved_choices(self):
         for enabled in (True, False):
@@ -79,24 +79,24 @@ class InstallationSettingsTests(unittest.TestCase):
                 original = self.config.read_bytes()
                 active = self.server()
                 for key, value in values.items():
-                    if key not in {"request_compression", "max_detail_packets"}:
+                    if key not in {"request_compression", "max_packets", "max_detail_packets"}:
                         self.assertEqual(active.settings[key], value, key)
-                self.assertEqual(active.settings["max_detail_packets"], values["max_packets"])
-                self.assertIsNone(active.store.max_detail_count)
+                self.assertNotIn("max_detail_packets", active.settings)
+                self.assertNotIn("max_packets", active.settings)
                 candidate = self.server(worker_id="a" * 32)
                 # A user edit after the candidate started must also survive cutover.
                 latest = {**values, "budget_bytes": 888000, "capacity_retry_max_retries": 9}
                 active.save_settings({**active.settings, **latest})
                 candidate.worker_control({"action": "activate", "public_port": 48765})
                 for key, value in latest.items():
-                    if key not in {"request_compression", "max_detail_packets"}:
+                    if key not in {"request_compression", "max_packets", "max_detail_packets"}:
                         self.assertEqual(candidate.settings[key], value, key)
                 saved = json.loads(candidate.settings_path.read_text(encoding="utf8"))
                 for key, value in latest.items():
-                    if key not in {"request_compression", "max_detail_packets"}:
+                    if key not in {"request_compression", "max_packets", "max_detail_packets"}:
                         self.assertEqual(saved[key], value, key)
-                self.assertEqual(saved["max_detail_packets"], latest["max_packets"])
-                self.assertIsNone(candidate.store.max_detail_count)
+                self.assertNotIn("max_detail_packets", saved)
+                self.assertNotIn("max_packets", candidate.settings)
                 self.assertEqual(self.config.read_bytes(), original)
 
     def test_legacy_factory_quota_migrates_once_and_later_explicit_choice_survives(self):
@@ -111,9 +111,9 @@ class InstallationSettingsTests(unittest.TestCase):
                 (self.data / "settings.json").write_text(json.dumps(values), encoding="utf8")
                 server = self.server()
                 self.assertEqual(server.settings["max_storage_bytes"], 500_000_000)
-                self.assertEqual(server.settings["max_detail_packets"], 1234)
-                self.assertEqual(server.settings["retention_policy"], "records_first")
-                self.assertIsNone(server.store.max_detail_count)
+                self.assertNotIn("max_detail_packets", server.settings)
+                self.assertEqual(server.settings["retention_policy"], "capacity_only")
+                self.assertNotIn("max_packets", server.settings)
                 old_custom = {**server.settings, "max_storage_bytes": 512 * 1048576, "max_storage_mb": 512}
                 server.settings_path.write_text(json.dumps(old_custom), encoding="utf8")
                 candidate = self.server(worker_id="a" * 32)
@@ -122,7 +122,7 @@ class InstallationSettingsTests(unittest.TestCase):
                 self.assertEqual(candidate.status()["storage"]["max_bytes"], 537_000_000)
                 saved = json.loads(candidate.settings_path.read_text(encoding="utf8"))
                 self.assertEqual(saved["max_storage_bytes"], 537_000_000)
-                self.assertEqual(saved["max_packets"], 1234)
+                self.assertNotIn("max_packets", saved)
                 reopened = self.server()
                 self.assertEqual(reopened.settings["max_storage_bytes"], 537_000_000)
 
@@ -132,8 +132,8 @@ class InstallationSettingsTests(unittest.TestCase):
             "max_storage_bytes": 123_000_000, "auto_detect_providers": False}), encoding="utf8")
         server = self.server()
         self.assertEqual(server.settings["max_storage_bytes"], 123_000_000)
-        self.assertEqual(server.settings["max_detail_packets"], 321)
-        self.assertIsNone(server.store.max_detail_count)
+        self.assertNotIn("max_detail_packets", server.settings)
+        self.assertNotIn("max_packets", server.settings)
 
     def test_inactive_worker_activation_does_not_implicitly_connect(self):
         original = self.config.read_bytes()

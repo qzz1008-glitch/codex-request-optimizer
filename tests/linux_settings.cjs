@@ -32,7 +32,7 @@ let browser,cases=0;
     window.updateStatus={supported:false,current_version:'0.8.7',state:'idle'};
     window.updateBusy=false;window.updateAction='';window.updateFeedbackVisible=false;
     window.fetch=()=>{throw new Error('Capability changes must not send requests');};
-    $('storage-limit').value=500;$('packet-limit').value=10000;
+    $('storage-limit').value=500;
     $('settings-dialog').showModal();
   });
   await page.addScriptTag({content:source.slice(source.indexOf('function renderSettingsIndicator('),source.indexOf('const $ = (id)'))+
