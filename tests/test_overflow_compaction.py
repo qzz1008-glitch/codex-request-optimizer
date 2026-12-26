@@ -1219,6 +1219,8 @@ class OverflowRelayTests(unittest.TestCase):
                 self.assertTrue(summary_seen.wait(6))
                 pending = self.server.store.list(limit=1)[0]
                 self.assertEqual((pending["state"], pending["request_stage"]), ("captured", "compacting"))
+                timing = pending["live_timing"]
+                self.assertLessEqual(pending["transport_compression_ms"], timing["stage_started_ms"])
                 self.assertEqual(pending["overflow_round"], 1)
                 self.assertEqual(pending["overflow_budget_bytes"], 100_000)
                 self.assertGreater(pending["overflow_original_wire_bytes"], 100_000)
@@ -1236,6 +1238,7 @@ class OverflowRelayTests(unittest.TestCase):
                 self.assertLess(second["overflow_current_wire_bytes"], first)
                 self.assertGreater(second["overflow_current_wire_bytes"], 100_000)
                 self.assertEqual(second["request_stage"], "compacting")
+                self.assertEqual(second["live_timing"], timing)
                 release_second.set()
                 self.assertTrue(original_seen.wait(6))
                 end = time.monotonic() + 2
@@ -1246,6 +1249,7 @@ class OverflowRelayTests(unittest.TestCase):
                     time.sleep(.01)
                 self.assertEqual(sent["id"], pending["id"])
                 self.assertEqual((sent["state"], sent["request_stage"]), ("captured", "sent"))
+                self.assertEqual(sent["live_timing"]["started_at_ms"], timing["started_at_ms"])
                 self.assertGreater(sent["transport_compression_ms"], 0)
                 self.assertGreater(sent["overflow_compaction_ms"], 0)
                 self.assertLessEqual(sent["transport_compression_ms"] + sent["overflow_compaction_ms"],

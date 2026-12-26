@@ -758,6 +758,17 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-duration-bar>span{flex-basis:0;min-width:1px;height:7px}
 .request-duration-bar>span:first-child{border-radius:8px 0 0 8px}
 .request-duration-bar>span:last-child{border-radius:0 8px 8px 0}
+.request-duration-bar>span:only-child{border-radius:8px}
+@container style(--ui-motion:full){
+  [data-running-request] .request-duration-bar>span{transition:flex-grow .1s linear}
+  .request-duration-bar>.running{position:relative;overflow:hidden}
+  .request-duration-bar>.running::after{
+    content:"";position:absolute;inset:0;
+    background:linear-gradient(105deg,transparent 10%,#ffffff70,transparent 90%);
+    animation:duration-sweep 1.7s linear infinite
+  }
+}
+@keyframes duration-sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 /* Use the packet row hues at higher contrast for the thin bar and its legend.
    Green marks completion in the list, not time spent receiving the stream. */
 :is(.request-duration-bar,.request-duration-hint)>[data-phase="prepare"]{background:#b3bdcc}

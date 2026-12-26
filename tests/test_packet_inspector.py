@@ -647,7 +647,7 @@ class StorageTests(unittest.TestCase):
 
     def test_restart_recovers_own_and_retired_observer_but_not_another_relay(self):
         store=Store(self.path)
-        own=store.add({"method":"POST"})
+        own=store.add({"method":"POST","live_timing":{"started_at_ms":1000,"stage_started_ms":0}})
         retired_pending=store.add({"method":"POST"})
         store.update(retired_pending,capture_owner="existing_exit")
         retired=store.add({"method":"POST"})
@@ -659,6 +659,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(store.stats()["observed_active"],2)
         reopened=Store(self.path)
         self.assertEqual(reopened.get(own)[0]["state"],"interrupted")
+        self.assertNotIn("live_timing",reopened.get(own)[0])
         self.assertEqual(reopened.get(retired_pending)[0]["state"],"interrupted")
         self.assertEqual(reopened.get(retired)[0]["state"],"interrupted")
         self.assertEqual(reopened.get(retired)[0]["status"],200)
@@ -1140,8 +1141,16 @@ class RelayTests(unittest.TestCase):
             r=c.getresponse()
             self.assertEqual(r.readline(),b"data: first\n")
             self.assertFalse(self.up.release.is_set())
+            streaming=self.server.store.list(limit=1)[0]
+            self.assertEqual(streaming["state"],"streaming")
+            timing=streaming["live_timing"]
+            self.assertLessEqual(timing["started_at_ms"],streaming["created"]*1000+1)
+            self.assertLessEqual(timing["stage_started_ms"],streaming["headers_ms"])
             self.up.release.set()
             self.assertIn(b"data: last",r.read())
+            finished=self.latest()[0]
+            self.assertNotIn("live_timing",finished)
+            self.assertGreaterEqual(finished["duration_ms"],streaming["headers_ms"])
         finally:
             self.up.release.set();c.close()
 

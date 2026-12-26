@@ -90,6 +90,7 @@ class Store:
                              "WHERE s.state IN ('captured','streaming') AND s.capture_owner=?", (owner,)).fetchall():
             meta = json.loads(row["meta"])
             meta["state"] = "interrupted"
+            meta.pop("live_timing", None)
             c.execute("UPDATE packets SET meta=? WHERE id=?", (json.dumps(meta, ensure_ascii=False), row["id"]))
 
     def recover_owner(self, owner):
@@ -315,6 +316,8 @@ class Store:
                     fields = {key: value for key, value in fields.items()
                               if key not in DETAIL_META_FIELDS | {"details_evicted"}}
                 meta.update(fields)
+                if meta.get("state") not in ("captured", "streaming"):
+                    meta.pop("live_timing", None)
                 meta = compact_packet_usage(meta)
                 c.execute("UPDATE packets SET status=?,meta=? WHERE id=?",
                           (meta.get("status"), json.dumps(meta, ensure_ascii=False), packet_id))

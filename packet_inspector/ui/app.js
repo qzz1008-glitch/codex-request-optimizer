@@ -1582,7 +1582,7 @@ function showTab(tab) {
     highlightAddedToolCalls();
     scrollRequestTextOnFirstShow();
   }
-  refreshOverflowClock();
+  refreshRequestClocks();
   if(tab==="overview"&&state.detail)loadBreakdownComparison(state.detail).catch(fail);
   if(refocus)$("request-tab-headers").focus();
 }
@@ -3348,7 +3348,7 @@ async function openSettings() {
 }
 function packetDetailVersion(p) {
   return JSON.stringify([p.state,p.status,p.relay_error,transferVersion(p),p.overflow_round_sizes,p.overflow_round_durations_ms,
-    p.overflow_round_started_ms,p.transport_compression_ms,p.overflow_compaction_ms,
+    p.overflow_round_started_ms,p.transport_compression_ms,p.overflow_compaction_ms,p.live_timing?.stage_started_ms,
     p.send_started_ms,p.retry_started_ms,p.sent_ms,p.headers_ms,p.duration_ms,
     p.outbound_wire_bytes,p.outbound_content_encoding,
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
@@ -3408,8 +3408,14 @@ function durationText(ms) {
   if(ms>0&&ms<.1)return "<0.1 ms";
   return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":nf.format(Math.round(ms/10)/100)+" "+t("秒");
 }
-function requestDurationParts(m) {
-  const total=m.duration_ms,headers=m.headers_ms??total,parts=[];
+function liveRequestStart(m) {
+  if(m.duration_ms!=null||!["captured","streaming"].includes(m.state))return null;
+  const start=m.live_timing?.started_at_ms??m.created*1000;
+  return Number.isFinite(start)&&start>0?start:null;
+}
+const liveDurationPhases={preparing:"prepare",compressing:"compress",compacting:"compact",sending:"send",sent:"wait"};
+function requestDurationParts(m,total=m.duration_ms) {
+  const running=m.duration_ms==null,headers=m.headers_ms??total,parts=[];
   if(!Number.isFinite(total)||total<=0||!Number.isFinite(headers)||headers<0||headers>total)return parts;
   let cursor=0;
   const valid=end=>Number.isFinite(end)&&end>=cursor&&end<=headers;
@@ -3421,15 +3427,18 @@ function requestDurationParts(m) {
     cursor=end;
   };
   const sending=valid(m.send_started_ms);
-  const failedBeforeSend=m.state==="relay_error"&&m.headers_ms==null&&
+  const preparing=(running||m.state==="relay_error")&&m.headers_ms==null&&
     ["preparing","compressing","compacting"].includes(m.request_stage);
   const before=sending?m.send_started_ms:headers;
   // Both measurements are durations within preparation, not additional time.
   // Overflow already includes every round, including any summary requests.
   const measured=ms=>Number.isFinite(ms)&&ms>0&&ms<=before?ms:0;
-  const compression=measured(m.transport_compression_ms),compaction=measured(m.overflow_compaction_ms);
+  const stageStart=m.live_timing?.stage_started_ms;
+  const current=running&&preparing&&valid(stageStart)?before-stageStart:null;
+  const compression=measured(current!==null&&m.request_stage==="compressing"?current:m.transport_compression_ms);
+  const compaction=measured(current!==null&&m.request_stage==="compacting"?current:m.overflow_compaction_ms);
   const combined=compression+compaction<=before?compression+compaction:0;
-  if(sending||failedBeforeSend)part("prepare","请求准备",before-combined);
+  if(sending||preparing)part("prepare","请求准备",before-combined);
   if(combined){
     part("compress","传输压缩",compression);
     part("compact","超限压缩",compaction);
@@ -3440,33 +3449,61 @@ function requestDurationParts(m) {
     if(valid(m.sent_ms)){
       through("send","连接与发送",m.sent_ms);
       through("wait","等待响应",headers);
-    } else through("wait","发送与等待",headers);
+    } else if(running&&m.request_stage==="sending"&&m.headers_ms==null)through("send","连接与发送",headers);
+    else through("wait","发送与等待",headers);
   } else {
     // Older captures have no upload boundary. Only split out measured work.
-    cursor=failedBeforeSend?before:combined;
+    cursor=preparing?before:combined;
     through("wait","响应前",headers);
   }
   through("receive","接收响应",total);
-  return parts.length>1?parts:[];
+  return running||parts.length>1?parts:[];
+}
+function updateRequestDuration(value,m,start) {
+  const running=start!==null;
+  // The millisecond wall clock can lag a sub-ms phase boundary. Never draw
+  // the measured portion past the end of the live bar.
+  const total=running?Math.max(Date.now()-start,m.live_timing?.stage_started_ms??0,
+    m.headers_ms??m.sent_ms??m.retry_started_ms??m.send_started_ms??0):m.duration_ms;
+  if(running) {
+    const text=total<1000?Math.floor(total)+" ms":(Math.floor(total/100)/10).toFixed(1)+" "+t("秒");
+    if(value.firstChild.data!==text)value.firstChild.data=text;
+  }
+  const parts=requestDurationParts(m,total);
+  if(!parts.length)return;
+  let bar=value.children[0];
+  if(!bar) {
+    bar=el("span","request-duration-bar");
+    bar.dataset.renderKey="duration:"+m.id;
+    bar.setAttribute("role","img");
+    value.classList.add("request-duration");
+    value.append(bar);
+  }
+  const active=m.state==="streaming"?"receive":liveDurationPhases[m.request_stage];
+  const labels=[];
+  for(const [index,{phase,label,ms}] of parts.entries()){
+    let segment=bar.children[index];
+    if(!segment){segment=el("span");bar.append(segment);}
+    const percent=ms/total*100,time=durationText(ms);
+    const share=percent<.1?"<0.1%":nf.format(Math.round(percent*10)/10)+"%";
+    if(segment.dataset.phase!==phase)Object.assign(segment.dataset,{phase,label});
+    segment.classList.toggle("running",running&&phase===active);
+    if(segment.dataset.time!==time)segment.dataset.time=time;
+    if(segment.dataset.share!==share)segment.dataset.share=share;
+    segment.style.flexGrow=String(percent);
+    labels.push(label+" · "+time+" · "+share);
+  }
+  const hint=labels.join("\n");
+  if(bar.dataset.hint!==hint){
+    bar.dataset.hint=hint;
+    bar.setAttribute("aria-label",hint);
+  }
 }
 function renderRequestDuration(facts,m) {
-  const value=fact(facts,t("耗时"),durationText(m.duration_ms)).lastChild;
-  const parts=requestDurationParts(m);
-  if(!parts.length)return;
-  const bar=el("span","request-duration-bar"),labels=[];
-  for(const {phase,label,ms} of parts){
-    const segment=el("span"),percent=ms/m.duration_ms*100;
-    const share=percent<.1?"<0.1%":nf.format(Math.round(percent*10)/10)+"%";
-    Object.assign(segment.dataset,{phase,label,time:durationText(ms),share});
-    segment.style.flexGrow=String(percent);
-    bar.append(segment);
-    labels.push(label+" · "+segment.dataset.time+" · "+share);
-  }
-  bar.dataset.hint=labels.join("\n");
-  bar.setAttribute("role","img");
-  bar.setAttribute("aria-label",bar.dataset.hint);
-  value.classList.add("request-duration");
-  value.append(bar);
+  const start=liveRequestStart(m),value=fact(facts,t("耗时"),durationText(m.duration_ms)).lastChild;
+  value.id="request-duration-value";
+  if(start!==null)value.dataset.runningRequest=m.id;
+  updateRequestDuration(value,m,start);
 }
 function requestDurationHint(bar) {
   const element=el("div","request-duration-hint");
@@ -3474,7 +3511,7 @@ function requestDurationHint(bar) {
     const dot=el("i");dot.dataset.phase=phase;
     element.append(dot,el("span","",label),el("span","",time),el("span","",share));
   }
-  return {element};
+  return {element,live:!!bar.parentElement.dataset.runningRequest};
 }
 function requestBasicsPanel(m) {
   const section=panel(t("基本信息"),{headingTag:"h2"}),facts=el("dl","request-overview-facts");
@@ -3693,15 +3730,24 @@ function renderRetryTime(details,m) {
 function overflowRoundLabel(number) {
   return t("第{round}轮").replace("{round}",number);
 }
-let overflowClockTimer=null;
-function refreshOverflowClock() {
-  if(overflowClockTimer!==null)clearTimeout(overflowClockTimer);
-  overflowClockTimer=null;
-  const clock=$("overflow-round-clock");
-  if(!clock||document.hidden||$("packet-detail").hidden||$("tab-headers").hidden)return;
-  const elapsed=Math.max(0,Date.now()-Number(clock.dataset.startedMs));
-  setText(clock,Math.floor(elapsed/1000)+" "+t("秒"));
-  overflowClockTimer=setTimeout(refreshOverflowClock,1000-elapsed%1000);
+let requestClockTimer=null;
+function refreshRequestClocks() {
+  if(requestClockTimer!==null)clearTimeout(requestClockTimer);
+  requestClockTimer=null;
+  const clock=$("overflow-round-clock"),value=$("request-duration-value"),m=state.detail;
+  const start=m&&value&&value.dataset.runningRequest===m.id?liveRequestStart(m):null;
+  if((!clock&&start===null)||document.hidden||workspaceView!=="records"||$("packet-detail").hidden||$("tab-headers").hidden)return;
+  let delay=1000;
+  if(clock) {
+    const elapsed=Math.max(0,Date.now()-Number(clock.dataset.startedMs));
+    setText(clock,Math.floor(elapsed/1000)+" "+t("秒"));
+    delay=1000-elapsed%1000;
+  }
+  if(start!==null) {
+    updateRequestDuration(value,m,start);
+    delay=Math.min(delay,100);
+  }
+  requestClockTimer=setTimeout(refreshRequestClocks,delay);
 }
 function renderOverflowRounds(details,m) {
   details.classList.add("overflow-rounds");
@@ -5302,7 +5348,7 @@ function renderHeaders(m) {
   const root=document.createDocumentFragment();
   root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
   reconcileContent($("headers-content"),root);renderProtectionPanelState();
-  refreshOverflowClock();
+  refreshRequestClocks();
 }
 async function setInterfaceLanguage(language,{persist=true}={}) {
   const changed=language!==uiI18n.language;
@@ -6584,6 +6630,7 @@ function setWorkspaceView(view,packet=null,{preserveSharing=false}={}) {
   }
   if(tokenTrendView.active!==trends)tokenTrendView.setActive(trends);
   globalThis.InspectorSharing?.setActive(sharing);
+  refreshRequestClocks();
   if(wasSharing&&!sharing&&state.status)void poll(true);
   if(workspaceView!=="records"){cancelTokenRead();state.listController?.abort();}
   else if(packet)openTrendRecord(packet);
@@ -6652,7 +6699,7 @@ async function poll(urgent=false) {
 const pollTimer=setInterval(poll,statusPollInterval);
 globalThis.addEventListener("inspector-appearance-change",()=>tokenTrendView.render());
 document.addEventListener("visibilitychange",()=>{
-  refreshOverflowClock();
+  refreshRequestClocks();
   if(document.hidden){stopPacketWatch();tokenTrendView.cancelPending();return;}
   void poll(true);
   if(workspaceView==="records")loadMorePackets();

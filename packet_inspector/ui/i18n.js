@@ -1636,7 +1636,7 @@ const uiI18n = (() => {
     popup.className="hover-hint";popup.hidden=true;popup.setAttribute("role","tooltip");
     if(typeof popup.showPopover==="function")popup.setAttribute("popover","manual");
     popup.append(content);
-    let anchor=null,openTimer,closeTimer,pointerX,shownText;
+    let anchor=null,openTimer,closeTimer,pointerX,shownText,live;
     function rememberPoint(event) {pointerX=event.clientX;}
     function hide() {
       anchor?.removeEventListener("pointermove",rememberPoint);
@@ -1681,6 +1681,7 @@ const uiI18n = (() => {
       const parent=anchor.closest("dialog[open]")||document.body;
       if(popup.parentNode!==parent)parent.append(popup);
       shownText=text;
+      live=hint?.live;
       content.replaceChildren(hint?.element??text);
       popup.hidden=false;
       if(popup.hasAttribute("popover")&&!popup.matches(":popover-open")){
@@ -1698,7 +1699,10 @@ const uiI18n = (() => {
       observer.observe(anchor,{attributes:true,attributeFilter:["data-hint","data-hint-overflow"],childList:true,characterData:true,subtree:true});
     }
     // Observe only the currently visible source, never the whole request list.
-    const observer=new MutationObserver(()=>{if(anchor&&read(anchor)!==shownText)hide();});
+    const observer=new MutationObserver(()=>{
+      if(!anchor||read(anchor)===shownText)return;
+      if(live)show();else hide();
+    });
     document.addEventListener("pointerover",event=>{
       if(event.pointerType==="touch"||event.buttons)return;
       if(popup.contains(event.target)){clearTimeout(closeTimer);return;}

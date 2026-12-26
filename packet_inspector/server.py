@@ -1721,6 +1721,9 @@ class Handler(BaseHTTPRequestHandler):
         # Windows monotonic() can tick every 15.6 ms. Use the high-resolution
         # counter for all displayed phase offsets, including sub-ms encodes.
         timing_start = time.perf_counter()
+        # Anchor the live display to the same start. The storage timestamp is
+        # assigned later, after the request body has been inspected.
+        started_at_ms = round(time.time() * 1000)
 
         def elapsed_ms():
             return round((time.perf_counter() - timing_start) * 1000, 3)
@@ -1752,6 +1755,7 @@ class Handler(BaseHTTPRequestHandler):
                 meta, content = inspect_request(body, dict(self.headers.items()), suffix, parsed=parsed)
                 capture_meta = meta
                 meta.update(method=self.command, path=safe_path(suffix), source="live", request_stage="preparing",
+                            live_timing={"started_at_ms": started_at_ms, "stage_started_ms": 0},
                             capture_point="app_exit_before_downstream")
                 if ssh_origin:
                     meta["ssh_connection_key"] = ssh_origin
@@ -1767,6 +1771,8 @@ class Handler(BaseHTTPRequestHandler):
         def update(**fields):
             if packet_id:
                 try:
+                    if "request_stage" in fields:
+                        fields["live_timing"] = {"started_at_ms": started_at_ms, "stage_started_ms": elapsed_ms()}
                     retained = self.server.store.update(packet_id, **fields)
                     if "image_upload_images" in fields:
                         comparisons.persist(fields["image_upload_images"] if retained else ())
@@ -1784,7 +1790,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not exit_link:
                     raise SharingError("本机出口尚未就绪。")
             except (OSError, SharingError):
-                update(state="relay_error", relay_error="shared_exit_unavailable", status=503)
+                update(state="relay_error", relay_error="shared_exit_unavailable", status=503, duration_ms=elapsed_ms())
                 self._json(503, {"error": {"code": "shared_exit_unavailable", "message": "所选出口未就绪，请检查共享出口设置。"}})
                 return
             headers[EGRESS_HEADER] = exit_link
