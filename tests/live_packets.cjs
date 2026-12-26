@@ -787,28 +787,32 @@ async function checkSessionMeters(page){
     const check=(ok,message)=>{if(!ok)throw Error(message);};
     const layout=table.parentElement,host=layout.parentElement;
     const motion=host.getAnimations().find(a=>a.id==='meter-reveal');
-    const duration=motion?.effect.getTiming().duration;
-    check(duration===500,'Expected a single 500ms meter reveal');
+    const guideMs=1000,textMs=500;
+    check(motion?.effect.getTiming().duration===guideMs+textMs,'Expected separate guide and text timing');
     motion.pause();
     const [long,short]=layout.querySelectorAll('path');
     const drawn=path=>path.getTotalLength()-parseFloat(getComputedStyle(path).strokeDashoffset);
-    const interval=duration*.04;
+    const interval=guideMs*.15;
     motion.currentTime=interval;
     const step=drawn(long),start=getComputedStyle(layout,'::before');
     const height=parseFloat(start.height);
     check(step>0&&Math.abs(step-drawn(short))<1,'Both guides must start at the same speed');
     motion.currentTime=interval*2;
     check(Math.abs(drawn(long)-step*2)<1&&parseFloat(start.height)>height,'The panel must follow the advancing lines');
-    for(const fraction of [.35,.5,.7]){
-      motion.currentTime=duration*fraction;
-      const right=layout.getBoundingClientRect().left+parseFloat(start.width)-12;
-      const distance=motion.currentTime/interval*step;
-      for(const [i,path] of [long,short].entries()){
-        const row=table.rows[i],rect=row.getBoundingClientRect(),length=path.getTotalLength();
-        const end=path.getPointAtLength(length).matrixTransform(path.getScreenCTM());
-        const x=end.x+distance-length,y=rect.top+rect.height/2;
+    motion.currentTime=guideMs/2;
+    check(Math.abs(drawn(long)-long.getTotalLength()/2)<.1,'The long guide must take one second');
+    for(const [i,path] of [long,short].entries()){
+      const row=table.rows[i],rect=row.getBoundingClientRect(),length=path.getTotalLength();
+      const end=path.getPointAtLength(length).matrixTransform(path.getScreenCTM());
+      const arrival=guideMs*length/long.getTotalLength();
+      motion.currentTime=arrival;
+      check(Math.abs(drawn(path)-length)<.1,'Each guide must reach its label before text appears');
+      for(const fraction of [.25,.5,.75]){
+        motion.currentTime=arrival+textMs*fraction;
+        const right=layout.getBoundingClientRect().left+parseFloat(start.width)-12;
+        const x=end.x+(rect.right-end.x)*fraction,y=rect.top+rect.height/2;
         check(row.contains(document.elementFromPoint(x-2,y))&&!row.contains(document.elementFromPoint(x+2,y)),
-          'Each row must reveal text at the same speed as its guide');
+          'Each row must reveal at a constant speed over 500ms');
         if(path===short)check(Math.abs(right-x)<1,'The panel must follow the leading text with constant padding');
       }
     }

@@ -1269,6 +1269,7 @@ async function loadSessionContext() {
 $("session-list").addEventListener("transitionrun",animateSessionMeter);
 function sessionMeterHint(node) {
   if(!node.classList.contains("session-meters"))return;
+  const guideMs=1000,textMs=500,duration=guideMs+textMs;
   const element=el("div","session-meter-layout"),table=el("table","session-meter-hint");
   const guides=document.createElementNS("http://www.w3.org/2000/svg","svg");
   guides.setAttribute("aria-hidden","true");
@@ -1300,8 +1301,7 @@ function sessionMeterHint(node) {
     // Keep the longer, leftmost guide on the outside when the popup flips.
     if(!above&&meters.length>1)table.tBodies[0].prepend(meters[1].row);
     const origin=guides.getBoundingClientRect(),bounds=table.getBoundingClientRect();
-    let travel=0,leading=-Infinity;
-    for(const {row,caption,bar,rect,anchorX} of meters) {
+    const routes=meters.map(({row,caption,bar,rect,anchorX})=>{
       const target=caption.getBoundingClientRect(),endX=target.left-origin.left-6;
       const y=(above?rect.top-1.5:rect.bottom+1.5)-origin.top;
       const x=anchorX-origin.left,endY=target.top+target.height/2-origin.top;
@@ -1309,20 +1309,28 @@ function sessionMeterHint(node) {
       path.setAttribute("d",`M ${x} ${y} V ${endY+(above?6:-6)} Q ${x} ${endY} ${x+6} ${endY} H ${endX}`);
       path.setAttribute("stroke",getComputedStyle(bar).getPropertyValue("--meter-color"));
       guides.append(path);
-      // Once the bend is past, each additional pixel reveals one pixel of the row.
-      const length=path.getTotalLength(),offset=endX-length;
+      const length=path.getTotalLength();
       path.style.setProperty("--guide-length",length+"px");
-      row.style.setProperty("--row-start",(bounds.left-origin.left-offset)+"px");
-      travel=Math.max(travel,bounds.right-origin.left-offset);
-      leading=Math.max(leading,offset);
+      return {row,length,endX};
+    });
+    // Draw both guides at the same speed. Each label starts as its own guide arrives.
+    const longest=Math.max(...routes.map(route=>route.length));
+    const lead=routes.at(-1);
+    for(const route of routes) {
+      const arrival=guideMs*route.length/longest;
+      const width=bounds.right-origin.left-route.endX;
+      // The short, outermost tip drives the backdrop and passes its timing to its row.
+      const scope=route===lead?element:route.row;
+      scope.style.setProperty("--row-end",(arrival+textMs)/duration);
+      scope.style.setProperty("--row-travel",width*duration/textMs+"px");
     }
-    element.style.setProperty("--meter-travel",travel+"px");
-    element.style.setProperty("--meter-leading",leading+"px");
+    element.style.setProperty("--meter-travel",longest*duration/guideMs+"px");
+    element.style.setProperty("--meter-leading",(lead.endX-lead.length)+"px");
     element.style.setProperty("--meter-anchor",(meters.at(-1).anchorX-origin.left)+"px");
   }
   function enter(content) {
     if(motionEnabled()&&content.animate&&window.CSS?.registerProperty)
-      return content.animate({"--meter-progress":[0,1]},{duration:500,easing:"linear",fill:"both",id:"meter-reveal"});
+      return content.animate({"--meter-progress":[0,1]},{duration,easing:"linear",fill:"both",id:"meter-reveal"});
   }
   return {element,left,gap:3,placed,enter,live:true};
 }
