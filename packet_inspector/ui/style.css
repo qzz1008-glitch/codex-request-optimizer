@@ -745,17 +745,26 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-overview-facts dt,.forwarding-table tbody th{color:var(--muted);font-size:12px;font-weight:400}
 .request-overview-facts dt{flex:none;white-space:nowrap}
 .request-overview-facts dd{margin:0}
-.request-overview-facts .token-subset{padding-inline-start:var(--detail-subgroup-indent)}
-.token-cache-rate{margin-inline-start:8px;color:var(--accent);font-variant-numeric:tabular-nums}
 .detail-content .fact-row>.image-path-value{text-align:start}
 .image-path-value .image-path-item{padding-block:2px}
 .request-result-success{color:var(--green);font-weight:600}
-.request-overview-facts .fact-row:has(.request-duration){align-items:center}
-.request-duration{
+.request-overview-facts .fact-row:has(.request-duration,.request-token-value){align-items:center}
+.request-duration,.request-token-value{
   /* Keep the bar start fixed and let unusually long times use part of the bar's space. */
   display:grid;grid-template-columns:minmax(0,1fr) minmax(8ch,max-content);align-items:center;
   gap:6px;flex:0 1 calc(100px + 6px + 8ch);white-space:nowrap
 }
+.request-token-value{flex:auto}
+.token-subset{
+  --token-color:var(--green);
+  grid-area:1/1;display:grid;align-items:center;
+  grid-template-columns:minmax(4.75em,1fr) 9ch 6.5ch minmax(0,100px);
+  gap:6px;color:var(--muted);cursor:default
+}
+.token-subset[data-kind="output"]{--token-color:var(--accent-purple,#7957c9)}
+.token-part-count{color:var(--ink)}
+.token-share{color:var(--token-color);font-weight:500}
+.token-subset progress{--accent:var(--token-color);height:7px;min-width:0}
 .request-duration-bar{grid-area:1/1;display:flex;align-items:center;height:18px;cursor:default}
 .request-duration-bar>span{flex-basis:0;min-width:1px;height:7px}
 .request-duration-bar>span:first-child{border-radius:8px 0 0 8px}

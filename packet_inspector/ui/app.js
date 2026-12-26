@@ -3521,6 +3521,40 @@ function requestDurationHint(bar) {
   }
   return {element,live:!!bar.parentElement.dataset.runningRequest};
 }
+function renderRequestTokens(facts,m) {
+  // Cache hits describe the actual upstream input, never the pre-compaction
+  // estimate or the value reported to trigger predictive protection.
+  const usage=m.upstream_usage,compacted=overflowApplied(m);
+  if(!usage&&!compacted&&!hasModelTokenUsage(m))return;
+  if(compacted) {
+    const estimate=requestTokenUsage(m);
+    fact(facts,t("输入 Token（估算）"),sortInputTokens(estimate)!==null?"≈ "+nf.format(estimate.input_tokens):"—").dataset.hint=t("超限摘要前估算值");
+  }
+  const valid=value=>Number.isSafeInteger(value)&&value>=0;
+  function addRow(kind,label,total,partLabel,part,otherLabel) {
+    const row=fact(facts,label,valid(total)?nf.format(total):"—");
+    if(!valid(total))return row;
+    const known=valid(part)&&part<=total;
+    const split=el("span","token-subset");
+    split.dataset.kind=kind;
+    split.append(el("span","",partLabel),el("span","token-part-count",known?nf.format(part):"—"));
+    if(known&&total>0) {
+      const percent=part/total*100;
+      const rate=percent>0&&percent<.1?"<0.1%":percent<100&&percent>99.9?">99.9%":percent.toFixed(1)+"%";
+      const bar=el("progress");
+      bar.max=total;bar.value=part;
+      bar.setAttribute("aria-hidden","true");
+      split.append(el("span","token-share",rate),bar);
+      split.dataset.hint=partLabel+" "+nf.format(part)+" · "+otherLabel+" "+nf.format(total-part);
+    }
+    row.lastChild.classList.add("request-token-value");
+    row.lastChild.append(split);
+    return row;
+  }
+  const input=addRow("input",t("输入 Token"),usage?.input_tokens,t("缓存命中"),usage?.input_tokens_details?.cached_tokens,t("未命中"));
+  input.children[0].dataset.hint=t("上游实际输入 Token");
+  addRow("output",t("输出 Token"),usage?.output_tokens,t("推理"),usage?.output_tokens_details?.reasoning_tokens,t("非推理输出"));
+}
 function requestBasicsPanel(m) {
   const section=panel(t("基本信息"),{headingTag:"h2"}),facts=el("dl","request-overview-facts");
   fact(facts,t("模型"),m.model||t("未标记"));
@@ -3540,6 +3574,7 @@ function requestBasicsPanel(m) {
   if(relayFailed||code>=400||ended==="failed")resultRow.lastChild.classList.add("danger");
   else if(ended==="completed"||!Object.hasOwn(endings,ended)&&m.state==="complete")resultRow.lastChild.classList.add("request-result-success");
   renderRequestDuration(facts,m);
+  renderRequestTokens(facts,m);
   const errorReason=m.network_error?.message||(timedOut?null:m.relay_error);
   if(typeof errorReason==="string"&&errorReason)fact(facts,t("错误原因"),t(errorReason)).classList.add("request-error-detail");
   if(m.source!=="live")fact(facts,t("数据来源"),t("历史重建（大小为估算）"));
@@ -3712,37 +3747,6 @@ function requestForwardingPanel(m) {
     table.append(group);
   }
   section.append(table);
-  return section;
-}
-function requestTokenPanel(m) {
-  // Only the upstream response describes cache hits. The pre-compaction estimate
-  // and the value reported for predictive protection have different meanings.
-  const usage=m.upstream_usage,compacted=overflowApplied(m);
-  if(!usage&&!compacted&&!hasModelTokenUsage(m))return null;
-  const section=panel(t("Token 用量"),{headingTag:"h2"}),facts=el("dl","request-overview-facts");
-  const valid=value=>Number.isSafeInteger(value)&&value>=0;
-  const count=value=>valid(value)?nf.format(value):"—";
-  const subset=(label,value,total)=>{
-    const known=valid(value)&&valid(total)&&value<=total;
-    const row=fact(facts,label,known?count(value):"—");
-    row.classList.add("token-subset");
-    return known?row:null;
-  };
-  if(compacted) {
-    const estimate=requestTokenUsage(m);
-    fact(facts,t("输入 Token（估算）"),sortInputTokens(estimate)!==null?"≈ "+nf.format(estimate.input_tokens):"—").dataset.hint=t("超限摘要前估算值");
-  }
-  const input=usage?.input_tokens,output=usage?.output_tokens,cached=usage?.input_tokens_details?.cached_tokens;
-  fact(facts,compacted?t("上游实际输入 Token"):t("输入总数"),count(input));
-  const hits=subset(t("缓存命中"),cached,input);
-  if(hits&&input>0) {
-    const rate=el("span","token-cache-rate",(cached/input*100).toFixed(1)+"%");
-    rate.dataset.hint=t("缓存命中 Token 占上游输入总数的比例");
-    hits.children[0].append(rate);
-  }
-  fact(facts,t("输出总数"),count(output));
-  subset(t("推理"),usage?.output_tokens_details?.reasoning_tokens,output);
-  section.append(facts);
   return section;
 }
 function renderRetryTime(details,m) {
@@ -5377,10 +5381,7 @@ function renderImagePaths(paths,{remote=false,packetId}={}) {
 }
 function renderHeaders(m) {
   const root=document.createDocumentFragment();
-  root.append(requestBasicsPanel(m),requestForwardingPanel(m));
-  const usage=requestTokenPanel(m);
-  if(usage)root.append(usage);
-  root.append(requestProtectionPanel(m));
+  root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
   reconcileContent($("headers-content"),root);renderProtectionPanelState();
   refreshRequestClocks();
 }

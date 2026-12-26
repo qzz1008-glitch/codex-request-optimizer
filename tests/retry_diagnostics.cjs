@@ -97,8 +97,8 @@ function overviewTitles(){return rendered.children.map(section=>{
 });}
 function basicFacts(){return fields(rendered.children[0]);}
 function forwardedFacts(){return fields(rendered.children[1]);}
-function usagePanel(){return rendered.children.find(section=>section.children[0].text===context.t('Token 用量'));}
-function cacheRate(){return descendants(usagePanel()).find(node=>node.className==='token-cache-rate');}
+function tokenPart(kind){return descendants(rendered.children[0]).find(node=>node.className==='token-subset'&&node.dataset.kind===kind);}
+function tokenValues(kind){return tokenPart(kind)?.children.filter(n=>n.tag==='span').map(n=>n.text);}
 function forwardingPart(cls,root=rendered.children[1]){return descendants(root).find(node=>node.className===cls);}
 function compressionMethod(){
   const transport=forwardingPart('forwarding-transport')||forwardingPart('forwarding-total');
@@ -185,27 +185,41 @@ const usage={input_tokens:105604,input_tokens_details:{cached_tokens:103267,cach
   output_tokens:413,output_tokens_details:{reasoning_tokens:18},total_tokens:106017};
 context.renderHeaders({...modelCall,upstream_usage:usage,usage_override_applied:true,
   reported_usage:{input_tokens:500000},details_evicted:true});
-assert.deepEqual(overviewTitles(),['基本信息','转发处理','Token 用量','请求保护']);
-assert.deepEqual(fields(usagePanel()),{'输入总数':'105,604','缓存命中':'103,267','输出总数':'413','推理':'18'});
-assert.equal(cacheRate().text,'97.8%');
-assert.deepEqual(descendants(usagePanel()).filter(n=>n.classList.contains('token-subset')).map(n=>n.children[0].text),['缓存命中','推理']);
+assert.deepEqual(overviewTitles(),['基本信息','转发处理','请求保护']);
+assert.equal(basicFacts()['输入 Token'],'105,604');
+assert.equal(basicFacts()['输出 Token'],'413');
+assert.deepEqual(tokenValues('input'),['缓存命中','103,267','97.8%']);
+assert.deepEqual(tokenValues('output'),['推理','18','4.4%']);
+assert.equal(tokenPart('input').dataset.hint,'缓存命中 103,267 · 未命中 2,337');
+assert.equal(tokenPart('output').dataset.hint,'推理 18 · 非推理输出 395');
+assert.equal(tokenPart('input').lastChild.value,103267);
+assert.equal(tokenPart('input').lastChild.max,105604);
 context.renderHeaders({...modelCall,reported_usage:usage});
-assert.deepEqual(Object.values(fields(usagePanel())),['—','—','—','—']);
-assert.equal(cacheRate(),undefined);
+assert.equal(basicFacts()['输入 Token'],'—');
+assert.equal(basicFacts()['输出 Token'],'—');
+assert.equal(tokenPart('input'),undefined);
 context.renderHeaders({...modelCall,upstream_usage:{input_tokens:0,input_tokens_details:{cached_tokens:0},output_tokens:0}});
-assert.deepEqual(Object.values(fields(usagePanel())),['0','0','0','—']);
-assert.equal(cacheRate(),undefined);
+assert.equal(basicFacts()['输入 Token'],'0');
+assert.deepEqual(tokenValues('input'),['缓存命中','0']);
+assert.deepEqual(tokenValues('output'),['推理','—']);
+assert.equal(tokenPart('input').children.length,2);
 context.renderHeaders({...modelCall,upstream_usage:{...usage,input_tokens_details:{cached_tokens:105605},
   output_tokens_details:{reasoning_tokens:-1}}});
-assert.deepEqual(Object.values(fields(usagePanel())),['105,604','—','413','—']);
-assert.equal(cacheRate(),undefined);
+assert.deepEqual(tokenValues('input'),['缓存命中','—']);
+assert.deepEqual(tokenValues('output'),['推理','—']);
+context.renderHeaders({...modelCall,upstream_usage:{...usage,input_tokens_details:{cached_tokens:105603},
+  output_tokens:5000,output_tokens_details:{reasoning_tokens:1}}});
+assert.equal(tokenValues('input').at(-1),'>99.9%');
+assert.equal(tokenValues('output').at(-1),'<0.1%');
 context.renderHeaders({...modelCall,path:'/alpha/search',request_kind:'tool_search'});
-assert.equal(usagePanel(),undefined);
+assert.equal(basicFacts()['输入 Token'],undefined);
 english=true;
 context.renderHeaders({...modelCall,is_compaction:true,upstream_usage:{...usage,input_tokens_details:{cached_tokens:0}}});
-assert.equal(overviewTitles()[2],'Token usage');
-assert.deepEqual(fields(usagePanel()),{'Total input':'105,604','Cache hits':'0','Total output':'413','Reasoning':'18'});
-assert.equal(cacheRate().text,'0.0%');
+assert.equal(basicFacts()['Input tokens'],'105,604');
+assert.equal(basicFacts()['Output tokens'],'413');
+assert.deepEqual(tokenValues('input'),['Cache hits','0','0.0%']);
+assert.equal(tokenPart('input').lastChild.value,0);
+assert.deepEqual(tokenValues('output'),['Reasoning','18','4.4%']);
 english=false;
 // A summary can turn a compressed packet into a small identity upload. The
 // encoding/level displayed next to the pre-summary size must describe that size.
@@ -227,13 +241,11 @@ assert.equal(protectionFacts()['大小预测'],'—');
 context.renderHeaders({...interrupted,state:'complete',usage_override_applied:true,
   request_token_estimate:{source:'codex_estimate',estimated:true,state:'available',input_tokens:230000},
   upstream_usage:{input_tokens:19643,input_tokens_details:{cached_tokens:15000}},reported_usage:{input_tokens:500000},relay_wire_bytes:95000,outbound_wire_bytes:91000});
-assert.deepEqual(Object.entries(fields(usagePanel())).slice(0,2),[
-  ['输入 Token（估算）','≈ 230,000'],['上游实际输入 Token','19,643']]);
-assert.equal(cacheRate().text,'76.4%');
+assert.equal(basicFacts()['输入 Token（估算）'],'≈ 230,000');
+assert.equal(basicFacts()['输入 Token'],'19,643');
+assert.equal(tokenValues('input').at(-1),'76.4%');
 assert.equal(forwardedFacts()['上游实际输入 Token'],undefined);
-assert.equal(basicFacts()['输入 Token（估算）'],undefined);
-assert.equal(descendants(usagePanel()).find(row=>row.children[0]?.text==='输入 Token（估算）').dataset.hint,'超限摘要前估算值');
-assert.equal(basicFacts()['上游实际输入 Token'],undefined);
+assert.equal(descendants(rendered.children[0]).find(row=>row.children[0]?.text==='输入 Token（估算）').dataset.hint,'超限摘要前估算值');
 assert.equal(protectionFacts()['大小预测'],'✓');
 assert.deepEqual(fields(details('predictive')),{'上下文占用':'19,643 Token'});
 assert.deepEqual(roundFacts(),[['第1轮','complete','1.00 MB → 95.0 KB']]);
