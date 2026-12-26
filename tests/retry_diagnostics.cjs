@@ -287,6 +287,10 @@ for(const bad of [{duration_ms:0},{duration_ms:null},{headers_ms:-1},{headers_ms
 }
 assert.equal(context.durationText(87.1),'87.1 ms');
 assert.equal(context.durationText(.01),'<0.1 ms');
+assert.equal(context.durationText(1000),'1.0 秒');
+assert.equal(context.durationText(1234),'1.2 秒');
+assert.equal(context.durationText(1250),'1.3 秒');
+assert.equal(context.durationText(10821554),'10,821.6 秒');
 assert.equal(context.durationText(null),'—');
 assert.notEqual(context.packetDetailVersion(timed),context.packetDetailVersion({...timed,sent_ms:510}));
 for(const field of ['transport_compression_ms','overflow_compaction_ms'])
@@ -294,7 +298,7 @@ for(const field of ['transport_compression_ms','overflow_compaction_ms'])
 english=true;
 context.renderHeaders({...historicalImageRequest,...timed});
 const durationBar=descendants(rendered).find(n=>n.className==='request-duration-bar');
-assert.equal(basicFacts().Duration,'2 s');
+assert.equal(basicFacts().Duration,'2.0 s');
 assert.equal(durationBar.attributes['aria-label'],durationBar.dataset.hint);
 assert.deepEqual(durationBar.children.map(s=>Number(s.style.flexGrow)),[5,10,10,15,60]);
 assert.match(durationBar.dataset.hint,/Prior attempts · 200 ms · 10%/);

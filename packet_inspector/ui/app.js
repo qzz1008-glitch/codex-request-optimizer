@@ -3403,10 +3403,11 @@ function renderProtectionPanelState() {
     row.dataset.hint=inactive?t(hint[row.dataset.protection]||"可在设置中开启请求大小保护"):"";
   }
 }
+const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
 function durationText(ms) {
   if(!Number.isFinite(ms)||ms<0)return "—";
   if(ms>0&&ms<.1)return "<0.1 ms";
-  return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":nf.format(Math.round(ms/10)/100)+" "+t("秒");
+  return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":durationSecondsFormat.format(ms/1000)+" "+t("秒");
 }
 function liveRequestStart(m) {
   if(m.duration_ms!=null||!["captured","streaming"].includes(m.state))return null;
@@ -3466,7 +3467,7 @@ function updateRequestDuration(value,m,start) {
   const total=running?Math.max(Date.now()-start,m.live_timing?.stage_started_ms??0,
     m.headers_ms??m.sent_ms??m.retry_started_ms??m.send_started_ms??0):m.duration_ms;
   if(running) {
-    const text=total<1000?Math.floor(total)+" ms":(Math.floor(total/100)/10).toFixed(1)+" "+t("秒");
+    const text=durationText(total);
     if(value.firstChild.data!==text)value.firstChild.data=text;
   }
   const parts=requestDurationParts(m,total);

@@ -246,15 +246,15 @@ async function checkPacketProgress(page) {
       segments:[...bar.children].map(part=>Math.round(part.getBoundingClientRect().width/width*100)),
       colors:new Set([...bar.children].map(part=>getComputedStyle(part).backgroundColor)).size};
   });
-  assert.deepEqual(timing,{label:'耗时',text:'20 秒',fit:true,segments:[5,5,40,5,10,35],colors:6});
+  assert.deepEqual(timing,{label:'耗时',text:'20.0 秒',fit:true,segments:[5,5,40,5,10,35],colors:6});
   const hintCursors=await details.locator('.request-duration-bar > span,.protection-status').evaluateAll(
     nodes=>[...new Set(nodes.map(node=>getComputedStyle(node).cursor))]);
   assert.deepEqual(hintCursors,['default'],'Time and protection hints keep the standard arrow');
   await durationBar.hover();
   await breakdown.waitFor({state:'visible'});
   assert.deepEqual(await breakdown.locator('span').allTextContents(),
-    ['请求准备','1 秒','5%','传输压缩','1 秒','5%','超限压缩','8 秒','40%',
-      '连接与发送','1 秒','5%','等待响应','2 秒','10%','接收响应','7 秒','35%']);
+    ['请求准备','1.0 秒','5%','传输压缩','1.0 秒','5%','超限压缩','8.0 秒','40%',
+      '连接与发送','1.0 秒','5%','等待响应','2.0 秒','10%','接收响应','7.0 秒','35%']);
   const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
   assert.deepEqual(await breakdown.locator('i').evaluateAll(colors),await durationBar.locator('span').evaluateAll(colors));
   assert.ok(await breakdown.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
