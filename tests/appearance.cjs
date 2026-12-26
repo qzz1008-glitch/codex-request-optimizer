@@ -46,7 +46,7 @@ async function checkRequestBarContrast(page,theme){
     assert.equal(outline,'0px',theme+' '+kind+' has no outer contour');
     assert.deepEqual(legend,colors,theme+' '+kind+' legend matches the bar');
     if(theme==='light'){
-      const gray='rgb(132, 146, 162)';
+      const gray='rgb(148, 161, 175)';
       assert.equal(colors[kind==='duration'?0:1],gray,kind+' uses the shared neutral fill');
       assert(colors.every(color=>luminance(color)<=luminance(gray)),kind+' fills are no lighter than the neutral');
     }else if(kind==='input'){

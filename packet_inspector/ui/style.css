@@ -800,7 +800,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 @keyframes duration-sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 /* Preparation, cache misses and non-reasoning output share the light theme's
    brightest fill. The same phase colors apply to the bars and their legends. */
-:is(.request-duration-bar,.token-subset,.request-breakdown-hint)>[data-phase]{background:light-dark(#8492a2,var(--phase-gray-dark,#40546d))}
+:is(.request-duration-bar,.token-subset,.request-breakdown-hint)>[data-phase]{background:light-dark(#94a1af,var(--phase-gray-dark,#40546d))}
 :is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compress"]{background:light-dark(#7542b9,#c1a2f6)}
 :is(.request-duration-bar,.request-breakdown-hint)>[data-phase="compact"]{background:light-dark(#341871,#7952c9)}
 :is(.request-duration-bar,.request-breakdown-hint)>[data-phase="retry"]{background:light-dark(#089fa2,#6adecf)}
