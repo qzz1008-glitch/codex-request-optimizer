@@ -361,6 +361,57 @@ async function checkPacketMotion(page) {
     state.sort='created';
   });
 }
+async function checkPacketFollowing(page) {
+  await page.evaluate(async()=>{
+    const add=()=>data.add(Number(data.rows[0].id)+1,'s24');
+    const live=()=>{
+      state.status.storage.revision=data.revision;
+      return loadPackets({background:true});
+    };
+    const selected=(id,reason)=>{
+      const rows=$('packet-rows').querySelectorAll('tr.selected');
+      if(state.selected!==id||state.detail?.id!==id||rows.length!==1||rows[0].dataset.packetId!==id)throw Error(reason);
+    };
+    const pickFirst=async()=>{
+      const id=state.packets[0].id;
+      await selectPacket(id);
+      return id;
+    };
+    const historical=state.packets[3].id;
+    await selectPacket(historical);
+    add();await live();
+    selected(historical,'Reading a historical request must stop following');
+    await pickFirst();
+    add();add();await live();
+    selected(data.rows[0].id,'A burst should go directly to the newest request');
+    for(const [sort,direction,kind] of [['created','desc','generation'],['decoded_bytes','desc',''],
+      ['compressed_bytes','desc',''],['input_tokens','desc',''],['created','asc','']]){
+      state.sort=sort;state.direction=direction;state.filters.kind=kind;
+      await loadPackets();
+      const previous=state.packets.find(p=>p.id===data.rows[0].id);
+      await selectPacket(previous.id);
+      add();await live();
+      if(state.packets.at(direction==='desc'?0:-1).id!==data.rows[0].id)throw Error('Expected arrival under '+sort);
+      selected(previous.id,'Do not follow under '+[sort,direction,kind].join(' '));
+    }
+    state.direction='desc';await loadPackets();
+    await pickFirst();
+    add();await live();
+    selected(data.rows[0].id,'Returning to default order and selecting the newest request resumes following');
+    const old=state.packets[2].id,read=api;
+    let release;
+    api=async(path,...args)=>{
+      if(path==='/api/packets/'+old)await new Promise(resolve=>release=resolve);
+      return read(path,...args);
+    };
+    try{
+      const click=selectPacket(old);
+      add();await live();
+      release();await click;
+      selected(old,'A newer packet cannot override a pending manual selection');
+    }finally{api=read;}
+  });
+}
 async function checkSessionMotion(page) {
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.evaluate(async()=>{
@@ -949,9 +1000,11 @@ async function run(browser){
   await page.waitForFunction(()=>state.sessionRevision===data.revision&&data.wake);
   assert.ok(Math.abs((await anchor.boundingBox()).y-top)<1,'The reader keeps their place further down the sidebar');
   await page.evaluate(()=>data.add(31,'s24'));
-  await page.waitForFunction(()=>state.packets[0]?.id===data.rows[0].id);
+  await page.waitForFunction(()=>!state.listController&&state.packets[0]?.id===data.rows[0].id&&state.detail?.id===data.rows[0].id);
+  assert.equal(await page.locator('#packet-rows tr.selected').getAttribute('data-packet-id'),await page.evaluate(()=>data.rows[0].id));
   assert.equal(await first.getAttribute('data-session'),'thread:s24');
   await checkPacketMotion(page);
+  await checkPacketFollowing(page);
   await checkSessionMotion(page);
   await checkSessionMeters(page);
   await checkSessionMeterMotion(page);

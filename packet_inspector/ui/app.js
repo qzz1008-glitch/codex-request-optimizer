@@ -1894,6 +1894,13 @@ const packetPageSize=100;
 function followsLatestPackets() {
   return !state.older||(!state.canLoadPrevious&&$("packet-list").scrollTop<1);
 }
+function shouldFollowNewPacket(next) {
+  const latest=state.packets[0];
+  if(!latest||!next||state.canLoadPrevious||state.selected!==latest.id||next.id===latest.id)return false;
+  if(state.filters.kind||state.filters.status||state.sort!=="created"||state.direction!=="desc")return false;
+  // Use the same tie-break as the list. Losing the first row to retention isn't an arrival.
+  return next.created>latest.created||next.created===latest.created&&next.id.localeCompare(latest.id)>0;
+}
 function loadMorePackets() {
   if(state.listController || document.hidden)return;
   const list=$("packet-list");
@@ -1975,7 +1982,9 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     const values=await read(q,previous);
     controller.signal.throwIfAborted();
     if(requestId!==state.listRequest)return;
-    const playScroll=preparePacketScroll(list,values,background&&!append&&!targetId);
+    const live=background&&!append&&!targetId;
+    const follow=live&&shouldFollowNewPacket(values[0]);
+    const playScroll=preparePacketScroll(list,values,live);
     if(!append)state.listRevision=revision;
     const anchor=previous?$("packet-rows").firstElementChild:null;
     const anchorTop=anchor?.getBoundingClientRect().top;
@@ -1995,7 +2004,9 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     }
     loaded=true;
     if(targetId&&!values.some(packet=>packet.id===targetId))throw Error(t("记录或字段不存在"));
-    if(!state.selected&&state.packets.length)await selectPacket(targetId||state.packets[0].id,false,{expectedListRequest:requestId,reveal:!!targetId});
+    // A click takes precedence even while its detail response is still in flight.
+    if(state.manualPacketRequest===state.detailRequest)return;
+    if((!state.selected||follow)&&state.packets.length)await selectPacket(targetId||state.packets[0].id,false,{expectedListRequest:requestId,reveal:!!targetId});
     else if (state.selected) { const p=state.packets.find(p=>p.id===state.selected); if(p) {const ver=packetDetailVersion(p);if(ver!==state.detailVersion) await selectPacket(state.selected,true);} else await selectPacket(state.selected,true); }
   } catch(e) {if(e.name!=="AbortError")throw e;}
   finally {
@@ -3365,6 +3376,7 @@ function transferVersion(p) {
 }
 async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=false}={}) {
   const requestId=++state.detailRequest;
+  if(!refresh&&expectedListRequest===null)state.manualPacketRequest=requestId;
   let m;
   try {m=await api("/api/packets/"+id);}
   catch(error) {
@@ -3375,6 +3387,8 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
     breakdownComparison=null;expandedBreakdownRows.clear();
     requestBodyCache=null;requestBodyView=null;beginBodyQuery();clearJsonFocus();clearJsonActions();
     $("packet-detail").hidden=true;$("empty-state").hidden=false;renderList();return;
+  } finally {
+    if(state.manualPacketRequest===requestId)state.manualPacketRequest=null;
   }
   if(requestId!==state.detailRequest || (refresh && state.selected!==id) || (expectedListRequest!==null && expectedListRequest!==state.listRequest)) return;
   const changed=state.selected!==id, previousDetail=state.detail, detailsChanged=!!m.details_evicted!==!!previousDetail?.details_evicted;
