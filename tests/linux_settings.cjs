@@ -25,6 +25,7 @@ let browser,cases=0;
     window.fillSettings=()=>fillImageTarget();
     window.el=(tag,cls,text)=>Object.assign(document.createElement(tag),{className:cls,textContent:text});
     window.restartNotices={ingest(){imageRestarts=state.status.restart_notice;}};
+    window.closeCount=0;window.closeSettings=()=>{closeCount++;};
     window.api=async(path,values)=>{
       imageSaves.push({path,values});
       return {...values,restart_notice:{revision:1,items:[]}};
@@ -178,6 +179,7 @@ let browser,cases=0;
   assert(await directories.locator('#linux-data-dir-1-message').isHidden());
   assert.equal(await wslFolder.inputValue(),'');
   assert.equal(await wslFolder.getAttribute('placeholder'),'/home/test/.cache/codex-request-optimizer');
+  const beforeDirectorySaves=await page.evaluate(()=>closeCount);
   for(const [field,prefix] of [[localFolder,'C:/'],[wslFolder,'/']]){
     await go(field===localFolder?'record-storage':'linux');
     const remaining=111-Buffer.byteLength(prefix),boundary=prefix+'图'.repeat(Math.floor(remaining/3))+'a'.repeat(remaining%3);
@@ -209,8 +211,10 @@ let browser,cases=0;
     assert.match(await page.locator('#settings-message').textContent(),/Enter an absolute Linux path starting with \//);
     assert.deepEqual(await page.evaluate(()=>imageSaves),[]);
   }
+  assert.equal(await page.evaluate(()=>closeCount),beforeDirectorySaves,'Invalid directories must not close settings');
   await sshFolder.fill('');await wslFolder.fill(' /srv/cache path ');
   await page.evaluate(()=>{updateSettingsSaveState();return saveSettings();});
+  assert.equal(await page.evaluate(()=>closeCount),beforeDirectorySaves+1);
   assert.deepEqual(await page.evaluate(()=>imageSaves.splice(0)),
     [{path:'/api/settings',values:{linux_data_directories:{offline:'~/offline','remote-ssh-discovered:wsl-local':'/srv/cache path'}}}]);cases++;
   for(const width of [600,320]){

@@ -500,6 +500,8 @@ async function checkSharingTabPreview(context,status){
     const save=async()=>{
       await page.locator('#settings-save').click();
       await page.waitForFunction(()=>!settingsSaving);
+      assert.equal(await page.locator('#settings-dialog').isVisible(),failSave,
+        'Only a successful save closes settings');
     };
     const selection=()=>page.evaluate(()=>[workspaceView,localStorage.getItem('packet-inspector-view')]);
     await open();
@@ -519,7 +521,6 @@ async function checkSharingTabPreview(context,status){
     await open();
     await toggle.check();
     await save();
-    await close();
     assert(await tab.isVisible());
     await tab.click();
     await open();
@@ -544,7 +545,6 @@ async function checkSharingTabPreview(context,status){
     await open();
     await toggle.uncheck();
     await save();
-    await close();
     await expectHidden();
     assert.deepEqual(await selection(),['records','records']);
     assert.deepEqual(writes,[true,false,false].map(sharing_tab_enabled=>({sharing_tab_enabled})));
@@ -557,6 +557,28 @@ async function checkSharingTabPreview(context,status){
       control.click();
       return shown&&tab.offsetWidth===0;
     }),'Reduced motion shows and hides the tab immediately');
+
+    // The sharing change commits before the context request, which fails on the first attempt.
+    let contextWrites=0;
+    await page.route('http://appearance.test/api/context-settings',route=>{
+      if(route.request().method()!=='POST')return route.fallback();
+      if(++contextWrites===1)return route.fulfill({status:500,json:{error:'Context save failed'}});
+      return route.fulfill({json:{...route.request().postDataJSON(),max_context_tokens:500000,
+        restart_notice:{revision:1,items:[{key:'context_tokens',target:'chatgpt',group:'settings'}]}}});
+    });
+    await toggle.check();
+    await page.locator('#context-settings-tab').click();
+    await page.locator('#context-custom').check();
+    await page.locator('#context-tokens').fill('250');
+    await page.locator('#settings-save').click();
+    await page.locator('#settings-message.error').waitFor({state:'attached'});
+    assert(await page.locator('#settings-dialog').isVisible());
+    assert.deepEqual(await page.evaluate(()=>changedSettings()),['context_tokens']);
+    const committed=writes.length;
+    await save();
+    assert.equal(contextWrites,2);
+    assert.equal(writes.length,committed,'Retry skips the previously saved sharing change');
+    assert.equal(await page.locator('#settings-open.has-restart').count(),1);
   }finally{await page.close();}
 }
 
@@ -744,6 +766,7 @@ async function checkServerSettings(context,{fallback=false}={}){
         {kind:'ssh',id:'remote-ssh-codex-managed:lab',name:'lab',state:'disconnected'}];
       const previous=api;
       api=async(path,data,signal)=>{
+        if(path==='/api/status')return state.status;
         if(path.startsWith('/api/connections')){
           if(path==='/api/connections?refresh=1')detections++;
           if(!data)return {revision:'list-v1',targets:structuredClone(testDevices)};
@@ -844,15 +867,20 @@ async function checkServerSettings(context,{fallback=false}={}){
     await page.evaluate(()=>{state.status.linux_data_directories.offline='/updated';});
     await page.locator('#settings-save').click();
     await page.waitForFunction(()=>!settingsSaving&&serverWrites.length);
+    await page.locator('#settings-dialog').waitFor({state:'hidden'});
     assert.equal(await dirtyTabs.count(),0);
     assert.deepEqual(await page.evaluate(()=>serverWrites),[{linux_data_directories:{
       offline:'/updated','remote-ssh-codex-managed:lab':'/srv/lab'}}]);
+    await page.locator('#settings-open').click();
     assert.equal(await localPath.inputValue(),'C:/local');
     await page.locator('.settings-nav [data-panel="record-storage-settings"]').click();
     await localPath.fill('D:/local');
     await page.locator('#settings-save').click();
     await page.waitForFunction(()=>!settingsSaving&&serverWrites.length===2);
     assert.deepEqual(await page.evaluate(()=>serverWrites[1]),{storage_dir:'D:/local'});
+    await page.locator('#settings-dialog').waitFor({state:'hidden'});
+    await page.locator('#settings-open').click();
+    await page.locator('.settings-nav [data-panel="record-storage-settings"]').click();
     await localPath.fill('E:/unsaved');
     await sshTab.click();
     await lab.locator('input').fill('/unsaved');
@@ -1121,6 +1149,8 @@ async function run(){
 
     await dark.click();await save();
     await waitForTheme(tray,true);
+    await page.locator('#settings-dialog').waitFor({state:'hidden'});
+    await open();
     assert.deepEqual(writes,[['/api/appearance',{theme:'dark'}]]);
     for(const [view,selector] of [
       [page,'.app-header'],[page,'.sessions-sidebar'],[page,'.requests-sidebar'],[page,'.detail'],[page,'.app-footer'],

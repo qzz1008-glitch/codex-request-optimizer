@@ -2927,8 +2927,8 @@ function updateSettingsSaveState(clearMessage=true) {
   if(state.status)renderEntryPortStatus();
 }
 function finishSettingsSave() {
-  setSettingsMessage("设置已保存。");
   restartNotices.ingest();
+  closeSettings();
 }
 async function saveSettings() {
   if(!settingsEditing||settingsSaving||linkSaving||!settingsBaseline||serverList?.request)return;

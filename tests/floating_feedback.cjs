@@ -183,7 +183,7 @@ async function run(){
   "window.statusPollInterval=2000;window.fillSettings=()=>{};window.settingsEditing=false;",
   "window.renderLanguageSelection=()=>{};window.renderThemeSelection=()=>{};",
   "window.renderConnectionActions=()=>{};window.updateSettingsSaveState=()=>{};",
-  "window.closeLevelPicker=()=>{};window.discardSettingsDraft=()=>{};",
+  "window.closeLevelPicker=()=>{};window.discardSettingsDraft=()=>setSettingsMessage('');",
   "window.fail=error=>{throw error;};",
   "function el(tag,cls,value){const node=document.createElement(tag);node.className=cls;node.textContent=value;return node;}",
   extract('function showLoading(','function setText('),
@@ -651,9 +651,9 @@ async function run(){
  assert.equal(await page.locator('#settings-inline-feedback [id]').count(),0);
  assert.deepEqual(await geometry(page,settingsIds),beforeSave);
  await page.evaluate(()=>{settingsSaving=false;renderSettingsSaveProgress();finishSettingsSave();});
- await noPopup(page);assert(await page.locator('#settings-dialog').evaluate(node=>node.open));
- assert.equal(await footerMessage.textContent(),'设置已保存。');
- await checkFooterMessage();
+ await noPopup(page);assert(await page.locator('#settings-dialog').isHidden());
+ await page.evaluate(()=>$('settings-dialog').showModal());
+ assert.equal((await footerMessage.textContent()).trim(),'');
  assert.deepEqual(await geometry(page,settingsIds),beforeSave);cases++;
  for(const id of ['entry-port-message','context-message','image-migration-message','storage-dir-message']){
   await page.evaluate(id=>{setSettingsMessage('');feedbackText(id,'Synthetic field error: '+id,true);},id);await noPopup(page);
@@ -665,8 +665,12 @@ async function run(){
   restartNotices.adopt({revision:1,items:[{key:'compact_tokens',target:'chatgpt',group:'settings'}]});
   finishSettingsSave();
  });await noPopup(page);
+ assert(await page.locator('#settings-dialog').isHidden());
+ assert.equal(await page.locator('#settings-open.has-restart').count(),1);
+ await page.evaluate(()=>{$('settings-dialog').showModal();setSettingsMessage('有未保存的修改');});
+ await settle(page);
  assert.equal(await page.locator('.settings-footer #restart-notice-title').textContent(),'部分配置将在重启 ChatGPT 后生效');
- assert.equal((await page.locator('#settings-inline-feedback').textContent()).trim(),'设置已保存。');
+ assert.equal((await footerMessage.textContent()).trim(),'有未保存的修改');
  const [restartBounds,feedbackBounds]=await geometry(page,['restart-notice','settings-inline-feedback']);
  await checkFooterMessage();
  assert(restartBounds[0]+restartBounds[2]<=feedbackBounds[0],'the restart reminder leaves room for save feedback');

@@ -930,7 +930,6 @@ const uiI18n = (() => {
     "本次请求的真实输入 Token":"Actual input tokens for this request",
     "等待输入 Token 记录":"Waiting for input token usage",
     " 界面显示上游原始用量；向 Codex 报告的输入 Token：":" Actual upstream usage is displayed. Input tokens reported to Codex: ",
-    "设置已保存。":"Settings saved.",
     "恢复":"Restore",
     "保存":"Save",
     "取消":"Cancel",
