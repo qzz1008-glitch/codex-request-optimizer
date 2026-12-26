@@ -1269,7 +1269,8 @@ async function loadSessionContext() {
 $("session-list").addEventListener("transitionrun",animateSessionMeter);
 function sessionMeterHint(node) {
   if(!node.classList.contains("session-meters"))return;
-  const guideMs=1000,textMs=500,duration=guideMs+textMs;
+  const pixelsPerSecond=200,rampMs=80;
+  let travel;
   const element=el("div","session-meter-layout"),table=el("table","session-meter-hint");
   const guides=document.createElementNS("http://www.w3.org/2000/svg","svg");
   guides.setAttribute("aria-hidden","true");
@@ -1314,24 +1315,34 @@ function sessionMeterHint(node) {
       path.style.setProperty("--guide-length",length+"px");
       return {path,length,turnX,endX};
     });
-    // The outer guide sets the pace. Scale only the run up to each bend so
-    // every horizontal segment meets the same moving edge as the text.
+    // One distance drives the outer path, both labels and the backdrop.
     const outer=routes[0],startX=outer.endX-outer.length,right=bounds.right-origin.left;
+    travel=right-startX;
     for(const {path,length,turnX,endX} of routes) {
-      const tail=endX-turnX;
+      const tail=endX-turnX,approach=turnX-startX;
       path.style.setProperty("--guide-turn",turnX+"px");
       path.style.setProperty("--guide-tail",tail+"px");
-      path.style.setProperty("--guide-scale",(length-tail)/(turnX-startX));
+      // Fade the shorter route's distance correction to zero at the bend.
+      path.style.setProperty("--guide-run",travel/approach);
+      path.style.setProperty("--guide-lag",approach/(length-tail)-1);
     }
     element.style.setProperty("--meter-start",startX+"px");
     element.style.setProperty("--meter-right",right+"px");
-    element.style.setProperty("--meter-travel",outer.length*duration/guideMs+"px");
-    element.style.setProperty("--row-travel",(right-outer.endX)*duration/textMs+"px");
+    element.style.setProperty("--meter-travel",travel+"px");
     element.style.setProperty("--meter-anchor",(meters.at(-1).anchorX-origin.left)+"px");
   }
   function enter(content) {
-    if(motionEnabled()&&content.animate&&window.CSS?.registerProperty)
-      return content.animate({"--meter-progress":[0,1]},{duration,easing:"linear",fill:"both",id:"meter-reveal"});
+    if(!motionEnabled()||!content.animate||!window.CSS?.registerProperty)return;
+    // Each ramp covers half the distance of a linear segment of the same
+    // duration. Its speed matches the middle segment exactly at the join.
+    const linearMs=travel*1000/pixelsPerSecond,duration=linearMs+rampMs;
+    const ramp=rampMs/duration,edge=rampMs/(2*linearMs);
+    return content.animate([
+      {"--meter-progress":0,easing:"cubic-bezier(.3,0,.7,.4)"},
+      {"--meter-progress":edge,offset:ramp},
+      {"--meter-progress":1-edge,offset:1-ramp,easing:"cubic-bezier(.3,.6,.7,1)"},
+      {"--meter-progress":1}
+    ],{duration,fill:"both",id:"meter-reveal"});
   }
   return {element,left,gap:3,placed,enter,live:true};
 }

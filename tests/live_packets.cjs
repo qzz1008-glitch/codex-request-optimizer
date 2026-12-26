@@ -787,39 +787,43 @@ async function checkSessionMeters(page){
     const check=(ok,message)=>{if(!ok)throw Error(message);};
     const layout=table.parentElement,host=layout.parentElement;
     const motion=host.getAnimations().find(a=>a.id==='meter-reveal');
-    const guideMs=1000,textMs=500;
-    check(motion?.effect.getTiming().duration===guideMs+textMs,'Expected separate guide and text timing');
     motion.pause();
     const [long,short]=layout.querySelectorAll('path');
     const drawn=path=>path.getTotalLength()-parseFloat(getComputedStyle(path).strokeDashoffset);
-    const interval=guideMs*.15;
-    motion.currentTime=interval;
-    const step=drawn(long),innerStep=drawn(short),start=getComputedStyle(layout,'::before');
-    const height=parseFloat(start.height);
-    check(step>innerStep&&innerStep>0,'The shorter guide should approach its bend more slowly');
-    motion.currentTime=interval*2;
-    check(Math.abs(drawn(long)-step*2)<1&&Math.abs(drawn(short)-innerStep*2)<1&&parseFloat(start.height)>height,
-      'Both guides must advance steadily as the panel grows');
-    motion.currentTime=guideMs/2;
-    check(Math.abs(drawn(long)-long.getTotalLength()/2)<.1,'The long guide must take one second');
     const tipX=(path,at=drawn(path))=>path.getPointAtLength(at).matrixTransform(path.getScreenCTM()).x;
     const outerEnd=tipX(long,long.getTotalLength()),innerEnd=tipX(short,short.getTotalLength());
-    const bounds=table.getBoundingClientRect();
-    const panelEdge=()=>layout.getBoundingClientRect().left+parseFloat(start.width)-12;
+    const bounds=table.getBoundingClientRect(),panel=getComputedStyle(layout,'::before');
+    const panelEdge=()=>layout.getBoundingClientRect().left+parseFloat(panel.width)-12;
+    const speed=.2,ramp=80,origin=outerEnd-long.getTotalLength();
+    const duration=motion.effect.getTiming().duration;
+    const timeAt=x=>ramp/2+(x-origin)/speed;
+    check(Math.abs(duration-(bounds.right-origin)/speed-ramp)<.1,'Duration must follow the combined guide and text distance');
+    motion.currentTime=ramp/2;
+    const first=drawn(long),height=parseFloat(panel.height);
+    motion.currentTime=ramp;
+    check(first>0&&first<drawn(long)/2&&parseFloat(panel.height)>height,'The guides and panel must ease into motion');
+    for(const distance of [10,20,30]){
+      motion.currentTime=timeAt(origin+distance);
+      check(Math.abs(drawn(long)-distance)<.1&&drawn(short)>0&&drawn(short)<distance,
+        'The outer guide must match the text speed while the shorter guide approaches its bend');
+    }
     const midX=(bounds.left+innerEnd)/2;
-    motion.currentTime=guideMs+textMs*(midX-outerEnd)/(bounds.right-outerEnd);
+    motion.currentTime=timeAt(midX);
     check(Math.abs(tipX(short)-midX)<.5&&Math.abs(panelEdge()-midX)<1,
       'The inner guide must track the horizontal reveal while the outer label appears');
     for(const fraction of [.25,.5,.75]){
-      motion.currentTime=guideMs+textMs*fraction;
       const x=outerEnd+(bounds.right-outerEnd)*fraction;
+      motion.currentTime=timeAt(x);
       check(Math.abs(panelEdge()-x)<1,'The panel must follow both rows with constant padding');
       for(const row of table.rows){
         const rect=row.getBoundingClientRect(),y=rect.top+rect.height/2;
         check(row.contains(document.elementFromPoint(x-2,y))&&!row.contains(document.elementFromPoint(x+2,y)),
-          'Both rows must reveal at the same horizontal position over 500ms');
+          'Both rows must stay aligned and continue at the guide speed');
       }
     }
+    motion.currentTime=duration-ramp/2;
+    check(Math.abs(bounds.right-panelEdge()-first)<.2,'The final slowdown must mirror the initial acceleration');
+    motion.currentTime=duration/2;
     const packet=sessionSummaries[0].latest_packet,pausedAt=motion.currentTime;
     packet.wire_bytes=81500;renderSessions();await Promise.resolve();
     check(host.textContent.includes('81.5 kB')&&host.getAnimations().includes(motion)&&motion.currentTime===pausedAt,
