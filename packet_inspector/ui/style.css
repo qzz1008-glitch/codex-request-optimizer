@@ -608,7 +608,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .hover-hint>div:has(.session-meter-layout){padding:0;overflow:visible}
 .session-meter-layout{
   --meter-distance:calc(var(--meter-progress,1) * var(--meter-travel));
-  --meter-front:max(var(--meter-start) + var(--meter-distance),var(--meter-right) - (1 - var(--meter-progress,1)) * var(--row-travel));
+  --meter-front:calc(var(--meter-start) + var(--meter-distance));
   position:relative;isolation:isolate;padding:6px 10px
 }
 /* Keep the original padding around the furthest visible line or character. */
@@ -624,8 +624,10 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .session-meter-layout path{
   --before-turn:calc(var(--guide-turn) - var(--meter-front));
+  --remaining:max(0,1 - var(--meter-progress,1) * var(--guide-run));
+  --approach:calc(max(0px,var(--before-turn)) / (1 + var(--guide-lag) * var(--remaining)));
   stroke-dasharray:var(--guide-length);
-  stroke-dashoffset:calc(max(0px,var(--before-turn)) * var(--guide-scale) + clamp(0px,var(--guide-tail) + var(--before-turn),var(--guide-tail)))
+  stroke-dashoffset:calc(var(--approach) + clamp(0px,var(--guide-tail) + var(--before-turn),var(--guide-tail)))
 }
 .session-meter-hint{border-collapse:collapse;font:inherit;line-height:1.45;font-variant-numeric:tabular-nums;white-space:nowrap;color:inherit}
 .session-meter-hint tr{clip-path:inset(0 clamp(0px,var(--meter-right) - var(--meter-front),100%) 0 0)}
