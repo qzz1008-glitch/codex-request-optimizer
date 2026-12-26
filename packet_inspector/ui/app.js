@@ -1269,7 +1269,6 @@ async function loadSessionContext() {
 $("session-list").addEventListener("transitionrun",animateSessionMeter);
 function sessionMeterHint(node) {
   if(!node.classList.contains("session-meters"))return;
-  const pixelsPerSecond=200,rampMs=80;
   let travel;
   const element=el("div","session-meter-layout"),table=el("table","session-meter-hint");
   const guides=document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -1333,16 +1332,12 @@ function sessionMeterHint(node) {
   }
   function enter(content) {
     if(!motionEnabled()||!content.animate||!window.CSS?.registerProperty)return;
-    // Each ramp covers half the distance of a linear segment of the same
-    // duration. Its speed matches the middle segment exactly at the join.
-    const linearMs=travel*1000/pixelsPerSecond,duration=linearMs+rampMs;
-    const ramp=rampMs/duration,edge=rampMs/(2*linearMs);
-    return content.animate([
-      {"--meter-progress":0,easing:"cubic-bezier(.3,0,.7,.4)"},
-      {"--meter-progress":edge,offset:ramp},
-      {"--meter-progress":1-edge,offset:1-ramp,easing:"cubic-bezier(.3,.6,.7,1)"},
-      {"--meter-progress":1}
-    ],{duration,fill:"both",id:"meter-reveal"});
+    // Keep the same duration. One quadratic curve accelerates from 0.5× to
+    // 1.5× the average speed without restarting as the guides reach the text.
+    const duration=80+travel*5;
+    return content.animate({"--meter-progress":[0,1]},{
+      duration,easing:"cubic-bezier(.333333,.166667,.666667,.5)",fill:"both",id:"meter-reveal"
+    });
   }
   return {element,left,gap:3,placed,enter,live:true};
 }

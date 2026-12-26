@@ -794,19 +794,22 @@ async function checkSessionMeters(page){
     const outerEnd=tipX(long,long.getTotalLength()),innerEnd=tipX(short,short.getTotalLength());
     const bounds=table.getBoundingClientRect(),panel=getComputedStyle(layout,'::before');
     const panelEdge=()=>layout.getBoundingClientRect().left+parseFloat(panel.width)-12;
-    const speed=.2,ramp=80,origin=outerEnd-long.getTotalLength();
+    const origin=outerEnd-long.getTotalLength(),travel=bounds.right-origin;
     const duration=motion.effect.getTiming().duration;
-    const timeAt=x=>ramp/2+(x-origin)/speed;
-    check(Math.abs(duration-(bounds.right-origin)/speed-ramp)<.1,'Duration must follow the combined guide and text distance');
-    motion.currentTime=ramp/2;
-    const first=drawn(long),height=parseFloat(panel.height);
-    motion.currentTime=ramp;
-    check(first>0&&first<drawn(long)/2&&parseFloat(panel.height)>height,'The guides and panel must ease into motion');
-    for(const distance of [10,20,30]){
-      motion.currentTime=timeAt(origin+distance);
-      check(Math.abs(drawn(long)-distance)<.1&&drawn(short)>0&&drawn(short)<distance,
-        'The outer guide must match the text speed while the shorter guide approaches its bend');
+    check(Math.abs(duration-80-travel*5)<.1,'Duration must follow the combined guide and text distance');
+    let previous=0,step=0;
+    for(let tick=1;tick<=10;tick++){
+      motion.currentTime=duration*tick/10;
+      const guide=drawn(long);
+      const distance=guide<long.getTotalLength()-.1?guide:panelEdge()-origin;
+      check(distance-previous>step,'The reveal must keep accelerating from the guide through the last characters');
+      if(tick<=2)check(drawn(short)>0&&drawn(short)<guide&&Math.abs(parseFloat(panel.height)-guide)<.1,
+        'The panel must follow the outer guide while the shorter guide approaches its bend');
+      step=distance-previous;
+      previous=distance;
     }
+    // Invert progress = (t + t²) / 2 to inspect specific horizontal positions.
+    const timeAt=x=>duration*(Math.sqrt(1+8*(x-origin)/travel)-1)/2;
     const midX=(bounds.left+innerEnd)/2;
     motion.currentTime=timeAt(midX);
     check(Math.abs(tipX(short)-midX)<.5&&Math.abs(panelEdge()-midX)<1,
@@ -821,8 +824,6 @@ async function checkSessionMeters(page){
           'Both rows must stay aligned and continue at the guide speed');
       }
     }
-    motion.currentTime=duration-ramp/2;
-    check(Math.abs(bounds.right-panelEdge()-first)<.2,'The final slowdown must mirror the initial acceleration');
     motion.currentTime=duration/2;
     const packet=sessionSummaries[0].latest_packet,pausedAt=motion.currentTime;
     packet.wire_bytes=81500;renderSessions();await Promise.resolve();
