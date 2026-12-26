@@ -1301,31 +1301,32 @@ function sessionMeterHint(node) {
     // Keep the longer, leftmost guide on the outside when the popup flips.
     if(!above&&meters.length>1)table.tBodies[0].prepend(meters[1].row);
     const origin=guides.getBoundingClientRect(),bounds=table.getBoundingClientRect();
-    const routes=meters.map(({row,caption,bar,rect,anchorX})=>{
+    const routes=meters.map(({caption,bar,rect,anchorX})=>{
       const target=caption.getBoundingClientRect(),endX=target.left-origin.left-6;
       const y=(above?rect.top-1.5:rect.bottom+1.5)-origin.top;
       const x=anchorX-origin.left,endY=target.top+target.height/2-origin.top;
+      const bend=Math.min(6,endX-x),turnX=x+bend;
       const path=document.createElementNS(guides.namespaceURI,"path");
-      path.setAttribute("d",`M ${x} ${y} V ${endY+(above?6:-6)} Q ${x} ${endY} ${x+6} ${endY} H ${endX}`);
+      path.setAttribute("d",`M ${x} ${y} V ${endY+(above?bend:-bend)} Q ${x} ${endY} ${turnX} ${endY} H ${endX}`);
       path.setAttribute("stroke",getComputedStyle(bar).getPropertyValue("--meter-color"));
       guides.append(path);
       const length=path.getTotalLength();
       path.style.setProperty("--guide-length",length+"px");
-      return {row,length,endX};
+      return {path,length,turnX,endX};
     });
-    // Draw both guides at the same speed. Each label starts as its own guide arrives.
-    const longest=Math.max(...routes.map(route=>route.length));
-    const lead=routes.at(-1);
-    for(const route of routes) {
-      const arrival=guideMs*route.length/longest;
-      const width=bounds.right-origin.left-route.endX;
-      // The short, outermost tip drives the backdrop and passes its timing to its row.
-      const scope=route===lead?element:route.row;
-      scope.style.setProperty("--row-end",(arrival+textMs)/duration);
-      scope.style.setProperty("--row-travel",width*duration/textMs+"px");
+    // The outer guide sets the pace. Scale only the run up to each bend so
+    // every horizontal segment meets the same moving edge as the text.
+    const outer=routes[0],startX=outer.endX-outer.length,right=bounds.right-origin.left;
+    for(const {path,length,turnX,endX} of routes) {
+      const tail=endX-turnX;
+      path.style.setProperty("--guide-turn",turnX+"px");
+      path.style.setProperty("--guide-tail",tail+"px");
+      path.style.setProperty("--guide-scale",(length-tail)/(turnX-startX));
     }
-    element.style.setProperty("--meter-travel",longest*duration/guideMs+"px");
-    element.style.setProperty("--meter-leading",(lead.endX-lead.length)+"px");
+    element.style.setProperty("--meter-start",startX+"px");
+    element.style.setProperty("--meter-right",right+"px");
+    element.style.setProperty("--meter-travel",outer.length*duration/guideMs+"px");
+    element.style.setProperty("--row-travel",(right-outer.endX)*duration/textMs+"px");
     element.style.setProperty("--meter-anchor",(meters.at(-1).anchorX-origin.left)+"px");
   }
   function enter(content) {

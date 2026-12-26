@@ -608,16 +608,13 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .hover-hint>div:has(.session-meter-layout){padding:0;overflow:visible}
 .session-meter-layout{
   --meter-distance:calc(var(--meter-progress,1) * var(--meter-travel));
+  --meter-front:max(var(--meter-start) + var(--meter-distance),var(--meter-right) - (1 - var(--meter-progress,1)) * var(--row-travel));
   position:relative;isolation:isolate;padding:6px 10px
-}
-.session-meter-layout,.session-meter-hint tr{
-  --row-hidden:max(0px,(var(--row-end) - var(--meter-progress,1)) * var(--row-travel))
 }
 /* Keep the original padding around the furthest visible line or character. */
 .session-meter-layout::before{
   content:"";position:absolute;z-index:-1;left:-1px;bottom:-1px;padding:0;box-sizing:border-box;
-  --guide-edge:calc(12px + max(var(--meter-anchor),var(--meter-distance) + var(--meter-leading)));
-  width:min(100% + 2px,max(var(--guide-edge),100% + 2px - var(--row-hidden)));
+  width:min(100% + 2px,12px + max(var(--meter-anchor),var(--meter-front)));
   height:min(100% + 2px,var(--meter-distance));opacity:min(1,calc(var(--meter-progress,1) * 30))
 }
 .hover-hint[data-side=below] .session-meter-layout::before{top:-1px;bottom:auto}
@@ -626,11 +623,12 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   fill:none;stroke-width:1.5;stroke-linecap:round
 }
 .session-meter-layout path{
+  --before-turn:calc(var(--guide-turn) - var(--meter-front));
   stroke-dasharray:var(--guide-length);
-  stroke-dashoffset:max(0px,var(--guide-length) - var(--meter-distance))
+  stroke-dashoffset:calc(max(0px,var(--before-turn)) * var(--guide-scale) + clamp(0px,var(--guide-tail) + var(--before-turn),var(--guide-tail)))
 }
 .session-meter-hint{border-collapse:collapse;font:inherit;line-height:1.45;font-variant-numeric:tabular-nums;white-space:nowrap;color:inherit}
-.session-meter-hint tr{clip-path:inset(0 min(100%,var(--row-hidden)) 0 0)}
+.session-meter-hint tr{clip-path:inset(0 clamp(0px,var(--meter-right) - var(--meter-front),100%) 0 0)}
 .session-meter-hint :is(th,td){padding:0;text-align:right;vertical-align:middle;border:0}
 .session-meter-hint th{padding-right:12px;color:inherit;font-weight:500}
 .session-meter-hint th span{display:inline-block}

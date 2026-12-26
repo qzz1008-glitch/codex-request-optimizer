@@ -794,26 +794,30 @@ async function checkSessionMeters(page){
     const drawn=path=>path.getTotalLength()-parseFloat(getComputedStyle(path).strokeDashoffset);
     const interval=guideMs*.15;
     motion.currentTime=interval;
-    const step=drawn(long),start=getComputedStyle(layout,'::before');
+    const step=drawn(long),innerStep=drawn(short),start=getComputedStyle(layout,'::before');
     const height=parseFloat(start.height);
-    check(step>0&&Math.abs(step-drawn(short))<1,'Both guides must start at the same speed');
+    check(step>innerStep&&innerStep>0,'The shorter guide should approach its bend more slowly');
     motion.currentTime=interval*2;
-    check(Math.abs(drawn(long)-step*2)<1&&parseFloat(start.height)>height,'The panel must follow the advancing lines');
+    check(Math.abs(drawn(long)-step*2)<1&&Math.abs(drawn(short)-innerStep*2)<1&&parseFloat(start.height)>height,
+      'Both guides must advance steadily as the panel grows');
     motion.currentTime=guideMs/2;
     check(Math.abs(drawn(long)-long.getTotalLength()/2)<.1,'The long guide must take one second');
-    for(const [i,path] of [long,short].entries()){
-      const row=table.rows[i],rect=row.getBoundingClientRect(),length=path.getTotalLength();
-      const end=path.getPointAtLength(length).matrixTransform(path.getScreenCTM());
-      const arrival=guideMs*length/long.getTotalLength();
-      motion.currentTime=arrival;
-      check(Math.abs(drawn(path)-length)<.1,'Each guide must reach its label before text appears');
-      for(const fraction of [.25,.5,.75]){
-        motion.currentTime=arrival+textMs*fraction;
-        const right=layout.getBoundingClientRect().left+parseFloat(start.width)-12;
-        const x=end.x+(rect.right-end.x)*fraction,y=rect.top+rect.height/2;
+    const tipX=(path,at=drawn(path))=>path.getPointAtLength(at).matrixTransform(path.getScreenCTM()).x;
+    const outerEnd=tipX(long,long.getTotalLength()),innerEnd=tipX(short,short.getTotalLength());
+    const bounds=table.getBoundingClientRect();
+    const panelEdge=()=>layout.getBoundingClientRect().left+parseFloat(start.width)-12;
+    const midX=(bounds.left+innerEnd)/2;
+    motion.currentTime=guideMs+textMs*(midX-outerEnd)/(bounds.right-outerEnd);
+    check(Math.abs(tipX(short)-midX)<.5&&Math.abs(panelEdge()-midX)<1,
+      'The inner guide must track the horizontal reveal while the outer label appears');
+    for(const fraction of [.25,.5,.75]){
+      motion.currentTime=guideMs+textMs*fraction;
+      const x=outerEnd+(bounds.right-outerEnd)*fraction;
+      check(Math.abs(panelEdge()-x)<1,'The panel must follow both rows with constant padding');
+      for(const row of table.rows){
+        const rect=row.getBoundingClientRect(),y=rect.top+rect.height/2;
         check(row.contains(document.elementFromPoint(x-2,y))&&!row.contains(document.elementFromPoint(x+2,y)),
-          'Each row must reveal at a constant speed over 500ms');
-        if(path===short)check(Math.abs(right-x)<1,'The panel must follow the leading text with constant padding');
+          'Both rows must reveal at the same horizontal position over 500ms');
       }
     }
     const packet=sessionSummaries[0].latest_packet,pausedAt=motion.currentTime;
