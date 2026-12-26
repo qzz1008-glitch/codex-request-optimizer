@@ -808,7 +808,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 :is(.request-duration-bar,.request-breakdown-hint)>[data-phase="wait"]{background:light-dark(#eca834,#ffbf53)}
 :is(.request-duration-bar,.request-breakdown-hint)>[data-phase="receive"]{background:light-dark(#316ac0,#4c87e8)}
 :is(.token-subset,.request-breakdown-hint)>[data-phase="cached"]{background:light-dark(#62c599,#95e0b9)}
-:is(.token-subset,.request-breakdown-hint)>[data-phase="uncached"]{background:light-dark(#4b5664,#434f5e)}
+:is(.token-subset,.request-breakdown-hint)>[data-phase="uncached"]{background:light-dark(#55606e,#4d5968)}
 :is(.token-subset,.request-breakdown-hint)>[data-phase="reasoning"]{background:var(--accent-purple,#7957c9)}
 .request-breakdown-hint{display:grid;grid-template-columns:7px 1fr auto auto;align-items:center;gap:4px 8px;white-space:nowrap}
 .request-breakdown-hint i{width:7px;height:7px;border-radius:50%}
