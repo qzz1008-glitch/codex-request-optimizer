@@ -257,7 +257,9 @@ function renderNodeKey(node) {
 function reconcileNodes(root,content) {
   const keyed=new Map(Array.from(root.childNodes,node=>[renderNodeKey(node),node]).filter(([key])=>key!==null));
   let cursor=root.firstChild;
-  for(const next of Array.from(content.childNodes)) {
+  // A row list can include live nodes. Move them in place without detaching
+  // them into a fragment first, or comparing their descendants to themselves.
+  for(const next of Array.isArray(content)?content:Array.from(content.childNodes)) {
     const key=renderNodeKey(next);
     let current=key!==null?keyed.get(key):cursor&&renderNodeKey(cursor)===null?cursor:null;
     if(current?.nodeType!==next.nodeType || current?.nodeName!==next.nodeName)current=null;
@@ -267,6 +269,7 @@ function reconcileNodes(root,content) {
         if(root.moveBefore&&current.dataset?.session!==undefined)root.moveBefore(current,cursor);
         else root.insertBefore(current,cursor);
       }
+      if(current===next){cursor=current.nextSibling;continue;}
       if(current.nodeType===Node.ELEMENT_NODE) {
         for(const attribute of Array.from(current.attributes))if(!next.hasAttribute(attribute.name))current.removeAttribute(attribute.name);
         for(const {name,value} of next.attributes) {

@@ -806,12 +806,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 :is(.request-duration-bar,.token-subset)>span:last-child{border-radius:0 8px 8px 0}
 :is(.request-duration-bar,.token-subset)>span:only-child,.token-subset:has([hidden])>span{border-radius:8px}
 @container style(--ui-motion:full){
-  [data-running-request] .request-duration-bar>span{transition:flex-grow .1s linear}
   .request-duration-bar>.running{position:relative;overflow:hidden}
   .request-duration-bar>.running::after{
     content:"";position:absolute;inset:0;
     background:linear-gradient(105deg,transparent 10%,light-dark(#00000038,#ffffff70),transparent 90%);
-    animation:duration-sweep 1.7s linear infinite
+    animation:duration-sweep 1.7s steps(34) infinite
   }
 }
 @keyframes duration-sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}

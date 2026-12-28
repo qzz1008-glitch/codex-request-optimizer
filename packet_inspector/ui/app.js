@@ -660,7 +660,7 @@ document.querySelector(".app-header").addEventListener("dblclick",async event=>{
 });
 initializeWindowControls();
 history.replaceState(null, "", "/");
-const state = { status: null, packets: [], sessions: [], selected: null, detail: null, tab: "headers", path: "", text: null, older: false, polling: false, detailVersion: "", detailRequest: 0, listVersion: "", sessionVersion: "", sort: "created", direction: "desc", filters: {kind:"",status:"",thread:""}, canLoadMore: false, canLoadPrevious: false, listRequest: 0, listController: null, listRevision: null, filterRevision: null };
+const state = { status: null, packets: [], sessions: [], selected: null, detail: null, tab: "headers", path: "", text: null, older: false, polling: false, detailVersion: "", detailRequest: 0, listSort: "", sessionVersion: "", sort: "created", direction: "desc", filters: {kind:"",status:"",thread:""}, canLoadMore: false, canLoadPrevious: false, listRequest: 0, listController: null, listRevision: null, filterRevision: null };
 let breakdownComparison=null;
 const expandedBreakdownRows=new Set();
 const nf = new Intl.NumberFormat("zh-CN");
@@ -782,8 +782,8 @@ function showLoading(container,label) {
   container.replaceChildren(spinner);
 }
 function setText(node,text) {if(node.textContent!==String(text))node.textContent=text;}
-function reconcileContent(root,...nodes) {
-  const content=document.createDocumentFragment();content.append(...nodes);
+function reconcileContent(root,content) {
+  if(!Array.isArray(content)&&content.nodeType!==Node.DOCUMENT_FRAGMENT_NODE)content=[content];
   const selection=window.getSelection(),range=selection?.rangeCount&&!selection.isCollapsed?selection.getRangeAt(0):null;
   const saved=range&&selection.containsNode(root,true)?{
     start:range.startContainer,startOffset:range.startOffset,end:range.endContainer,endOffset:range.endOffset,
@@ -1007,10 +1007,13 @@ async function refreshSessionSummaries(fromLabels=false) {
   const previousMembers=membership();
   sessionMetadataLoading=true;
   const previousContext=sessionContext;
+  let detail,previousSession;
   const revisionQuery=sessionContextRevision?"&context_revision="+encodeURIComponent(sessionContextRevision):"";
   try {
     const result=await api("/api/session-summaries?view=sidebar"+revisionQuery,undefined,AbortSignal.timeout(5000));
     if(result.state!=="available"||!Array.isArray(result.sessions))throw Error("session summaries unavailable");
+    detail=state.detail;
+    if(detail)previousSession=requestSessionInfo(detail);
     sessionSummaries=preserveSessionTitles(result.sessions);
     if(sessionContext===previousContext) {
       if(result.context)cacheSessionContext(result.context,result.context_revision);
@@ -1043,7 +1046,11 @@ async function refreshSessionSummaries(fromLabels=false) {
       renderSessions();
       if(state.filters.thread&&previousMembers!==membership())state.listRevision=null;
     }
-    renderList();if(state.detail)renderHeaders(state.detail);
+    renderList();
+    if(detail&&detail===state.detail) {
+      const current=requestSessionInfo(detail);
+      if(current.kind!==previousSession.kind||current.name!==previousSession.name)renderHeaders(detail);
+    }
   }
 }
 function hasTextSelectionWithin(node) {
@@ -1203,8 +1210,7 @@ function bindSessionTitleTooltip(list,popup) {
 }
 const hideSessionTitleTooltip=bindSessionTitleTooltip($("session-list"),$("session-title-tooltip"));
 const listMoveTiming={duration:260,easing:"cubic-bezier(.22,.72,.26,1)"};
-function prepareSessionMotion(list,items,fragment) {
-  const next=fragment.querySelectorAll(".session-row");
+function prepareSessionMotion(list,items,next) {
   // Metadata and selection refreshes must not restart an in-flight move.
   if(items.length===next.length&&items.every((item,i)=>item.dataset.session===next[i].dataset.session&&
     item.parentElement.className===next[i].className))return;
@@ -1369,6 +1375,9 @@ function sessionMeterHint(node) {
   }
   return {element,left,gap:3,placed,enter,live:true};
 }
+// Keep only the displayed values for a live row. Removed rows and their
+// signatures can be collected together, even after paging or filtering.
+const rowVersions=new WeakMap();
 function renderSessions() {
   const list=$("session-list");
   if(!state.status&&!document.body.dataset.desktopStartup)return;
@@ -1377,9 +1386,7 @@ function renderSessions() {
   const selected=trends?null:state.filters.thread;
   const query=$("session-search").value.trim().toLowerCase();
   const protection=state.status?.packet_size_protection_enabled===true,budget=state.status?.budget_bytes;
-  const signature=JSON.stringify([trends,selected,groups,sessionMetadataFailed,!!sessionMetadataAt,query,sessionContext,protection,budget]);
-  if(signature===state.sessionVersion)return;
-  state.sessionVersion=signature;
+  const signature=JSON.stringify([trends,sessionMetadataFailed,!!sessionMetadataAt,!!query,uiI18n.language]);
   const summaries=new Map(groups.map(group=>[group.thread_id,group])),connections=sessionConnections(groups,selected);
   sessionMeterSizes=updatedSessionSizes(groups,sessionMeterSizes);
   const items=Array.from(list.querySelectorAll(".session-item"));
@@ -1389,18 +1396,13 @@ function renderSessions() {
   const copyFeedback=new Map(Array.from(list.querySelectorAll(".session-copy-feedback[data-copy-feedback]"),status=>[
     status.parentElement.dataset.session+" "+status.previousElementSibling.dataset.sessionCopy,status.dataset.copyFeedback
   ]));
-  const fragment=el("div","session-items");
+  const rows=[],existing=new Map(items.map(item=>[item.dataset.session,item.parentElement]));
   for(const data of groups) {
     const id=data.thread_id,otherGroup=id===OTHER_SESSION_GROUP;
     const value=otherGroup?OTHER_SESSION_GROUP:id?"thread:"+id:"unknown";
     const title=data.title,idOnly=!otherGroup&&title===id;
     const origin=data.origin?.address;
     if(query&&!sessionGroupMatchesQuery(data,query))continue;
-    const row=el("div",idOnly?"session-row session-row-id-only":"session-row");row.dataset.session=value;
-    if(data.active)row.dataset.active="";
-    tokenTrendView?.styleSessionRow(row);
-    const item=el("button","session-item"+(otherGroup?" other-session-group":"")+(value===selected?" selected":""));
-    item.type="button";item.dataset.session=value;
     const label=[title];
     if(!otherGroup&&id&&!idOnly)label.push(id);
     if(origin)label.push(origin);
@@ -1409,6 +1411,17 @@ function renderSessions() {
       if(link.child===id)label.push(t("父会话名称")+"："+summaries.get(link.parent).title);
       if(link.parent===id)label.push(t("子任务")+"："+summaries.get(link.child).title);
     }
+    const tokens=data.token_window,size=sessionMeterSizes.get(id),limit=protection?budget:null;
+    const version=JSON.stringify([uiI18n.language,trends,value===selected,!!data.active,label,data.updated_at,
+      sortInputTokens(tokens),!!tokens?.estimated,sessionTokenLimit(sessionContext,tokens?.model),limit,limit==null?null:size]);
+    const current=existing.get(value);
+    if(current&&rowVersions.get(current)===version){rows.push(current);continue;}
+    const row=el("div",idOnly?"session-row session-row-id-only":"session-row");row.dataset.session=value;
+    rowVersions.set(current||row,version);
+    if(data.active)row.dataset.active="";
+    tokenTrendView?.styleSessionRow(row);
+    const item=el("button","session-item"+(otherGroup?" other-session-group":"")+(value===selected?" selected":""));
+    item.type="button";item.dataset.session=value;
     item.setAttribute("aria-label",label.join("\n"));
     if(value===selected)item.setAttribute("aria-current","page");
     if(!idOnly) {
@@ -1421,7 +1434,7 @@ function renderSessions() {
     const updated=Number.isFinite(data.updated_at)?new Date(data.updated_at*1000):null;
     const meta=el("div","session-meta");
     if(!otherGroup) {
-      const meters=sessionMeters(data,sessionContext,sessionMeterSizes.get(id),protection?budget:null);
+      const meters=sessionMeters(data,sessionContext,size,limit);
       meters.dataset.hintDelay="65";
       item.setAttribute("aria-description",meters.dataset.hint);
       meta.append(meters);
@@ -1439,18 +1452,11 @@ function renderSessions() {
       if(!idOnly)row.append(...sessionCopy("title",title,copyFeedback.get(value+" title")));
       if(id)row.append(...sessionCopy("id",id,copyFeedback.get(value+" id")));
     }
-    fragment.append(row);
+    rows.push(row);
   }
-  if(!fragment.childElementCount) {
-    if(!sessionMetadataAt) {
-      fragment.classList.add("session-loading");
-      showLoading(fragment,"正在加载会话…");
-    } else {
-      const empty=el("p","session-empty",query?t("未找到匹配的会话"):t("暂无会话"));
-      empty.setAttribute("role","status");fragment.append(empty);
-    }
-  }
-  const playMotion=prepareSessionMotion(list,items,fragment);
+  if(signature===state.sessionVersion&&rows.length===items.length&&rows.every((row,i)=>row===items[i].parentElement))return;
+  state.sessionVersion=signature;
+  const playMotion=prepareSessionMotion(list,items,rows);
   const scrollTop=list.scrollTop, bounds=list.getBoundingClientRect();
   const visible=item=>{const rect=item.getBoundingClientRect();return rect.bottom>bounds.top&&rect.top<bounds.bottom;};
   // Keep a visible selected session in place when metadata changes the ordering.
@@ -1459,7 +1465,15 @@ function renderSessions() {
   const anchorId=anchor?.dataset.session, anchorOffset=anchor?anchor.getBoundingClientRect().top-bounds.top:0;
   sessionConnectionObserver.disconnect();
   list.setAttribute("aria-busy",String(!sessionMetadataAt));
-  reconcileContent(list,fragment);
+  let container=list.querySelector(".session-items");
+  if(!container){container=el("div","session-items");list.replaceChildren(container);}
+  container.classList.toggle("session-loading",!rows.length&&!sessionMetadataAt);
+  if(rows.length)reconcileContent(container,rows);
+  else if(!sessionMetadataAt)showLoading(container,"正在加载会话…");
+  else {
+    const empty=el("p","session-empty",query?t("未找到匹配的会话"):t("暂无会话"));
+    empty.setAttribute("role","status");reconcileContent(container,empty);
+  }
   const updatedItems=Array.from(list.querySelectorAll(".session-item"));
   const nextAnchor=updatedItems.find(item=>item.dataset.session===anchorId);
   const focusedItem=updatedItems.find(item=>item.dataset.session===focusedId);
@@ -1475,8 +1489,7 @@ function renderSessions() {
   if(Math.abs(restoredScroll-currentScroll)>=.5)list.scrollTop=restoredScroll;
   playMotion?.(updatedItems);
   renderSessionConnections();
-  const sessionItems=list.querySelector(".session-items");
-  if(sessionItems)sessionConnectionObserver.observe(sessionItems);
+  sessionConnectionObserver.observe(container);
   tokenTrendView?.scheduleRender();
 }
 function revealSessionRow(value) {
@@ -1738,11 +1751,12 @@ function listTokens(p) {
   if(p.method!=="POST" || p.is_compaction || p.status!==200 || !["streaming","complete"].includes(p.state))return {state:p.state==="captured"?"pending":"unavailable"};
   return null;
 }
-function renderListTokens(p) {
-  const cell=listTokenCells.get(p.id);if(!cell)return;
+function renderListTokens(p,cell=listTokenCells.get(p.id)) {
+  if(!cell)return;
   const data=listTokens(p), value=sortInputTokens(data), available=value!==null;
   setText(cell,available?(data.estimated?"≈ ":"")+nf.format(value):"—");
-  cell.dataset.hint=available?(data.estimated?t("超限摘要前估算值"):""):!data || ["loading","pending"].includes(data.state)?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
+  const hint=available?(data.estimated?t("超限摘要前估算值"):""):!data || ["loading","pending"].includes(data.state)?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
+  if(cell.dataset.hint!==hint)cell.dataset.hint=hint;
 }
 function tokenDataLifetime(data) {
   return data?.state==="available"?300000:["loading","pending"].includes(data?.state)?1500:30000;
@@ -1802,6 +1816,9 @@ function loadListTokens() {
   }
 }
 function renderSort() {
+  const sort=state.sort+":"+state.direction;
+  if(state.listSort===sort)return;
+  state.listSort=sort;
   for (const b of document.querySelectorAll("[data-sort]")) {
     const active=b.dataset.sort===state.sort;
     b.closest("th").setAttribute("aria-sort",active?(state.direction==="asc"?"ascending":"descending"):"none");
@@ -1904,7 +1921,7 @@ async function tokenSortedPackets(query,revision,signal,backward=false) {
 function renderListEmpty() {
   const empty=$("list-empty");
   empty.hidden=!state.status||!!state.listController||state.listRevision===null||state.packets.length>0;
-  empty.textContent=Object.values(state.filters).some(Boolean)?t("没有符合筛选条件的请求。"):t("暂无请求记录。");
+  setText(empty,Object.values(state.filters).some(Boolean)?t("没有符合筛选条件的请求。"):t("暂无请求记录。"));
 }
 function renderList() {
   if(!state.status)return;
@@ -1913,30 +1930,33 @@ function renderList() {
   const sessionCount=selectedSessionGroup()?.packet_count;
   const total=!filtered?state.status.storage.count:!state.filters.kind && !state.filters.status && state.filters.thread && Number.isFinite(sessionCount)?sessionCount:null;
   setText($("record-count"),total===null?nf.format(state.packets.length)+(state.canLoadMore?"+":"")+t(" 条"):nf.format(total)+t(" 条"));
-  const signature=JSON.stringify([state.selected,state.status.budget_bytes,state.older,state.canLoadMore,state.sort,state.direction,state.filters,state.packets.map(p=>[p.id,p.created,p.method,p.is_compaction,requestKind(p),p.state,p.status,p.duration_ms,p.decoded_bytes,p.outbound_wire_bytes,p.outbound_content_encoding,p.thread_id,transferVersion(p),p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,p.native_retry_delay_ms,p.relay_error,p.upstream_usage?.input_tokens])]);
-  if(signature===state.listVersion)return;
-  state.listVersion=signature;
-  const root=$("packet-rows"), fragment=document.createDocumentFragment(); renderSort();
-  listTokenObserver.disconnect();visibleTokenRows.clear();listTokenCells.clear();
+  renderSort();
+  const root=$("packet-rows"),rows=[],added=[];
+  const remaining=new Map(Array.from(root.children,row=>[row.dataset.packetId,row]));
+  let refreshVisible=false;
   for (const p of state.packets) {
-    const flags=packetProtection(p);
-    const row=el("tr",["request-"+packetStatus(p),state.selected===p.id?"selected":""].filter(Boolean).join(" ")), date=new Date(p.created*1000);
+    const current=remaining.get(p.id);
+    remaining.delete(p.id);
+    const flags=packetProtection(p),type=requestKind(p),status=packetStatus(p),selected=state.selected===p.id;
+    const original=originalBytes(p),upload=compressedBytes(p),stage=requestStageLabel(p),details=overflowSizeRows(p);
+    const version=JSON.stringify([uiI18n.language,selected,p.created,p.thread_id,type,status,original,upload,stage,details,
+      flags,autoRetryCount(p),p.native_retry_advised,tokenVersion(p),p.request_token_estimate?.source,p.request_token_estimate?.estimated]);
+    if(current&&rowVersions.get(current)===version){rows.push(current);continue;}
+    const row=el("tr",["request-"+status,selected?"selected":""].filter(Boolean).join(" ")), date=new Date(p.created*1000);
+    rowVersions.set(current||row,version);
     const time=el("button","packet-open");
     time.append(el("span","packet-date",dateFormat.format(date)),el("span","packet-clock",clockFormat.format(date)));
     time.dataset.hint="";
     time.setAttribute("aria-label",t("查看 ")+timestampFormat.format(date)+t(" 的请求"));
-    const type=requestKind(p);
-    const original=originalBytes(p), upload=compressedBytes(p);
     const before=el("span","packet-size",compact(original));
     before.dataset.hint=original===null?t("原始请求大小未记录"):bytes(original);
     const after=el("span","packet-size",compact(upload));
-    const stage=requestStageLabel(p),details=overflowSizeRows(p);
     const sizes=details.length?details.map(([key,value])=>key+"  "+(typeof value==="string"?value:bytes(value))):
       [upload===null?t("转发请求大小未记录"):bytes(upload)];
     after.dataset.hint=[stage,...sizes].filter(Boolean).join("\n");
     row.dataset.packetId=p.id;row.dataset.session=p.thread_id||"";
     const hints=[];
-    if(packetStatus(p)!=="complete")hints.push((stage||states[p.state]||p.state)+(p.status?" · HTTP "+p.status:""));
+    if(status!=="complete")hints.push((stage||states[p.state]||p.state)+(p.status?" · HTTP "+p.status:""));
     if(flags.retry)hints.push(p.native_retry_advised===true?t("已向 Codex 发送重试提示"):t("自动重试：{count} 次").replace("{count}",nf.format(autoRetryCount(p))));
     if(hints.length)row.dataset.hint=hints.join("\n");
     for (const [index,value] of [time,type,before].entries()) {
@@ -1946,14 +1966,22 @@ function renderList() {
     }
     const compressed=el("td","packet-compressed"),markers=renderProtectionMarkers(flags);
     compressed.dataset.hint=after.dataset.hint;compressed.append(after);if(markers)compressed.append(markers);row.append(compressed);
-    const tokens=el("td","packet-tokens");listTokenCells.set(p.id,tokens);renderListTokens(p);row.append(tokens);
-    bindSelectableRow(row,current=>selectPacket(current.dataset.packetId));fragment.append(row);
+    const tokens=el("td","packet-tokens");renderListTokens(p,tokens);row.append(tokens);
+    bindSelectableRow(row,current=>selectPacket(current.dataset.packetId));rows.push(row);
+    if(!current)added.push(row);
+    else if(visibleTokenRows.has(p.id))refreshVisible=true;
   }
-  reconcileContent(root,fragment);
-  for(const row of root.children) {
+  if(!remaining.size&&rows.every((row,i)=>row===root.children[i]))return;
+  for(const [id,row] of remaining) {
+    listTokenObserver.unobserve(row);
+    visibleTokenRows.delete(id);listTokenCells.delete(id);
+  }
+  reconcileContent(root,rows);
+  for(const row of added) {
     listTokenCells.set(row.dataset.packetId,row.querySelector(".packet-tokens"));
     listTokenObserver.observe(row);
   }
+  if(refreshVisible)loadListTokens();
 }
 const packetPageSize=100;
 let packetFollowPaused=false;
@@ -3583,8 +3611,8 @@ function renderProtectionPanelState() {
   for(const row of panel.querySelectorAll("[data-protection]")) {
     const inactive=!enabled[row.dataset.protection];
     row.classList.toggle("protection-inactive",inactive);
-    const hint={retry:"可在设置中开启自动重试"};
-    row.dataset.hint=inactive?t(hint[row.dataset.protection]||"可在设置中开启请求大小保护"):"";
+    const hint=inactive?t(row.dataset.protection==="retry"?"可在设置中开启自动重试":"可在设置中开启请求大小保护"):"";
+    if(row.dataset.hint!==hint)row.dataset.hint=hint;
   }
 }
 const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
@@ -3671,15 +3699,17 @@ function updateRequestBar(bar,parts,total,format,active=null) {
   for(const [index,{phase,label,value}] of parts.entries()){
     let segment=bar.children[index];
     if(!segment){segment=el("span");bar.append(segment);}
-    const percent=value/total*100,amount=format(value);
-    const share=percent>0&&percent<.1?"<0.1%":percent<100&&percent>99.9?">99.9%":nf.format(Math.round(percent*10)/10)+"%";
+    const percent=value/total*100,rounded=Math.round(percent*10)/10,amount=format(value);
+    const share=percent>0&&percent<.1?"<0.1%":percent<100&&percent>99.9?">99.9%":nf.format(rounded)+"%";
     if(segment.dataset.phase!==phase)Object.assign(segment.dataset,{phase,label});
     // Zero counts belong in the tooltip but must not use any bar width.
     if(segment.hidden!==(value===0))segment.hidden=value===0;
     segment.classList.toggle("running",phase===active);
     if(segment.dataset.amount!==amount)segment.dataset.amount=amount;
     if(segment.dataset.share!==share)segment.dataset.share=share;
-    segment.style.flexGrow=String(percent);
+    // Live widths only need to move when their displayed share changes.
+    const weight=String(active&&percent>0?Math.max(.1,rounded):percent);
+    if(segment.style.flexGrow!==weight)segment.style.flexGrow=weight;
     labels.push(label+" · "+amount+" · "+share);
   }
   const hint=labels.join("\n");
@@ -3733,6 +3763,12 @@ function renderRequestTokens(facts,m) {
 function specialRequestKind(m,session) {
   return [purposeFromMetadata(m),auxiliarySessionKind(session)].find(kind=>kind&&kind!=="subagent");
 }
+function requestSessionInfo(m) {
+  const session=sessionSummaries.find(row=>row.thread_id===m.thread_id);
+  const kind=specialRequestKind(m,session);
+  const name=kind&&!["index_task","subagent","input"].includes(session?.title_source)?sessionTitle(session):null;
+  return {kind,name};
+}
 function requestBasicsPanel(m) {
   const section=panel(t("基本信息"),{headingTag:"h2"}),facts=el("dl","request-overview-facts");
   fact(facts,t("模型"),m.model||t("未标记"));
@@ -3757,10 +3793,8 @@ function requestBasicsPanel(m) {
   if(typeof errorReason==="string"&&errorReason)fact(facts,t("错误原因"),t(errorReason)).classList.add("request-error-detail");
   if(m.source!=="live")fact(facts,t("数据来源"),t("历史重建（大小为估算）"));
   if(m.details_evicted)fact(facts,t("请求详情"),t("已回收"));
-  const session=sessionSummaries.find(row=>row.thread_id===m.thread_id);
-  const specialKind=specialRequestKind(m,session);
+  const {kind:specialKind,name}=requestSessionInfo(m);
   if(specialKind) {
-    const name=["index_task","subagent","input"].includes(session?.title_source)?null:sessionTitle(session);
     if(name)fact(facts,t("独立会话名称"),name);
     fact(facts,t("独立会话 ID"),m.thread_id||"—");
     if(specialKind==="image_analysis") {
@@ -5665,7 +5699,7 @@ async function setInterfaceLanguage(language,{persist=true}={}) {
   const classes=document.documentElement.classList;
   if(classes.contains("desktop-titlebar"))renderWindowState({enabled:true,
     maximized:classes.contains("desktop-maximized"),nativeDrag:classes.contains("native-drag")});
-  state.listVersion="";state.sessionVersion="";
+  state.listSort="";state.sessionVersion="";
   renderStatus(!preview);renderFilterOptions();
   if($("connect-confirm-dialog").open)renderConnectPrompt();
   if($("exit-confirm-dialog").open)renderExitRequest();

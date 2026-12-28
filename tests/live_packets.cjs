@@ -221,6 +221,9 @@ async function checkPacketProgress(page) {
   assert.equal(await height(),baseline);
   await refresh({...p,state:'streaming',status:200,headers_ms:13000});
   assert.equal(await activePhase(),'receive');
+  assert.equal(await durationBar.evaluate(bar=>Array.from(bar.children).some(segment=>
+    getComputedStyle(segment).transitionDuration!=='0s'&&/flex-grow|all/.test(getComputedStyle(segment).transitionProperty)
+  )),false,'Clock updates must not animate the layout between ticks');
   await durationBar.hover();
   await breakdown.waitFor({state:'visible'});
   const live=await durationBar.evaluate(bar=>{
@@ -711,6 +714,54 @@ async function checkSessionContextCache(browser){
     ['v3',500000],'A page reload should reuse the last window snapshot before any request');
   assert.deepEqual(errors,[]);
   await page.close();
+}
+async function checkIncrementalRecords(page) {
+  const result=await page.evaluate(async()=>{
+    const packets=state.packets,titles=data.titles,detail=state.detail,create=el;
+    const built={sessions:0,packets:0,panels:0};
+    try {
+      // Count templates as well as live nodes. Reconciliation used to retain the
+      // live DOM while creating an entire throwaway tree for a one-row change.
+      state.packets=structuredClone(data.rows);
+      renderList();
+      const root=$('packet-rows'),first=root.firstElementChild,second=root.children[1];
+      const tokens=second.querySelector('.packet-tokens');
+      el=(tag,cls,...rest)=>{
+        if(cls?.startsWith('session-row'))built.sessions++;
+        if(tag==='tr')built.packets++;
+        if(cls==='detail-section')built.panels++;
+        return create(tag,cls,...rest);
+      };
+      data.titles={...titles,s2:'New title'};
+      await refreshSessionSummaries(true);
+      state.packets[0].usage_override_request_bytes=42000;
+      renderList();
+      [state.packets[0],state.packets[1]]=[state.packets[1],state.packets[0]];
+      renderList();
+      const reordered=root.children[1]===first&&root.firstElementChild===second;
+      const sameCell=listTokenCells.get(state.packets[0].id)===tokens;
+      const changed=first.querySelector('.packet-compressed').textContent;
+      const title=document.querySelector('.session-row[data-session="thread:s2"] .session-title').textContent;
+      state.packets.shift();renderList();
+      const removed=!listTokenCells.has(second.dataset.packetId)&&!second.isConnected;
+      el=create;
+      state.detail={...detail,image_isolation_worker:true};
+      renderHeaders(state.detail);
+      data.titles[detail.thread_id]='Independent image task';
+      await refreshSessionSummaries(true);
+      const newName=$('headers-content').textContent.includes('Independent image task');
+      return {built,reordered,sameCell,changed,title,removed,newName};
+    } finally {
+      el=create;state.packets=packets;data.titles=titles;state.detail=detail;
+      await refreshSessionSummaries(true);
+      renderHeaders(detail);
+    }
+  });
+  assert.deepEqual(result.built,{sessions:1,packets:1,panels:0});
+  assert.ok(result.reordered&&result.sameCell&&result.removed);
+  assert.ok(result.newName,'A late name for the selected independent session must refresh its details');
+  assert.match(result.changed,/42\.0 KB/);
+  assert.equal(result.title,'New title');
 }
 async function checkSessionContextRecovery(page){
   await page.evaluate(async()=>{
@@ -1287,6 +1338,7 @@ async function run(browser){
   assert.equal(await page.locator('.session-item.selected').getAttribute('data-session'),'thread:s24');
   assert.equal(await page.evaluate(()=>data.snapshots),3,'Two writes during the first refresh coalesce');
   await checkSessionContextRecovery(page);
+  await checkIncrementalRecords(page);
   await checkTypePicker(page);
   await checkRequestColumns(page);
   // The size breakdown above was expanded in the detail pane. Resume live following.
