@@ -6,6 +6,8 @@ from ctypes import wintypes
 from dataclasses import dataclass, fields, replace
 import os
 
+from .window_lifecycle import manage_webview_memory
+
 
 OVERFLOW_CLASSES = {"NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland"}
 WS_EX_TOOLWINDOW = 0x00000080
@@ -131,6 +133,7 @@ def prepare_panel_window(window):
     def warmup(form, _event):
         _set_popup_style(ctypes.WinDLL("user32", use_last_error=True), int(form.Handle.ToInt64()), True)
 
+    manage_webview_memory(window.native)
     window.native.Load += warmup
     window.native.Shown += warmup
 

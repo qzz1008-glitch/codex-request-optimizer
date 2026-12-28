@@ -19,7 +19,7 @@ function fixture() {
     state:{selected:'basic',detail:{id:'basic',details_evicted:true},tab:'headers',diffAvailable:null,detailRequest:0,listRequest:0},
     requestBodyView:{id:'basic',body:{input:'cached private body'}},
     requestBodyCache:{id:'basic',promise:Promise.resolve({input:'cached private body'})},
-    requestBodyTextMode:false,requestBodyExportUrl:"",
+    requestBodyTextMode:false,AbortController,
     URL:{createObjectURL:()=>'',revokeObjectURL(){}},Blob,
     requestBodySequence:0,treeQueryTimer:0,tokenWindow:{input_tokens:123},
     $:element,t:value=>value,clearTimeout(){},URLSearchParams,
@@ -108,14 +108,16 @@ function fixture() {
     const view={body:{input:[{type:'reasoning',encrypted_content:'opaque'},{type:'reasoning',summary:[]},
       {type:'compaction',encrypted_content:'compacted'}]},source_sizes:{'/input/0':60,'/input/1':30,
       '/input/0/encrypted_content':42,'/input/2':70,'/input/2/encrypted_content':37}};
-    c.state.selected=metadata.id;c.state.detail=metadata;
+    c.state.selected=metadata.id;c.state.detail={...metadata};c.state.tab='overview';
+    c.requestBodyView=null;
     c.bars=(key,title,rows,total)=>{if(key==='input')input={rows,total};return {title};};
     Object.assign(c,{uiI18n:{language:'zh'},URL:{createObjectURL:()=>''},Blob,
       jsonValueNode:()=>({}),renderHeaders(){}});
     c.api=async path=>{assert.equal(path,'/api/packets/legacy/export');reads++;return {metadata,view};};
     c.renderOverview(metadata);
     assert.equal(input.rows[0].name,'reasoning');
-    await c.loadTree('');
+    await c.loadLegacyFields(c.state.detail);
+    assert.equal(c.requestBodyView,null,'Recovering historical sizes should not construct the body view');
     assert.equal(input.total,170);
     assert.deepEqual(Object.fromEntries(input.rows.map(row=>[row.name,row.bytes])),
       {compaction:70,'推理非密文':50,'推理密文':40});

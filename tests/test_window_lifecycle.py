@@ -1,6 +1,7 @@
 """Tray close and explicit exit must keep their different service lifetimes."""
 from __future__ import annotations
 
+from enum import Enum
 from types import SimpleNamespace
 import sys
 import threading
@@ -8,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from packet_inspector.tray_panel import TrayPanel
-from packet_inspector.window_lifecycle import WindowLifecycle
+from packet_inspector.window_lifecycle import WindowLifecycle, manage_webview_memory
 from tests import test_router
 
 
@@ -16,6 +17,42 @@ class Callbacks(list):
     def __iadd__(self, callback):
         self.append(callback)
         return self
+
+
+class WebViewMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.level = Enum("Level", ["Normal", "Low"])
+        self.view = SimpleNamespace(CoreWebView2=None, CoreWebView2InitializationCompleted=Callbacks())
+        self.form = SimpleNamespace(browser=SimpleNamespace(webview=self.view), Visible=False,
+                                    WindowState="Normal", IsDisposed=False, Disposing=False,
+                                    VisibleChanged=Callbacks(), Resize=Callbacks())
+
+    def test_hidden_until_shown_then_minimized_and_restored(self):
+        manage_webview_memory(self.form)
+        self.assertFalse(self.form.Resize)
+        core = self.view.CoreWebView2 = SimpleNamespace(MemoryUsageTargetLevel=self.level.Normal)
+        self.view.CoreWebView2InitializationCompleted[0](self.view, SimpleNamespace(IsSuccess=True))
+        self.assertEqual(core.MemoryUsageTargetLevel, self.level.Low)
+        self.form.Visible = True
+        self.form.VisibleChanged[0](self.form, None)
+        self.assertEqual(core.MemoryUsageTargetLevel, self.level.Normal)
+        self.form.WindowState = "Minimized"
+        self.form.Resize[0](self.form, None)
+        self.assertEqual(core.MemoryUsageTargetLevel, self.level.Low)
+        self.form.WindowState = "Maximized"
+        self.form.Resize[0](self.form, None)
+        self.assertEqual(core.MemoryUsageTargetLevel, self.level.Normal)
+        self.form.Visible = False
+        self.form.VisibleChanged[0](self.form, None)
+        self.assertEqual(core.MemoryUsageTargetLevel, self.level.Low)
+
+    def test_existing_view_and_older_runtime(self):
+        self.view.CoreWebView2 = object()
+        manage_webview_memory(self.form)
+        self.assertFalse(self.form.VisibleChanged)
+        self.view.CoreWebView2 = SimpleNamespace(MemoryUsageTargetLevel=self.level.Normal)
+        manage_webview_memory(self.form)
+        self.assertEqual(self.view.CoreWebView2.MemoryUsageTargetLevel, self.level.Low)
 
 
 class WindowLifecycleTests(unittest.TestCase):

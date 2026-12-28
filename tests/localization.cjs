@@ -52,7 +52,7 @@ for(const file of ['index.html','tray.html']) {
 const calls=[],handlers=new Map();
 Object.assign(context,{
   $:node,interfaceLanguageRevision:0,settingsSaving:false,settingsEditing:true,settingsLanguage:'zh',
-  settingsBaseline:{language:'zh'},contextSettings:null,tokenTrendView:null,
+  settingsBaseline:{language:'zh'},contextSettings:null,tokenTrendView:null,requestBodyView:null,
   state:{status:{ui_language:'zh',packet_size_protection_enabled:true},detail:{id:'request',raw:original.textContent},
     selected:'request',path:'',tab:'headers'},
   action:(id,handler)=>handlers.set(id,handler),fail:error=>{throw error;},

@@ -9,6 +9,7 @@ import json
 import os
 from threading import Timer
 
+from .window_lifecycle import manage_webview_memory
 from .window_subclass import WM_NCDESTROY, window_subclass_api
 
 
@@ -202,6 +203,7 @@ class WindowChrome:
             return
 
         self._prepare_drag_regions()
+        manage_webview_memory(self._window.native)
         # Install on the UI thread before WinForms processes its first maximize.
         user = _window_api()
         common, callback_type = window_subclass_api()

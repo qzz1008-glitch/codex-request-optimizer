@@ -15,6 +15,46 @@ from .taskbar import TaskbarAttention
 EXIT_PROPERTY = "CodexRequestOptimizer.ExitWindow"
 
 
+def manage_webview_memory(form):
+    """Request a smaller working set while a WinForms WebView2 is hidden."""
+    view = getattr(getattr(form, "browser", None), "webview", None)
+    if view is None:
+        return
+
+    def ready(control, event=None):
+        if event is not None and not event.IsSuccess:
+            return
+        core = control.CoreWebView2
+        try:
+            current = core.MemoryUsageTargetLevel
+            low, normal = type(current).Low, type(current).Normal
+        except Exception:
+            # Older WebView2 runtimes may not implement the SDK property.
+            return
+
+        def update(sender, _event):
+            nonlocal current
+            if sender.IsDisposed or sender.Disposing:
+                return
+            target = low if not sender.Visible or str(sender.WindowState) == "Minimized" else normal
+            if target != current:
+                try:
+                    core.MemoryUsageTargetLevel = target
+                    current = target
+                except Exception:
+                    # The renderer may already have exited during shutdown.
+                    return
+
+        form.VisibleChanged += update
+        form.Resize += update
+        update(form, None)
+
+    if view.CoreWebView2 is None:
+        view.CoreWebView2InitializationCompleted += ready
+    else:
+        ready(view)
+
+
 def window_control_prefix(data_dir):
     identity = hashlib.sha256(str(Path(data_dir).resolve()).casefold().encode()).hexdigest()[:20]
     return "Local\\CodexPacketInspector-" + identity

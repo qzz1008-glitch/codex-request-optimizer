@@ -9,6 +9,7 @@ function element(tag,cls='',text='') {
 const source=fs.readFileSync('packet_inspector/ui/app.js','utf8');
 const root=element('div');
 const context=vm.createContext({
+  AbortController,
   t:text=>text,kind:text=>text,bytes:String,signed:value=>value===null?'—':(value>0?'+':'')+value+' B',
   requestBodyView:null,requestBodyCache:null,expandedBreakdownRows:new Set(),breakdownComparison:null,state:{},
   $:()=>root,el:element,panel:title=>element('section','',title),link:(text)=>element('button','',text),
@@ -60,7 +61,7 @@ async function checkExpansion() {
   const apiCalls=[];
   const previous={...groups(515254,498156),id:'previous',created:1,thread_id:'session',source:'live'};
   const current={...groups(531603,514012),id:'current',created:2,thread_id:'session',source:'live',inspection:'json'};
-  context.state={selected:current.id,detail:current};
+  context.state={selected:current.id,detail:current,tab:'overview'};
   const inputs=[];
   inputs[734]={type:'reasoning',encrypted_content:'retained'};
   inputs[735]={type:'reasoning',encrypted_content:'retained'};

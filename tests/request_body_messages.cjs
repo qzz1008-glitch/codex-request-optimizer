@@ -70,7 +70,7 @@ const context = {
   state: { selected: id, detail: { id } }, $,
   breakdownComparison: null, renderOverview() {},
   requestBodyView: null, requestBodyCache: null, requestBodySequence: 0, requestBodyTextMode: true,
-  requestBodyExportUrl: '', requestBodyHighlight: null, treeQueryTimer: null,
+  AbortController, requestBodyHighlight: null, treeQueryTimer: null,
   t: label => label, bytes: value => `${value} B`, uiI18n: { language: 'zh' },
   dateFormat: utcFormat({ month: '2-digit', day: '2-digit' }),
   clockFormat: utcFormat({ hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }),
@@ -267,6 +267,18 @@ vm.runInContext(source.slice(first, last), context);
   context.state.detail = { id };
   context.api = async () => { throw new Error('Failed to load'); };
   await assert.rejects(context.loadTree(''), /Failed to load/);
+  assert.equal($('json-tree').children.length, 0);
+  let pending;
+  context.api = (_, data, signal) => new Promise((resolve, reject) => {
+    pending = signal;
+    signal.addEventListener('abort', () => reject(new Error('Stale body')));
+  });
+  const reading = context.loadTree('');
+  context.releaseRequestBody();
+  await reading;
+  assert.equal(pending.aborted, true);
+  assert.equal(context.requestBodyCache, null);
+  assert.equal(context.requestBodyView, null);
   assert.equal($('json-tree').children.length, 0);
   await checkAddedTools();
   console.log('Request messages: pairing, added tool styles, disclosure, search, export and evicted records passed.');

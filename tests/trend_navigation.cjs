@@ -32,7 +32,7 @@ async function run(){
    sessionSummaries=[{thread_id:thread,title:'A',packet_count:rows.length,updated_at:now,in_flight:true},{thread_id:other,title:'B',packet_count:1,updated_at:now}];
    state.filters.thread='thread:'+other;state.filters.kind='generation';
    setFilterOptions('kind',[{value:'generation',label:'Generation'}]);
-   window.fixture={rows,opened:[],queries:[],summaryCalls:0};
+   window.fixture={rows,opened:[],queries:[],summaryCalls:0,bodyReads:0};
    api=tokenTrendView.services.api=async path=>{
      const {pathname,searchParams:q}=new URL(path,location.href);
      if(pathname==='/api/tray-status'){
@@ -47,7 +47,10 @@ async function run(){
        return sorted.slice(start).filter(p=>p.thread_id===q.get('thread')&&(!q.get('kind')||requestFilterKind(p)===q.get('kind'))).slice(0,Number(q.get('limit')));
      }
      if(pathname.endsWith('/token-window'))return {state:'unavailable'};
-     if(pathname.endsWith('/export'))return {view:{body:{input:[],model:rows.find(p=>pathname.endsWith(p.id+'/export')).model}}};
+     if(pathname.endsWith('/export')){
+       fixture.bodyReads++;
+       return {view:{body:{input:[],model:rows.find(p=>pathname.endsWith(p.id+'/export')).model}}};
+     }
      const item=rows.find(p=>pathname==='/api/packets/'+p.id);
      if(item){fixture.opened.push(item.model);return item;}
      throw Error('Unexpected API '+path);
@@ -159,7 +162,11 @@ async function run(){
    $('filter-kind').value='generation';syncPacketFilter($('filter-kind'));
  });
  await clickPoint('token',22,'predictive');
- assert.deepEqual(await page.evaluate(()=>[state.filters.kind,state.sort,state.packets.at(-1).id===state.selected,requestBodyView?.body.model]),['generation','input_tokens',true,'test-22']);
+ assert.deepEqual(await page.evaluate(()=>[state.filters.kind,state.sort,state.packets.at(-1).id===state.selected,state.detail.model]),['generation','input_tokens',true,'test-22']);
+ assert.deepEqual(await page.evaluate(()=>[fixture.bodyReads,requestBodyView]),[0,null],'Opening request information must not read the body');
+ await page.evaluate(()=>showTab('tree'));
+ assert.deepEqual(await page.evaluate(()=>[fixture.bodyReads,requestBodyView?.body.model]),[1,'test-22']);
+ await page.evaluate(()=>showTab('headers'));
  await page.evaluate(()=>{$('packet-list').scrollTop=0;});
  await page.waitForFunction(()=>!state.listController&&state.packets.length===151);
  assert.equal(await page.evaluate(()=>state.packets.at(-1).id===state.selected&&state.packets[0].id===fixture.rows[179].id),true);

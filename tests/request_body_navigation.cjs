@@ -27,16 +27,30 @@ async function run(browser) {
     chunk("function jsonValueNode(","function reasoningItemCiphertextBytes("),
     'const $=id=>document.getElementById(id),t=value=>value,uiI18n={language:"zh"},bytes=String;',
     'const state={tab:"tree",selected:1,detail:{id:1}},breakdownComparison={data:null};',
-    'let requestBodyView,requestBodyCache,requestBodyHighlight,treeQueryTimer,requestBodyTextMode=true,requestBodySequence=0,requestBodyExportUrl="";',
+    'let requestBodyView,requestBodyCache,requestBodyHighlight,treeQueryTimer,requestBodyTextMode=true,requestBodySequence=0;',
     'function clearCopyFeedback(){} function showTab(){} function renderHeaders(){} function hasTextSelectionWithin(){return false;} function fail(e){throw e;}',
     'const input=Array.from({length:118},(_,i)=>i===1?{type:"reasoning"}:{role:"assistant",content:i===0?"needle":i===110?"second":"repeat"});',
     'input[117].content=[{type:"output_text",text:"repeat"}];',
     'input.push({type:"function_call",name:"run",call_id:"a",arguments:"first"},{type:"reasoning"},{type:"function_call_output",call_id:"a",output:"same"},{type:"function_call_output",call_id:"a",output:"same"});',
     'async function api(url){return url.endsWith("/export")?{view:{body:state.selected===4?{messages:"single".repeat(80)}:{input}}}:[{path:"/input/0/content",preview:"needle"}];}',
     '$("tab-tree").hidden=false;',
-    chunk('$("tree-query").addEventListener("input"','$("json-copy").addEventListener("click"')
+    chunk('$("tree-query").addEventListener("input"','function isTrendGeneration(')
   ].join("\n")});
+  await page.evaluate(()=>{
+    const create=URL.createObjectURL,serialize=requestExportText;
+    window.bodyCounts={blobs:0,exports:0};
+    URL.createObjectURL=blob=>{bodyCounts.blobs++;return create.call(URL,blob);};
+    requestExportText=(...args)=>{bodyCounts.exports++;return serialize(...args);};
+  });
   await page.evaluate(()=>loadTree(""));
+  assert.deepEqual(await page.evaluate(()=>bodyCounts),{blobs:0,exports:0});
+  async function verifyDownload(extension) {
+    const [file]=await Promise.all([page.waitForEvent("download"),page.evaluate(()=>$("json-export").click())]);
+    assert(file.suggestedFilename().endsWith("."+extension));
+    assert.equal(fs.readFileSync(await file.path(),"utf8"),await page.evaluate(()=>requestBodyView.output.text));
+    await page.waitForFunction(()=>$("json-export").getAttribute("href")==="#");
+  }
+  await verifyDownload("txt");
   const query=page.locator("#tree-query"),chat=page.locator("#request-body-text");
   const chatMode=page.locator('label[for="request-body-chat-mode"]');
   const dataMode=page.locator('label[for="request-body-json-mode"]'),json=page.locator("#json-tree");
@@ -230,6 +244,8 @@ async function run(browser) {
   assert.equal(await json.locator(".json-response .json-focused").textContent(),'"text": "actual response"');
   assert(await page.evaluate(()=>requestBodyView.output.text===requestJsonText({input})));
   await settled();
+  assert.equal(await page.evaluate(()=>bodyCounts.blobs),1);
+  await verifyDownload("json");
   await noReturn(json.locator('.json-response [data-json-path="/response_detail/status"]'));
   await noReturn(json.locator(".json-response .json-closing"));
   assert.equal(await json.locator(".json-response .request-chat-jump").count(),1);

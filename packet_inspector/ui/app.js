@@ -667,7 +667,7 @@ const nf = new Intl.NumberFormat("zh-CN");
 const kilobyteFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
 const storageUsageFormat = new Intl.NumberFormat("zh-CN", {minimumFractionDigits:2, maximumFractionDigits:2});
 let workspaceView="records",tokenTrendView=null,restoreSharingView=false;
-let requestBodyCache=null, requestBodyExportUrl="", requestBodySequence=0;
+let requestBodyCache=null, requestBodySequence=0;
 let treeQueryTimer=null,requestBodyView=null,requestBodyHighlight=null;
 let requestBodyTextMode=true;
 let contextSettings = null;
@@ -1502,7 +1502,7 @@ async function selectSession(value,targetId=null,{reveal=false}={}) {
   state.detailRequest++;
   state.selected=null;state.detail=null;state.detailVersion="";state.text=null;
   breakdownComparison=null;expandedBreakdownRows.clear();
-  requestBodyCache=null;requestBodyView=null;beginBodyQuery();clearJsonFocus();clearJsonActions();
+  releaseRequestBody();
   state.packets=[];state.older=false;state.canLoadMore=false;state.canLoadPrevious=false;state.listRevision=null;
   $("packet-detail").hidden=true;$("empty-state").hidden=false;
   $("packet-list").scrollTop=0;
@@ -1620,7 +1620,7 @@ function fact(n,label,value) {
   n.append(row);
   return row;
 }
-function showTab(tab) {
+function showTab(tab,{loadBody=true}={}) {
   const basic=!!state.detail?.details_evicted;
   let refocus=false;
   if(basic&&tab==="tree") {
@@ -1641,8 +1641,15 @@ function showTab(tab) {
     scrollRequestTextOnFirstShow();
   }
   refreshRequestClocks();
-  if(tab==="overview"&&state.detail)loadBreakdownComparison(state.detail).catch(fail);
+  if(tab==="overview"&&state.detail) {
+    renderOverview(state.detail);
+    loadBreakdownComparison(state.detail).catch(fail);
+  }
   if(refocus)$("request-tab-headers").focus();
+  if(!state.detail)return;
+  if(tab==="tree") {
+    if(loadBody&&requestBodyView?.id!==state.selected)return loadTree("");
+  } else loadLegacyFields(state.detail).catch(fail);
 }
 function packetStatus(p) {
   if(p.state==="relay_error" || p.status>=400)return "failed";
@@ -3479,7 +3486,7 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
     cancelTokenRead();tokenWindow=null;
     state.selected=null;state.detail=null;state.detailVersion="";state.text=null;
     breakdownComparison=null;expandedBreakdownRows.clear();
-    requestBodyCache=null;requestBodyView=null;beginBodyQuery();clearJsonFocus();clearJsonActions();
+    releaseRequestBody();
     $("packet-detail").hidden=true;$("empty-state").hidden=false;renderList();return;
   } finally {
     if(state.manualPacketRequest===requestId)state.manualPacketRequest=null;
@@ -3488,19 +3495,21 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
   if(!refresh)packetFollowPaused=false;
   const changed=state.selected!==id, previousDetail=state.detail, detailsChanged=!!m.details_evicted!==!!previousDetail?.details_evicted;
   state.selected=id;state.detail=m;state.detailVersion=packetDetailVersion(m);
-  if(changed||detailsChanged)breakdownComparison=null;
+  if(changed||detailsChanged) {
+    breakdownComparison=null;
+    releaseRequestBody();
+    if(state.tab!=="overview")$("overview").replaceChildren();
+  }
   if(changed)expandedBreakdownRows.clear();
-  showTab(state.tab);
+  showTab(state.tab,{loadBody:false});
   $("empty-state").hidden=true; $("packet-detail").hidden=false; renderList();
   if(reveal&&workspaceView==="records")revealPacket(id);
   if(changed || tokenVersion(m)!==tokenVersion(previousDetail||{})) {cancelTokenRead();tokenWindow=cachedTokenWindow(m);}
   else if(tokenWindow?.state==="unavailable") tokenWindow=null;
   loadTokenWindow();
-  renderOverview(m); renderHeaders(m);
-  if(changed||detailsChanged) {
-    state.path="";state.text=null;
-    await loadTree("");
-  } else if(m.response_summary)appendRequestReply(m);
+  renderHeaders(m);
+  if(state.tab==="tree"&&(changed||detailsChanged))await loadTree("");
+  else if(m.response_summary)appendRequestReply(m);
 }
 function renderProtectionPanelState() {
   const panel=$("packet-protection-panel");if(!panel)return;
@@ -3655,6 +3664,9 @@ function renderRequestTokens(facts,m) {
   input.children[0].dataset.hint=t("上游实际输入 Token");
   addRow("output",t("输出 Token"),usage?.output_tokens,t("推理"),usage?.output_tokens_details?.reasoning_tokens,t("非推理输出"));
 }
+function specialRequestKind(m,session) {
+  return [purposeFromMetadata(m),auxiliarySessionKind(session)].find(kind=>kind&&kind!=="subagent");
+}
 function requestBasicsPanel(m) {
   const section=panel(t("基本信息"),{headingTag:"h2"}),facts=el("dl","request-overview-facts");
   fact(facts,t("模型"),m.model||t("未标记"));
@@ -3680,7 +3692,7 @@ function requestBasicsPanel(m) {
   if(m.source!=="live")fact(facts,t("数据来源"),t("历史重建（大小为估算）"));
   if(m.details_evicted)fact(facts,t("请求详情"),t("已回收"));
   const session=sessionSummaries.find(row=>row.thread_id===m.thread_id);
-  const specialKind=[purposeFromMetadata(m),auxiliarySessionKind(session)].find(kind=>kind&&kind!=="subagent");
+  const specialKind=specialRequestKind(m,session);
   if(specialKind) {
     const name=["index_task","subagent","input"].includes(session?.title_source)?null:sessionTitle(session);
     if(name)fact(facts,t("独立会话名称"),name);
@@ -4567,15 +4579,11 @@ function setRequestBodyTextMode(enabled,animate=false) {
   if(available)setRequestBodyActions(view,showText);
 }
 function clearRequestBodyExport() {
-  if(requestBodyExportUrl)URL.revokeObjectURL(requestBodyExportUrl);
-  requestBodyExportUrl="";
   $("json-export").removeAttribute("href");
   const feedback=$("json-copy-feedback");delete feedback.copyRequest;clearCopyFeedback(feedback);
 }
-function setRequestBodyActions(view,showText) {
-  const extension=showText?"txt":"json";
-  if(view.output?.extension===extension)return;
-  const text=showText
+function requestExportText(view,showText) {
+  return showText
     ?view.messages.map(entry=>{
       const lines=[[requestEntryLabel(entry),requestEntrySize(entry)].filter(Boolean).join(" · ")];
       if(entry.parts) {
@@ -4587,17 +4595,35 @@ function setRequestBodyActions(view,showText) {
       return lines.join("\n")+"\n";
     }).join("\n")
     :requestJsonText(view.body);
-  view.output={extension,text};
+}
+function setRequestBodyActions(view,showText) {
+  const extension=showText?"txt":"json";
+  if(view.output?.extension===extension)return;
+  // Large bodies are already available in the view. Serialize only when the user
+  // actually copies or saves one, without holding a second string and a Blob.
+  view.output={extension,get text(){return requestExportText(view,showText);}};
   clearRequestBodyExport();
   const copy=$("json-copy"),exportLink=$("json-export");
+  const empty=showText&&!view.messages.length;
   const copyLabel=t(showText?"复制文本":"复制 JSON"),exportLabel=t(showText?"导出文本":"导出 JSON");
-  copy.dataset.hint=copyLabel;copy.setAttribute("aria-label",copyLabel);copy.disabled=!text;
+  copy.dataset.hint=copyLabel;copy.setAttribute("aria-label",copyLabel);copy.disabled=empty;
   exportLink.dataset.hint=exportLabel;exportLink.setAttribute("aria-label",exportLabel);
-  exportLink.setAttribute("aria-disabled",String(!text));
-  if(!text)return;
-  const type=showText?"text/plain;charset=utf-8":"application/json;charset=utf-8";
-  requestBodyExportUrl=URL.createObjectURL(new Blob([text],{type}));
-  exportLink.href=requestBodyExportUrl;exportLink.download="codex-request-"+view.id+"."+extension;
+  exportLink.setAttribute("aria-disabled",String(empty));
+  if(empty)return;
+  exportLink.href="#";exportLink.download="codex-request-"+view.id+"."+extension;
+}
+function exportRequestBody(event) {
+  const link=event.currentTarget,view=requestBodyView;
+  if(!view||view.id!==state.selected||!view.output||link.getAttribute("aria-disabled")==="true") {
+    event.preventDefault();return;
+  }
+  const type=view.output.extension==="txt"?"text/plain;charset=utf-8":"application/json;charset=utf-8";
+  const url=URL.createObjectURL(new Blob([view.output.text],{type}));
+  link.href=url;
+  setTimeout(()=>{
+    if(link.href===url)link.href="#";
+    URL.revokeObjectURL(url);
+  },1000);
 }
 function clearResponseSection() {
   if(requestBodyView?.responseSection) {
@@ -4640,10 +4666,20 @@ function clearJsonActions() {
   setBodyResults(null,false);
   setRequestBodyTextMode(requestBodyTextMode);
 }
+function releaseRequestBody() {
+  state.path="";state.text=null;
+  $("tree-query").value="";
+  beginBodyQuery();
+  requestBodyCache?.controller?.abort();
+  requestBodyCache=null;requestBodyView=null;
+  clearJsonFocus();clearJsonActions();
+  $("json-tree").replaceChildren();
+}
 function copyRequestBody() {
   const view=requestBodyView;
-  if(view?.id!==state.selected||!view?.output?.text)return;
-  return copyWithFeedback(view.output.text,$("json-copy-feedback"));
+  if(view?.id!==state.selected)return;
+  const text=view?.output?.text;
+  if(text)return copyWithFeedback(text,$("json-copy-feedback"));
 }
 function clearJsonFocus() {
   requestBodyHighlight?.classList.remove("json-focused");requestBodyHighlight=null;
@@ -4670,8 +4706,8 @@ function retainedReasoningEncryptedBytes({body,source_sizes:sizes},reasoningByte
 function requestJsonText(body) {return JSON.stringify(body,null,2)+"\n";}
 function requestBodyData(id) {
   if(requestBodyCache?.id===id)return requestBodyCache.promise;
-  const pending={id,promise:null};
-  pending.promise=api("/api/packets/"+id+"/export").then(({view,metadata})=>{
+  const pending={id,promise:null,controller:new AbortController()};
+  pending.promise=api("/api/packets/"+id+"/export",undefined,pending.controller.signal).then(({view,metadata})=>{
     if(!view||!Object.hasOwn(view,"body"))throw new Error("此请求没有可解析的 JSON 正文");
     const reasoningBytes=metadata?.input_groups?.reasoning;
     const reasoningEncryptedBytes=metadata?.reasoning_encrypted_bytes==null&&reasoningBytes>0
@@ -4680,6 +4716,29 @@ function requestBodyData(id) {
   }).catch(error=>{if(requestBodyCache===pending)requestBodyCache=null;throw error;});
   if(state.selected===id)requestBodyCache=pending;
   return pending.promise;
+}
+async function loadLegacyFields(m) {
+  if(m.details_evicted||m.inspection!=="json")return;
+  const reasoning=state.tab==="overview"&&m.input_groups?.reasoning>0&&m.reasoning_encrypted_bytes==null&&m.encrypted_content_bytes!==0;
+  const images=state.tab==="headers"&&!m.image_path_rewrites&&!Array.isArray(m.image_paths)&&
+    specialRequestKind(m,sessionSummaries.find(row=>row.thread_id===m.thread_id))==="image_analysis";
+  if(!reasoning&&!images)return;
+  // Older captures lack these fields. Read the missing values without building
+  // the JSON tree or the chat transcript for an inactive tab.
+  try {
+    const data=await requestBodyData(m.id);
+    if(state.detail!==m)return;
+    if(reasoning&&data.reasoningEncryptedBytes!=null) {
+      m.reasoning_encrypted_bytes=data.reasoningEncryptedBytes;
+      if(state.tab==="overview")renderOverview(m);
+    }
+    if(images) {
+      m.image_paths=requestImagePaths(m,data.body);
+      if(state.tab==="headers")renderHeaders(m);
+    }
+  } catch(error) {
+    if(state.detail===m&&error.name!=="AbortError")throw error;
+  }
 }
 async function ensureJsonView(id,sequence) {
   if(state.detail?.id===id&&state.detail.details_evicted)throw new Error("请求详情已回收，仅保留基本信息。");
@@ -4693,7 +4752,7 @@ async function ensureJsonView(id,sequence) {
   root.replaceChildren(node);root.scrollTop=0;root.scrollLeft=0;
   requestBodyView={id,body,sourceSizes,nodes,root:node,language:uiI18n.language,reasoningEncryptedBytes};
   if(state.detail?.id===id) {
-    if(reasoningEncryptedBytes!==null&&state.detail.reasoning_encrypted_bytes==null)renderOverview(state.detail);
+    if(state.tab==="overview"&&reasoningEncryptedBytes!=null&&state.detail.reasoning_encrypted_bytes==null)renderOverview(state.detail);
     renderHeaders(state.detail);
   }
   setRequestBodyTextMode(requestBodyTextMode);
@@ -4780,7 +4839,7 @@ async function loadTree(path) {
     }
   }
 }
-async function goPath(path) {setRequestBodyTextMode(false,state.tab==="tree");showTab("tree");await loadTree(path);}
+async function goPath(path) {setRequestBodyTextMode(false,state.tab==="tree");showTab("tree",{loadBody:false});await loadTree(path);}
 async function jumpRequestBody(entry,target) {
   const view=requestBodyView;
   if(!view||view.id!==state.selected)return;
@@ -5004,7 +5063,7 @@ async function loadBreakdownComparison(current) {
     comparison.previous={top_fields,input_groups,json_envelope_bytes,reasoning_encrypted_bytes,encrypted_content_bytes,decoded_bytes,
       outbound_wire_bytes,usage_override_request_bytes,overflow_original_wire_bytes};
     if(state.tab==="tree")highlightAddedToolCalls();
-    renderOverview(state.detail);
+    if(state.tab==="overview")renderOverview(state.detail);
   } catch(error) {
     if(!active())return;
     breakdownComparison=null;
@@ -5511,7 +5570,8 @@ async function setInterfaceLanguage(language,{persist=true}={}) {
   if($("connect-confirm-dialog").open)renderConnectPrompt();
   if($("exit-confirm-dialog").open)renderExitRequest();
   if(state.detail) {
-    showTab(state.tab);renderOverview(state.detail);renderHeaders(state.detail);
+    showTab(state.tab,{loadBody:false});renderHeaders(state.detail);
+    if(state.tab!=="tree"&&!requestBodyView)return;
     const selected=state.selected, path=state.path, query=$("tree-query").value, searchVisible=!$("body-results").hidden||!$("body-search-loading").hidden;
     await loadTree(path);
     if(revision!==interfaceLanguageRevision)return;
@@ -5700,6 +5760,7 @@ $("request-body-modes").addEventListener("change",event=>{
   switchRequestBodyTextMode(event.target.value==="chat").catch(fail);
 });
 $("json-copy").addEventListener("click",copyRequestBody);
+$("json-export").addEventListener("click",exportRequestBody);
 function isTrendGeneration(packet) {
   const kinds=[purposeFromMetadata(packet),packet.request_purpose,packet.request_kind,packet.session_kind];
   return hasModelTokenUsage(packet)&&kinds.every(kind=>!kind||["turn","generation","subagent"].includes(kind));
