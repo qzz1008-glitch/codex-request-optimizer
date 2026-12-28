@@ -1,14 +1,17 @@
 """Reversible provider linking and explicit context configuration edits."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
 import shutil
 import sqlite3
+import threading
 import tomllib
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from .native_state import read_state, state_databases
 from .provider_defaults import native_upstream, provider_upstream
@@ -52,6 +55,23 @@ def _positive_int(value):
     return value if type(value) is int and value > 0 else None
 
 
+def _file_stamp(path):
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return info.st_mtime_ns, info.st_size, info.st_ino
+
+
+@dataclass(frozen=True)
+class _WindowSource:
+    config_stamp: tuple | None
+    options: dict
+    catalog_path: Path
+    catalog_stamp: tuple | None
+    models: dict
+
+
 def _model_context_limits(info):
     maximum = _positive_int(info.get("max_context_window"))
     window = _positive_int(info.get("context_window")) or maximum
@@ -75,6 +95,9 @@ class ConfigLink:
     def __init__(self, config: Path, state_path: Path):
         self.config = config
         self.state_path = state_path
+        self._window_lock = threading.Lock()
+        self._window_source = None
+        self._window_snapshot = ("", None)
 
     def _read(self):
         text = self.config.read_text(encoding="utf-8-sig") if self.config.exists() else ""
@@ -84,31 +107,34 @@ class ConfigLink:
         _, data = self._read()
         return self._context_settings(data)
 
-    def _context_catalog(self, data):
+    def _catalog_path(self, data):
         catalog = data.get("model_catalog_json")
-        try:
-            catalog_path = Path(catalog).expanduser() if isinstance(catalog, str) and catalog else Path("models_cache.json")
-            if not catalog_path.is_absolute():
-                catalog_path = self.config.parent / catalog_path
-            cache = json.loads(catalog_path.read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError, RuntimeError):
-            return {}
+        path = Path(catalog).expanduser() if isinstance(catalog, str) and catalog else Path("models_cache.json")
+        return path if path.is_absolute() else self.config.parent / path
+
+    @staticmethod
+    def _catalog_limits(path):
+        cache = json.loads(path.read_text(encoding="utf-8-sig"))
         entries = cache.get("models") if isinstance(cache, dict) else cache
         models = {}
         if isinstance(entries, list):
             for entry in entries:
                 if isinstance(entry, dict):
                     name = entry.get("slug") or entry.get("id")
-                    if isinstance(name, str) and name.strip():
-                        models.setdefault(name, entry)
+                    if isinstance(name, str) and name.strip() and name not in models:
+                        models[name] = _model_context_limits(entry)
         return models
 
-    def _context_settings(self, data):
+    def _context_settings(self, data, catalog=None):
+        if catalog is None:
+            try:
+                catalog = self._catalog_limits(self._catalog_path(data))
+            except (OSError, ValueError, RuntimeError):
+                catalog = {}
         model = data.get("model", "")
         percent, default, maximum = 95, None, None
         defaults = []
-        for name, entry in self._context_catalog(data).items():
-            model_percent, window, max_window, threshold = _model_context_limits(entry)
+        for name, (model_percent, window, max_window, threshold) in catalog.items():
             defaults.append({"model": name, "context_tokens": window, "compact_tokens": threshold})
             if name == model:
                 percent, default, maximum = model_percent, window, max_window
@@ -119,6 +145,47 @@ class ConfigLink:
                 "default_context_tokens": default,
                 "max_context_tokens": maximum if maximum is not None else 10_000_000,
                 "model_defaults": defaults}
+
+    def _window_inputs(self):
+        old = self._window_source
+        stamp = _file_stamp(self.config)
+        if old and stamp == old.config_stamp:
+            options, path = old.options, old.catalog_path
+        else:
+            _, data = self._read()
+            options = {key: data[key] for key in ("model", "model_context_window") if key in data}
+            path = self._catalog_path(data)
+        catalog_stamp = _file_stamp(path)
+        if old and path == old.catalog_path and catalog_stamp == old.catalog_stamp:
+            if stamp == old.config_stamp:
+                return old
+            models = old.models
+        else:
+            try:
+                models = self._catalog_limits(path) if catalog_stamp is not None else {}
+            except ValueError:
+                models = {}
+            # Codex may replace the catalog in several steps. Never carry defaults across paths.
+            if not models and old and path == old.catalog_path:
+                models = old.models
+        return _WindowSource(stamp, options, path, catalog_stamp, models)
+
+    def session_context(self):
+        """Share display limits across the sidebar and tray without caching settings for edits."""
+        with self._window_lock:
+            try:
+                source = self._window_inputs()
+            except (OSError, ValueError, RuntimeError):
+                return self._window_snapshot
+            if source is not self._window_source:
+                settings = self._context_settings(source.options, source.models)
+                limits = {key: settings[key] for key in ("model", "context_tokens", "default_context_tokens")}
+                limits["model_defaults"] = [{"model": name, "context_tokens": entry[1]}
+                                            for name, entry in source.models.items()]
+                if limits != self._window_snapshot[1]:
+                    self._window_snapshot = (uuid4().hex, limits)
+                self._window_source = source
+            return self._window_snapshot
 
     @staticmethod
     def _set_root_integer(text, data, key, value):

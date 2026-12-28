@@ -255,7 +255,8 @@ test('title retention does not invent names for new or unidentified sessions or 
  assert.equal(context.preserveSessionTitles([]).length,0);
 });
 (async()=>{
-  const saved=Object.fromEntries(['AbortSignal','Date','document','queueMicrotask','fail','api','state','sessionSummaries','sessionMetadataAt','sessionMetadataLoading','sessionMetadataFailed','sessionLabelWaiting','sessionLabelRevision','sessionMetadataRefreshQueued','renderSessions','renderStorageInfo','setFilterOptions','renderList','selectSession'].map(key=>[key,context[key]]));
+  const saved=Object.fromEntries(['AbortSignal','Date','document','queueMicrotask','fail','api','state','sessionSummaries','sessionContext','sessionContextRevision','sessionMetadataAt','sessionMetadataLoading','sessionMetadataFailed','sessionLabelWaiting','sessionLabelRevision','sessionMetadataRefreshQueued','renderSessions','renderStorageInfo','setFilterOptions','renderList','selectSession'].map(key=>[key,context[key]]));
+  const sidebarPath='/api/session-summaries?view=sidebar';
   const requests=[],renders=[],selections=[];
   let resolveSummaries;
   const summaries=new Promise(resolve=>{resolveSummaries=resolve;});
@@ -263,10 +264,10 @@ test('title retention does not invent names for new or unidentified sessions or 
     vm.runInContext(source.slice(source.indexOf('async function refreshFilters('),source.indexOf('function hasTextSelectionWithin(')),context);
     Object.assign(context,{
       AbortSignal,queueMicrotask,document:{hidden:false},fail:error=>{throw error;},
-      state:{status:{storage:{revision:1}},sessions:[],filters:{thread:''}},sessionSummaries:[],
+      state:{status:{storage:{revision:1}},sessions:[],filters:{thread:''}},sessionSummaries:[],sessionContext:{},sessionContextRevision:'',
       sessionMetadataAt:0,sessionMetadataLoading:false,sessionMetadataFailed:false,
       sessionLabelWaiting:false,sessionLabelRevision:null,sessionMetadataRefreshQueued:false,
-      api:async path=>{requests.push(path);if(path==='/api/packet-filters')return {kinds:[],statuses:[],threads:['main','image']};if(path==='/api/session-summaries')return summaries;throw Error('Unexpected API request: '+path);},
+      api:async path=>{requests.push(path);if(path==='/api/packet-filters')return {kinds:[],statuses:[],threads:['main','image']};if(path===sidebarPath)return summaries;throw Error('Unexpected API request: '+path);},
       requestKinds:{generation:'Generation',compaction:'Compaction'},statusLabel:value=>value,
       setFilterOptions(){},renderStorageInfo(){},renderList(){},
       renderSessions:()=>renders.push(JSON.parse(JSON.stringify(context.sessionGroups()))),
@@ -286,10 +287,10 @@ test('title retention does not invent names for new or unidentified sessions or 
     assert.deepEqual(selections,['thread:main'],'Startup selects the first active group');
     assert.deepEqual(renders.at(-1).map(group=>[group.thread_id,group.members.map(row=>row.thread_id)]),[['main',['main','image']],['idle',['idle']]]);
     assert.ok(renders.every(rows=>rows.every(group=>group.thread_id!=='group:other')));
-    assert.deepEqual(requests,['/api/packet-filters','/api/session-summaries']);
+    assert.deepEqual(requests,['/api/packet-filters',sidebarPath]);
     assert.equal(context.sessionMetadataLoading,false);passed++;
     const stale=session('main',{title:null,updated_at:200});
-    context.api=async path=>{assert.equal(path,'/api/session-summaries');return {state:'available',sessions:[stale,session('image',{parent_thread_id:'main',session_kind:'image_analysis'})]};};
+    context.api=async path=>{assert.equal(path,sidebarPath);return {state:'available',sessions:[stale,session('image',{parent_thread_id:'main',session_kind:'image_analysis'})]};};
     context.sessionMetadataAt=0;
     await context.refreshSessionSummaries();
     assert.equal(context.sessionSummaries[0].title,'Frontend');assert.equal(context.sessionSummaries[0].title_cached,true);
@@ -305,7 +306,7 @@ test('title retention does not invent names for new or unidentified sessions or 
     context.api=async path=>{requests.push(path);return {state:'available',sessions:[session('main',{updated_at:300})]};};
     await context.refreshSessionSummaries();
     assert.equal(context.sessionMetadataFailed,false);assert.equal(context.sessionSummaries[0].updated_at,300);
-    assert.deepEqual(requests.slice(before),['/api/session-summaries','/api/session-summaries'],'No per-thread lookups');passed++;
+    assert.deepEqual(requests.slice(before),[sidebarPath,sidebarPath],'No per-thread lookups');passed++;
 
     let now=100000, reads=0, id='remote', title=null;
     const origin={kind:'remote',address:'192.0.2.25'};
@@ -317,12 +318,12 @@ test('title retention does not invent names for new or unidentified sessions or 
       api:async path=>{
         labelRequests.push(path);
         if(path==='/api/session-labels/wait?after=0')return notice;
-        assert.equal(path,'/api/session-summaries');reads++;
+        assert.equal(path,sidebarPath);reads++;
         return {state:'available',sessions:[session(id,{title,origin,codex_exec:true})],...(title?{}:{label_revision:0})};
       }});
     await context.refreshSessionSummaries();
     assert.deepEqual(renders.at(-1).map(group=>[group.thread_id,group.title]),[['remote','remote']]);
-    assert.deepEqual(labelRequests,['/api/session-summaries','/api/session-labels/wait?after=0']);
+    assert.deepEqual(labelRequests,[sidebarPath,'/api/session-labels/wait?after=0']);
     title='Actual remote chat';resolveNotice({changed:true,pending:false});
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(reads,2,'A completed lookup refreshes the list without a poll or time advancing');
@@ -335,7 +336,7 @@ test('title retention does not invent names for new or unidentified sessions or 
     let waits=0;
     context.api=async path=>{
       if(path==='/api/session-labels/wait?after=1')return {changed:false,pending:++waits===1};
-      assert.equal(path,'/api/session-summaries');reads++;
+      assert.equal(path,sidebarPath);reads++;
       return {state:'available',sessions:[session(id,{origin})],label_revision:1};
     };
     await context.refreshSessionSummaries();
@@ -350,7 +351,7 @@ test('title retention does not invent names for new or unidentified sessions or 
     const slowSnapshot=new Promise(resolve=>{finishSnapshot=resolve;});
     context.api=async path=>{
       if(path==='/api/session-labels/wait?after=2')return lookup;
-      assert.equal(path,'/api/session-summaries');
+      assert.equal(path,sidebarPath);
       summaryCalls++;
       if(summaryCalls===1)return snapshot;
       if(summaryCalls===2)return slowSnapshot;

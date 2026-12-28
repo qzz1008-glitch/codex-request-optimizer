@@ -612,6 +612,53 @@ async function checkSessionMotion(page) {
       $('session-list').querySelector('.session-row').getAnimations().length];
   }),[1,false,0],'Reduced motion must skip exits and moves');
 }
+async function checkSessionContextCache(browser){
+  const {page,errors}=await openPage(browser);
+  await page.evaluate(async()=>{
+    const check=(ok,label)=>{if(!ok)throw Error(label);};
+    const read=api,maximum=()=>document.querySelector('#session-list .session-token').dataset.maximum;
+    const limits={model:'small',context_tokens:null,default_context_tokens:258400,
+      model_defaults:[{model:'small',context_tokens:258400},{model:'large',context_tokens:500000}]};
+    let revision='v1',model='small',payloads=0,reads=0,release;
+    sessionContext=null;sessionContextRevision='';
+    api=async(path,...args)=>{
+      if(path==='/api/context-settings'){reads++;throw Error('Extra context lookup');}
+      const result=await read(path,...args);
+      if(!path.startsWith('/api/session-summaries'))return result;
+      const query=new URL(path,location.href).searchParams;
+      check(query.get('view')==='sidebar','Request the cached windows with the session list');
+      for(const row of result.sessions)row.token_window.model=model;
+      result.context_revision=revision;
+      if(query.get('context_revision')!==revision){
+        payloads++;result.context=structuredClone(limits);
+      }
+      if(revision==='slow')await new Promise(resolve=>{release=resolve;});
+      return result;
+    };
+    const refresh=()=>refreshSessionSummaries(true);
+    await refresh();
+    check(maximum()==='258,400','Use the initial window snapshot');
+    model='large';await refresh();
+    check(maximum()==='500,000','Switch to a known model from the same snapshot');
+    model='unknown';await refresh();await refresh();
+    check(maximum()==='—'&&reads===0&&payloads===1,'Unknown models must not start periodic lookups');
+    revision='v2';limits.context_tokens=200000;await refresh();
+    check(maximum()==='200,000','A manual limit applies to every model');
+    revision='slow';
+    const pending=refresh();
+    await new Promise(resolve=>setTimeout(resolve,0));
+    setSessionContext({...limits,context_tokens:210000});
+    release();await pending;
+    check(maximum()==='210,000','An old session snapshot must not overwrite saved settings');
+    model='large';revision='v3';limits.context_tokens=null;await refresh();await refresh();
+    check(maximum()==='500,000'&&reads===0&&payloads===4,'Clearing the override restores model defaults');
+  });
+  await page.reload();
+  assert.deepEqual(await page.evaluate(()=>[sessionContextRevision,sessionTokenLimit(sessionContext,'large')]),
+    ['v3',500000],'A page reload should reuse the last window snapshot before any request');
+  assert.deepEqual(errors,[]);
+  await page.close();
+}
 async function checkSessionContextRecovery(page){
   await page.evaluate(async()=>{
     const check=(ok,label)=>{if(!ok)throw Error(label);};
@@ -1186,5 +1233,5 @@ async function run(browser){
   console.log(JSON.stringify({livePackets:'passed'}));
 }
 (async()=>{const browser=await chromium.launch({executablePath,headless:true});
-  try{await checkTrayNavigation(browser);await run(browser);}finally{await browser.close();}
+  try{await checkSessionContextCache(browser);await checkTrayNavigation(browser);await run(browser);}finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

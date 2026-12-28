@@ -464,6 +464,43 @@ class ConfigTests(unittest.TestCase):
             {"model": "unknown", "context_tokens": None, "compact_tokens": None},
         ])
 
+    def test_session_windows_reuse_the_catalog_until_its_file_changes(self):
+        self.path.write_text('model="main"\n', encoding="utf8")
+        catalog = self.root / "models_cache.json"
+        catalog.write_text('[{"slug":"main","context_window":272000}]', encoding="utf8")
+        with patch.object(self.link, "_read", wraps=self.link._read) as read, \
+                patch.object(self.link, "_catalog_limits", wraps=self.link._catalog_limits) as load:
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                snapshots = list(pool.map(lambda _: self.link.session_context(), range(40)))
+            first = snapshots[0]
+            self.assertTrue(all(item == first for item in snapshots))
+            self.assertEqual(first[1]["default_context_tokens"], 258400)
+            self.assertEqual((read.call_count, load.call_count), (1, 1))
+            self.path.write_text('model="main"\n# unrelated change\n', encoding="utf8")
+            self.assertEqual(self.link.session_context(), first)
+            catalog.write_text('{"models":', encoding="utf8")
+            self.assertEqual(self.link.session_context(), first)
+            catalog.write_text('{"models":[{"slug":"main","context_window":500000}]}', encoding="utf8")
+            fresh = self.link.session_context()
+            self.assertNotEqual(fresh[0], first[0])
+            self.assertEqual(fresh[1]["default_context_tokens"], 475000)
+            self.assertEqual((read.call_count, load.call_count), (2, 3))
+            self.path.write_text('model="', encoding="utf8")
+            self.assertEqual(self.link.session_context(), fresh)
+            with self.assertRaises(tomllib.TOMLDecodeError):
+                self.link.context_settings()
+            self.path.write_text('model="main"\nmodel_catalog_json="other.json"\n', encoding="utf8")
+            self.assertEqual(self.link.session_context()[1]["model_defaults"], [])
+            (self.root / "other.json").write_text('[{"id":"main","context_window":350000}]', encoding="utf8")
+            self.assertEqual(self.link.session_context()[1]["default_context_tokens"], 332500)
+
+    def test_session_windows_retry_a_locked_catalog_without_another_file_change(self):
+        self.path.write_text('model="main"\n', encoding="utf8")
+        (self.root / "models_cache.json").write_text('[{"slug":"main","context_window":272000}]', encoding="utf8")
+        with patch.object(self.link, "_catalog_limits", side_effect=PermissionError):
+            self.assertEqual(self.link.session_context(), ("", None))
+        self.assertEqual(self.link.session_context()[1]["default_context_tokens"], 258400)
+
     def test_context_write_failure_preserves_original(self):
         original='model="m"\n'
         self.path.write_text(original,encoding="utf8")

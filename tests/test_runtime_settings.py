@@ -11,6 +11,7 @@ from unittest.mock import patch
 from tests import test_packet_inspector as fixtures
 from tests.response_fixtures import CREATED, FAILED, SUCCESS, Response, frame
 from packet_inspector.startup import configure_startup, startup_supported
+from packet_inspector.config_link import ConfigLink
 from packet_inspector.server import MAX_STORAGE_BYTES, InspectorServer
 from packet_inspector.analyzer import encode, inspect_request
 
@@ -205,9 +206,9 @@ class RuntimeSettingsTests(unittest.TestCase):
 
     def test_tray_reuses_session_summaries_and_checks_for_changes_before_reading_again(self):
         summary = {"state": "available", "sessions": [{"thread_id": "test", "title": "Active", "in_flight": True}]}
-        context = {"model": "model", "default_context_tokens": 200000, "config_path": "private"}
+        context = {"model": "model", "default_context_tokens": 200000}
         with patch.object(self.server.session_summaries, "read", side_effect=lambda _: dict(summary)) as read, \
-                patch.object(self.server.link, "context_settings", return_value=context), \
+                patch.object(self.server.link, "session_context", return_value=("initial", context)), \
                 patch.object(self.server.session_label_updates, "revision", return_value=5) as labels:
             path = "/api/session-summaries?view=tray"
             status, result = self.api(path)
@@ -227,6 +228,42 @@ class RuntimeSettingsTests(unittest.TestCase):
                 _, latest = self.api(path + "&after=" + changed["version"])
             self.assertNotEqual(latest["version"], changed["version"])
             self.assertNotIn("context", self.api("/api/session-summaries")[1])
+
+    def test_sidebar_and_tray_share_windows_and_invalidate_without_a_packet_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config.toml"
+            config.write_text('model="small"\n', encoding="utf8")
+            (root / "models_cache.json").write_text(json.dumps({"models": [
+                {"slug": "small", "context_window": 200000}, {"slug": "large", "context_window": 400000}
+            ]}), encoding="utf8")
+            link = ConfigLink(config, root / "link.json")
+            sidebar, tray = "/api/session-summaries?view=sidebar", "/api/session-summaries?view=tray"
+            with patch.object(self.server, "link", link), \
+                    patch.object(self.server.session_summaries, "read", side_effect=lambda _: {"state": "available", "sessions": []}), \
+                    patch.object(link, "_read", wraps=link._read) as read, \
+                    patch.object(link, "_catalog_limits", wraps=link._catalog_limits) as catalog:
+                initial = self.api(sidebar)[1]
+                panel = self.api(tray)[1]
+                self.assertEqual(initial["context"], panel["context"])
+                self.assertEqual(panel["context"]["default_context_tokens"], 190000)
+                self.assertNotIn("config_path", panel["context"])
+                self.assertNotIn("compact_tokens", panel["context"]["model_defaults"][0])
+                check = sidebar + "&context_revision=" + initial["context_revision"]
+                self.assertNotIn("context", self.api(check)[1])
+                self.assertEqual((read.call_count, catalog.call_count), (1, 1))
+                config.write_text('model="large"\nmodel_context_window=300000\n', encoding="utf8")
+                changed = self.api(check)[1]
+                self.assertNotEqual(changed["context_revision"], initial["context_revision"])
+                self.assertEqual(changed["context"]["context_tokens"], 285000)
+                self.assertEqual(changed["context"]["default_context_tokens"], 380000)
+                self.assertEqual(self.api(tray + "&after=" + panel["version"])[1]["context"], changed["context"])
+                self.assertEqual((read.call_count, catalog.call_count), (2, 1))
+                status, saved = self.api("/api/context-settings", {"context_tokens": None, "compact_tokens": None})
+                self.assertEqual(status, 200)
+                cleared = self.api(sidebar + "&context_revision=" + changed["context_revision"])[1]
+                self.assertIsNone(cleared["context"]["context_tokens"])
+                self.assertEqual(cleared["context"]["default_context_tokens"], saved["default_context_tokens"])
 
     def test_trend_projection_keeps_real_usage_and_markers_without_response_payloads(self):
         now = time.time()

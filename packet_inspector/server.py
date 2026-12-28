@@ -1247,27 +1247,27 @@ class Handler(BaseHTTPRequestHandler):
             updates = self.server.session_label_updates
             # Capture the revision before reading so a fast lookup cannot race the subscription.
             revision = updates.revision()
-            tray = one("view") == "tray"
+            view = one("view")
             try:
-                if tray:
+                if view in {"sidebar", "tray"}:
+                    context_revision, context = self.server.link.session_context()
+                if view == "tray":
                     # Recheck activity deadlines in the panel without rereading history on every tick.
-                    version = f"{self.server.store.packet_revision()}.{revision}"
+                    version = f"{self.server.store.packet_revision()}.{revision}.{context_revision}"
                     if one("after") == version:
                         self._json(200, {"state": "unchanged"})
                         return
                 summary = self.server.session_summaries.read(self.server.cache_dir)
-                if tray:
-                    summary.update(version=version, budget_bytes=self.server.settings["budget_bytes"],
+                if view == "tray":
+                    summary.update(version=version, context=context, budget_bytes=self.server.settings["budget_bytes"],
                                    packet_size_protection_enabled=self.server.settings["packet_size_protection_enabled"])
-                    try:
-                        with self.server.guard:
-                            context = self.server.link.context_settings()
-                        summary["context"] = {key: context.get(key) for key in
-                                              ("model", "context_tokens", "default_context_tokens", "model_defaults")}
-                    except (OSError, ValueError):
-                        summary["context"] = None
-                elif updates.needs_wait(revision):
-                    summary["label_revision"] = revision
+                else:
+                    if view == "sidebar":
+                        summary["context_revision"] = context_revision
+                        if context_revision != one("context_revision"):
+                            summary["context"] = context
+                    if updates.needs_wait(revision):
+                        summary["label_revision"] = revision
             except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
                 summary = {"state": "unavailable", "sessions": []}
             self._json(200, summary)
