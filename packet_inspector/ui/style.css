@@ -233,6 +233,9 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
 @container (max-width:520px){
   .packet-table{font-size:11.5px}
   .packet-table th button,.column-filter{font-size:11.5px}
+  .packet-table th [data-sort=input_tokens]{padding-inline:1px}
+  .packet-table [data-sort=input_tokens] .sort-arrow{margin-left:1px}
+  .packet-table [data-sort=input_tokens]:lang(en){font-size:clamp(10px,2.85cqi,11.5px)}
   .packet-table td{height:34px;padding:4px;line-height:16px}
   .packet-table .packet-open{gap:4px}
   .packet-date{font-size:10.5px}
