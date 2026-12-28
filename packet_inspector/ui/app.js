@@ -1332,11 +1332,11 @@ function sessionMeterHint(node) {
   }
   function enter(content) {
     if(!motionEnabled()||!content.animate||!window.CSS?.registerProperty)return;
-    // One curve accelerates from 2/3 to 4/3 of the average speed across
-    // the guides and text, with no change of pace at their junction.
-    const duration=70+travel*4.5;
+    // Shorten the duration and reduce the initial slope in the same ratio
+    // to keep the starting speed. The guides and text accelerate together.
+    const duration=63+travel*4.05;
     return content.animate({"--meter-progress":[0,1]},{
-      duration,easing:"cubic-bezier(.333333,.222222,.666667,.555556)",fill:"both",id:"meter-reveal"
+      duration,easing:"cubic-bezier(.333333,.2,.666667,.533333)",fill:"both",id:"meter-reveal"
     });
   }
   return {element,left,gap:3,placed,enter,live:true};
