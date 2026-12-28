@@ -100,11 +100,14 @@ class ComparisonBatch:
         self.pairs = {}
         self.encodings = {}
 
+    def source_id(self, fingerprint):
+        return hmac.digest(self.cache._key, fingerprint, "sha256")[:16].hex()
+
     def remember(self, before, after, fingerprints=None, *, encoding=None):
         source, result = fingerprints or comparison_fingerprints(before, after)
-        source_key = hmac.digest(self.cache._key, source, "sha256")[:16].hex()
+        source_key = self.source_id(source)
         key = _pair_id(self.cache._key, (source, result))
-        result_key = hmac.digest(self.cache._key, result, "sha256")[:16].hex()
+        result_key = self.source_id(result)
         self.pairs[key] = (source_key, result_key, before, after)
         if encoding is not None:
             settings, info = encoding

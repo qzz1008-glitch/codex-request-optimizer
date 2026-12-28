@@ -46,19 +46,35 @@ async function run(){
   assert.deepEqual(errors,[]);
   const history=await page.evaluate(()=>{
     uiI18n.setLanguage('zh',{persist:false});
-    const row=m=>requestForwardingPanel(m).querySelector('.forwarding-history td');
-    const view=row({image_history_count:3,image_upload_images:[{field:'target',comparison_source:'abcdef'+'0'.repeat(26)}],image_history_readbacks:[
-      {file:'a.png',call_id:'tool1',evidence:'view_image',field:'target'},
-      {file:'a.png',call_id:'tool2',evidence:'view_image_path'},
-      {file:'b.png',call_id:'tool3',evidence:'tool_output'}]});
-    return [view.textContent,view.dataset.hint,row({image_history_count:3}).dataset.hint,
-      row({image_history_unavailable:true}).textContent,row({})===null];
+    const moved={original_bytes:551366,original_format:'PNG',bytes:82,comparison_source:'abcdef'+'0'.repeat(26),
+      path_index:0,slot:0};
+    const inline={original_bytes:16004,bytes:5210,format:'WEBP',lossless:true,comparison_source:'bbbbbb'+'1'.repeat(26)};
+    const packet={image_history_count:1,image_paths:['/images/a.png'],image_history_images:[moved],
+      image_upload_optimized:true,image_upload_images:[inline],image_history_readbacks:[
+        {file:'a.png',call_id:'tool1',evidence:'view_image'},{file:'a.png',call_id:'tool2',evidence:'view_image_path'}]};
+    const panel=requestForwardingPanel(packet), body=panel.querySelector('.forwarding-images');
+    const [total,first,second]=body.rows;
+    const legacy=requestForwardingPanel({...packet,image_history_images:undefined,image_history_count:3,image_history_bytes:500});
+    const single=requestForwardingPanel({...packet,image_upload_images:[]});
+    const failed=requestForwardingPanel({image_upload_optimized:true,image_upload_images:[inline],image_history_unavailable:true});
+    return {hints:first.lastChild.dataset.hint,total:[...total.querySelectorAll('.forwarding-value')].map(c=>c.textContent),
+      first:first.innerText,second:second.innerText,firstActions:first.querySelectorAll('button').length,
+      secondActions:second.querySelectorAll('button').length,onlyPath:single.querySelector('.forwarding-images').innerText,
+      noReads:!/(tool1|tool2|回读|同图返回|历史图片)/.test(panel.outerHTML),
+      legacy:legacy.querySelector('.forwarding-images').innerText,
+      legacyTotal:legacy.querySelector('.forwarding-images tr .forwarding-value').textContent,
+      failed:failed.querySelector('.forwarding-images tr th').dataset.hint};
   });
-  assert.equal(history[0],'转路径 3 张 · 本次回读 1 张 · 同图返回 1 张');
-  assert(history[1].includes('#ABCDEF · a.png · view_image 返回原图 · tool1'));
-  assert(history[1].includes('a.png · view_image 路径匹配 · tool2'));
-  assert(history[1].includes('b.png · 工具返回同图 · tool3'));
-  assert.deepEqual(history.slice(2),['本次未观测到新的图片回读','保存失败，保留图片',true]);
+  assert.deepEqual(history.total,['567.4 KB','5.3 KB']);
+  assert.match(history.first,/#ABCDEF.*PNG.*551\.4 KB.*转路径.*82 B/s);
+  assert(history.first.includes('>99.9%'));
+  assert.match(history.hints,/路径占位文本 · 82 B\n\/images\/a.png/);
+  assert.match(history.second,/#BBBBBB.*WebP.*无损/s);
+  assert.deepEqual([history.firstActions,history.secondActions,history.noReads],[0,1,true]);
+  assert.match(history.onlyPath,/图片转换.*转路径/s);
+  assert.match(history.legacy,/3 张.*转路径/s);
+  assert.equal(history.legacyTotal,'—');
+  assert.equal(history.failed,'保存失败，保留图片');
   await page.evaluate(()=>{
     const image={original_format:'PNG',format:'WEBP',original_width:1076,original_height:1012,
       width:622,height:585,original_bytes:551366,bytes:7254,lossless:false,palette_colors:16,comparison_id:'sample'};
@@ -450,8 +466,12 @@ async function run(){
     const image={original_bytes:603,bytes:305,comparison_id:'unchanged'};
     const files=[null,image,{},{...image,comparison_id:null,comparison_source:'b'.repeat(32)}];
     window.api=async (path,data,signal)=>new Promise(resolve=>{window.slowLookup={resolve,signal};});
-    const panel=requestForwardingPanel({id:'a'.repeat(32),thread_id:'test',image_upload_optimized:true,image_upload_images:files});
+    const panel=requestForwardingPanel({id:'a'.repeat(32),thread_id:'test',image_upload_optimized:true,image_upload_images:files,
+      image_history_count:2,image_paths:['/pictures/test.png'],image_history_images:[0,3].map(slot=>({
+        slot,original_format:'PNG',original_bytes:1024851,bytes:95,path_index:0,comparison_source:'4'.repeat(32)}))});
     reconcileContent($('headers-content'),panel);
+    const methods=Array.from(panel.querySelectorAll('.image-comparison-row'),r=>r.querySelector('button')?'WebP':r.lastChild.querySelector('.forwarding-method').textContent);
+    if(methods.join()!=='File path,WebP,File path,WebP')throw Error('Incorrect image order: '+methods);
   });
   await buttons.first().click();
   assert.equal(await previous.getAttribute('aria-label'),'Previous image');

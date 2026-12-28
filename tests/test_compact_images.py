@@ -166,6 +166,23 @@ class CompactImageTests(unittest.TestCase):
             self.assertEqual(meta["image_upload_images"], [])
         self.encoder.assert_not_called()
 
+    def test_path_rows_use_utf8_placeholder_sizes_and_preserve_duplicate_positions(self):
+        item = turn(1)
+        item["content"].append(photo(1))
+        sent, meta, _ = self.run_turn([item, checkpoint_item(), turn(2)])
+        self.assertEqual(len(meta["image_paths"]), 1)
+        rows = meta["image_history_images"]
+        self.assertEqual([p["slot"] for p in rows], [0, 1])
+        self.assertEqual([p["path_index"] for p in rows], [0, 0])
+        for i, row in enumerate(rows):
+            self.assertEqual(row["original_format"], "PNG")
+            self.assertEqual((row["original_width"], row["original_height"]), (8, 8))
+            self.assertEqual(row["original_bytes"], len(original(item)))
+            self.assertEqual(row["bytes"], len(sent[0]["content"][i+1]["text"].encode("utf-8")))
+            self.assertNotIn("comparison_id", row)
+        self.assertEqual(len(meta["image_upload_images"]), 1)
+        self.assertEqual(self.encoder.call_count, 1)
+
     def test_readback_evidence_mime_replay_retries_and_new_boundary(self):
         items = [turn(1), checkpoint_item()]
         _, meta, _ = self.run_turn(items)
@@ -452,6 +469,9 @@ class CompactImageRelayTests(unittest.TestCase):
                          [Path(p).name for p in reversed(paths)])
         self.assertEqual([r["field"] for r in packet["image_history_readbacks"]],
                          [p["field"] for p in packet["image_upload_images"][1:]])
+        self.assertEqual([p["comparison_source"] for p in reversed(packet["image_history_images"])],
+                         [p["comparison_source"] for p in packet["image_upload_images"][1:]])
+        self.assertTrue(all("comparison_id" not in p for p in packet["image_history_images"]))
         self.assertEqual(packet["image_direct_count"], 3)
         self.assertTrue(all(p["type"] == "input_image" for p in self.up.requests[-1][2]["input"][-1]["output"]))
         self.assertEqual(self.post(items + [turn(4)])[0], 200)
@@ -543,6 +563,10 @@ class CompactImageRelayTests(unittest.TestCase):
         self.assertTrue(self.up.requests[0][1])
         self.assertEqual(self.count_paths(), 10)
         self.assertLessEqual(self.up.requests[-1][0], 100_000)
+        packet = self.server.store.list(limit=1)[0]
+        self.assertEqual([p["slot"] for p in packet["image_history_images"]], list(range(10)))
+        self.assertEqual(len(packet["image_upload_images"]), 1)
+        self.assertTrue(all("comparison_id" not in p for p in packet["image_history_images"]))
         self.assertEqual(self.up.requests[-1][2]["input"][-1]["content"][1]["type"], "input_image")
         sent = self.up.requests[-1][2]["input"]
         count = len(self.up.requests)

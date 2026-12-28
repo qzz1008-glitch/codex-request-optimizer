@@ -3533,7 +3533,7 @@ function packetDetailVersion(p) {
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
     p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
     p.upstream_usage,p.reported_usage,p.response_summary?.status,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
-    p.image_paths,p.image_history_count,p.image_history_unavailable,p.image_history_readbacks,
+    p.image_paths,p.image_history_count,p.image_history_images,p.image_history_unavailable,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
 }
 function transferVersion(p) {
@@ -3800,6 +3800,7 @@ function forwardingPercent(before,after) {
   if(before===after)return "0%";
   if(!before)return "—";
   const percentage=Math.abs(after-before)*100/before;
+  if(after>0&&after<before&&percentage>=99.95)return ">99.9%";
   return percentage<0.1?"<0.1%":percentage.toFixed(1)+"%";
 }
 function forwardingSize(size,formatSize,{format="",width,height,lossless}={}) {
@@ -3819,14 +3820,15 @@ function forwardingSize(size,formatSize,{format="",width,height,lossless}={}) {
   cell.append(value);
   return cell;
 }
-function forwardingRow(label,before,after,{total=false,method="",image,button,identifier}={}) {
+function forwardingRow(label,before,after,{total=false,method="",image,button,identifier,hasPaths=false}={}) {
   const row=el("tr",image?"image-comparison-row":total?"forwarding-total":"forwarding-aggregate");
-  const key=el("th","",button?"":label);
+  const key=el("th","",image?"":label);
   key.scope="row";
-  if(button) {
+  if(image) {
     const group=el("span","image-comparison-key"),name=el("span","image-comparison-label",label);
     if(identifier)name.classList.add("image-identifier");
-    group.append(name,button);
+    group.append(name);
+    if(button)group.append(button);
     key.append(group);
   }
   const cell=el("td","forwarding-delta");
@@ -3841,7 +3843,8 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,id
     }
   }
   cell.append(change);
-  const input=forwardingSize(before,formatSize,{format:imageFileFormat(image?.original_format),
+  // A path can be tens of bytes even for a multi-megabyte original.
+  const input=forwardingSize(before,hasPaths?comparisonSizeFormatter(before,null):formatSize,{format:imageFileFormat(image?.original_format),
     width:image?.original_width,height:image?.original_height});
   const output=forwardingSize(after,formatSize,{format:method||imageFileFormat(image?.format),
     width:image?.width,height:image?.height,lossless:image?.lossless});
@@ -3873,58 +3876,53 @@ function imageComparisonIdentifier(image,index) {
   return image.mask?null:"@"+index;
 }
 function imageComparisonRows(table,packet) {
-  if(!packet.image_upload_optimized||!Array.isArray(packet.image_upload_images))return;
+  const inline=packet.image_upload_optimized&&Array.isArray(packet.image_upload_images)?packet.image_upload_images:[];
+  // Each path retains its original slot. The comparison API indexes only inline images.
+  const paths=new Map();
+  for(const image of packet.image_history_images||[])paths.set(image.slot,image);
   const rows=[],items=[],valid=value=>Number.isSafeInteger(value)&&value>0;
-  let before=0,after=0,complete=true;
-  for(const [index,image] of packet.image_upload_images.entries()) {
+  let before=0,after=0,complete=true,nextInline=0;
+  for(let slot=0;slot<inline.length+paths.size;slot++) {
+    const moved=paths.has(slot),index=moved?null:nextInline++;
+    const image=moved?paths.get(slot):inline[index];
     const sizes=[image?.original_bytes,image?.bytes].every(valid);
     if(sizes){before+=image.original_bytes;after+=image.bytes;}
     else complete=false;
     const resolution=[image?.original_width,image?.original_height,image?.width,image?.height].every(valid);
     if(!sizes&&!resolution)continue;
-    const identifier=imageComparisonIdentifier(image,index),name=identifier??t("编辑蒙版");
-    // Page through visible rows in order, retaining each original packet index for both images.
-    const item={packet,image,index,name:image.mask&&identifier?t("编辑蒙版")+" "+name:name};
-    items.push(item);
-    const button=imageCompareButton(item,items);
-    const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?image.bytes:null,{image,button,identifier});
-    row.dataset.renderKey="image:"+index;
+    const identifier=imageComparisonIdentifier(image,slot),name=identifier??t("编辑蒙版");
+    const options={image,identifier};
+    if(moved) {
+      options.method=t("转路径");
+      options.hasPaths=true;
+    } else {
+      const item={packet,image,index,name:image.mask&&identifier?t("编辑蒙版")+" "+name:name};
+      items.push(item);
+      options.button=imageCompareButton(item,items);
+    }
+    const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?image.bytes:null,options);
+    row.dataset.renderKey=moved?"path:"+slot:"image:"+index;
+    if(moved) {
+      const path=packet.image_paths?.[image.path_index];
+      const output=row.lastChild;
+      output.dataset.hint=[t("路径占位文本")+" · "+output.dataset.hint,path].filter(Boolean).join("\n");
+    }
     rows.push(row);
   }
-  if(!rows.length)return;
-  // Never present a partial sum as the total for a legacy set of images.
-  const group=el("tbody","forwarding-images");
-  group.append(forwardingRow(t("图片转换"),complete?before:null,complete?after:null),...rows);
-  table.append(group);
-}
-function imageHistoryRow(table,m) {
-  const count=m.image_history_count;
-  if(!count&&!m.image_history_unavailable)return;
-  const reads=Array.isArray(m.image_history_readbacks)?m.image_history_readbacks:[];
-  const known=new Set(),other=new Set();
-  for(const r of reads) {
-    if(r.evidence==="tool_output")other.add(r.file);
-    else if(["view_image","view_image_path"].includes(r.evidence))known.add(r.file);
+  // 1.0.2 stored only a count and a deduplicated path list. It did not record
+  // the original sizes, positions or lengths of the individual placeholders.
+  if(!paths.size&&valid(packet.image_history_count)) {
+    complete=false;
+    const label=t("{n} 张").replace("{n}",packet.image_history_count);
+    const row=forwardingRow(label,null,null,{image:{},method:t("转路径")});
+    if(Array.isArray(packet.image_paths))row.lastChild.dataset.hint=packet.image_paths.join("\n");
+    rows.unshift(row);
   }
-  for(const name of known)other.delete(name);
-  const summary=[];
-  if(count)summary.push(t("转路径 {n} 张").replace("{n}",count));
-  if(known.size)summary.push(t("本次回读 {n} 张").replace("{n}",known.size));
-  if(other.size)summary.push(t("同图返回 {n} 张").replace("{n}",other.size));
-  if(m.image_history_unavailable)summary.push(t("保存失败，保留图片"));
-  const group=el("tbody","forwarding-history"),row=el("tr"),cell=el("td","",summary.join(" · "));
-  cell.colSpan=3;
-  const hints=reads.map(r=>{
-    const image=r.field&&m.image_upload_images?.find(item=>item.field===r.field);
-    const label=image?imageComparisonIdentifier(image,0)+" · ":"";
-    const evidence=r.evidence==="view_image"?t("view_image 返回原图"):
-      r.evidence==="view_image_path"?t("view_image 路径匹配"):t("工具返回同图");
-    return label+r.file+" · "+evidence+" · "+r.call_id;
-  });
-  if(!hints.length&&count)hints.push(t("本次未观测到新的图片回读"));
-  if(hints.length)cell.dataset.hint=hints.join("\n");
-  row.append(el("th","",t("历史图片")),cell);
-  group.append(row);
+  if(!rows.length)return;
+  const group=el("tbody","forwarding-images");
+  const summary=forwardingRow(t("图片转换"),complete?before:null,complete?after:null,{hasPaths:paths.size>0});
+  if(packet.image_history_unavailable)summary.firstChild.dataset.hint=t("保存失败，保留图片");
+  group.append(summary,...rows);
   table.append(group);
 }
 function requestForwardingPanel(m) {
@@ -3948,7 +3946,6 @@ function requestForwardingPanel(m) {
   table.setAttribute("aria-label",t("转发处理"));
   totals.append(forwardingRow(t("请求大小"),original,compressed,{total:true,method:singleStage?compression:""}));
   table.append(forwardingHeader(),totals);
-  imageHistoryRow(table,m);
   imageComparisonRows(table,m);
   if(compression&&!singleStage) {
     const group=el("tbody","forwarding-transport");

@@ -127,7 +127,7 @@ class DirectImages:
             settings = history.begin(body, headers, parts, fingerprints, level, target) or {}
             # A retained attachment is sent only as text. Never re-encode it
             # or add a non-existent WebP result to the comparison cache.
-            history.apply(replacements)
+            history.apply(replacements, comparisons)
             parts = [part for part in parts if part["field"] in replacements]
         cache = comparisons.cache if comparisons is not None else self.comparisons
         for part in parts:

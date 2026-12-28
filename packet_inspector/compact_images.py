@@ -99,11 +99,19 @@ class Attachment:
     field: str
     info: dict
     uri: str
+    slot: int
     path: str = ""
     size: int = 0
+    fingerprint: bytes = b""
 
     def replacement(self):
         return {"type": "input_text", "text": f"[历史图片 {self.path}]"}
+
+    def path_details(self, path_index):
+        details = {key: self.info[key] for key in ("field", "original_format", "original_width",
+                                                   "original_height", "comparison_source") if key in self.info}
+        return {**details, "slot": self.slot, "path_index": path_index, "original_bytes": self.size,
+                "bytes": len(self.replacement()["text"].encode("utf-8"))}
 
 
 def _readbacks(items, photos):
@@ -118,7 +126,7 @@ def _readbacks(items, photos):
         return
     # Use the same source identity as the comparison viewer. Native tool
     # results may have a different MIME label for the same image.
-    by_digest = {comparison_fingerprint(photo.uri): path for path, photo in paths.items()}
+    by_digest = {photo.fingerprint or comparison_fingerprint(photo.uri): path for path, photo in paths.items()}
     for index, item in enumerate(items):
         if not isinstance(item, dict):
             continue
@@ -176,7 +184,7 @@ class CompactImages:
             return
         counts = Counter()
         aliases = {}
-        for info in parts:
+        for slot, info in enumerate(parts):
             match = re.fullmatch(r"/input/(\d+)/(content|output)/(\d+)/image_url", info["field"])
             if not match:
                 continue
@@ -197,7 +205,7 @@ class CompactImages:
                 counts[digest] += 1
                 aliases[key] = f"{digest}:{counts[digest]}"
                 key = aliases[key]
-            self.photos.append(Attachment(key, index, position, field, info, uri))
+            self.photos.append(Attachment(key, index, position, field, info, uri, slot))
         if not self.photos:
             return
         boundary = next((i for i in range(len(items) - 1, -1, -1) if isinstance(items[i], dict)
@@ -354,6 +362,7 @@ class CompactImages:
                 if not fmt:
                     with Image.open(BytesIO(data)) as source:
                         fmt = checked_format(source)
+                        photo.info.update(original_format=fmt, original_width=source.width, original_height=source.height)
                         source.verify()
                 suffix = fmt.lower().replace("jpeg", "jpg")
                 name = compact_image_name(data, suffix)
@@ -369,13 +378,17 @@ class CompactImages:
             photo.path = path
         return True
 
-    def apply(self, replacements):
+    def apply(self, replacements, comparisons=None):
         if not self.key or self.target is None:
             return
         if not self._retain(self.retained):
             return
         for photo in self.retained:
             field = photo.info["field"]
+            if comparisons is not None:
+                # Keep the same display ID as WebP, without persisting a fake comparison pair.
+                photo.fingerprint = comparison_fingerprint(photo.uri)
+                photo.info["comparison_source"] = comparisons.source_id(photo.fingerprint)
             replacements.pop(field)
             replacements[field.rsplit("/", 1)[0]] = photo.replacement()
         self.reuse_checkpoint = bool(self.retained and self.reuse_checkpoint)
@@ -431,8 +444,10 @@ class CompactImages:
         if moved:
             removed = {p.info["field"] for p in moved}
             inline = [p for p in parts if p["field"] not in removed]
+            paths = {path: i for i, path in enumerate(dict.fromkeys(p.path for p in moved))}
             result.update(image_history_count=len(moved), image_history_original_bytes=sum(p.size for p in moved),
+                          image_history_images=[p.path_details(paths[p.path]) for p in moved],
                           image_upload_images=inline, image_direct_count=len(inline),
                           image_direct_bytes=sum(p["bytes"] for p in inline),
-                          image_paths=list(dict.fromkeys(p.path for p in moved)))
+                          image_paths=list(paths))
         return result
