@@ -256,12 +256,21 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
   display:flex;flex:none;position:relative;align-items:center;gap:14px;height:52px;
   padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line);user-select:none
 }
-.brand{display:flex;align-items:center;flex:none}
+.brand{display:flex;align-items:center;flex:none;position:relative;overflow:clip}
 .brand svg{display:block;pointer-events:none}
 .app-header:not(:has(#compression-connect[aria-pressed=true])) .brand{--ui-motion:reduce}
+/* Keep the paths, gradients and mask static. Moving SVG groups forces WebView2
+   to lay out the artwork each frame. Move the HTML strips in logo units instead. */
+.logo-flow{
+  display:none;position:absolute;inset:0 auto auto 0;pointer-events:none;
+  width:256px;height:256px;transform:scale(calc(28 / 256));transform-origin:0 0;
+  clip-path:url(#header-logo-window);mask:url(#header-logo-opacity)
+}
+.logo-current,.logo-wave,.logo-wake{position:absolute;top:0;left:0;transform-origin:0 0}
+.logo-wave{width:max-content}
 .logo-wake{transform:translateX(256px)}
 .app-header:has(#compression-disconnect[aria-pressed=true]) .brand{
-  & svg{filter:grayscale(1) brightness(var(--logo-idle-brightness,.78))}
+  & > svg{filter:grayscale(1) brightness(var(--logo-idle-brightness,.78))}
   & .logo-current{opacity:0}
   & .logo-wake{transform:translateX(-224px)}
 }
@@ -273,13 +282,13 @@ body{height:100dvh;min-width:0;display:flex;flex-direction:column;overflow-x:hid
 @media (forced-colors:none){
   /* Keep the parked wave laid out. Only a change from disconnected to
      connected moves it across the mark, never startup or a status refresh. */
-  .logo-flow{display:inline;visibility:hidden}
+  .logo-flow{display:block;visibility:hidden}
   @container style(--ui-motion:full){
-    .brand svg{transition:filter .48s ease-out}
+    .brand > svg{transition:filter .48s ease-out}
     .logo-flow{visibility:visible}
     .logo-wake{transition:transform .94s cubic-bezier(.31,.16,.53,.96)}
     .logo-current{transition:opacity .6s ease-out .26s;animation:logo-current 13.7s ease-in-out -2.1s infinite}
-    .logo-wave{transform-box:fill-box;animation:logo-flow 7.6s linear -4.2s infinite,logo-drift 10.3s ease-in-out -1.3s infinite}
+    .logo-wave{animation:logo-flow 7.6s linear -4.2s infinite,logo-drift 10.3s ease-in-out -1.3s infinite}
     .logo-ripple{animation-duration:5.9s,7.9s;animation-delay:-.7s,-3.9s;animation-direction:normal,reverse}
   }
 }

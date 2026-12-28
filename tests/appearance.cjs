@@ -188,6 +188,7 @@ async function checkLogoMotion(page){
     const lights=el.getAnimations({subtree:true}),svg=el.querySelector('svg');
     const fixedColors=[...el.querySelectorAll('stop')].every(stop=>!stop.getAnimations().length);
     const continuous=lights.every(a=>a.effect.getTiming().iterations===Infinity&&a.playState==='running');
+    const staticArtwork=lights.length===5&&lights.every(a=>a.effect.target instanceof HTMLElement);
     el.click();
     await refreshStatus();
     const stable=lights.every(a=>el.getAnimations({subtree:true}).includes(a));
@@ -195,7 +196,7 @@ async function checkLogoMotion(page){
     const strips=waves.map(wave=>{
       const loop=wave.getAnimations().find(a=>a.animationName==='logo-flow');
       const {duration,delay,easing}=loop.effect.getTiming();
-      const [sequence,copy]=wave.children,span=sequence.getBBox().width;
+      const [sequence,copy]=wave.querySelector('svg').children,span=sequence.getBBox().width;
       const tile=sequence.querySelector('rect'),width=tile.width.baseVal.value;
       const tiles=[...sequence.children].map(node=>({
         inverse:node.getCTM().inverse().multiply(sequence.getCTM()),strength:+getComputedStyle(node).opacity
@@ -234,10 +235,10 @@ async function checkLogoMotion(page){
     const screen=svg.getScreenCTM();
     const points=coords=>coords.map(([x,y])=>new DOMPoint(x,y).matrixTransform(screen));
     const parts=points([[45,124],[68,100],[76,212],[72,40],[95,124],[116,80],[143,128],
-      [181,81],[185,173],[198,136],[212,112],[231,121]]);
+      [181,86],[185,173],[198,136],[212,112],[231,121]]);
     const gaps=points([[20,72],[40,180],[184,32],[205,207]]);
-    const original=svg.style.pointerEvents;
-    svg.style.pointerEvents='visiblePainted';
+    const original=flow.style.pointerEvents;
+    flow.style.pointerEvents='auto';
     const inside=point=>flow.contains(document.elementFromPoint(point.x,point.y));
     let clipped=true,alwaysLit=true;
     const lit=new Set();
@@ -247,7 +248,7 @@ async function checkLogoMotion(page){
       clipped&&=!gaps.some(inside);
       const light=parts.map(()=>0);
       for(const strip of strips){
-        const {wave,opacity,span,steps}=strip,ctm=wave.getScreenCTM();
+        const {wave,opacity,span,steps}=strip,ctm=wave.querySelector('svg').getScreenCTM();
         const x=new DOMPoint(0,128).matrixTransform(screen.inverse().multiply(ctm)).x;
         // Unwrap the travel by one sequence at the loop boundary.
         if(t)steps.push(x-strip.lastX+(x<strip.lastX-span/2?span:0));
@@ -261,13 +262,14 @@ async function checkLogoMotion(page){
       visible.forEach(point=>lit.add(point));
       alwaysLit&&=visible.length>0;
     }
-    svg.style.pointerEvents=original;
-    return {continuous,stable,fixedColors,speeds:strips.map(s=>s.speed),clipped,alwaysLit,
+    flow.style.pointerEvents=original;
+    return {continuous,stable,fixedColors,staticArtwork,speeds:strips.map(s=>s.speed),clipped,alwaysLit,
       varied:strips.every(({steps})=>Math.min(...steps)>0&&Math.max(...steps)>1.5*Math.min(...steps)),
       seamless:strips.every(s=>s.seamless&&s.easing==='linear'),allPartsLit:parts.every(p=>lit.has(p))};
   });
   assert.ok(motion.continuous&&motion.stable,'Clicks and polling leave the current running');
   assert.ok(motion.fixedColors,'The underlying logo colors stay fixed');
+  assert.ok(motion.staticArtwork,'Move the layers without animating SVG geometry');
   assert.ok(motion.speeds.length===2&&motion.speeds[1]>motion.speeds[0],'The crest overtakes the wider swell');
   assert.ok(motion.varied,'Both layers vary their pace without stopping or reversing');
   assert.ok(motion.seamless&&motion.alwaysLit,'The light loops without a hard edge or an empty interval');
@@ -1097,7 +1099,7 @@ async function run(){
     await Promise.all([page.goto('http://appearance.test/'),tray.goto('http://appearance.test/tray.html')]);
     assert.equal(await scheme(page),'light','Existing installs remain light even on a dark OS');
     assert.equal(await page.locator('.app-header :is(#ui-refresh,#desktop-build,.brand-wordmark)').count(),0);
-    assert.equal(await page.locator('.brand svg').isVisible(),true,'Logo renders even on a host serving only the original UI files');
+    assert.equal(await page.locator('.brand > svg').isVisible(),true,'Logo renders even on a host serving only the original UI files');
     assert.equal(await page.locator('.brand img').count(),0);
     assert.deepEqual(await page.locator('#view-toggle button').evaluateAll(buttons=>buttons.map(button=>
       [button.textContent.trim(),button.dataset.hint,button.getAttribute('aria-label')])),

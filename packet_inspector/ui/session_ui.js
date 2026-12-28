@@ -130,9 +130,7 @@ function sessionTokenRing() {
   const arc=track.cloneNode();
   arc.setAttribute("pathLength","100");
   arc.setAttribute("transform","rotate(-90 6 6)");
-  const light=arc.cloneNode();
-  light.classList.add("session-ring-light");
-  ring.append(track,arc,light);
+  ring.append(track,arc);
   return ring;
 }
 const sessionNumber=new Intl.NumberFormat("zh-CN");
@@ -140,6 +138,11 @@ function sessionUsageBar(kind,value,limit,estimated=false) {
   const tokens=kind==="token",bar=document.createElement("span");
   bar.className="session-meter session-"+kind;
   if(tokens)bar.append(sessionTokenRing());
+  const clip=document.createElement("span"),light=document.createElement("span");
+  clip.className=tokens?"session-ring-light":"session-size-fill";
+  light.className="session-light";
+  clip.append(light);
+  bar.append(clip);
   const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
   // Round like compact() before grouping the digits, including at half steps.
   const format=n=>sessionNumber.format(tokens?n:(n/1000).toFixed(1));
@@ -154,27 +157,44 @@ function sessionUsageBar(kind,value,limit,estimated=false) {
 }
 // Catch the moving edge on growth, then hand back to the next ambient sweep.
 function animateSessionMeter(event) {
-  const meter=event.target;
-  if(event.propertyName!=="--session-fill"||!meter.matches(".session-row[data-active] .session-meters > .session-meter"))return;
-  const animations=meter.getAnimations();
-  const sweep=animations.find(a=>a.animationName==="session-sweep");
-  const fill=animations.find(a=>a.transitionProperty===event.propertyName);
+  const node=event.target,ring=event.propertyName==="stroke-dasharray";
+  if(!ring&&event.propertyName!=="transform")return;
+  if(!node.matches(ring?".session-token circle+circle":".session-size-fill"))return;
+  const meter=node.closest(".session-meter");
+  if(!meter.closest(".session-row[data-active]"))return;
+  const light=meter.querySelector(".session-light"),animations=light.getAnimations();
+  const sweep=animations.find(a=>a.animationName===(ring?"session-spin":"session-sweep"));
+  const fill=node.getAnimations().find(a=>a.transitionProperty===event.propertyName);
   if(!sweep||!fill)return;
-  const style=getComputedStyle(meter),phase=style.getPropertyValue("--session-sweep");
-  animations.find(a=>a.id==="session-advance")?.cancel();
-  if(Number(meter.style.getPropertyValue("--session-fill"))<=Number(style.getPropertyValue("--session-fill")))return;
-  // The transition delay gives the light time to reach the old tip. Follow
-  // the interpolated tip for the full transition, then leave over the same delay.
-  const {duration,delay}=fill.effect.getTiming();
+  // Keep the ring's ambient rotate and its brief catch-up transform on separate
+  // properties. Competing transforms force WebView2 to rebuild layers each frame.
+  const paint=getComputedStyle(light);
+  const start=ring&&paint.rotate!=="none"?"rotate("+paint.rotate+")":paint.transform;
+  const interrupted=animations.find(a=>a.id==="session-advance");
+  if(interrupted){
+    interrupted.cancel();
+    sweep.currentTime=0;
+  }
+  // Read the actual start, including an interrupted transition and both round caps.
+  const style=getComputedStyle(node),target=Number(style.getPropertyValue("--session-fill"));
+  // Chromium can serialize an interpolated SVG length as either 6px or calc(6px).
+  const length=value=>parseFloat(value.replace(/^calc\(/,""));
+  const previous=ring?(length(style.strokeDasharray)-2*length(style.strokeDashoffset))*Number(style.opacity)
+    :new DOMMatrix(style.transform).a*100;
+  if(!(target>previous))return;
+  // The bar light rides the scaled fill. The ring travels through the same
+  // angles as the stroke, with the exact same clock and easing.
+  const {duration,delay,easing}=fill.effect.getTiming();
   const total=duration+2*delay;
-  const advance=meter.animate([
-    {"--session-sweep":phase,easing:"ease-out"},
-    {"--session-sweep":"var(--session-tip)",offset:delay/total},
-    {"--session-sweep":"var(--session-tip)",offset:1-delay/total,easing:"ease-in"},
-    {"--session-sweep":1}
+  const tip=value=>ring?"rotate("+value*3.6+"deg)":"translateX(50%)";
+  const advance=light.animate([
+    {transform:start,easing:"ease-out"},
+    {transform:tip(previous),offset:delay/total,easing},
+    {transform:tip(target),offset:1-delay/total,easing:"ease-in"},
+    {transform:ring?tip(Math.min(100,target+14)):"translateX(100%)"}
   ],{id:"session-advance",duration:total});
   advance.startTime=fill.startTime;
-  sweep.startTime=fill.startTime+total-sweep.effect.getTiming().duration;
+  sweep.startTime=fill.startTime+total;
 }
 function sessionMeterSuffix(value,unit) {
   return unit&&value!=="—"?" "+unit:"";

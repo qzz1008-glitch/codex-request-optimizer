@@ -66,13 +66,13 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     assert.deepEqual(await rows.evaluateAll(nodes=>nodes.map(n=>[n.dataset.session,n.dataset.active])),
       [['a','request'],['b','tool'],['c','recent']]);
     const first=rows.first(),ring=first.locator('.session-token'),bar=first.locator('.session-size');
-    assert.equal(await ring.locator('circle').count(),3);
+    assert.equal(await ring.locator('circle').count(),2);
     assert.equal(await ring.evaluate(n=>n.style.getPropertyValue('--session-fill')),'25');
     assert.equal(await bar.evaluate(n=>n.style.getPropertyValue('--session-fill')),'40');
     assert.equal((await ring.boundingBox()).width,10);
     assert.equal((await bar.boundingBox()).width,42);
-    assert.deepEqual(await first.locator('.session-meter').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).animationName)),
-      ['session-sweep','session-sweep']);
+    assert.deepEqual(await first.locator('.session-meter .session-light').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).animationName)),
+      ['session-spin','session-sweep']);
     assert.equal(await rows.nth(1).locator('.session-size.over-limit').count(),1);
     assert.ok(await first.locator('.tray-session-name').evaluate(n=>n.scrollWidth>n.clientWidth));
     assert.ok(await first.evaluate(n=>n.scrollWidth===n.clientWidth&&n.querySelector('b')===null));

@@ -826,7 +826,7 @@ async function checkSessionMeters(page){
     check(ring.width===singleRing.width&&ring.x===singleRing.x&&ring.right<rect.left,'Keep ring on the left');
     check(rect.width===42,'Keep the packet size bar at 42px');
     check(rect.height===4&&Math.abs(ring.y+ring.height/2-rect.y-rect.height/2)<1,'Center size bar with token ring');
-    check(Math.abs(parseFloat(getComputedStyle(bar,'::before').width)-rect.width*.8)<1,'Size bar follows budget');
+    check(Math.abs(bar.querySelector('.session-size-fill').getBoundingClientRect().width-rect.width*.8)<1,'Size bar follows budget');
     // Preparation and compression can span multiple refreshes before a measurement arrives.
     sessionSummaries[0].latest_packet={id:'next',created:Date.now()/1000};
     for(const [wireBytes,shown,ratio] of [[null,'80',.8],[undefined,'80',.8],[72917,'72.9',.72917],
@@ -835,12 +835,12 @@ async function checkSessionMeters(page){
       sessionSummaries[0].latest_packet.wire_bytes=wireBytes;
       renderSessions();
       check(meter('regular','size')===bar,'Update the existing meter in place');
-      check(!bar.getAnimations().length&&!meter('regular','meters').getAnimations().length,'Respect reduced motion');
-      check(getComputedStyle(bar,'::before').backgroundImage==='none'&&
+      check(!meter('regular','meters').getAnimations({subtree:true}).length,'Respect reduced motion');
+      check(getComputedStyle(bar.querySelector('.session-light')).display==='none'&&
         getComputedStyle(meter('regular','token').querySelector('.session-ring-light')).display==='none',
         'Reduced motion must not leave a stationary highlight');
       check(hint('missing').includes('— / 100 kB'),'Never borrow a measurement from another session');
-      const width=parseFloat(getComputedStyle(bar,'::before').width);
+      const width=bar.querySelector('.session-size-fill').getBoundingClientRect().width;
       check(hint('regular').includes(shown+' kB / 100 kB')&&Math.abs(width-rect.width*ratio)<.1,
         'Rendered fill must match the latest request size in the tooltip: '+shown);
     }
@@ -879,7 +879,7 @@ async function checkSessionMeters(page){
         text.selectNodeContents(label);
         const caption=text.getBoundingClientRect();
         const color=meter.matches('.session-token')?getComputedStyle(meter.querySelector('circle+circle')).stroke
-          :getComputedStyle(meter,'::before').backgroundColor;
+          :getComputedStyle(meter.querySelector('.session-size-fill')).backgroundColor;
         const point=distance=>path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
         const start=point(0),end=point(path.getTotalLength());
         const anchorX=meter.matches('.session-token')?source.left+source.width/2:source.left+5;
@@ -1000,12 +1000,20 @@ async function checkSessionMeterMotion(page){
     const check=(ok,message)=>{if(!ok)throw Error(message);};
     const row=sessionSummaries[0],meters=$('session-list').querySelector('[data-session="thread:regular"] .session-meters');
     const ring=meters.querySelector('.session-token'),bar=meters.querySelector('.session-size');
-    const fill=el=>parseFloat(getComputedStyle(el).getPropertyValue('--session-fill'));
-    const width=()=>parseFloat(getComputedStyle(bar,'::before').width);
-    const sweep=el=>el.getAnimations().find(a=>a.animationName==='session-sweep');
-    const advance=el=>el.getAnimations().find(a=>a.id==='session-advance');
+    const barFill=bar.querySelector('.session-size-fill');
+    const width=()=>barFill.getBoundingClientRect().width;
+    const fill=el=>{
+      if(el===bar)return Math.round(new DOMMatrix(getComputedStyle(barFill).transform).a*10000)/100;
+      const style=getComputedStyle(arc);
+      const length=value=>Number(value.match(/-?[\d.]+/)[0]);
+      return Math.round(100*(length(style.strokeDasharray)-2*length(style.strokeDashoffset))*style.opacity)/100;
+    };
+    const band=el=>el.querySelector('.session-light');
+    const sweep=el=>band(el).getAnimations().find(a=>a.animationName===(el===bar?'session-sweep':'session-spin'));
+    const advance=el=>band(el).getAnimations().find(a=>a.id==='session-advance');
+    const matrix=el=>new DOMMatrix(getComputedStyle(band(el)).transform);
     const light=ring.querySelector('.session-ring-light'),arc=ring.querySelector('circle+circle');
-    const transition=el=>el.getAnimations().find(a=>a.transitionProperty==='--session-fill');
+    const transition=el=>(el===bar?barFill:arc).getAnimations().find(a=>a.transitionProperty===(el===bar?'transform':'stroke-dasharray'));
     const transitionsStarted=async()=>{
       await Promise.all([transition(ring).ready,transition(bar).ready]);
       await new Promise(requestAnimationFrame);
@@ -1019,6 +1027,11 @@ async function checkSessionMeterMotion(page){
     renderSessions();
     const ringSweep=sweep(ring),barSweep=sweep(bar);
     check(ringSweep&&barSweep&&fill(ring)===12.5&&Math.abs(fill(bar)-8.05)<.01,'Keep active meters lit during a long request');
+    for(const activity of [ringSweep,barSweep]){
+      const frames=activity.effect.getKeyframes();
+      check(frames.every(frame=>(frame.transform||frame.rotate)&&!(frame.transform||frame.rotate).includes('var(')&&!('--session-sweep' in frame)),
+        'Ambient sweeps move a fixed gradient without animating the meter value');
+    }
     const midTransition=(el,min,max)=>{
       const animation=transition(el);
       check(animation,'Expected a smooth fill change on '+el.className);
@@ -1026,7 +1039,8 @@ async function checkSessionMeterMotion(page){
       const {duration,delay}=animation.effect.getTiming();
       animation.currentTime=delay+duration*.25;
       check(fill(el)>min&&fill(el)<max,'Fill must interpolate between the previous and new readings');
-      if(el===bar)check(Math.abs(width()-42*fill(bar)/100)<.1,'Rendered width tracks the animation');
+      if(el===bar)check(barFill.offsetWidth===bar.offsetWidth&&Math.abs(width()-42*fill(bar)/100)<.1,
+        'Rendered width tracks the animation without changing layout width');
       return animation;
     };
     update(650000,740000);
@@ -1035,16 +1049,19 @@ async function checkSessionMeterMotion(page){
       'Growth and light must share the same start');
     const rising=[midTransition(ring,12.5,65),midTransition(bar,8.05,74)];
     const lights=[advance(ring),advance(bar)];
-    const ringAngle=()=>Number(getComputedStyle(light).maskImage.match(/from ([-\d.]+)deg/)?.[1]);
+    const ringAngle=()=>{
+      const paint=getComputedStyle(band(ring));
+      const {a,b}=matrix(ring).rotate(parseFloat(paint.rotate)||0);
+      return (Math.atan2(b,a)*180/Math.PI+360)%360;
+    };
     for(const fraction of [.25,.5,.75]){
       rising.forEach((motion,i)=>{
         const {duration,delay}=motion.effect.getTiming();
         motion.currentTime=lights[i].currentTime=delay+duration*fraction;
       });
-      const paint=getComputedStyle(bar,'::before'),scale=parseFloat(paint.backgroundSize)/100;
-      const peak=scale/2+(1-scale)*parseFloat(paint.backgroundPositionX)/100;
+      const peak=.5+matrix(bar).e/barFill.offsetWidth;
       check(Math.abs(peak-1)<.001,'The bar highlight stays at the moving right edge');
-      check(Math.abs(ringAngle()+50.4-90-fill(ring)*3.6)<.01,'The ring highlight stays at the growing arc tip');
+      check(Math.abs(ringAngle()-fill(ring)*3.6)<.03,'The ring highlight stays at the growing arc tip: '+ringAngle()+' vs '+fill(ring)*3.6);
     }
     row.latest_packet={id:'preparing',created:Date.now()/1000,wire_bytes:null};
     renderSessions();
@@ -1054,13 +1071,12 @@ async function checkSessionMeterMotion(page){
     check(fill(ring)===65&&fill(bar)===74,'Both fills reach the higher readings');
     const sweepAt=phase=>{
       for(const activity of [ringSweep,barSweep])activity.currentTime=activity.effect.getTiming().duration*phase;
-      const paint=getComputedStyle(bar,'::before'),glow=getComputedStyle(light);
+      const paint=getComputedStyle(band(bar)),glow=getComputedStyle(light);
       check(getComputedStyle(meters).filter==='none'&&paint.backgroundImage.includes('linear-gradient'),
         'Highlight the filled bar without pulsing the whole row');
-      check(glow.display!=='none'&&glow.strokeDasharray===getComputedStyle(arc).strokeDasharray&&
-        glow.strokeDashoffset===getComputedStyle(arc).strokeDashoffset,'Highlight stays on the filled arc');
-      const scale=parseFloat(paint.backgroundSize)/100;
-      return {x:(1-scale)*parseFloat(paint.backgroundPositionX),angle:ringAngle()};
+      check(glow.display!=='none'&&glow.maskImage.includes('65%')&&glow.maskImage.includes('radial-gradient')&&
+        glow.maskComposite.startsWith('intersect')&&fill(ring)===65,'Highlight stays on the filled arc');
+      return {x:matrix(bar).e,angle:ringAngle()};
     };
     const early=sweepAt(.25),late=sweepAt(.75);
     check(early.x<late.x&&early.angle<late.angle,'Sweep left to right on the bar and clockwise on the ring');
