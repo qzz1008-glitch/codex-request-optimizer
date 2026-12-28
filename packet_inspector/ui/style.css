@@ -1845,14 +1845,17 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#updates-versions,.updates-status){
   flex:none;min-inline-size:0;margin:0;overflow:hidden;text-align:start;text-overflow:ellipsis;white-space:nowrap
 }
-#settings-dialog #updates-versions{
-  display:block;max-inline-size:min(12em,100%);padding:0;background:transparent;
-  font-size:var(--settings-value-size);line-height:var(--settings-label-line-height);font-variant-numeric:tabular-nums
+#settings-dialog :is(#updates-versions,#updates-notes-open),
+#updates-notes-navigation .update-version-label,
+#updates-notes-content h3{font-variant-numeric:tabular-nums;letter-spacing:.025em}
+#settings-dialog :is(#updates-versions,#updates-notes-open){
+  background:transparent;font-size:var(--settings-label-size);font-weight:600;line-height:var(--settings-label-line-height)
 }
+#settings-dialog #updates-versions{display:block;max-inline-size:min(12em,100%);padding:0}
 #settings-dialog .updates-status{max-inline-size:clamp(9.75em,100% - 8.5em,28em)}
 #settings-dialog #updates-settings .settings-caption{display:flex;align-items:center;gap:4px}
-#settings-dialog #updates-message:has(>#updates-notes-open:not([hidden])),
-#settings-dialog #updates-settings:has(.settings-icon-button:is([aria-busy=true],[data-stop])) #updates-message{
+/* Preserve the release label's measured width through download and cancellation. */
+#settings-dialog #updates-settings:has(#updates-check[aria-busy=true],#updates-install:not([hidden])) #updates-message{
   display:inline-flex;align-items:center;flex:none;max-inline-size:none;overflow:visible;text-overflow:clip
 }
 #settings-dialog #updates-settings:has(#updates-install:is([aria-busy=true],[data-stop])) #updates-message{
@@ -1880,10 +1883,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog #updates-install[data-stop]:enabled:active svg{transform:scale(.87)}
 #settings-dialog .settings-icon-button svg{inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #settings-dialog .settings-icon-button[aria-busy=true] svg{display:none}
-#settings-dialog #updates-notes-open{
-  flex:none;padding:0 2px;border:0;background:transparent;white-space:nowrap;
-  font-size:var(--settings-value-size);font-weight:550;font-variant-numeric:tabular-nums
-}
+#settings-dialog #updates-notes-open{flex:none;padding:0 2px;border:0;white-space:nowrap}
 #settings-dialog #updates-notes-open:lang(en){margin-inline-start:3px}
 #settings-dialog :is(#updates-versions,#updates-notes-open):enabled:hover,
 #updates-notes-archive:hover{text-decoration:underline;text-underline-offset:3px}
@@ -1911,15 +1911,19 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   border-inline-end:1px solid var(--line);padding-inline-end:10px;scroll-target-group:auto
 }
 #updates-notes-navigation a{
-  display:flex;align-items:center;gap:6px;flex:none;min-block-size:32px;padding:4px 8px;border-radius:6px;
-  color:var(--ink);font-variant-numeric:tabular-nums;text-decoration:none;overflow-wrap:anywhere
+  position:relative;display:flex;align-items:center;gap:6px;flex:none;min-block-size:32px;
+  padding-block:4px;padding-inline:10px 8px;border-radius:6px;
+  color:var(--ink);font-weight:600;text-decoration:none;overflow-wrap:anywhere
 }
 #updates-notes-navigation .update-new-badge{
   flex:none;margin-inline-start:auto;padding-inline:5px;border-radius:5px;font-size:10px;line-height:16px;
   font-weight:600;color:var(--accent);background:color-mix(in srgb,var(--accent) 11%,transparent)
 }
 #updates-notes-navigation a:hover{background:var(--bg)}
-#updates-notes-navigation a[aria-current=location]{background:var(--soft);color:var(--accent);font-weight:600}
+#updates-notes-navigation a[aria-current=location]{background:var(--soft);color:var(--accent)}
+#updates-notes-navigation a[aria-current=location]::before{
+  content:"";position:absolute;inset-inline-start:0;block-size:16px;border-inline-start:3px solid currentColor;border-radius:3px
+}
 #updates-notes-navigation a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 #updates-notes-content{min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:2px 6px 2px 2px;line-height:1.6;overflow-wrap:anywhere}
 #updates-notes-content:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px}
@@ -1927,6 +1931,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #updates-notes-content .update-release-notes:first-child{border:0;padding-block-start:0}
 #updates-notes-content .update-release-notes:last-child{margin-block-end:0}
 #updates-notes-content :is(h3,p,ul,table){margin-block:0 8px}
+#updates-notes-content h3{font-size:calc(16rem / 14);line-height:1.5}
 #updates-notes-content h4{margin-block:14px 6px;font-size:1em}
 #updates-notes-content :is(th,td){padding:4px 8px;text-align:end;font-variant-numeric:tabular-nums}
 #updates-notes-content :is(th,td):first-child{text-align:start}
