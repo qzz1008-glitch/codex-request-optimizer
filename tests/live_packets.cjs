@@ -477,6 +477,59 @@ async function checkPacketFollowing(page) {
       selected(latest,'Delayed selection must land on the newest request');
       if(body.parentElement.hasAttribute('data-pinned-packet'))throw Error('The outline must return to the selected row once ready');
     }finally{api=read;}
+
+    const list=$('packet-list'),panel=$('tab-headers');
+    const checkReading=(id,top)=>{
+      selected(id,'Interacting with request details must keep the current selection');
+      if(body.firstElementChild.dataset.packetId!==data.rows[0].id)throw Error('Paused following must still fetch arrivals');
+      if(body.parentElement.hasAttribute('data-pinned-packet')||body.getAnimations().some(a=>a.id==='packet-scroll'))
+        throw Error('Reading details must not slide or pin the newest request');
+      if(Math.abs(body.querySelector('tr.selected').getBoundingClientRect().top-top)>1)throw Error('The selected row moved during reading');
+    };
+    const origin=body.firstElementChild.getBoundingClientRect().top;
+    $('request-tab-overview').click();
+    data.rows[0].status=429;
+    add();add();await live();
+    checkReading(latest,origin);
+    if(state.detail.status!==429||state.tab!=='overview')throw Error('Keep the open tab and refresh the selected request');
+    add();await live();
+    checkReading(latest,origin);
+    $('request-tab-headers').click();
+    for(const event of [new WheelEvent('wheel',{deltaY:80}),new KeyboardEvent('keydown',{key:'PageDown'}),new InputEvent('input')]){
+      list.scrollTop=0;
+      const first=await pickFirst();
+      panel.dispatchEvent(event);
+      add();await live();
+      checkReading(first,origin);
+    }
+    list.scrollTop=0;
+    const current=await pickFirst();
+    data.rows[0].status=503;
+    add();
+    api=async(path,...args)=>{
+      if(path==='/api/packets/'+data.rows[0].id){
+        await Promise.resolve();
+        if(!body.parentElement.dataset.pinnedPacket)throw Error('Expected an in-flight automatic selection');
+        panel.dispatchEvent(new PointerEvent('pointerdown'));
+      }
+      return read(path,...args);
+    };
+    try{await live();}finally{api=read;}
+    checkReading(current,origin);
+    if(state.detail.status!==503)throw Error('An interrupted automatic selection must not lose a status change');
+    list.scrollTop=0;
+    await pickFirst();
+    panel.dispatchEvent(new WheelEvent('wheel'));
+    await pickFirst();
+    panel.dispatchEvent(new PointerEvent('pointerover'));
+    panel.dispatchEvent(new Event('scroll'));
+    add();await live();
+    selected(data.rows[0].id,'Reselecting the latest row resumes following, unaffected by hover or rendered content scrolling');
+    panel.dispatchEvent(new WheelEvent('wheel'));
+    await selectSession('thread:s1');
+    await selectSession('thread:s24');
+    add();await live();
+    selected(data.rows[0].id,'Reading a request must not disable following across sessions');
   });
 }
 async function checkSessionMotion(page) {
@@ -1194,6 +1247,8 @@ async function run(browser){
   await checkSessionContextRecovery(page);
   await checkTypePicker(page);
   await checkRequestColumns(page);
+  // The size breakdown above was expanded in the detail pane. Resume live following.
+  await page.locator('#packet-rows tr.selected .packet-open').click();
   await checkPacketProgress(page);
   await page.evaluate(()=>{const p=data.rows.find(p=>p.thread_id==='s24');p.status=429;p.state='error';data.publish();});
   await page.waitForFunction(()=>state.detail.status===429&&state.packets[0].status===429);

@@ -1495,6 +1495,7 @@ function revealSessionRow(value) {
 }
 async function selectSession(value,targetId=null,{reveal=false}={}) {
   if(value===state.filters.thread&&!targetId&&!reveal)return;
+  packetFollowPaused=false;
   cancelTokenRead();tokenWindow=null;
   state.filters.thread=value;
   state.listController?.abort();state.listRequest++;
@@ -1948,12 +1949,28 @@ function renderList() {
   }
 }
 const packetPageSize=100;
+let packetFollowPaused=false;
+function pausePacketFollow(event) {
+  if(!state.selected||packetFollowPaused)return;
+  if(event.type==="keydown"&&["Shift","Control","Alt","Meta"].includes(event.key))return;
+  packetFollowPaused=true;
+  // A new row may already be sliding in while the reader still sees the old detail.
+  const body=$("packet-rows"),pinned=body.parentElement.dataset.pinnedPacket;
+  if(!pinned||pinned===state.selected)return;
+  clearPacketPin();
+  const slide=body.getAnimations?.().find(animation=>animation.id==="packet-scroll");
+  if(slide) {
+    const top=body.getBoundingClientRect().top;
+    slide.cancel();
+    $("packet-list").scrollTop+=body.getBoundingClientRect().top-top;
+  }
+}
 function followsLatestPackets() {
   return !state.older||(!state.canLoadPrevious&&$("packet-list").scrollTop<1);
 }
 function shouldFollowNewPacket(next) {
   const latest=state.packets[0];
-  if(!latest||!next||state.canLoadPrevious||state.selected!==latest.id||next.id===latest.id)return false;
+  if(packetFollowPaused||!latest||!next||state.canLoadPrevious||state.selected!==latest.id||next.id===latest.id)return false;
   if(state.filters.kind||state.filters.status||state.sort!=="created"||state.direction!=="desc")return false;
   // Use the same tie-break as the list. Losing the first row to retention isn't an arrival.
   return next.created>latest.created||next.created===latest.created&&next.id.localeCompare(latest.id)>0;
@@ -1997,7 +2014,7 @@ function preparePacketScroll(list,packets,live) {
   }
   if(first?.dataset.packetId===packets[0].id)return;
   // Capture the running slide before cancelling it, so bursts continue from the visible position.
-  const reading=list.scrollTop>=1,top=first?.getBoundingClientRect().top;
+  const reading=packetFollowPaused||list.scrollTop>=1,top=first?.getBoundingClientRect().top;
   active?.cancel();
   if(!reading&&(document.hidden||!motionEnabled()||!body.animate))return;
   return ()=>{
@@ -2080,10 +2097,16 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     if(state.manualPacketRequest===state.detailRequest)return;
     if((!state.selected||follow)&&state.packets.length) {
       const id=targetId||state.packets[0].id;
-      const selection=selectPacket(id,false,{expectedListRequest:requestId,reveal:!!targetId});
+      const selection=selectPacket(id,false,{expectedListRequest:requestId,reveal:!!targetId,follow});
       if(follow&&list.scrollTop<1)pinLatestPacket(id,slide,selection);
       await selection;
-    } else if (state.selected) { const p=state.packets.find(p=>p.id===state.selected); if(p) {const ver=packetDetailVersion(p);if(ver!==state.detailVersion) await selectPacket(state.selected,true);} else await selectPacket(state.selected,true); }
+      // If reading interrupted the switch, this same batch may have completed the old request.
+      if(!follow||!packetFollowPaused||requestId!==state.listRequest||state.manualPacketRequest===state.detailRequest)return;
+    }
+    if(state.selected) {
+      const current=state.packets.find(p=>p.id===state.selected);
+      if(!current||packetDetailVersion(current)!==state.detailVersion)await selectPacket(state.selected,true);
+    }
   } catch(e) {if(e.name!=="AbortError")throw e;}
   finally {
     if(state.listController===controller) {
@@ -3444,13 +3467,14 @@ function transferVersion(p) {
   return [p.request_stage,p.overflow_round,p.overflow_budget_bytes,p.overflow_input_items,
     p.overflow_covered_items,p.overflow_current_wire_bytes,p.relay_wire_bytes];
 }
-async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=false}={}) {
+async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=false,follow=false}={}) {
   const requestId=++state.detailRequest;
+  const superseded=()=>requestId!==state.detailRequest||(follow&&packetFollowPaused);
   if(!refresh&&expectedListRequest===null){clearPacketPin();state.manualPacketRequest=requestId;}
   let m;
   try {m=await api("/api/packets/"+id);}
   catch(error) {
-    if(requestId!==state.detailRequest)return;
+    if(superseded())return;
     if(error.status!==404||!refresh||state.selected!==id)throw error;
     cancelTokenRead();tokenWindow=null;
     state.selected=null;state.detail=null;state.detailVersion="";state.text=null;
@@ -3460,7 +3484,8 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
   } finally {
     if(state.manualPacketRequest===requestId)state.manualPacketRequest=null;
   }
-  if(requestId!==state.detailRequest || (refresh && state.selected!==id) || (expectedListRequest!==null && expectedListRequest!==state.listRequest)) return;
+  if(superseded() || (refresh && state.selected!==id) || (expectedListRequest!==null && expectedListRequest!==state.listRequest)) return;
+  if(!refresh)packetFollowPaused=false;
   const changed=state.selected!==id, previousDetail=state.detail, detailsChanged=!!m.details_evicted!==!!previousDetail?.details_evicted;
   state.selected=id;state.detail=m;state.detailVersion=packetDetailVersion(m);
   if(changed||detailsChanged)breakdownComparison=null;
@@ -5639,6 +5664,10 @@ async function linkAction(which) {
 $("session-search").addEventListener("input",renderSessions);
 $("packet-list").addEventListener("scroll",loadMorePackets,{passive:true});
 const requestInfoTabs=$("request-info-tabs");
+// Listen for reader actions, not focus or scroll events caused by rendering a response.
+const requestDetailPane=requestInfoTabs.closest(".detail");
+for(const type of ["pointerdown","click","wheel","keydown","input"])
+  requestDetailPane.addEventListener(type,pausePacketFollow,{capture:true,passive:true});
 for(const button of requestInfoTabs.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>showTab(button.dataset.tab));
 requestInfoTabs.addEventListener("keydown",event=>{
   const tabs=Array.from(requestInfoTabs.querySelectorAll("[data-tab]:not([hidden])")),index=tabs.indexOf(event.target);
