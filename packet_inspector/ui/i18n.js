@@ -756,7 +756,6 @@ const uiI18n = (() => {
     "可在设置中开启请求大小保护":"Enable request size protection in Settings",
     "可在设置中开启请求保护":"Enable request protection in Settings",
     "可在设置中开启自动重试":"Enable automatic retries in Settings",
-    "输入后自动定位；支持关键词或 / 开头的 JSON 路径":"Navigate as you type by keyword or a JSON path starting with /",
     "压缩方式":"Compression method",
     "请求压缩":"Request compression",
     "zstd · {level} 级":"zstd · Level {level}",
