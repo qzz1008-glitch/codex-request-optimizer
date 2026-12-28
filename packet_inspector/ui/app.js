@@ -761,6 +761,9 @@ function selectedSessionGroup(groups=sessionGroups()) {
   const id=value===OTHER_SESSION_GROUP?value:value==="unknown"?"":value.slice(7);
   return groups.find(group=>group.thread_id===id||group.members.some(row=>row.thread_id===id));
 }
+function sessionMembership(group) {
+  return JSON.stringify(group?.members.map(row=>row.thread_id).sort());
+}
 function purposeFromMetadata(meta) {
   if(meta.image_isolation_worker===true)return "image_analysis";
   const kinds=[meta.request_purpose,meta.request_kind,meta.session_kind];
@@ -1003,8 +1006,7 @@ async function refreshSessionSummaries(fromLabels=false) {
     return;
   }
   state.sessionRevision=revision;
-  const membership=()=>JSON.stringify(selectedSessionGroup()?.members.map(row=>row.thread_id).sort());
-  const previousMembers=membership();
+  const previousMembers=sessionMembership(selectedSessionGroup());
   sessionMetadataLoading=true;
   const previousContext=sessionContext;
   let detail,previousSession;
@@ -1044,7 +1046,7 @@ async function refreshSessionSummaries(fromLabels=false) {
     else if(selection!==state.filters.thread)await selectSession(selection);
     else {
       renderSessions();
-      if(state.filters.thread&&previousMembers!==membership())state.listRevision=null;
+      if(state.filters.thread&&previousMembers!==sessionMembership(selectedSessionGroup()))state.listRevision=null;
     }
     renderList();
     if(detail&&detail===state.detail) {
@@ -1977,6 +1979,12 @@ function renderList() {
     visibleTokenRows.delete(id);listTokenCells.delete(id);
   }
   reconcileContent(root,rows);
+  // The list already contains the final timing. Stop the selected clock in
+  // this same paint, even while selection or a full detail read is pending.
+  if(state.detail&&$("request-duration-value")?.dataset.runningRequest===state.detail.id) {
+    const finished=finishedRequestSummary(state.detail);
+    if(finished)renderHeaders(state.detail,finished);
+  }
   for(const row of added) {
     listTokenCells.set(row.dataset.packetId,row.querySelector(".packet-tokens"));
     listTokenObserver.observe(row);
@@ -2069,7 +2077,8 @@ function preparePacketScroll(list,packets,live) {
 async function loadPackets({page="first",background=false,targetId=null}={}) {
   if(workspaceView!=="records")return;
   // The middle pane must always belong to a selected session, including at startup.
-  if(!state.filters.thread||!selectedSessionGroup())return;
+  const group=selectedSessionGroup();
+  if(!group)return;
   const append=page!=="first",previous=page==="previous";
   if((append || background) && state.listController)return;
   state.listController?.abort();
@@ -2086,10 +2095,8 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
   const q=new URLSearchParams({limit:String(packetPageSize),sort:state.sort,direction:state.direction});
   if(state.filters.kind)q.set("kind",state.filters.kind);
   if(state.filters.status)q.set("status",state.filters.status);
-  if(state.filters.thread) {
-    const group=selectedSessionGroup();q.set("thread_group",group?.thread_id||state.filters.thread);
-    for(const row of group?.members||[])q.append("thread",row.thread_id);
-  }
+  q.set("thread_group",group.thread_id||state.filters.thread);
+  for(const row of group.members)q.append("thread",row.thread_id);
   if(append&&state.packets.length)q.set("after",state.packets.at(previous?0:-1).id);
   const read=(query,backward=false)=>state.sort==="input_tokens"?tokenSortedPackets(query,revision,controller.signal,backward):
     orderedPacketPage(query,controller.signal,backward);
@@ -2106,6 +2113,11 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     const values=await read(q,previous);
     controller.signal.throwIfAborted();
     if(requestId!==state.listRequest)return;
+    // A concurrent sidebar update can add or regroup a child session. Let
+    // loadMorePackets re-read the new membership instead of marking it fresh.
+    if(background&&!append&&sessionMembership(group)!==sessionMembership(selectedSessionGroup())) {
+      state.listRevision=null;loaded=true;return;
+    }
     const live=background&&!append&&!targetId;
     const follow=live&&shouldFollowNewPacket(values[0]);
     const playScroll=preparePacketScroll(list,values,live);
@@ -3625,6 +3637,11 @@ function liveRequestStart(m) {
   if(m.duration_ms!=null||!["captured","streaming"].includes(m.state))return null;
   const start=m.live_timing?.started_at_ms??m.created*1000;
   return Number.isFinite(start)&&start>0?start:null;
+}
+function finishedRequestSummary(m) {
+  if(liveRequestStart(m)===null)return null;
+  const row=state.packets?.find(packet=>packet.id===m.id);
+  return row&&!["captured","streaming"].includes(row.state)?row:null;
 }
 const liveDurationPhases={preparing:"prepare",compressing:"compress",compacting:"compact",sending:"send",sent:"wait"};
 function requestDurationParts(m,total=m.duration_ms) {
@@ -5682,7 +5699,10 @@ function renderImagePaths(paths,{remote=false,packetId}={}) {
   }
   return images;
 }
-function renderHeaders(m) {
+function renderHeaders(m,finished=finishedRequestSummary(m)) {
+  // A delayed detail snapshot must not restart a completed clock. Keep this
+  // overlay local to the view so detail-only fields still refresh normally.
+  if(finished)m={...m,...finished,live_timing:null};
   const root=document.createDocumentFragment();
   root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
   reconcileContent($("headers-content"),root);renderProtectionPanelState();
@@ -7033,6 +7053,11 @@ async function poll(urgent=false) {
       return;
     }
     const revision=state.status.storage.revision;
+    // A live timer should not include the time needed to resolve unrelated
+    // session titles and filters. The normal revision check below covers changes
+    // to the selection while these reads are in flight.
+    if(workspaceView==="records"&&state.detail&&liveRequestStart(state.detail)!==null&&
+       followsLatestPackets()&&state.listRevision!==revision)void loadPackets({background:true}).catch(fail);
     const filters=state.filterRevision!==revision?refreshFilters():null;
     if(workspaceView==="trends")void tokenTrendView.refresh().catch(fail);
     await Promise.all([filters,refreshSessionSummaries()]);

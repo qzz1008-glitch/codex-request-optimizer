@@ -219,7 +219,8 @@ async function checkPacketProgress(page) {
   assert.doesNotMatch(await details.textContent(),/未发送/);
   assert.equal(new Set([purple,preparing,await color()]).size,3);
   assert.equal(await height(),baseline);
-  await refresh({...p,state:'streaming',status:200,headers_ms:13000});
+  await refresh({...p,state:'streaming',status:200,headers_ms:13000,
+    live_timing:{started_at_ms:Date.now()-22000,stage_started_ms:13000}});
   assert.equal(await activePhase(),'receive');
   assert.equal(await durationBar.evaluate(bar=>Array.from(bar.children).some(segment=>
     getComputedStyle(segment).transitionDuration!=='0s'&&/flex-grow|all/.test(getComputedStyle(segment).transitionProperty)
@@ -244,11 +245,44 @@ async function checkPacketProgress(page) {
   assert.equal(await activePhase(),'receive');
   assert.equal(await page.evaluate(()=>requestClockTimer!==null),true);
   assert.equal(await details.locator('.token-subset').count(),0);
-  await refresh({...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
+  const completed={...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
     transport_compression_ms:1000,overflow_compaction_ms:8000,
     send_started_ms:10000,sent_ms:11000,headers_ms:13000,duration_ms:20000,
     usage_override_applied:true,reported_usage:{input_tokens:500000},upstream_usage:{input_tokens:9456,
-      input_tokens_details:{cached_tokens:7092},output_tokens:460,output_tokens_details:{reasoning_tokens:125}}});
+      input_tokens_details:{cached_tokens:7092},output_tokens:460,output_tokens_details:{reasoning_tokens:125}}};
+  delete completed.live_timing;
+  // Keep both sidebar metadata and the full detail read in flight. Neither
+  // should hold up the terminal state already available from the packet list.
+  await page.evaluate(packet=>{
+    const read=api;
+    api=async(path,...rest)=>{
+      if(path==='/api/packets/'+packet.id)await new Promise(resolve=>{data.releaseDetail=resolve;});
+      return read(path,...rest);
+    };
+    data.restoreReads=()=>{api=read;data.releaseDetail?.();data.release?.();};
+    data.rows[data.rows.findIndex(p=>p.id===packet.id)]=packet;
+    data.hold=true;delete data.release;data.publish();
+  },completed);
+  try {
+    await page.waitForFunction(()=>!!data.releaseDetail&&!!data.release,null,{timeout:5000});
+    const stopped=await page.evaluate(()=>{
+      const snapshot=()=>({
+        green:!!document.querySelector('#packet-rows .selected.request-complete'),
+        elapsed:$('request-duration-value').textContent,running:!!document.querySelector('.request-duration-bar .running'),
+        timer:requestClockTimer!==null
+      });
+      const first=snapshot();
+      renderHeaders(state.detail);
+      showTab('overview');showTab('headers');
+      refreshRequestClocks();
+      return [first,snapshot()];
+    });
+    for(const snapshot of stopped)assert.deepEqual(snapshot,{green:true,elapsed:'20.0 秒',running:false,timer:false});
+  } finally {
+    await page.evaluate(()=>data.restoreReads());
+  }
+  await page.waitForFunction(()=>data.wake&&state.detail?.state==='complete'&&!state.listController);
+  assert.equal(await elapsed.textContent(),'20.0 秒');
   assert.deepEqual(await details.locator('.request-token-value').allTextContents(),['9,456','460']);
   const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
   for(const [kind,parts] of [
