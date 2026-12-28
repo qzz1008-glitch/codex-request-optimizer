@@ -240,11 +240,14 @@ async function run(){
    assert.equal(await button.locator('svg').getAttribute('aria-hidden'),'true');
   }
   assert(await checkButton.locator('svg').evaluate(icon=>icon.getBBox().width>0),'The refresh icon renders');
-  const [budgetFont,versionFont,hintFont,statusFont]=await page.evaluate(()=>['budget-label','updates-versions','startup-hint','updates-message'].map(id=>{
-   const {fontFamily,fontSize,fontWeight,lineHeight}=getComputedStyle(document.getElementById(id));
+  const [keyFont,versionFont,latestFont,hintFont,statusFont]=await page.evaluate(()=>[
+   '#updates-settings .settings-key','#updates-versions','#updates-notes-open','#startup-hint','#updates-message'
+  ].map(selector=>{
+   const {fontFamily,fontSize,fontWeight,lineHeight}=getComputedStyle(document.querySelector(selector));
    return {fontFamily,fontSize,fontWeight,lineHeight};
   }));
-  assert.deepEqual(versionFont,budgetFont,'The version uses the size limit label typography');
+  assert.deepEqual(versionFont,keyFont,'The installed version matches the software version caption');
+  assert.deepEqual(latestFont,versionFont,'Both version links use the same typography');
   assert.deepEqual(statusFont,hintFont,'The update status uses the settings hint typography');
   const before=await geometry(page,['updates-check',...updateLayout]);
   const [button,repository]=before;
@@ -495,6 +498,10 @@ async function run(){
   const badge=language==='zh'?'新':'New';
   assert.deepEqual(await versionLabels.allTextContents(),merged);
   assert.deepEqual(await badges.allTextContents(),[badge,badge]);
+  assert(await versionLabels.evaluateAll(labels=>labels.every(label=>{
+   const style=getComputedStyle(label);
+   return Number(style.fontWeight)>=600&&style.fontVariantNumeric.includes('tabular-nums');
+  })),'Selected and unselected versions use semibold tabular numbers');
   assert.equal(await firstVersion.getAttribute('aria-current'),'location');
   const navBox=await navigation.boundingBox(),contentBox=await scroller.boundingBox();
   assert(navBox.x+navBox.width<contentBox.x,'The version links are left of the release notes');
