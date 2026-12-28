@@ -447,7 +447,9 @@ async function run(){
   await page.context().setOffline(true);
   await installedLink.press('Enter');
   assert(await notesDialog.getByText(language==='zh'?'已安装版本':'Installed version').isVisible());
-  assert.deepEqual(await notesDialog.locator('nav a').allTextContents(),['v1.0.0','v0.9.9','v0.9.8','v0.9.7','v0.9.6']);
+  const bundled=['v1.0.0','v0.9.9','v0.9.8','v0.9.7','v0.9.6'];
+  assert.deepEqual(await notesDialog.locator('nav a').allTextContents(),bundled);
+  assert.equal(await notesDialog.locator('.update-new-badge').count(),0);
   assert.equal((await notesDialog.boundingBox()).height,600);
   assert(await archive.isVisible());
   if(language==='zh'){
@@ -476,18 +478,23 @@ async function run(){
   const notesLabel=language==='zh'?'更新内容':'Release notes';
   assert.equal(await notesLink.textContent(),'1.1.0');
   assert.equal(await notesDialog.isVisible(),false);
+  await controls.evaluate(node=>Promise.all(node.getAnimations({subtree:true}).filter(a=>a.id==='update-version').map(a=>a.finished.catch(()=>{}))));
   await notesLink.press('Enter');
   await notesDialog.waitFor({state:'visible'});
   assert.equal(await page.getByRole('dialog',{name:notesLabel,exact:true}).count(),1);
-  assert.deepEqual(await notesDialog.locator('section h3').allTextContents(),['v1.1.0','v1.0.5']);
-  assert.equal(await notesDialog.locator('strong').textContent(),language==='zh'?'优化':'Improved');
+  const merged=['v1.1.0','v1.0.5',...bundled];
+  assert.deepEqual(await notesDialog.locator('section h3').allTextContents(),merged);
+  assert.equal(await notesDialog.locator('section').first().locator('strong').textContent(),language==='zh'?'优化':'Improved');
   assert.equal(await notesDialog.locator('img').count(),0,'External Markdown is rendered as text');
   assert((await notesDialog.textContent()).includes(language==='zh'?'此版本未提供当前语言的更新内容':'Earlier version notes'));
   const closeNotes=notesDialog.getByRole('button',{name:language==='zh'?'关闭':'Close',exact:true});
   const navigation=notesDialog.getByRole('navigation',{name:language==='zh'?'版本导航':'Version navigation'});
-  const firstVersion=navigation.getByRole('link',{name:'v1.1.0'}),earlierVersion=navigation.getByRole('link',{name:'v1.0.5'});
+  const firstVersion=navigation.getByRole('link',{name:'v1.1.0'}),earlierVersion=navigation.getByRole('link',{name:'v0.9.6'});
   const scroller=notesDialog.getByRole('region',{name:language==='zh'?'版本说明':'Version notes'});
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(),['v1.1.0','v1.0.5']);
+  const versionLabels=navigation.locator('.update-version-label'),badges=navigation.locator('.update-new-badge');
+  const badge=language==='zh'?'新':'New';
+  assert.deepEqual(await versionLabels.allTextContents(),merged);
+  assert.deepEqual(await badges.allTextContents(),[badge,badge]);
   assert.equal(await firstVersion.getAttribute('aria-current'),'location');
   const navBox=await navigation.boundingBox(),contentBox=await scroller.boundingBox();
   assert(navBox.x+navBox.width<contentBox.x,'The version links are left of the release notes');
@@ -504,7 +511,7 @@ async function run(){
   await earlierVersion.press('Enter');
   assert.equal(await earlierVersion.getAttribute('aria-current'),'location');
   assert.equal(await page.evaluate(()=>location.hash),hash);
-  const target=notesDialog.getByRole('region',{name:'v1.0.5'});
+  const target=notesDialog.getByRole('region',{name:'v0.9.6'});
   await page.waitForFunction(()=>Math.abs($('updates-notes-content').scrollTop-
    ($('updates-notes-content').scrollHeight-$('updates-notes-content').clientHeight))<=1);
   await page.waitForFunction(id=>document.activeElement.id===id,await target.getAttribute('id'));
@@ -530,7 +537,7 @@ async function run(){
    assert(await scroller.evaluate(node=>node.scrollHeight>node.clientHeight));
    await scroller.press('End');
    await page.waitForFunction(()=>document.getElementById('updates-notes-content').scrollTop>0);
-   await page.waitForFunction(()=>document.querySelector('#updates-notes-navigation [aria-current]').textContent==='v1.0.5');
+   await page.waitForFunction(()=>document.querySelector('#updates-notes-navigation [aria-current]').textContent==='v0.9.6');
    const box=await notesDialog.boundingBox();
    assert(box.x>=0&&box.x+box.width<=360&&box.y>=0&&box.y+box.height<=520);
    await page.keyboard.press('Escape');
@@ -545,23 +552,57 @@ async function run(){
    assert.equal(await installButton.isDisabled(),false);
    assert.equal(await page.evaluate(()=>updateRequests.filter(action=>action==='check').length),1,'reopening reads cached status without another release check');cases++;
   }
+  await page.evaluate(()=>{updateStatus={state:'checking',current_version:'1.0.0'};renderUpdates({animate:false});});
+  await installedLink.click();
+  const selectedVersion=navigation.locator('[aria-current]');
+  assert.deepEqual(await versionLabels.allTextContents(),bundled);
+  await page.evaluate(async()=>{
+   cachedUpdate={state:'available',current_version:'1.0.0',latest_version:'1.0.3',release_notes:
+    [2,3,0,1,2].map(n=>({version:'1.0.'+n,zh:'来自 GitHub 的版本说明',en:'Release notes from GitHub'}))};
+   await loadUpdates();
+  });
+  const newVersions=['v1.0.3','v1.0.2','v1.0.1'];
+  for(const entry of ['background','latest','installed']){
+   if(entry!=='background')await (entry==='latest'?notesLink:installedLink).click();
+   assert.deepEqual(await versionLabels.allTextContents(),[...newVersions,...bundled]);
+   assert.deepEqual(await navigation.locator('a:has(.update-new-badge) .update-version-label').allTextContents(),newVersions);
+   assert.deepEqual(await badges.allTextContents(),[badge,badge,badge]);
+   assert.deepEqual(await notesDialog.locator('section h3').allTextContents(),[...newVersions,...bundled]);
+   assert(await notesDialog.getByText(language==='zh'?'已安装版本':'Installed version').isVisible());
+   const selected=entry==='latest'?'1.0.3':'1.0.0';
+   assert.equal(await selectedVersion.getAttribute('data-version'),selected);
+   const selectedBox=await notesDialog.getByRole('region',{name:'v'+selected,exact:true}).boundingBox();
+   assert(Math.abs(selectedBox.y-(await scroller.boundingBox()).y-2)<=1);
+   await page.keyboard.press('Escape');cases++;
+  }
   await page.evaluate(async()=>{
    closeSettings();updateStatus=null;updateRequests.length=0;
-   cachedUpdate={state:'available',current_version:'0.9.0',latest_version:'0.10.0'};
+   cachedUpdate={state:'available',current_version:'1.0.0',latest_version:'1.0.10'};
    await openSettings();
   });
   assert(await feedback.isVisible(),'a background release result is visible on opening settings');
-  assert.equal(await notesLink.textContent(),'0.10.0');
+  assert.equal(await notesLink.textContent(),'1.0.10');
   assert.deepEqual(await page.evaluate(()=>updateRequests),['status']);
   assert(await installButton.isVisible());cases++;
   await notesLink.click();
   assert((await notesDialog.textContent()).includes(language==='zh'?'暂无更新内容，可重新检查更新':'Check for updates again to load release notes'));
-  assert.equal(await notesDialog.getByRole('navigation').count(),0);
+  assert.deepEqual(await versionLabels.allTextContents(),['v1.0.10',...bundled]);
+  assert.deepEqual(await badges.allTextContents(),[badge]);
   await page.keyboard.press('Escape');
   assert.deepEqual(await page.evaluate(()=>updateRequests),['status'],'The dialog reads the cached release notes');
+  await page.evaluate(()=>{
+   receiveUpdateStatus({...cachedUpdate,release_notes_complete:false,release_notes:[
+    {version:'1.0.3',zh:'部分记录',en:'Partial history'},{version:'1.0.10',zh:'最新记录',en:'Latest entry'},
+   ]});
+  });
+  await installedLink.click();
+  assert.deepEqual(await versionLabels.allTextContents(),['v1.0.10','v1.0.3',...bundled]);
+  assert.deepEqual(await badges.allTextContents(),[badge,badge]);
+  assert((await notesDialog.locator('section').first().textContent()).includes(language==='zh'?'部分版本的更新内容暂不可用':'Release notes for some versions are temporarily unavailable'));
+  await page.keyboard.press('Escape');cases++;
   await page.evaluate(()=>{updateStatus={...cachedUpdate,state:'checking',periodic_check:true};renderUpdates();});
   assert(await notesLink.isVisible(),'Background checks keep the cached latest version clickable');
-  assert.equal(await notesLink.textContent(),'0.10.0');
+  assert.equal(await notesLink.textContent(),'1.0.10');
   await page.evaluate(()=>{updateStatus.latest_version=updateStatus.current_version;renderUpdates();});
   assert.equal(await notesLink.isVisible(),false,'A background check never links the installed version');
   await page.evaluate(()=>{updateStatus={...cachedUpdate};renderUpdates();});
@@ -571,7 +612,7 @@ async function run(){
    try {await loadUpdates();await performUpdate('check');}
    finally {window.api=request;}
   });
-  assert((await feedback.textContent()).includes('0.10.0'),'failed checks leave the previously displayed version');
+  assert((await feedback.textContent()).includes('1.0.10'),'failed checks leave the previously displayed version');
   assert(await checkButton.isEnabled());
   await noPopup(page);cases++;
   await checkButton.click();

@@ -986,6 +986,7 @@ const uiI18n = (() => {
     "此版本未提供当前语言的更新内容":"Release notes for this version are unavailable in the selected language",
     "暂无更新内容，可重新检查更新":"Check for updates again to load release notes",
     "部分版本的更新内容暂不可用":"Release notes for some versions are temporarily unavailable",
+    "新":"New",
     "最新版本：":"Latest version:",
     "查看 {version} 的更新内容":"View release notes for {version}",
     "可检查 GitHub 上的最新版本。":"Check GitHub for the latest release.",

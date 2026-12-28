@@ -3215,7 +3215,15 @@ function receiveUpdateStatus(result) {
     clearUpdateConfirmation();
     updateStoppedTimer=setTimeout(()=>{updateStoppedTimer=null;renderUpdates();},1400);
   }
+  const previous=updateStatus;
   updateStatus=result;
+  if($("updates-notes-dialog")?.open){
+    const notesKey=u=>JSON.stringify([u?.current_version,u?.latest_version,u?.release_notes,u?.release_notes_complete]);
+    if(notesKey(previous)!==notesKey(result)){
+      const active=$("updates-notes-navigation").querySelector("[aria-current]");
+      renderUpdateNotes(active?.dataset.version||result.current_version);
+    }
+  }
   if(!manualUpdateCheck||result.state==="checking")return;
   // A failed check can return the last successful result from the on-disk cache.
   if(result.state!=="current"||!result.current_version||result.manually_confirmed_version!==result.current_version||
@@ -3242,22 +3250,23 @@ function acknowledgeUpdateDot() {
   // Do not block opening settings or replace a newer check with this response.
   void api("/api/updates",{action:"acknowledge",repository:u.repository,version:u.latest_version}).catch(()=>{});
 }
-function wireUpdateNotesNavigation(navigation, content, dialog) {
+function wireUpdateNotesNavigation(navigation, content, dialog, initialIndex, offset) {
   const links=[...navigation.children],releases=[...content.querySelectorAll(".update-release-notes")];
   const nativeTracking=CSS.supports("scroll-target-group: auto");
   let lastPosition=0,navigationRequest=0;
+  const position=release=>content.scrollTop+release.getBoundingClientRect().top-content.getBoundingClientRect().top-2;
   const select=link=>{
     if(!link||link.hasAttribute("aria-current"))return;
     navigation.querySelector("[aria-current]")?.removeAttribute("aria-current");
     link.setAttribute("aria-current","location");
+    link.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant",container:"nearest"});
   };
   for(const [index,link] of links.entries()){
     link.addEventListener("click",async event=>{
       event.preventDefault();
       const release=releases[index];
       const request=++navigationRequest,invoker=document.activeElement;
-      const top=content.scrollTop+release.getBoundingClientRect().top-content.getBoundingClientRect().top-2;
-      const destination=Math.max(0,Math.min(top,content.scrollHeight-content.clientHeight));
+      const destination=Math.max(0,Math.min(position(release),content.scrollHeight-content.clientHeight));
       lastPosition=destination;
       select(link);
       const scroll=content.scrollTo({top:destination,behavior:motionEnabled()?"smooth":"instant"});
@@ -3280,7 +3289,10 @@ function wireUpdateNotesNavigation(navigation, content, dialog) {
     const top=content.getBoundingClientRect().top+3;
     select(current||links[releases.findLastIndex(release=>release.getBoundingClientRect().top<=top)]);
   };
-  select(links[0]);
+  if(!links.length)return;
+  content.scrollTop=position(releases[initialIndex])+offset;
+  lastPosition=content.scrollTop;
+  select(links[initialIndex]);
 }
 // Support the formatting used by our bilingual release notes without inserting remote HTML.
 function releaseNoteBlock(paragraph) {
@@ -3317,11 +3329,34 @@ function releaseNoteBlock(paragraph) {
   return block;
 }
 function openUpdateNotes(triggerId="updates-notes-open") {
-  const trigger=$(triggerId),dialog=$("updates-notes-dialog"),content=$("updates-notes-content");
-  if(trigger.hidden||trigger.disabled||dialog.open)return;
-  const installed=triggerId==="updates-versions";
-  const notes=installed?JSON.parse($("recent-release-notes").textContent):updateStatus?.release_notes||[];
+  const trigger=$(triggerId);
+  if(trigger.hidden||trigger.disabled||$("updates-notes-dialog").open)return;
+  renderUpdateNotes(trigger.textContent);
+}
+function mergedUpdateNotes() {
+  const bundled=JSON.parse($("recent-release-notes").textContent);
+  const current=updateStatus?.current_version||state.status?.version||bundled[0]?.version;
+  const latest=updateStatus?.latest_version;
+  const compare=new Intl.Collator("en",{numeric:true}).compare;
+  const versions=new Map(bundled.map(note=>[note.version,note]));
+  if(current&&latest&&compare(latest,current)>0){
+    for(const note of updateStatus.release_notes||[]){
+      if(compare(note.version,current)>0&&compare(note.version,latest)<=0)
+        versions.set(note.version,{...note,newer:true});
+    }
+    // Older update caches can identify the latest release without its notes.
+    if(!versions.has(latest))versions.set(latest,{version:latest,newer:true,missing:true});
+  }
+  return [...versions.values()].sort((a,b)=>compare(b.version,a.version));
+}
+function renderUpdateNotes(version) {
+  const dialog=$("updates-notes-dialog"),content=$("updates-notes-content");
   const navigation=$("updates-notes-navigation");
+  const notes=mergedUpdateNotes();
+  const initialIndex=notes.findIndex(note=>note.version===version);
+  // A background check can prepend releases while someone is reading the history.
+  const active=dialog.open&&initialIndex>=0&&navigation.querySelector("[aria-current]");
+  const offset=active?content.getBoundingClientRect().top+2-$(active.hash.slice(1)).getBoundingClientRect().top:0;
   navigation.replaceChildren();
   navigation.hidden=!notes.length;
   content.replaceChildren();
@@ -3333,21 +3368,24 @@ function openUpdateNotes(triggerId="updates-notes-open") {
     heading.id=`${release.id}-heading`;
     release.setAttribute("aria-labelledby",heading.id);
     release.append(heading);
-    const link=el("a","",heading.textContent);
+    const link=el("a");
+    link.dataset.version=entry.version;
+    link.append(el("span","update-version-label",heading.textContent));
+    if(entry.newer)link.append(el("span","update-new-badge",t("新")));
     link.href="#"+release.id;
     navigation.append(link);
+    if(index===0&&entry.newer&&updateStatus.release_notes_complete===false)
+      release.append(el("p","muted",t("部分版本的更新内容暂不可用")));
     const body=entry[uiI18n.language];
     if(body){
       for(const paragraph of body.split(/\n[ \t]*\n+/))release.append(releaseNoteBlock(paragraph));
-    }else release.append(el("p","muted",t("此版本未提供当前语言的更新内容")));
+    }else release.append(el("p","muted",t(entry.missing?"暂无更新内容，可重新检查更新":"此版本未提供当前语言的更新内容")));
     content.append(release);
   }
-  if(!notes.length)content.append(el("p","muted",t(installed?"暂时无法加载更新内容，请前往 GitHub 查看":"暂无更新内容，可重新检查更新")));
-  else if(!installed&&updateStatus.release_notes_complete===false)content.append(el("p","muted",t("部分版本的更新内容暂不可用")));
-  wireUpdateNotesNavigation(navigation,content,dialog);
-  dialog.showModal();
+  if(!notes.length)content.append(el("p","muted",t("暂时无法加载更新内容，请前往 GitHub 查看")));
+  if(!dialog.open)dialog.showModal();
   navigation.scrollTo(0,0);
-  content.scrollTop=0;
+  wireUpdateNotesNavigation(navigation,content,dialog,Math.max(0,initialIndex),offset);
 }
 let updatePollTimer=null,updatePollDelay=0;
 function syncUpdatePolling() {
