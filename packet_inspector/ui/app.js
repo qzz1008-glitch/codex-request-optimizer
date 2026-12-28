@@ -1351,7 +1351,7 @@ function sessionMeterHint(node) {
     if(!motionEnabled()||!content.animate||!window.CSS?.registerProperty)return;
     // Keep the initial speed independent of the full reveal duration.
     // Keep some acceleration even for unusually short labels.
-    const duration=600;
+    const duration=400;
     const startRatio=Math.min(.9,duration/(105+travel*6.75));
     const easing=`cubic-bezier(${1/3},${startRatio/3},${2/3},${(1+startRatio)/3})`;
     return content.animate({"--meter-progress":[0,1]},{duration,easing,fill:"both",id:"meter-reveal"});
