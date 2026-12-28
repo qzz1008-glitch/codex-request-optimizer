@@ -1,9 +1,9 @@
-"""Keep image encoding stable within a conversation window and bound retained attachments."""
-import base64
+"""Keep live images inline and retain attachments behind adopted compact checkpoints."""
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
+from io import BytesIO
 import json
 from pathlib import PurePosixPath
 import re
@@ -15,9 +15,10 @@ from .analyzer import classify_request, encode, thread_identity
 from .compression_policy import is_main_request
 from .image_cache import ATTACHMENT_TTL, MAX_IMAGE_BYTES
 from .image_names import compact_image_name
+from .image_preview import comparison_fingerprint
+from .image_upload import checked_format, image_payload
 from .image_webp import WEBP_LEVELS
 from .request_context import request_session_context
-from .size_thresholds import thresholds_for
 
 
 def _digest(value):
@@ -83,17 +84,63 @@ class Attachment:
     info: dict
     uri: str
     path: str = ""
+    size: int = 0
 
     def replacement(self):
-        return {"type": "input_text", "text": "[历史图片 · view_image] " + self.path}
+        return {"type": "input_text", "text": f"[历史图片 {self.path}]"}
+
+
+def _readbacks(items, photos):
+    """Match a later paired tool result, never a user upload or a quoted tool call."""
+    calls, paths, outputs = {}, {}, {}
+    for photo in photos:
+        if photo.path:
+            paths.setdefault(photo.path, photo)
+        elif photo.field == "output":
+            outputs.setdefault(photo.index, []).append(photo)
+    if not outputs or not paths:
+        return
+    # Use the same source identity as the comparison viewer. Native tool
+    # results may have a different MIME label for the same image.
+    by_digest = {comparison_fingerprint(photo.uri): path for path, photo in paths.items()}
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        cid, kind = item.get("call_id"), item.get("type")
+        if not isinstance(cid, str) or not cid:
+            continue
+        if kind in ("function_call", "custom_tool_call"):
+            calls[cid] = (index, item)
+            continue
+        if index not in outputs or cid not in calls:
+            continue
+        start, call = calls[cid]
+        if kind != call["type"] + "_output":
+            continue
+        args = call.get("arguments", call.get("input", ""))
+        args = args if isinstance(args, str) else ""
+        view = call.get("name") == "view_image" or (
+            call.get("name") == "exec" and re.search(r"\btools\.view_image\s*\(", args))
+        for photo in outputs[index]:
+            path = by_digest.get(comparison_fingerprint(photo.uri))
+            evidence = "view_image" if view else "tool_output"
+            if not path and view and len(outputs[index]) == 1:
+                # Codex may resize/re-encode the result. Only attribute a single
+                # returned image to an unambiguous reference to the saved path.
+                mentioned = [p for p in paths if p in args or json.dumps(p, ensure_ascii=False)[1:-1] in args]
+                if len(mentioned) == 1:
+                    path, evidence = mentioned[0], "view_image_path"
+            if path and paths[path].index < start:
+                yield cid, path, evidence, photo.info["field"]
 
 
 class CompactImages:
-    def __init__(self, windows, upstream, origin, path, budget, target):
+    def __init__(self, windows, upstream, origin, path, target, *, capture=True):
         self.windows, self.scope, self.path = windows, (upstream, origin), path
         self.target = target
-        self.image_limit = thresholds_for(budget).compact_image_limit
+        self.capture = capture
         self.photos = []
+        self.readbacks = []
         self.native = self.watching = False
         self.key = None
         self.before = self.epoch = None
@@ -123,6 +170,10 @@ class CompactImages:
                 continue
             uri = item[field][position]["image_url"]
             digest = field + fingerprints[info["field"]].hex()
+            # A fresh view_image result can be byte-identical to an earlier
+            # tool result that the client has already removed from history.
+            if field == "output" and item.get("call_id"):
+                digest += _digest(item["call_id"])
             counts[digest] += 1
             self.photos.append(Attachment(f"{digest}:{counts[digest]}", index, position, field, info, uri))
         if not self.photos:
@@ -145,25 +196,28 @@ class CompactImages:
                 end -= 1
             self.before = [end, _digest(items[:end])]
         with self.windows.edit(self.key, wait=True) as stored:
-            self.state = {k: v for k, v in stored.items() if k != "webp"}
+            self.state = {k: v for k, v in stored.items() if k not in ("webp", "reads")}
             settings = self._bind_settings(stored, items, level, limit) if thread else {}
         if self.target is None:
             self.release_sources()
             return settings
-        # Earlier decisions also depended on text and transport sizes.
-        same_limit = self.state.get("image_limit") == self.image_limit
-        self.forced = set(self.state.get("paths", [])) if same_limit else set()
-        previous = set(self.state.get("pending", []))
-        # The V2 checkpoint is the exact boundary. Older clients may send a
-        # rebuilt history without one, so intersect it with a successful compact.
-        self.retained = [p for p in self.photos if (p.index < boundary if boundary is not None
-                                                   else p.key in previous)]
-        changed = self.state.get("marker") != marker or not same_limit
-        self.fresh = not self.native and (bool(previous) or (marker is not None and changed))
-        if marker and not self.state.get("checkpoint"):
-            self.forced.intersection_update(p.key for p in self.retained)
-        elif self.state.get("marker") and not marker:
-            self.forced.clear()
+        # The newest encrypted checkpoint in a main request is authoritative,
+        # even on first contact or after an upgrade. Never advance on a retry.
+        same = self.state.get("marker") == marker
+        prior = set(self.state.get("paths", ())) if same else set()
+        self.reuse_checkpoint = bool(same and self.state.get("checkpoint"))
+        if self.native:
+            self.retained = [p for p in self.photos if p.key in prior and
+                             (boundary is None or p.index < boundary or self.reuse_checkpoint)]
+        elif boundary is not None:
+            self.retained = [p for p in self.photos if p.index < boundary or
+                             (self.reuse_checkpoint and p.key in prior)]
+        else:
+            # Older clients have no marker. Only a completed compact can
+            # designate new occurrences as history in this account/session.
+            prior.update(self.state.get("pending", ()))
+            self.retained = [p for p in self.photos if p.key in prior]
+        self.items = items
         return settings
 
     def _bind_settings(self, stored, items, level, limit):
@@ -206,6 +260,7 @@ class CompactImages:
         # Streams can stay open for minutes. Only identifiers are needed after preparation.
         for photo in self.photos:
             photo.uri = ""
+        self.items = None
 
     def finish(self, success):
         if not self.watching:
@@ -213,7 +268,7 @@ class CompactImages:
         try:
             if success:
                 with self.windows.edit(self.key) as stored:
-                    if self.target is not None:
+                    if self.target is not None and self.marker is None:
                         stored["pending"] = [p.key for p in self.photos]
                     if self.before and "webp" in stored and stored["webp"]["marker"] == self.epoch:
                         stored["webp"] = {**stored["webp"], "pending": self.before}
@@ -228,69 +283,82 @@ class CompactImages:
     def _save(self):
         if self.native:
             return
-        state = {"marker": self.marker, "image_limit": self.image_limit, "checkpoint": self.reuse_checkpoint,
+        state = {"marker": self.marker, "checkpoint": self.reuse_checkpoint,
                  "paths": [p.key for p in self.photos if p.path]}
         if state != self.state:
             with self.windows.edit(self.key) as stored:
-                for key in stored.keys() - {"webp"}:
+                for key in stored.keys() - {"webp", "reads"}:
                     del stored[key]
                 stored.update(state)
             self.state = state
 
+    def record_readbacks(self):
+        if not self.capture or self.native or not self.key or not self.target or not self.retained or self.failed:
+            return
+        # Replayed history includes the previous tool outputs on every turn.
+        # Claim each call/file pair once in the existing account/session scope.
+        matches = list(_readbacks(self.items, self.photos))
+        if not matches:
+            return
+        with self.windows.edit(self.key) as stored:
+            seen = dict.fromkeys(stored.get("reads", ()))
+            for cid, path, evidence, field in matches:
+                name = path.replace("\\", "/").rsplit("/", 1)[-1]
+                key = _digest([cid, name])
+                if key not in seen:
+                    seen[key] = None
+                    self.readbacks.append({"file": name, "evidence": evidence, "call_id": cid, "field": field})
+            stored["reads"] = list(seen)[-1024:]
+
     def _retain(self, photos):
         if not photos:
             return True
+        from PIL import Image
         try:
             target = self.target()
             if not target or not target.directory:
                 raise ValueError("图片目录不可用")
             files, paths = {}, []
             for photo in photos:
-                data = base64.b64decode(photo.uri.partition(",")[2])
-                suffix = photo.info["original_format"].lower().replace("jpeg", "jpg")
+                data = image_payload(photo.uri, allow_generic=True)
+                fmt = photo.info.get("original_format")
+                if not fmt:
+                    with Image.open(BytesIO(data)) as source:
+                        fmt = checked_format(source)
+                        source.verify()
+                suffix = fmt.lower().replace("jpeg", "jpg")
                 name = compact_image_name(data, suffix)
                 files[name] = data
+                photo.size = len(data)
                 directory = target.directory
                 paths.append(str((PurePosixPath(directory) if isinstance(directory, str) else directory) / name))
             target.retain(files)
-        except (OSError, ValueError):
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
             self.failed = True
             return False
         for photo, path in zip(photos, paths):
             photo.path = path
         return True
 
-    def _oldest_over_limit(self, photos):
-        """Keep the largest recent suffix that fits the WebP byte allowance."""
-        remaining = self.image_limit
-        for index in range(len(photos) - 1, -1, -1):
-            remaining -= photos[index].info["bytes"]
-            if remaining < 0:
-                return photos[:index + 1]
-        return []
-
     def apply(self, replacements):
         if not self.key or self.target is None:
             return
-        selected = (self._oldest_over_limit(self.retained) if self.fresh
-                    else [p for p in self.photos if p.key in self.forced])
-        if not self._retain(selected):
+        if not self._retain(self.retained):
             return
-        for photo in selected:
+        for photo in self.retained:
             field = photo.info["field"]
             replacements.pop(field)
             replacements[field.rsplit("/", 1)[0]] = photo.replacement()
-        self.reuse_checkpoint = bool(selected and not self.fresh and self.state.get("checkpoint"))
-        if self.fresh or self.state:
+        self.reuse_checkpoint = bool(self.retained and self.reuse_checkpoint)
+        if self.retained or self.state:
             self._save()
 
     def after_checkpoint(self, items, retained):
-        """Only charge items carried into a completed relay checkpoint, never the live tail."""
+        """Replace only items carried into a completed relay checkpoint, never the live tail."""
         if not self.key or self.target is None or self.failed:
             return
         kept = {id(item) for item in retained}
-        eligible = [p for p in self.photos if not p.path and id(items[p.index]) in kept]
-        selected = self._oldest_over_limit(eligible)
+        selected = [p for p in self.photos if not p.path and id(items[p.index]) in kept]
         if not selected or not self._retain(selected):
             return
         for photo in selected:
@@ -303,10 +371,12 @@ class CompactImages:
     def fields(self, parts):
         moved = [p for p in self.photos if p.path]
         result = {"image_history_unavailable": True} if self.failed else {}
+        if self.readbacks:
+            result["image_history_readbacks"] = self.readbacks
         if moved:
             removed = {p.info["field"] for p in moved}
             inline = [p for p in parts if p["field"] not in removed]
-            result.update(image_history_count=len(moved), image_history_bytes=sum(p.info["bytes"] for p in moved),
+            result.update(image_history_count=len(moved), image_history_original_bytes=sum(p.size for p in moved),
                           image_upload_images=inline, image_direct_count=len(inline),
                           image_direct_bytes=sum(p["bytes"] for p in inline),
                           image_paths=list(dict.fromkeys(p.path for p in moved)))

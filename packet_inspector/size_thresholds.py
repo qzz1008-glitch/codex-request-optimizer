@@ -10,7 +10,6 @@ MAX_PREDICTION_RESERVE = 30_000
 
 class SizeThresholds(NamedTuple):
     image_target: int
-    compact_image_limit: int
     overflow_target: int
     prediction_threshold: int
     tool_reserve_limit: int
@@ -42,7 +41,6 @@ def thresholds_for(budget_bytes):
 
     return SizeThresholds(
         image_target=image,
-        compact_image_limit=budget_bytes // 2,
         overflow_target=overflow,
         prediction_threshold=budget_bytes - min(budget_bytes // 10, MAX_PREDICTION_RESERVE),
         tool_reserve_limit=budget_bytes // 20,

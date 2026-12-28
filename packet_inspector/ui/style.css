@@ -2254,6 +2254,9 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .forwarding-table thead th:nth-child(3){width:62px}
 .forwarding-table .forwarding-delta{text-align:center;padding:0;color:var(--forward-muted);font-size:11px;white-space:nowrap}
+.forwarding-table .forwarding-history td:last-child{
+  text-align:start;color:var(--forward-muted);background:transparent;white-space:normal;overflow-wrap:anywhere
+}
 .forwarding-percent{display:inline-block}
 .forwarding-total :is(.forwarding-value,.forwarding-percent){font-weight:600}
 .forwarding-table>tbody:first-of-type:not(:last-of-type)>.forwarding-total>*{

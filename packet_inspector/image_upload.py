@@ -42,8 +42,7 @@ def reference(value, path):
     return None, None
 
 
-def read_image(uri, path, *, is_mask=False, allow_generic=False):
-    from PIL import Image, ImageOps, UnidentifiedImageError
+def image_payload(uri, *, allow_generic=False):
     match = INLINE_IMAGE.fullmatch(uri)
     generic = "data:application/octet-stream;base64,"
     if match:
@@ -55,15 +54,27 @@ def read_image(uri, path, *, is_mask=False, allow_generic=False):
     else:
         raise UnsupportedImage("unsupported_image_reference")
     try:
-        payload = base64.b64decode(encoded.replace("\r", "").replace("\n", ""), validate=True)
+        return base64.b64decode(encoded.replace("\r", "").replace("\n", ""), validate=True)
+    except ValueError:
+        raise UnsupportedImage("invalid_image") from None
+
+
+def checked_format(source):
+    if source.width*source.height > MAX_PIXELS:
+        raise UnsupportedImage("image_pixel_limit")
+    if getattr(source, "is_animated", False):
+        raise UnsupportedImage("animated_image")
+    if source.format not in {"PNG", "JPEG", "WEBP", "GIF"}:
+        raise UnsupportedImage("unsupported_image_format")
+    return source.format
+
+
+def read_image(uri, path, *, is_mask=False, allow_generic=False):
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    payload = image_payload(uri, allow_generic=allow_generic)
+    try:
         with Image.open(BytesIO(payload)) as source:
-            if source.width*source.height > MAX_PIXELS:
-                raise UnsupportedImage("image_pixel_limit")
-            if getattr(source, "is_animated", False):
-                raise UnsupportedImage("animated_image")
-            fmt = source.format
-            if fmt not in {"PNG", "JPEG", "WEBP", "GIF"}:
-                raise UnsupportedImage("unsupported_image_format")
+            fmt = checked_format(source)
             image = ImageOps.exif_transpose(source)
             image.load()
             alpha = "A" in image.getbands() or "transparency" in image.info

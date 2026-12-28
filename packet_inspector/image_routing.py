@@ -125,6 +125,10 @@ class DirectImages:
         settings = {}
         if history is not None:
             settings = history.begin(body, headers, parts, fingerprints, level, target) or {}
+            # A retained attachment is sent only as text. Never re-encode it
+            # or add a non-existent WebP result to the comparison cache.
+            history.apply(replacements)
+            parts = [part for part in parts if part["field"] in replacements]
         cache = comparisons.cache if comparisons is not None else self.comparisons
         for part in parts:
             path = part["field"]
@@ -138,11 +142,11 @@ class DirectImages:
                 part["cached"] = True
             if comparisons is not None:
                 part.update(comparisons.remember(uri, encoded, reference, encoding=(key, info)))
-        if history is not None:
-            history.apply(replacements)
         changed = replace_strings(decoded, parsed.index, replacements)
+        if history is not None:
+            history.record_readbacks()
         return changed, {"image_direct_count": len(parts), "image_direct_bytes": sum(p["bytes"] for p in parts),
                          "image_upload_optimized": True, "image_upload_images": parts,
                          **(history.fields(parts) if history is not None else {}),
-                         "image_upload_iterations": max(p["iterations"] for p in parts),
+                         "image_upload_iterations": max((p["iterations"] for p in parts), default=0),
                          "image_upload_duration_ms": round((time.monotonic() - started) * 1000, 1)}

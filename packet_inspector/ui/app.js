@@ -3522,7 +3522,7 @@ function packetDetailVersion(p) {
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
     p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
     p.upstream_usage,p.reported_usage,p.response_summary?.status,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
-    p.image_paths,
+    p.image_paths,p.image_history_count,p.image_history_unavailable,p.image_history_readbacks,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
 }
 function transferVersion(p) {
@@ -3886,6 +3886,36 @@ function imageComparisonRows(table,packet) {
   group.append(forwardingRow(t("图片转换"),complete?before:null,complete?after:null),...rows);
   table.append(group);
 }
+function imageHistoryRow(table,m) {
+  const count=m.image_history_count;
+  if(!count&&!m.image_history_unavailable)return;
+  const reads=Array.isArray(m.image_history_readbacks)?m.image_history_readbacks:[];
+  const known=new Set(),other=new Set();
+  for(const r of reads) {
+    if(r.evidence==="tool_output")other.add(r.file);
+    else if(["view_image","view_image_path"].includes(r.evidence))known.add(r.file);
+  }
+  for(const name of known)other.delete(name);
+  const summary=[];
+  if(count)summary.push(t("转路径 {n} 张").replace("{n}",count));
+  if(known.size)summary.push(t("本次回读 {n} 张").replace("{n}",known.size));
+  if(other.size)summary.push(t("同图返回 {n} 张").replace("{n}",other.size));
+  if(m.image_history_unavailable)summary.push(t("保存失败，保留图片"));
+  const group=el("tbody","forwarding-history"),row=el("tr"),cell=el("td","",summary.join(" · "));
+  cell.colSpan=3;
+  const hints=reads.map(r=>{
+    const image=r.field&&m.image_upload_images?.find(item=>item.field===r.field);
+    const label=image?imageComparisonIdentifier(image,0)+" · ":"";
+    const evidence=r.evidence==="view_image"?t("view_image 返回原图"):
+      r.evidence==="view_image_path"?t("view_image 路径匹配"):t("工具返回同图");
+    return label+r.file+" · "+evidence+" · "+r.call_id;
+  });
+  if(!hints.length&&count)hints.push(t("本次未观测到新的图片回读"));
+  if(hints.length)cell.dataset.hint=hints.join("\n");
+  row.append(el("th","",t("历史图片")),cell);
+  group.append(row);
+  table.append(group);
+}
 function requestForwardingPanel(m) {
   const section=panel(t("转发处理"),{headingTag:"h2"});
   section.classList.add("request-forwarding");
@@ -3907,6 +3937,7 @@ function requestForwardingPanel(m) {
   table.setAttribute("aria-label",t("转发处理"));
   totals.append(forwardingRow(t("请求大小"),original,compressed,{total:true,method:singleStage?compression:""}));
   table.append(forwardingHeader(),totals);
+  imageHistoryRow(table,m);
   imageComparisonRows(table,m);
   if(compression&&!singleStage) {
     const group=el("tbody","forwarding-transport");

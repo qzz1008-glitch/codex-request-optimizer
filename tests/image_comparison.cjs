@@ -44,6 +44,21 @@ async function run(){
     chunk('forwardingHeader','renderRetryTime')+chunk('imageFileFormat','imagePathAction')+
     'const openImagePreview=bindImagePreview($("image-preview-dialog"));'});
   assert.deepEqual(errors,[]);
+  const history=await page.evaluate(()=>{
+    uiI18n.setLanguage('zh',{persist:false});
+    const row=m=>requestForwardingPanel(m).querySelector('.forwarding-history td');
+    const view=row({image_history_count:3,image_upload_images:[{field:'target',comparison_source:'abcdef'+'0'.repeat(26)}],image_history_readbacks:[
+      {file:'a.png',call_id:'tool1',evidence:'view_image',field:'target'},
+      {file:'a.png',call_id:'tool2',evidence:'view_image_path'},
+      {file:'b.png',call_id:'tool3',evidence:'tool_output'}]});
+    return [view.textContent,view.dataset.hint,row({image_history_count:3}).dataset.hint,
+      row({image_history_unavailable:true}).textContent,row({})===null];
+  });
+  assert.equal(history[0],'转路径 3 张 · 本次回读 1 张 · 同图返回 1 张');
+  assert(history[1].includes('#ABCDEF · a.png · view_image 返回原图 · tool1'));
+  assert(history[1].includes('a.png · view_image 路径匹配 · tool2'));
+  assert(history[1].includes('b.png · 工具返回同图 · tool3'));
+  assert.deepEqual(history.slice(2),['本次未观测到新的图片回读','保存失败，保留图片',true]);
   await page.evaluate(()=>{
     const image={original_format:'PNG',format:'WEBP',original_width:1076,original_height:1012,
       width:622,height:585,original_bytes:551366,bytes:7254,lossless:false,palette_colors:16,comparison_id:'sample'};

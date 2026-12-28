@@ -20,14 +20,14 @@ PREVIEW_TYPES = {
 }
 
 
-def _comparison_fingerprint(uri):
+def comparison_fingerprint(uri):
     # Exclude the MIME label. Raw hashes remain in memory.
     return hashlib.sha256(memoryview(uri.encode("ascii"))[uri.index(",") + 1:]).digest()
 
 
 def comparison_fingerprints(before, after):
     # Compute once per encode or disk read, never for a hot cache hit.
-    return _comparison_fingerprint(before), _comparison_fingerprint(after)
+    return comparison_fingerprint(before), comparison_fingerprint(after)
 
 
 def webp_result(uri, payload, info):
