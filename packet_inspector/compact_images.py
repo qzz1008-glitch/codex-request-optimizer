@@ -1,6 +1,7 @@
 """Keep live images inline and retain attachments behind adopted compact checkpoints."""
 from collections import Counter
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 from io import BytesIO
@@ -23,6 +24,21 @@ from .request_context import request_session_context
 
 def _digest(value):
     return hashlib.sha256(encode(value)).hexdigest()
+
+
+def _adopt_tool_keys(stored, aliases):
+    """1.0.2 identified each tool picture by its content and occurrence alone."""
+    if not aliases:
+        return set()
+    window = stored.get("webp", {})
+    images = window.get("images", {})
+    existing = aliases.keys() & images.keys()
+    if existing:
+        stored["webp"] = {**window, "images": {aliases.get(k, k): v for k, v in images.items()}}
+    for field in ("paths", "pending"):
+        if field in stored:
+            stored[field] = [aliases.get(k, k) for k in stored[field]]
+    return {aliases[k] for k in existing}
 
 
 class ImageWindows:
@@ -145,6 +161,7 @@ class CompactImages:
         self.key = None
         self.before = self.epoch = None
         self.failed = self.reuse_checkpoint = False
+        self.v102_paths = set()
 
     def begin(self, body, headers, parts, fingerprints, level, limit):
         items = body.get("input")
@@ -158,6 +175,7 @@ class CompactImages:
         if not thread and self.target is None:
             return
         counts = Counter()
+        aliases = {}
         for info in parts:
             match = re.fullmatch(r"/input/(\d+)/(content|output)/(\d+)/image_url", info["field"])
             if not match:
@@ -170,12 +188,16 @@ class CompactImages:
                 continue
             uri = item[field][position]["image_url"]
             digest = field + fingerprints[info["field"]].hex()
+            counts[digest] += 1
+            key = f"{digest}:{counts[digest]}"
             # A fresh view_image result can be byte-identical to an earlier
             # tool result that the client has already removed from history.
             if field == "output" and item.get("call_id"):
                 digest += _digest(item["call_id"])
-            counts[digest] += 1
-            self.photos.append(Attachment(f"{digest}:{counts[digest]}", index, position, field, info, uri))
+                counts[digest] += 1
+                aliases[key] = f"{digest}:{counts[digest]}"
+                key = aliases[key]
+            self.photos.append(Attachment(key, index, position, field, info, uri))
         if not self.photos:
             return
         boundary = next((i for i in range(len(items) - 1, -1, -1) if isinstance(items[i], dict)
@@ -196,6 +218,7 @@ class CompactImages:
                 end -= 1
             self.before = [end, _digest(items[:end])]
         with self.windows.edit(self.key, wait=True) as stored:
+            self.previous_outputs = _adopt_tool_keys(stored, aliases)
             self.state = {k: v for k, v in stored.items() if k not in ("webp", "reads")}
             settings = self._bind_settings(stored, items, level, limit) if thread else {}
         if self.target is None:
@@ -206,6 +229,8 @@ class CompactImages:
         same = self.state.get("marker") == marker
         prior = set(self.state.get("paths", ())) if same else set()
         self.reuse_checkpoint = bool(same and self.state.get("checkpoint"))
+        if self.reuse_checkpoint and "image_limit" in self.state:
+            self.v102_paths = prior
         if self.native:
             self.retained = [p for p in self.photos if p.key in prior and
                              (boundary is None or p.index < boundary or self.reuse_checkpoint)]
@@ -300,6 +325,9 @@ class CompactImages:
         matches = list(_readbacks(self.items, self.photos))
         if not matches:
             return
+        # A tool result already present in 1.0.2 is history, even when this
+        # is the first request with readback diagnostics.
+        old_fields = {p.info["field"] for p in self.photos if p.key in self.previous_outputs}
         with self.windows.edit(self.key) as stored:
             seen = dict.fromkeys(stored.get("reads", ()))
             for cid, path, evidence, field in matches:
@@ -307,7 +335,8 @@ class CompactImages:
                 key = _digest([cid, name])
                 if key not in seen:
                     seen[key] = None
-                    self.readbacks.append({"file": name, "evidence": evidence, "call_id": cid, "field": field})
+                    if field not in old_fields:
+                        self.readbacks.append({"file": name, "evidence": evidence, "call_id": cid, "field": field})
             stored["reads"] = list(seen)[-1024:]
 
     def _retain(self, photos):
@@ -353,20 +382,46 @@ class CompactImages:
         if self.retained or self.state:
             self._save()
 
+    def checkpoint_input(self, items):
+        """Reproduce the 1.0.2 prefix for exact verification, never for forwarding."""
+        if not self.v102_paths or self.failed:
+            return items
+        lookup = items.copy()
+        for p in self.photos:
+            if p.path and p.key in self.v102_paths:
+                if lookup[p.index] is items[p.index]:
+                    lookup[p.index] = deepcopy(items[p.index])
+                lookup[p.index][p.field][p.position] = {
+                    "type": "input_text", "text": "[历史图片 · view_image] " + p.path}
+        return lookup
+
+    def adopt_checkpoint(self, items, lookup, covered, retained):
+        """Rebind verified 1.0.2 messages and move any remaining inline attachments."""
+        if self.native or not self.key or self.target is None or self.failed:
+            return False
+        if lookup is not items:
+            changed = {_digest(lookup[i]): items[i] for i in range(covered) if lookup[i] is not items[i]}
+            for index, item in enumerate(retained):
+                if item.get("role") == "user":
+                    retained[index] = changed.get(_digest(item), item)
+        moved = self.after_checkpoint(items, retained)
+        return moved or lookup is not items
+
     def after_checkpoint(self, items, retained):
         """Replace only items carried into a completed relay checkpoint, never the live tail."""
         if not self.key or self.target is None or self.failed:
-            return
+            return False
         kept = {id(item) for item in retained}
         selected = [p for p in self.photos if not p.path and id(items[p.index]) in kept]
         if not selected or not self._retain(selected):
-            return
+            return False
         for photo in selected:
             # The checkpoint and verified input share these message objects.
             # Keep the saved prefix fingerprint consistent with the next turn.
             items[photo.index][photo.field][photo.position] = photo.replacement()
         self.reuse_checkpoint = True
         self._save()
+        return True
 
     def fields(self, parts):
         moved = [p for p in self.photos if p.path]

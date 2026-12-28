@@ -1915,8 +1915,8 @@ class Handler(BaseHTTPRequestHandler):
                 overflow_meta["overflow_budget_bytes"] = budget
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
-                    if image_history and rewritten is not None:
-                        overflow_meta.update(image_history.fields(image_meta["image_upload_images"]))
+                if image_history and rewritten is not None and (overflow_progress or overflow_meta.get("overflow_cache_hit")):
+                    overflow_meta.update(image_history.fields(image_meta["image_upload_images"]))
                 if image_history:
                     image_history.release_sources()
                 applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)

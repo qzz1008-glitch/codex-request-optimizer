@@ -736,7 +736,8 @@ class OverflowCompactor:
                             "tools": value.get("tools"), "replacement_format": REPLACEMENT_FORMAT})
             deadline = time.monotonic() + COMPACTION_TIMEOUT_SECONDS
             try:
-                mapping, has_mapping = self._read(key, scope, items, progress)
+                lookup = image_history.checkpoint_input(items) if image_history else items
+                mapping, has_mapping = self._read(key, scope, lookup, progress)
             except OverflowFailure:
                 if not fits_before_lookup:
                     raise
@@ -750,6 +751,7 @@ class OverflowCompactor:
             covered, replacement = 0, []
             if mapping:
                 covered, replacement = mapping
+                adopted = image_history and image_history.adopt_checkpoint(items, lookup, covered, replacement)
                 metrics["overflow_cache_hit"] = True
             elif has_mapping:
                 metrics["overflow_cache_reset"] = True
@@ -777,6 +779,8 @@ class OverflowCompactor:
                     metrics["overflow_cache_hit"] = False
                     return original, original_encoding, metrics
                 result, encoding = prepared.body, prepared.encoding
+                if adopted:
+                    self._save(key, scope, covered, items, replacement, fits=len(result) <= budget)
                 metrics["relay_zstd_level"] = prepared.zstd_level
             detail["wire_bytes_after_cache_lookup"] = len(result)
             smallest_wire_bytes = len(result)

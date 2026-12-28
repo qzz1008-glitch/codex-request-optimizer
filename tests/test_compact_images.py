@@ -307,7 +307,47 @@ class CompactImageTests(unittest.TestCase):
         self.assertEqual(len(calls), 4)
         self.assertEqual(calls[1], calls[2])
 
-    def test_upgrade_replaces_old_partial_decision_at_existing_checkpoint(self):
+    def test_v102_tool_bindings_follow_the_original_calls_after_upgrade(self):
+        tool = {"type": "function_call_output", "call_id": "a", "output": [photo(8)]}
+        second = {**tool, "call_id": "b"}
+        _, _, plan = self.run_turn([tool, second])
+        name = "output" + hashlib.sha256(photo(8)["image_url"].encode()).hexdigest()
+        self.windows.save(plan.key, {"webp": {"marker": None, "pending": None, "images": {
+            name + ":1": [1, 20_000], name + ":2": [2, 30_000]}}})
+        _, meta, _ = self.run_turn([tool, second], level=5)
+        self.assertEqual([p["webp_level"] for p in meta["image_upload_images"]], [1, 2])
+        self.windows = ImageWindows(self.store)
+        _, meta, _ = self.run_turn([second, {**tool, "call_id": "c"}], level=6)
+        self.assertEqual([p["webp_level"] for p in meta["image_upload_images"]], [2, 6])
+
+    def test_v102_pending_compact_does_not_capture_a_new_tool_read(self):
+        tool = {"type": "function_call_output", "call_id": "a", "output": [photo(8)]}
+        _, _, plan = self.run_turn([tool])
+        name = "output" + hashlib.sha256(photo(8)["image_url"].encode()).hexdigest() + ":1"
+        self.windows.save(plan.key, {"pending": [name]})
+        sent, _, _ = self.run_turn([tool, {**tool, "call_id": "b"}])
+        self.assertEqual([i["output"][0]["type"] for i in sent], ["input_text", "input_image"])
+        sent, _, _ = self.run_turn([{**tool, "call_id": "b"}])
+        self.assertEqual(sent[0]["output"][0]["type"], "input_image")
+
+    def test_v102_existing_tool_result_is_not_a_new_readback(self):
+        items = [turn(1), checkpoint_item()]
+        _, _, plan = self.run_turn(items)
+        name = "output" + hashlib.sha256(photo(1)["image_url"].encode()).hexdigest() + ":1"
+        self.windows.save(plan.key, {"marker": plan.marker, "image_limit": 500_000, "paths": [],
+                                     "checkpoint": False, "webp": {"marker": plan.marker,
+                                     "images": {name: [1, None]}, "pending": None}})
+        for cid in ("old", "new"):
+            items.extend([{"type": "function_call", "name": "view_image", "call_id": cid},
+                          {"type": "function_call_output", "call_id": cid, "output": [photo(1)]}])
+            _, meta, _ = self.run_turn(items)
+            reads = meta.get("image_history_readbacks", [])
+            self.assertEqual([r["call_id"] for r in reads], [] if cid == "old" else ["new"])
+            self.windows = ImageWindows(self.store)
+        _, meta, _ = self.run_turn(items)
+        self.assertNotIn("image_history_readbacks", meta)
+
+    def test_v102_upgrade_replaces_old_partial_decision_at_existing_checkpoint(self):
         items = [turn(i) for i in range(3)] + [checkpoint_item(), overflow.message(15, 733000)]
         _, meta, plan = self.run_turn(items)
         self.assertEqual(meta["image_direct_count"], 0)
@@ -316,6 +356,46 @@ class CompactImageTests(unittest.TestCase):
         _, current, _ = self.run_turn(items)
         self.assertEqual(current["image_history_count"], 3)
         self.assertEqual(current["image_direct_count"], 0)
+
+    def test_v102_relay_checkpoint_requires_exact_prefix_and_is_upgraded_once(self):
+        items = [turn(1), turn(2), overflow.message(0), turn(3)]
+        old, _, plan = self.run_turn(items)
+        path = self.cache.directory / compact_image_name(original(items[0]), "png")
+        old[0]["content"][1] = {"type": "input_text", "text": "[历史图片 · view_image] " + str(path)}
+        compactor = overflow.OverflowCompactor(self.cache.directory.parent)
+        key = overflow.digest(["test", "/responses", "s", {}])
+        scope = overflow.digest({"model": "test", "instructions": None, "tools": None,
+                                 "replacement_format": overflow.REPLACEMENT_FORMAT})
+        state = {"marker": None, "image_limit": 50000, "checkpoint": True, "paths": [plan.photos[0].key]}
+
+        def seed():
+            self.windows.save(plan.key, state)
+            compactor._save(key, scope, 3, old, old[:2] + [checkpoint_item("v102")], fits=True)
+
+        def forward(turns):
+            sent, _, history = self.run_turn(turns)
+            body = make_body(sent)
+            wire, _, meta = compactor.prepare(body, "identity", body, {"session_id": "s"},
+                                               "/responses", "test", "off", 200_000,
+                                               lambda *_: self.fail("unexpected summary"), image_history=history)
+            return json.loads(wire)["input"], meta["overflow_cache_hit"]
+
+        seed()
+        edited = [turn(1), *items[1:]]
+        edited[0]["content"][0]["text"] = "edited"
+        sent, hit = forward(edited)
+        self.assertFalse(hit)
+        self.assertEqual(sent[0]["content"][0]["text"], "edited")
+        seed()
+        for _ in range(2):
+            sent, hit = forward(items)
+            self.assertTrue(hit)
+            self.assertEqual(sent[2], checkpoint_item("v102"))
+            self.assertEqual(sent[0]["content"][1]["text"], f"[历史图片 {path}]")
+            self.assertEqual(sent[1]["content"][1]["type"], "input_text")
+            self.assertEqual(sent[-1]["content"][1]["type"], "input_image")
+            self.assertNotIn("image_limit", self.windows.load(plan.key)[0])
+            self.windows = ImageWindows(self.store)
 
     def test_active_files_refresh_then_expire_and_recreate_on_demand(self):
         items = [turn(1), turn(2), checkpoint_item()]
