@@ -841,7 +841,7 @@ async function checkSessionMeters(page){
     const panelEdge=()=>layout.getBoundingClientRect().left+parseFloat(panel.width)-12;
     const origin=outerEnd-long.getTotalLength(),travel=bounds.right-origin;
     const duration=motion.effect.getTiming().duration;
-    check(duration===800,'The full reveal must take 800 ms');
+    check(duration===600,'The full reveal must take 600 ms');
     const startRatio=duration/(105+travel*6.75);
     let previous=0,step=0;
     for(let tick=1;tick<=10;tick++){
