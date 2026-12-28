@@ -67,13 +67,17 @@ test('grouped members resolve their owner while absent selections and the other 
  assert.deepEqual(links([rows[1]],'thread:child'),[]);
 });
 test('image requests join their named parent while keeping their own request identity and purpose',()=>{
- const rows=[session('main',{title:'Frontend',packet_count:2,latest_packet:{id:'turn',created:100}}),
-  session('image',{parent_thread_id:'main',session_kind:'image_analysis',title:'Temporary analysis',updated_at:200,latest_packet:{id:'analysis',created:200}})];
+ const rows=[session('main',{title:'Frontend',packet_count:2,latest_packet:{id:'turn',created:100,wire_bytes:719997}}),
+  session('image',{parent_thread_id:'main',session_kind:'image_analysis',title:'Temporary analysis',updated_at:200,
+    latest_packet:{id:'analysis',created:200,wire_bytes:2050}})];
  const before=JSON.stringify(rows),groups=grouped(rows);
  assert.equal(groups.length,1);assert.equal(groups[0].thread_id,'main');assert.equal(groups[0].title,'Frontend');
  assert.deepEqual(groups[0].members.map(row=>row.thread_id),['main','image']);
  assert.equal(groups[0].members[1].session_kind,'image_analysis');assert.equal(groups[0].packet_count,3);
  assert.equal(groups[0].updated_at,200);assert.equal(groups[0].latest_packet.id,'analysis');assert.equal(JSON.stringify(rows),before);
+ assert.equal(context.updatedSessionSizes(groups,new Map()).get('main'),719997);
+ const parentOnly=session('main',{title:'Frontend',packet_count:0,latest_packet:null});
+ assert.equal(context.updatedSessionSizes(grouped([parentOnly,rows[1]]),new Map()).size,0);
 });
 test('active groups keep their order, including long-running member requests',()=>{
  const recent=Date.now()/1000;

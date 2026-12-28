@@ -98,13 +98,15 @@ function orderSidebarSessions(groups) {
 }
 
 function updatedSessionSizes(groups,previousSizes) {
-  // A new request is listed before its encoded size is known. Keep the last
-  // measurement for this sidebar group only, without changing the packet record.
   const sizes=new Map();
-  for(const {thread_id,latest_packet,active} of groups) {
-    if(!latest_packet||thread_id===OTHER_SESSION_GROUP)continue;
-    const pending=latest_packet.in_flight??active; // Older services expose only the request time.
-    const size=latest_packet.wire_bytes??(pending?previousSizes.get(thread_id):null);
+  for(const {thread_id,members,active} of groups) {
+    if(thread_id===OTHER_SESSION_GROUP)continue;
+    // An attached image task can own the group's latest activity, but never its size bar.
+    const owner=members.find(row=>row.thread_id===thread_id);
+    if(!owner?.latest_packet)continue;
+    const {latest_packet,meter_wire_bytes=latest_packet.wire_bytes}=owner;
+    const pending=latest_packet.in_flight??active;
+    const size=meter_wire_bytes??(pending?previousSizes.get(thread_id):null);
     if(Number.isSafeInteger(size)&&size>=0)sizes.set(thread_id,size);
   }
   return sizes;

@@ -2,6 +2,7 @@
 from contextlib import closing
 from collections import OrderedDict
 from datetime import datetime
+from itertools import chain
 import json
 import math
 from pathlib import Path
@@ -209,6 +210,24 @@ def _latest_model_packet(db, latest):
     if is_token_request(latest, include_compaction=True):
         return latest
     return next(_earlier_model_packets(db, latest), None)
+
+
+def _meter_wire_bytes(db, model_packet):
+    """Measure this thread's conversation, independently of its latest HTTP activity."""
+    if not model_packet:
+        return None
+    for packet in chain((model_packet,), _earlier_model_packets(db, model_packet)):
+        # Prewarm, memory and app-generated tasks can also use /responses.
+        # Keep real turns (including subagents) and compact requests, whatever their size.
+        if (packet.get("request_kind") not in (None, "", "turn", "generation", "compaction", "subagent")
+                or temporary_kind_from_metadata(packet) in AUTOMATED_REQUEST_KINDS):
+            continue
+        size = compressed_packet_size(packet)
+        # Preparation can span several snapshots, including the first one the tray sees.
+        # A finished turn without a measurement is genuinely unknown.
+        if size is not None or packet.get("state") not in ("captured", "streaming"):
+            return size
+    return None
 
 
 def _captured_token_window(packet):
@@ -497,10 +516,12 @@ class SessionSummaries:
                 scope = _captured_connection_scope(meta)
                 if thread and scope:
                     captured_origins[thread] = scope
-                model_packets[thread] = _latest_model_packet(db, meta)
+                model_packet = _latest_model_packet(db, meta)
+                model_packets[thread] = model_packet
                 kind = temporary_kind_from_metadata(meta)
                 records.append({"thread_id": thread, "packet_count": count, "updated_at": created,
                                 "title": None, "in_flight": bool(in_flight), "latest_packet": _sidebar_packet(meta),
+                                "meter_wire_bytes": _meter_wire_bytes(db, model_packet),
                                 **({"parent_thread_id": session_id(meta.get("parent_thread_id"))}
                                    if session_id(meta.get("parent_thread_id")) else {}),
                                 **({"session_kind": kind} if kind else {})})
@@ -557,11 +578,12 @@ class SessionSummaries:
             with read_state(path) as db:
                 for record in older:
                     thread = record["thread_id"]
-                    # Reuse the summary already needed for the origin, without extra history reads.
+                    # Reuse the latest summary for the origin, activity and size when possible.
                     latest = _latest_session_packet(db, thread)
                     if not latest:
                         continue
                     record["latest_packet"] = _sidebar_packet(latest)
+                    record["meter_wire_bytes"] = _meter_wire_bytes(db, _latest_model_packet(db, latest))
                     if is_token_request(latest, include_compaction=True):
                         window = _captured_token_window(latest)
                         if _has_input_tokens(window):

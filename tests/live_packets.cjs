@@ -1081,7 +1081,13 @@ async function checkSessionMeterMotion(page){
       check(Math.abs(peak-1)<.001,'The bar highlight stays at the moving right edge');
       check(Math.abs(ringAngle()-fill(ring)*3.6)<.03,'The ring highlight stays at the growing arc tip: '+ringAngle()+' vs '+fill(ring)*3.6);
     }
+    row.latest_packet={id:'search',created:Date.now()/1000,wire_bytes:2050,in_flight:false};
+    row.meter_wire_bytes=740000;
+    renderSessions();
+    check(transition(bar)===rising[1]&&advance(bar)===lights[1]&&meters.dataset.hint.includes('740 kB / 1,000 kB'),
+      'A tool search must not interrupt the conversation size animation or change its hint');
     row.latest_packet={id:'preparing',created:Date.now()/1000,wire_bytes:null};
+    row.meter_wire_bytes=null;
     renderSessions();
     check(transition(bar)===rising[1]&&advance(bar)===lights[1]&&sweep(bar)===barSweep,'A pending size must not clear or restart an in-progress change');
     check(row.latest_packet.wire_bytes===null&&meters.dataset.hint.includes('740 kB / 1,000 kB'),'Only the display keeps the last reading');
@@ -1099,6 +1105,7 @@ async function checkSessionMeterMotion(page){
     const early=sweepAt(.25),late=sweepAt(.75);
     check(early.x<late.x&&early.angle<late.angle,'Sweep left to right on the bar and clockwise on the ring');
     check(fill(ring)===65&&Math.abs(width()-42*.74)<.1,'Moving light must not move the fill endpoints');
+    row.meter_wire_bytes=50000;
     update(80000,50000);
     await transitionsStarted();
     check(!advance(ring)&&!advance(bar),'Shrinking values keep the normal directional sweep');
@@ -1106,6 +1113,7 @@ async function checkSessionMeterMotion(page){
     falling.forEach(a=>a.finish());
     check(fill(ring)===8&&fill(bar)===5,'Both fills shrink after compaction');
     row.latest_packet={id:'failed',created:Date.now()/1000,wire_bytes:null,in_flight:false};
+    row.meter_wire_bytes=null;
     renderSessions();
     check(meters.dataset.hint.includes('— / 1,000 kB'),'A finished request with no measurement must not reuse an earlier size');
     state.status.packet_size_protection_enabled=false;renderSessions();

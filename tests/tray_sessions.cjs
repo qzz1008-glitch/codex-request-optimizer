@@ -46,7 +46,7 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
         sessions:[
           {thread_id:'a',title:'一个很长的活跃会话名称，用来检查长标题的显示效果和指标的对齐情况 <b>标题</b>',
             updated_at:now,in_flight:true,token_window:{model:'x',state:'available',input_tokens:25000},
-            latest_packet:{created:now-500,wire_bytes:400000,in_flight:false}},
+            meter_wire_bytes:400000,latest_packet:{created:now-500,wire_bytes:2050,in_flight:false}},
           {thread_id:'b',title:'工具调用',updated_at:now-1,
             latest_packet:{created:now-140,finished_at:now-130,tool_calls:true,wire_bytes:1200000}},
           {thread_id:'c',title:'已完成',updated_at:now-2,latest_packet:{created:now-80,finished_at:now-19}},
@@ -94,6 +94,7 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     await page.evaluate(()=>{
       payload.version='8.0';
       payload.sessions[0].latest_packet={created:clock,in_flight:true};
+      payload.sessions[0].meter_wire_bytes=null;
       payload.sessions[0].token_window.input_tokens=35000;
       payload.sessions[1].updated_at=clock+1;
       trayPanel.setVisible(true);

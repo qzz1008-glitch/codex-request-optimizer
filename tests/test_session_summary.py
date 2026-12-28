@@ -117,6 +117,7 @@ class SessionSummaryTests(unittest.TestCase):
             db.commit()
             row = self.reader.read(self.capture)["sessions"][0]
             self.assertEqual(row["latest_packet"]["wire_bytes"], 1030000)
+            self.assertEqual(row["meter_wire_bytes"], 1030000)
             self.assertEqual((row["token_window"]["model"], row["token_window"]["input_tokens"]), ("first", 700))
             newest["request_token_estimate"] = {"state": "available", "source": "codex_estimate",
                                                 "estimated": True, "input_tokens": 720}
@@ -249,7 +250,7 @@ class SessionSummaryTests(unittest.TestCase):
         with self.rollout.open("a", encoding="utf8") as stream:
             stream.write(json.dumps(event(at=108, inputs=500000, outputs=73)) + "\n")
         generation = {"path": "/v1/responses", "status": 200, "state": "complete",
-                      "usage_override_applied": True,
+                      "usage_override_applied": True, "usage_override_request_bytes": 719997, "outbound_wire_bytes": 2500,
                       "upstream_usage": {"input_tokens": 123456, "output_tokens": 73, "total_tokens": 123529},
                       "reported_usage": {"input_tokens": 500000, "output_tokens": 73, "total_tokens": 500073}}
         search = {"path": "/v1/alpha/search", "request_kind": "tool_search", "outbound_wire_bytes": 850}
@@ -259,8 +260,51 @@ class SessionSummaryTests(unittest.TestCase):
             db.commit()
         row = self.reader.read(self.capture)["sessions"][0]
         self.assertEqual(row["latest_packet"], {"id": "search", "created": 110, "wire_bytes": 850})
+        self.assertEqual(row["meter_wire_bytes"], 719997)
         self.assertEqual(row["token_window"]["input_tokens"], 123456)
         self.assertEqual(row["token_window"]["recorded_at"], 105)
+
+    def test_size_meter_skips_auxiliary_activity_even_on_a_cold_read(self):
+        requests = [
+            {"path": "/v1/alpha/search?q=test"},
+            {"request_kind": "tool_search"},
+            {"path": "/responses", "request_kind": "prewarm"},
+            {"path": "/responses", "request_kind": "memory"},
+            {"path": "/responses", "request_purpose": "next_message_suggestion"},
+            {"path": "/responses", "request_kind": "title_generation"},
+            {"path": "/responses", "image_isolation_worker": True},
+            {"path": "/v1/images/generations"},
+            {"path": "/v1/alpha/search", "request_kind": "tool_search"},
+        ]
+        with closing(sqlite3.connect(self.capture / "packets.sqlite")) as db:
+            db.execute("UPDATE packet_summaries SET meta=? WHERE id='b'", (json.dumps({
+                "path": "/v1/responses/compact", "is_compaction": True, "outbound_wire_bytes": 719997}),))
+            db.executemany("INSERT INTO packet_summaries VALUES (?,?,?,?,?)", [
+                (f"aux-{i}", 110+i, THREAD, "POST", json.dumps({**meta, "outbound_wire_bytes": 2050}))
+                for i, meta in enumerate(requests)])
+            db.commit()
+        row = self.reader.read(self.capture)["sessions"][0]
+        self.assertEqual(row["meter_wire_bytes"], 719997)
+        self.assertEqual(row["latest_packet"], {"id": "aux-8", "created": 118, "wire_bytes": 2050})
+        self.assertEqual((row["updated_at"], row["packet_count"]), (118, 11))
+
+    def test_size_meter_tracks_real_small_turns_and_does_not_borrow_another_thread(self):
+        search = {"path": "/v1/alpha/search", "outbound_wire_bytes": 2050}
+        turn = {"path": "/responses", "request_kind": "turn", "session_kind": "subagent"}
+        with closing(sqlite3.connect(self.capture / "packets.sqlite")) as db:
+            db.executemany("INSERT INTO packet_summaries VALUES (?,?,?,?,?)", [
+                ("search", 111, THREAD, "POST", json.dumps(search)),
+                ("other", 112, "tool-only", "POST", json.dumps(search)),
+                ("next", 113, THREAD, "POST", "{}")])
+            for state, size, expected in [("captured", None, 4000), ("streaming", 2050, 2050),
+                                          ("complete", 0, 0), ("error", None, None)]:
+                with self.subTest(state=state):
+                    db.execute("UPDATE packet_summaries SET meta=? WHERE id='next'", (json.dumps({
+                        **turn, "state": state, "outbound_wire_bytes": size}),))
+                    db.commit()
+                    rows = {r["thread_id"]: r for r in self.reader.read(self.capture)["sessions"]}
+                    self.assertEqual(rows[THREAD]["meter_wire_bytes"], expected)
+                    self.assertIsNone(rows["tool-only"]["meter_wire_bytes"])
 
     def test_overflow_uses_original_estimate_even_when_prediction_also_applies(self):
         estimate = {"state": "available", "source": "codex_estimate", "estimated": True, "input_tokens": 260000}
@@ -481,6 +525,13 @@ class SessionSummaryTests(unittest.TestCase):
         self.assertIsNone(store.get(older_packet, content=True)[1])
         saved = next(row for row in self.reader.read(capture)["sessions"] if row["thread_id"] == older)
         self.assertEqual(saved["title"], "First request")
+        with patch("packet_inspector.storage.time.time", return_value=100.5):
+            search = store.add({"thread_id": older, "method": "POST", "path": "/alpha/search",
+                                "request_kind": "tool_search"})
+            store.update(search, state="complete", outbound_wire_bytes=1100)
+        with patch("packet_inspector.session_summary.MAX_SESSIONS", 1):
+            older_row = self.reader.read(capture)["sessions"][1]
+        self.assertEqual((older_row["latest_packet"]["id"], older_row["meter_wire_bytes"]), (search, 2048))
 
     def test_conversations_keep_their_identity_without_originator_or_details(self):
         capture = self.root / "conversation-capture"
