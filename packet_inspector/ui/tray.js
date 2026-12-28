@@ -5,7 +5,7 @@
   const menuButtons=()=>[...document.querySelectorAll(".tray-panel button")];
   const sessions=document.getElementById("tray-sessions"),list=document.getElementById("tray-session-list");
   let snapshot=null,snapshotAt=0,sizes=new Map();
-  list.addEventListener("transitionrun",animateSessionMeter);
+  bindSessionMotion(list);
   uiI18n.floatingFeedback();
   uiI18n.hoverHints();
   const api=()=>window.pywebview?.api;

@@ -57,8 +57,8 @@
   :is(.workspace[data-view="records"],.tray-sessions) .session-row[data-active] .session-meter{
     --fill-time:.42s cubic-bezier(.36,0,.24,1) 90ms;
     & .session-ring-light{display:block}
-    /* The widest possible sweep travels 84px. Bound the work on high-refresh displays. */
-    & .session-light{display:block;height:100%;animation:session-sweep 1.8s steps(72) infinite}
+    /* Keep ambient motion on the same 50ms clock as the logo. */
+    & .session-light{display:block;height:100%;animation:session-sweep 1.8s steps(36) infinite}
     & .session-ring-light .session-light{animation-name:session-spin}
   }
 }

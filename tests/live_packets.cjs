@@ -1026,12 +1026,29 @@ async function checkSessionMeterMotion(page){
     row.latest_packet={id:'stream',created:100,in_flight:true,wire_bytes:80500};
     renderSessions();
     const ringSweep=sweep(ring),barSweep=sweep(bar);
+    meters.scrollIntoView({block:'nearest',behavior:'instant'});
+    await Promise.all([ringSweep.ready,barSweep.ready]);
+    const aligned=a=>a.startTime!=null&&Math.abs(a.startTime-50*Math.round(a.startTime/50))<.01;
+    const waitForSweeps=async state=>{
+      for(let i=0;i<12;i++){
+        await new Promise(requestAnimationFrame);
+        if([ringSweep,barSweep].every(a=>a.playState===state&&(state==='paused'||aligned(a))))return;
+      }
+      throw Error('Expected both sweeps to be '+state+' on the shared frame cadence');
+    };
+    await waitForSweeps('running');
     check(ringSweep&&barSweep&&fill(ring)===12.5&&Math.abs(fill(bar)-8.05)<.01,'Keep active meters lit during a long request');
     for(const activity of [ringSweep,barSweep]){
       const frames=activity.effect.getKeyframes();
+      const steps=Number(/^steps\((\d+)/.exec(frames[0].easing)?.[1]);
+      check(activity.effect.getTiming().duration===50*steps,'New active rows use the shared frame cadence');
       check(frames.every(frame=>(frame.transform||frame.rotate)&&!(frame.transform||frame.rotate).includes('var(')&&!('--session-sweep' in frame)),
         'Ambient sweeps move a fixed gradient without animating the meter value');
     }
+    meters.style.transform='translateY(-1500px)';
+    await waitForSweeps('paused');
+    meters.style.removeProperty('transform');
+    await waitForSweeps('running');
     const midTransition=(el,min,max)=>{
       const animation=transition(el);
       check(animation,'Expected a smooth fill change on '+el.className);
@@ -1049,6 +1066,7 @@ async function checkSessionMeterMotion(page){
       'Growth and light must share the same start');
     const rising=[midTransition(ring,12.5,65),midTransition(bar,8.05,74)];
     const lights=[advance(ring),advance(bar)];
+    check(aligned(ringSweep)&&aligned(barSweep),'Both sweeps rejoin the shared clock after a reading change');
     const ringAngle=()=>{
       const paint=getComputedStyle(band(ring));
       const {a,b}=matrix(ring).rotate(parseFloat(paint.rotate)||0);

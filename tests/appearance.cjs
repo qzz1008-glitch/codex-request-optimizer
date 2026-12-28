@@ -189,13 +189,21 @@ async function checkLogoMotion(page){
     const fixedColors=[...el.querySelectorAll('stop')].every(stop=>!stop.getAnimations().length);
     const continuous=lights.every(a=>a.effect.getTiming().iterations===Infinity&&a.playState==='running');
     const staticArtwork=lights.length===5&&lights.every(a=>a.effect.target instanceof HTMLElement);
+    const paced=lights.every(({effect})=>{
+      const {duration,delay}=effect.getTiming(),frames=effect.getKeyframes();
+      return delay%50===0&&frames.slice(0,-1).every(({easing,computedOffset},i)=>{
+        const steps=Number(/^steps\((\d+)/.exec(easing)?.[1]);
+        const span=duration*(frames[i+1].computedOffset-computedOffset);
+        return Math.abs(span-50*steps)<.01;
+      });
+    });
     el.click();
     await refreshStatus();
     const stable=lights.every(a=>el.getAnimations({subtree:true}).includes(a));
     const flow=el.querySelector('.logo-flow'),waves=[...flow.querySelectorAll('.logo-wave')];
     const strips=waves.map(wave=>{
       const loop=wave.getAnimations().find(a=>a.animationName==='logo-flow');
-      const {duration,delay,easing}=loop.effect.getTiming();
+      const {duration,delay}=loop.effect.getTiming();
       const [sequence,copy]=wave.querySelector('svg').children,span=sequence.getBBox().width;
       const tile=sequence.querySelector('rect'),width=tile.width.baseVal.value;
       const tiles=[...sequence.children].map(node=>({
@@ -224,13 +232,14 @@ async function checkLogoMotion(page){
         Math.hypot(edge,Math.max(cy,tile.height.baseVal.value-cy))<=r*stops[0][0]&&
         Math.max(Math.abs(cx),Math.abs(width-cx))>=r*stops.at(-1)[0];
       const tiled=copy.href.baseVal==='#'+sequence.id&&copy.x.baseVal.value===span;
-      // At the exact wrap, a rounded timeline can resolve to either identical copy.
-      const shifts=[.00001,.5,.99999].map(fraction=>{
-        loop.currentTime=delay+duration*(1+fraction);
-        return new DOMMatrix(getComputedStyle(wave).transform).e;
+      // Sample the first, middle, last and next frames away from step boundaries.
+      const count=duration/50;
+      const seamless=tiled&&soft&&[0,count/2,count-1,count].every(frame=>{
+        loop.currentTime=delay+duration+(frame+.5)*50;
+        const x=new DOMMatrix(getComputedStyle(wave).transform).e;
+        return Math.abs(x-span*((frame%count)/count-1))<.02;
       });
-      const seamless=tiled&&soft&&shifts.every((x,i)=>Math.abs(x-span*(i/2-1))<.02);
-      return {wave,opacity,seamless,easing,span,speed:span/duration,steps:[]};
+      return {wave,opacity,seamless,span,speed:span/duration,steps:[]};
     });
     const screen=svg.getScreenCTM();
     const points=coords=>coords.map(([x,y])=>new DOMPoint(x,y).matrixTransform(screen));
@@ -263,13 +272,14 @@ async function checkLogoMotion(page){
       alwaysLit&&=visible.length>0;
     }
     flow.style.pointerEvents=original;
-    return {continuous,stable,fixedColors,staticArtwork,speeds:strips.map(s=>s.speed),clipped,alwaysLit,
+    return {continuous,stable,fixedColors,staticArtwork,paced,speeds:strips.map(s=>s.speed),clipped,alwaysLit,
       varied:strips.every(({steps})=>Math.min(...steps)>0&&Math.max(...steps)>1.5*Math.min(...steps)),
-      seamless:strips.every(s=>s.seamless&&s.easing==='linear'),allPartsLit:parts.every(p=>lit.has(p))};
+      seamless:strips.every(s=>s.seamless),allPartsLit:parts.every(p=>lit.has(p))};
   });
   assert.ok(motion.continuous&&motion.stable,'Clicks and polling leave the current running');
   assert.ok(motion.fixedColors,'The underlying logo colors stay fixed');
   assert.ok(motion.staticArtwork,'Move the layers without animating SVG geometry');
+  assert.ok(motion.paced,'Each ambient logo track advances on the same 50ms cadence');
   assert.ok(motion.speeds.length===2&&motion.speeds[1]>motion.speeds[0],'The crest overtakes the wider swell');
   assert.ok(motion.varied,'Both layers vary their pace without stopping or reversing');
   assert.ok(motion.seamless&&motion.alwaysLit,'The light loops without a hard edge or an empty interval');

@@ -155,6 +155,38 @@ function sessionUsageBar(kind,value,limit,estimated=false) {
   Object.assign(bar.dataset,{label:tokens?t("上下文窗口"):t("请求大小"),current,maximum,unit:tokens?"":"kB"});
   return bar;
 }
+// Quantize start times as well as frame durations. Otherwise rows added at
+// different times can collectively wake WebView2 on every display refresh.
+const ambientFrameMs=50;
+function bindSessionMotion(list) {
+  list.addEventListener("transitionrun",animateSessionMeter);
+  const loops=new Set(["logo-current","logo-flow","logo-drift","session-spin","session-sweep"]);
+  // Observe the stationary meter, never the moving (and clipped) highlight.
+  const visibility=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(!target.isConnected){visibility.unobserve(target);continue;}
+      const sweep=target.querySelector(".session-light")?.getAnimations().find(a=>loops.has(a.animationName));
+      if(!sweep)continue;
+      if(!isIntersecting)sweep.pause();
+      else if(sweep.playState==="paused"){
+        sweep.startTime=Math.floor(document.timeline.currentTime/ambientFrameMs)*ambientFrameMs;
+      }
+    }
+  });
+  list.addEventListener("animationcancel",event=>{
+    const meter=event.target.closest(".session-meter");
+    if(meter&&loops.has(event.animationName))visibility.unobserve(meter);
+  });
+  document.addEventListener("animationstart",event=>{
+    if(!loops.has(event.animationName))return;
+    const loop=event.target.getAnimations().find(a=>a.animationName===event.animationName);
+    if(loop?.startTime==null)return;
+    const meter=event.target.closest(".session-meter");
+    if(meter)visibility.observe(meter);
+    const aligned=Math.round(loop.startTime/ambientFrameMs)*ambientFrameMs;
+    if(Math.abs(loop.startTime-aligned)>.01)loop.startTime=aligned;
+  });
+}
 // Catch the moving edge on growth, then hand back to the next ambient sweep.
 function animateSessionMeter(event) {
   const node=event.target,ring=event.propertyName==="stroke-dasharray";
@@ -165,7 +197,7 @@ function animateSessionMeter(event) {
   const light=meter.querySelector(".session-light"),animations=light.getAnimations();
   const sweep=animations.find(a=>a.animationName===(ring?"session-spin":"session-sweep"));
   const fill=node.getAnimations().find(a=>a.transitionProperty===event.propertyName);
-  if(!sweep||!fill)return;
+  if(!sweep||sweep.playState==="paused"||!fill)return;
   // Keep the ring's ambient rotate and its brief catch-up transform on separate
   // properties. Competing transforms force WebView2 to rebuild layers each frame.
   const paint=getComputedStyle(light);
@@ -173,7 +205,7 @@ function animateSessionMeter(event) {
   const interrupted=animations.find(a=>a.id==="session-advance");
   if(interrupted){
     interrupted.cancel();
-    sweep.currentTime=0;
+    sweep.startTime=Math.floor(fill.startTime/ambientFrameMs)*ambientFrameMs;
   }
   // Read the actual start, including an interrupted transition and both round caps.
   const style=getComputedStyle(node),target=Number(style.getPropertyValue("--session-fill"));
@@ -185,16 +217,19 @@ function animateSessionMeter(event) {
   // The bar light rides the scaled fill. The ring travels through the same
   // angles as the stroke, with the exact same clock and easing.
   const {duration,delay,easing}=fill.effect.getTiming();
-  const total=duration+2*delay;
+  // Only extend the light's exit to the next shared frame. Keep the actual
+  // progress transition at full display speed and exactly on the reading.
+  const resume=Math.ceil((fill.startTime+duration+2*delay)/ambientFrameMs)*ambientFrameMs;
+  const total=resume-fill.startTime;
   const tip=value=>ring?"rotate("+value*3.6+"deg)":"translateX(50%)";
   const advance=light.animate([
     {transform:start,easing:"ease-out"},
     {transform:tip(previous),offset:delay/total,easing},
-    {transform:tip(target),offset:1-delay/total,easing:"ease-in"},
+    {transform:tip(target),offset:(delay+duration)/total,easing:"ease-in"},
     {transform:ring?tip(Math.min(100,target+14)):"translateX(100%)"}
   ],{id:"session-advance",duration:total});
   advance.startTime=fill.startTime;
-  sweep.startTime=fill.startTime+total;
+  sweep.startTime=resume;
 }
 function sessionMeterSuffix(value,unit) {
   return unit&&value!=="—"?" "+unit:"";

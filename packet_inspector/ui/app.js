@@ -1294,7 +1294,7 @@ async function loadSessionContext() {
   if(!data?.context_tokens&&!data?.default_context_tokens&&!data?.model_defaults?.length)return;
   setSessionContext(data);
 }
-$("session-list").addEventListener("transitionrun",animateSessionMeter);
+bindSessionMotion($("session-list"));
 function sessionMeterHint(node) {
   if(!node.classList.contains("session-meters"))return;
   let travel;
