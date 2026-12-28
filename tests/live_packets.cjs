@@ -612,13 +612,58 @@ async function checkSessionMotion(page) {
       $('session-list').querySelector('.session-row').getAnimations().length];
   }),[1,false,0],'Reduced motion must skip exits and moves');
 }
+async function checkSessionContextRecovery(page){
+  await page.evaluate(async()=>{
+    const check=(ok,label)=>{if(!ok)throw Error(label);};
+    const read=api,clock=Date.now;
+    let now=clock(),reads=0,release;
+    Date.now=()=>now;
+    const limits={model:'test',default_context_tokens:258400};
+    const rings=()=>[...document.querySelectorAll('#session-list .session-token')];
+    const matching=value=>rings().length>1&&rings().every(ring=>ring.dataset.maximum===value);
+    api=async (path,...rest)=>{
+      if(path!=='/api/context-settings')return read(path,...rest);
+      reads++;
+      if(reads===1)throw new DOMException('Startup timeout','TimeoutError');
+      if(reads===2)return {model:'test',model_defaults:[]};
+      return new Promise(resolve=>{release=resolve;});
+    };
+    sessionContext=null;sessionContextRetryAt=0;
+    try{
+      await refreshSessionSummaries(true);
+      await refreshSessionSummaries(true);
+      check(reads===1&&matching('—'),'A failed settings read must not block the list or retry per packet');
+      now+=6000;
+      await refreshSessionSummaries();
+      check(reads===2&&matching('—'),'An empty catalog must not supply a guessed window');
+      now+=86400000;
+      await refreshSessionSummaries();
+      await refreshSessionSummaries(true);
+      check(reads===3&&release,'Resume one shared lookup after an idle day without a packet write');
+      release(limits);
+      await new Promise(resolve=>setTimeout(resolve,0));
+      check(matching('258,400')&&rings().every(ring=>Number(ring.style.getPropertyValue('--session-fill'))>0),
+        'All rings recover when the window becomes available');
+      now+=65000;
+      await refreshSessionSummaries();
+      check(reads===3,'Resolved limits must not be polled');
+      sessionContext=null;
+      const pending=loadSessionContext();
+      setSessionContext({...limits,context_tokens:200000});
+      release(limits);await pending;
+      check(matching('200,000'),'A delayed read must not undo a newer setting');
+    }finally{
+      api=read;Date.now=clock;sessionMetadataAt=clock();sessionContextRetryAt=0;
+    }
+  });
+}
 async function checkSessionMeters(page){
   await page.setViewportSize({width:1200,height:720});
   await page.evaluate(async()=>{
     const check=(ok,message)=>{if(!ok)throw Error(message);};
     const config={model:'main',default_context_tokens:250000,compact_tokens:90000,
       model_defaults:[{model:'large',context_tokens:500000}]};
-    $('session-search').value='';sessionContext=null;
+    $('session-search').value='';sessionContext=null;sessionContextRetryAt=0;
     api=async path=>{check(path==='/api/context-settings','Unexpected session lookup');return config;};
     const list=$('session-list'),row=id=>list.querySelector('[data-session="thread:'+id+'"]');
     const meter=(id,key)=>row(id).querySelector('.session-'+key);
@@ -996,6 +1041,7 @@ async function openPage(browser,initialSession=null){
         return {revision:data.revision};
       }
       if(pathname==='/api/tray-status')return {recorded_sessions:ids.length,first_recorded_at:first,last_recorded_at:rows[0].created};
+      if(pathname==='/api/context-settings')return {model:'test',default_context_tokens:258400};
       if(pathname==='/api/packet-filters')return {kinds:[],statuses:[],threads:ids};
       if(pathname==='/api/session-summaries'){
         data.snapshots++;
@@ -1092,6 +1138,7 @@ async function run(browser){
   assert.equal(await page.locator('#session-list').evaluate(el=>el.scrollTop),0);
   assert.equal(await page.locator('.session-item.selected').getAttribute('data-session'),'thread:s24');
   assert.equal(await page.evaluate(()=>data.snapshots),3,'Two writes during the first refresh coalesce');
+  await checkSessionContextRecovery(page);
   await checkTypePicker(page);
   await checkRequestColumns(page);
   await checkPacketProgress(page);

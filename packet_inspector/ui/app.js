@@ -671,7 +671,7 @@ let requestBodyCache=null, requestBodyExportUrl="", requestBodySequence=0;
 let treeQueryTimer=null,requestBodyView=null,requestBodyHighlight=null;
 let requestBodyTextMode=true;
 let contextSettings = null;
-let sessionContext = null;
+let sessionContext = null, sessionContextLoading = false, sessionContextRetryAt = 0;
 const contextCustomValues = new Map();
 const statusPollInterval = 2000;
 let settingsEditing = false, settingsSaving = false, settingsOpening = null, settingsRevision = 0;
@@ -999,6 +999,9 @@ async function refreshSessionSummaries(fromLabels=false) {
   const membership=()=>JSON.stringify(selectedSessionGroup()?.members.map(row=>row.thread_id).sort());
   const previousMembers=membership();
   sessionMetadataLoading=true;
+  // The first status/filter read can fail during startup. A later successful
+  // poll must also be able to load the shared limits, without blocking the list.
+  void loadSessionContext();
   try {
     const result=await api("/api/session-summaries",undefined,AbortSignal.timeout(5000));
     if(result.state!=="available"||!Array.isArray(result.sessions))throw Error("session summaries unavailable");
@@ -1259,12 +1262,26 @@ function setSessionContext(data) {
   renderSessions();
 }
 async function loadSessionContext() {
-  // Share one settings snapshot across the list. A later settings read or save wins.
+  if(sessionContextLoading||Date.now()<sessionContextRetryAt)return;
+  const previous=sessionContext;
+  if((previous||sessionMetadataAt)&&!sessionSummaries.some(({token_window:tokens})=>
+    sortInputTokens(tokens)!==null&&sessionTokenLimit(previous,tokens.model)==null))return;
+  sessionContextLoading=true;
   let data;
   try {
     data=await api("/api/context-settings",undefined,AbortSignal.timeout(5000));
-  } catch { return; } // Keep the recorded values visible without guessing the window size.
-  if(!sessionContext)setSessionContext(data);
+  } catch {
+    return; // Keep known limits while the relay is unavailable.
+  } finally {
+    sessionContextLoading=false;
+    sessionContextRetryAt=Date.now()+5000;
+  }
+  // Settings opened or saved while the read was in flight take precedence.
+  if(sessionContext!==previous)return;
+  if(!data?.context_tokens&&!data?.default_context_tokens&&!data?.model_defaults?.length)return;
+  // Recheck a catalog missing a historical model at most once per minute.
+  sessionContextRetryAt=Date.now()+60000;
+  setSessionContext(data);
 }
 $("session-list").addEventListener("transitionrun",animateSessionMeter);
 function sessionMeterHint(node) {
@@ -6805,7 +6822,6 @@ async function initializePage() {
       renderSessions();
     }
     await Promise.all([refreshStatus(true),refreshFilters()]);
-    void loadSessionContext();
     refreshUpdateNotice();
     if(workspaceView==="trends")void tokenTrendView.refresh();
     await refreshSessionSummaries();
