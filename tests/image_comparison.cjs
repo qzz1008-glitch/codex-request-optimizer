@@ -63,7 +63,7 @@ async function run(){
       first:first.innerText,second:second.innerText,firstActions:first.querySelectorAll('button').length,
       secondActions:second.querySelectorAll('button').length,onlyPath:single.querySelector('.forwarding-images').innerText,
       noReads:!/(tool1|tool2|回读|同图返回|历史图片)/.test(panel.outerHTML),
-      legacy:legacy.querySelector('.forwarding-images').innerText,
+      legacy:Array.from(legacy.querySelectorAll('.image-comparison-row'),row=>row.innerText),
       legacyTotal:legacy.querySelector('.forwarding-images tr .forwarding-value').textContent,
       failed:failed.querySelector('.forwarding-images tr th').dataset.hint};
   });
@@ -75,7 +75,9 @@ async function run(){
   assert.match(history.second,/#BBBBBB.*WebP.*无损/s);
   assert.deepEqual([history.firstActions,history.secondActions,history.noReads],[1,1,true]);
   assert.match(history.onlyPath,/图片转换.*路径引用/s);
-  assert.match(history.legacy,/3 张.*路径引用.*0 KB/s);
+  assert.equal(history.legacy.length,4);
+  for(let i=0;i<3;i++)assert.match(history.legacy[i],/^—.*路径引用.*0 KB/s);
+  assert.match(history.legacy[3],/#BBBBBB.*WebP/s);
   assert.equal(history.legacyView,'查看图片');
   assert.equal(history.legacyTotal,'—');
   assert.equal(history.failed,'保存失败，保留图片');
@@ -519,6 +521,37 @@ async function run(){
     ['?index=1&side=before','?index=1&side=after']);
   assert(await modal.locator('#image-preview-note').isHidden());
   await close();
+  // Captures without individual metadata still have one row and preview per saved path.
+  const pathRows=page.locator('.forwarding-images .image-comparison-row');
+  for(const lang of ['zh','en']) {
+    await page.evaluate(lang=>{
+      uiI18n.setLanguage(lang,{persist:false});
+      const panel=requestForwardingPanel({id:'a'.repeat(32),image_upload_optimized:true,image_upload_images:[],
+        image_history_count:3,image_history_original_bytes:540000,
+        image_path_sources:['abcdef','f12345','bbbbbb'].map((source,i)=>({
+          comparison_source:source+'0'.repeat(26),original_bytes:(i+1)*90000,original_format:'PNG'})),
+        image_paths:['/images/1.png','/images/2.png','/images/3.png']});
+      reconcileContent($('headers-content'),panel);
+    },lang);
+    assert.equal(await pathRows.count(),3);
+    assert.equal(await views.count(),3);
+    assert.deepEqual(await pathRows.locator('.image-comparison-label').allTextContents(),
+      ['#ABCDEF','#F12345','#BBBBBB']);
+    assert.deepEqual(await page.locator('.forwarding-images tr:first-child .forwarding-value').allTextContents(),
+      ['540.0 KB','0 KB']);
+    for(let i=0;i<3;i++) {
+      const row=pathRows.nth(i);
+      assert.deepEqual(await row.locator('.forwarding-value').allTextContents(),[(i+1)*90+'.0 KB','0 KB']);
+      assert.equal(await row.locator('.forwarding-percent').textContent(),'↓ 100%');
+      assert.equal(await views.nth(i).getAttribute('aria-label'),['#ABCDEF','#F12345','#BBBBBB'][i]+' · '+(lang==='zh'?'查看图片':'View image'));
+      assert.equal(await row.locator('td:last-child').getAttribute('data-hint'),'/images/'+(i+1)+'.png');
+      await views.nth(i).click();
+      await images.first().waitFor();
+      assert.equal(await position.textContent(),(i+1)+' / 3');
+      assert.equal(new URLSearchParams(requests.at(-1)).get('path'),'/images/'+(i+1)+'.png');
+      await close();
+    }
+  }
   await page.evaluate(()=>openImagePreview('a'.repeat(32),'legacy.png'));
   await images.first().waitFor();
   assert(await reference.isHidden());

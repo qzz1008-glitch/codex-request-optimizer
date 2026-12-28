@@ -1533,6 +1533,10 @@ class Handler(BaseHTTPRequestHandler):
                 if one("view") == "trend":
                     self._json(200, trend_packet_metadata(meta))
                     return
+                if meta.get("image_history_count") and not meta.get("image_history_images"):
+                    sources = self.server.image_comparisons.path_sources(meta, getattr(self.server, "image_cache", None))
+                    if sources:
+                        meta["image_path_sources"] = sources
                 diagnostic = meta.get("capacity_retry_diagnostic")
                 if isinstance(diagnostic, dict):
                     diagnostic["journal_available"] = self.server.retry_journal.available(diagnostic.get("id", ""))

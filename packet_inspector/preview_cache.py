@@ -2,8 +2,10 @@
 import base64
 from contextlib import closing, contextmanager
 import sqlite3
+import threading
 import time
 
+from .image_names import compact_image_stem
 from .locking import file_lock
 
 
@@ -17,6 +19,8 @@ class PreviewCache:
         self.path = store.directory / "image-previews.sqlite"
         self.next_cleanup = 0
         self.last_revision = None
+        self._originals = {}
+        self._originals_lock = threading.Lock()
 
     def _initialize(self, db):
         # auto_vacuum must be enabled before the first write transaction.
@@ -107,6 +111,30 @@ class PreviewCache:
                     f"""SELECT e.key FROM encodings e JOIN pairs p ON e.pair=p.id
                         WHERE e.key IN ({params}) AND p.owner=?""", (*batch, self.owner)))
             return retained
+
+    def original_sources(self, stems):
+        """Match older path references to originals retained by this installation."""
+        if not stems or not self.path.is_file():
+            return {}
+        with self._originals_lock, closing(sqlite3.connect(self.path, timeout=0.1)) as db:
+            ids = dict.fromkeys(row[0] for row in db.execute(
+                "SELECT original FROM pairs WHERE owner=? ORDER BY rowid DESC", (self.owner,)))
+            # Index only the content name and byte count. Never hold the blobs or
+            # repeatedly hash the same original when browsing older requests.
+            self._originals = {key: value for key, value in self._originals.items() if key in ids}
+            found = {}
+            for key in ids:
+                if key not in self._originals:
+                    row = db.execute("SELECT data FROM images WHERE id=?", (key,)).fetchone()
+                    if not row:
+                        continue
+                    self._originals[key] = compact_image_stem(row[0]), len(row[0])
+                stem, size = self._originals[key]
+                if stem in stems:
+                    found[stem] = key, size
+                    if len(found) == len(stems):
+                        break
+            return found
 
     def read(self, pair, side):
         field = {"before": "original", "after": "processed"}[side]

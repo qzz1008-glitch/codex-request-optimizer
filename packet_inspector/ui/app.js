@@ -3561,7 +3561,7 @@ function packetDetailVersion(p) {
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
     p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
     p.upstream_usage,p.reported_usage,p.response_summary?.status,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
-    p.image_paths,p.image_history_count,p.image_history_images,p.image_history_unavailable,
+    p.image_paths,p.image_history_count,p.image_history_images,p.image_history_original_bytes,p.image_history_unavailable,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
 }
 function transferVersion(p) {
@@ -3868,14 +3868,13 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,id
   const cell=el("td","forwarding-delta");
   const pathOnly=hasPaths&&after===0;
   const formatSize=comparisonSizeFormatter(before,pathOnly?null:after);
-  const change=el("span","forwarding-percent",pathOnly&&before>0?"100%":forwardingPercent(before,after));
-  if(before!=null&&after!=null) {
-    const delta=after-before;
-    change.dataset.hint=(delta>0?"+":"")+formatSize(delta,true);
-    if(before>0&&delta!==0) {
-      change.textContent=(delta<0?"↓ ":"↑ ")+change.textContent;
-      change.classList.add(delta<0?"bar-delta-decrease":"bar-delta-increase");
-    }
+  const change=el("span","forwarding-percent",pathOnly?"100%":forwardingPercent(before,after));
+  const delta=before!=null&&after!=null?after-before:null;
+  if(delta!=null)change.dataset.hint=(delta>0?"+":"")+formatSize(delta,true);
+  if(pathOnly||(before>0&&delta)) {
+    const decrease=pathOnly||delta<0;
+    change.textContent=(decrease?"↓ ":"↑ ")+change.textContent;
+    change.classList.add(decrease?"bar-delta-decrease":"bar-delta-increase");
   }
   cell.append(change);
   const input=forwardingSize(before,formatSize,{format:imageFileFormat(image?.original_format),
@@ -3919,42 +3918,53 @@ function imageComparisonRows(table,packet) {
   const originals=Array.isArray(packet.image_paths)?packet.image_paths.map(path=>({packet,path})):[];
   const rows=[],items=[],valid=value=>Number.isSafeInteger(value)&&value>0;
   let before=0,after=0,complete=true,nextInline=0;
+  function pathRow(image,slot) {
+    const name=image.comparison_source||image.field?imageComparisonIdentifier(image,slot):"—";
+    const original=originals[image.path_index];
+    const button=original?.path?imageRowButton(original,originals,name):null;
+    // The path text is included in the request, not the image payload.
+    const row=forwardingRow(name,valid(image.original_bytes)?image.original_bytes:null,0,
+      {image,identifier:name,method:t("路径引用"),hasPaths:true,button});
+    row.dataset.renderKey="path:"+slot;
+    if(original?.path)row.lastChild.dataset.hint=original.path;
+    return row;
+  }
+  // Older captures only list distinct paths in first-seen order. A single path
+  // can be reused for all occurrences; don't guess which of several was repeated.
+  if(!paths.size&&valid(packet.image_history_count)) {
+    for(let slot=0;slot<packet.image_history_count;slot++) {
+      const pathIndex=originals.length===1?0:slot;
+      const image={...packet.image_path_sources?.[pathIndex],path_index:pathIndex};
+      if(valid(image.original_bytes))before+=image.original_bytes;
+      else complete=false;
+      rows.push(pathRow(image,slot));
+    }
+    if(valid(packet.image_history_original_bytes)) {
+      before=packet.image_history_original_bytes;
+      complete=true;
+    }
+  }
   for(let slot=0;slot<inline.length+paths.size;slot++) {
-    const moved=paths.has(slot),index=moved?null:nextInline++;
-    const image=moved?paths.get(slot):inline[index];
-    // Path text is counted in the request body, not in the image payload.
-    const outputBytes=moved?0:image?.bytes;
-    const sizes=valid(image?.original_bytes)&&(moved||valid(outputBytes));
-    if(sizes){before+=image.original_bytes;after+=outputBytes;}
+    if(paths.has(slot)) {
+      const image=paths.get(slot);
+      if(valid(image.original_bytes))before+=image.original_bytes;
+      else complete=false;
+      rows.push(pathRow(image,slot));
+      continue;
+    }
+    const index=nextInline++,image=inline[index];
+    const sizes=valid(image?.original_bytes)&&valid(image?.bytes);
+    if(sizes){before+=image.original_bytes;after+=image.bytes;}
     else complete=false;
     const resolution=[image?.original_width,image?.original_height,image?.width,image?.height].every(valid);
     if(!sizes&&!resolution)continue;
     const identifier=imageComparisonIdentifier(image,slot),name=identifier??t("编辑蒙版");
-    const options={image,identifier};
-    if(moved) {
-      options.method=t("路径引用");
-      options.hasPaths=true;
-      const original=originals[image.path_index];
-      if(original?.path)options.button=imageRowButton(original,originals,name);
-    } else {
-      const item={packet,image,index,name:image.mask&&identifier?t("编辑蒙版")+" "+name:name};
-      items.push(item);
-      options.button=imageRowButton(item,items);
-    }
-    const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?outputBytes:null,options);
-    row.dataset.renderKey=moved?"path:"+slot:"image:"+index;
-    if(moved&&originals[image.path_index]?.path)row.lastChild.dataset.hint=originals[image.path_index].path;
+    const item={packet,image,index,name:image.mask&&identifier?t("编辑蒙版")+" "+name:name};
+    items.push(item);
+    const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?image.bytes:null,
+      {image,identifier,button:imageRowButton(item,items)});
+    row.dataset.renderKey="image:"+index;
     rows.push(row);
-  }
-  // 1.0.2 stored only a count and a deduplicated path list. It did not record
-  // the original sizes, positions or lengths of the individual placeholders.
-  if(!paths.size&&valid(packet.image_history_count)) {
-    complete=false;
-    const label=t("{n} 张").replace("{n}",packet.image_history_count);
-    const button=originals.length?imageRowButton(originals[0],originals,label):null;
-    const row=forwardingRow(label,null,0,{image:{},method:t("路径引用"),hasPaths:true,button});
-    if(Array.isArray(packet.image_paths))row.lastChild.dataset.hint=packet.image_paths.join("\n");
-    rows.unshift(row);
   }
   if(!rows.length)return;
   const group=el("tbody","forwarding-images");

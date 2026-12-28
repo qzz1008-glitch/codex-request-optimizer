@@ -25,10 +25,14 @@ def check_image_path_length(path, limit):
         raise ValueError("数据目录路径过长，请缩短后重试。")
 
 
+def compact_image_stem(data):
+    return "i-" + hashlib.sha256(data).hexdigest()[:30]
+
+
 def compact_image_name(data, suffix):
     if suffix not in ("png", "jpg", "webp", "gif") or not 0 < len(data) <= 50 * 1024 * 1024:
         raise ValueError("旧图格式或大小不受支持。")
-    return "i-" + hashlib.sha256(data).hexdigest()[:30] + "." + suffix
+    return compact_image_stem(data) + "." + suffix
 
 
 def retain_image_file(directory, name, data, verified=None):

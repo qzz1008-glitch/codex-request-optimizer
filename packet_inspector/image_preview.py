@@ -1,15 +1,18 @@
 """Serve recorded image comparisons and previews of explicitly recorded paths."""
 import base64
+from functools import lru_cache
 import hashlib
 import hmac
 from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat
 
 from .image_cache import MAX_IMAGE_BYTES
+from .image_names import compact_image_stem
 from .image_upload import MAX_PIXELS
 from .preview_cache import PreviewCache
 from .request_context import local_image_path
@@ -46,9 +49,58 @@ class ImageComparisons:
         # Keep the same installation-scoped IDs as existing packet records.
         self._key = hmac.digest(secret, b"image-comparison-v2", "sha256")
         self.disk = PreviewCache(store, hmac.digest(self._key, b"preview-cache", "sha256")[:16])
+        self._local_source = lru_cache(maxsize=512)(self._read_source)
 
     def capture(self):
         return ComparisonBatch(self)
+
+    def source_id(self, fingerprint):
+        return hmac.digest(self._key, fingerprint, "sha256")[:16].hex()
+
+    def _read_source(self, path):
+        if path.is_symlink():
+            raise ValueError("unverified_image")
+        data = read_local_image(str(path))
+        if compact_image_stem(data) != path.stem:
+            raise ValueError("unverified_image")
+        # The original comparison ID is based on the base64 payload, not the filename.
+        fingerprint = hashlib.sha256(base64.b64encode(data)).digest()
+        return self.source_id(fingerprint), len(data)
+
+    def path_sources(self, meta, cache):
+        """Recover display metadata for older packets, without changing the recorded request."""
+        paths = meta.get("image_paths")
+        if not meta.get("image_history_count") or meta.get("image_history_images") or not isinstance(paths, list):
+            return
+        local = cache and not (meta.get("ssh_connection_key") or meta.get("wsl_connection_key"))
+        names, sources = {}, {}
+        for index, value in enumerate(paths):
+            if not isinstance(value, str):
+                continue
+            path = Path(value)
+            if not re.fullmatch(r"i-[0-9a-f]{30}\.(?:png|jpg|webp|gif)", path.name):
+                continue
+            names[index] = path
+            if local and path.parent in (cache.directory, cache.previous_directory):
+                try:
+                    sources[path.stem] = self._local_source(path)
+                except (OSError, ValueError):
+                    pass
+        missing = {p.stem for p in names.values()} - sources.keys()
+        if missing:
+            try:
+                sources.update(self.disk.original_sources(missing))
+            except (OSError, sqlite3.Error):
+                pass
+        if sources:
+            details = [None] * len(paths)
+            for index, path in names.items():
+                if path.stem in sources:
+                    source, size = sources[path.stem]
+                    fmt = path.suffix[1:].upper()
+                    details[index] = {"comparison_source": source, "original_bytes": size,
+                                      "original_format": "JPEG" if fmt == "JPG" else fmt}
+            return details
 
     def maintenance(self):
         return self.disk.maintenance()
@@ -101,7 +153,7 @@ class ComparisonBatch:
         self.encodings = {}
 
     def source_id(self, fingerprint):
-        return hmac.digest(self.cache._key, fingerprint, "sha256")[:16].hex()
+        return self.cache.source_id(fingerprint)
 
     def remember(self, before, after, fingerprints=None, *, encoding=None):
         source, result = fingerprints or comparison_fingerprints(before, after)
