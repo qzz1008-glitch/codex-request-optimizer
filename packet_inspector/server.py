@@ -1303,7 +1303,12 @@ class Handler(BaseHTTPRequestHandler):
             after = one("after")
             if not re.fullmatch(r"[0-9]{1,16}", after):
                 raise ValueError("invalid packet revision")
-            self._json(200, {"revision": self.server.store.wait_for_revision(int(after))})
+            revision = self.server.store.wait_for_revision(int(after))
+            try:
+                self._json(200, {"revision": revision})
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                # The desktop can retire while this read-only long poll is waiting.
+                self.close_connection = True
         elif path == "/api/packets" and self.command == "GET":
             before = float(one("before")) if one("before") else None
             since = float(one("since")) if one("since") else None

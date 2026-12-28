@@ -16,7 +16,7 @@ import threading
 import time
 import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.request import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".local" / "builddeps"))
@@ -25,7 +25,7 @@ import zstandard
 from packet_inspector.analyzer import (CLASSIFICATION_VERSION, JsonBytes, RequestJson, compare_packets, compressed_packet_size, describe_node,
                                       decode_body, encode, inspect_request, resolve, search_body)
 from packet_inspector.config_link import ConfigLink, PROVIDER
-from packet_inspector.server import InspectorServer, outbound_proxies
+from packet_inspector.server import Handler, InspectorServer, outbound_proxies
 from tests.relay_fixture import HTTP_TIMEOUT, wait_for_idle
 from packet_inspector.storage import Store
 from packet_inspector.transport import prepare_request
@@ -1262,6 +1262,17 @@ class RelayTests(unittest.TestCase):
             time.sleep(.05)
         self.assertTrue(self.server.store.get(pid)[0]["is_compaction"])
         self.assertEqual(self.server.analysis_errors,0)
+
+    def test_desktop_may_disconnect_while_waiting_for_packet_updates(self):
+        handler = Mock(command="GET", path="/api/packets/wait?after=1", close_connection=False)
+        handler.server.store.wait_for_revision.return_value = 2
+        handler._json.side_effect = ConnectionResetError()
+        Handler._api(handler, "/api/packets/wait")
+        handler._json.assert_called_once_with(200, {"revision": 2})
+        self.assertTrue(handler.close_connection)
+        handler.server.store.wait_for_revision.side_effect = ConnectionResetError()
+        with self.assertRaises(ConnectionResetError):
+            Handler._api(handler, "/api/packets/wait")
 
     def test_packet_updates_expose_only_the_committed_revision(self):
         code, status = self.api("/api/status")

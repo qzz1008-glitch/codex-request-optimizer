@@ -13,8 +13,9 @@ from urllib import request as urllib_request
 from urllib.parse import unquote, urlsplit, urlunsplit
 from urllib.response import addinfourl
 
+from .http_io import MAX_PROXY_SETTINGS_BYTES
+
 SETTINGS_KEY = "outbound-proxy-settings-v1"
-MAX_PROXY_SETTINGS_BYTES = 64 * 1024
 DEFAULT_BYPASS = "localhost,127.0.0.1,::1"
 EMPTY_MANUAL = {"address": "", "bypass": DEFAULT_BYPASS}
 PROXY_SCHEMES = ("http", "https")

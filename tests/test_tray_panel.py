@@ -95,6 +95,15 @@ class TrayPanelTests(unittest.TestCase):
         self.window.events.loaded[0]()
         self.panel.panel_ready()
 
+    def test_cold_open_anchors_to_the_click_even_if_the_pointer_moved(self):
+        self.panel.show([-320, 1030])
+        self.popup_anchor.assert_called_once_with([-320, 1030])
+        self.window.events.loaded[0]()
+        self.panel.panel_ready()
+        self.panel.dismiss()
+        self.panel.show()
+        self.popup_anchor.assert_called_with(None)
+
     def test_repeated_right_clicks_reuse_one_frameless_window_and_no_service(self):
         self.load()
         self.panel.dismiss()

@@ -24,7 +24,18 @@ def popup_position(anchor, monitor_bounds, size, policy=None):
     return max(left, min(x, right - width)), max(top, min(y, bottom - height))
 
 
-def popup_anchor():
+def panel_launch_arguments():
+    # The pointer may move before a cold WebView is ready. Capture the point
+    # at the click and resolve its monitor in the DPI-aware desktop process.
+    args = ["--tray-panel"]
+    if os.name == "nt":
+        point = wintypes.POINT()
+        if ctypes.windll.user32.GetPhysicalCursorPos(ctypes.byref(point)):
+            args.extend(("--tray-origin", str(point.x), str(point.y)))
+    return args
+
+
+def popup_anchor(origin=None):
     if os.name != "nt":
         return (1920, 1080), (0, 0, 1920, 1080)
     user = ctypes.WinDLL("user32", use_last_error=True)
@@ -35,9 +46,9 @@ def popup_anchor():
     user.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
     user.MonitorFromPoint.restype = wintypes.HANDLE
     user.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
-    point, monitor = wintypes.POINT(), MonitorInfo()
+    point, monitor = wintypes.POINT(*(origin or (0, 0))), MonitorInfo()
     monitor.cbSize = ctypes.sizeof(monitor)
-    if not user.GetCursorPos(ctypes.byref(point)) or not user.GetMonitorInfoW(
+    if (origin is None and not user.GetCursorPos(ctypes.byref(point))) or not user.GetMonitorInfoW(
             user.MonitorFromPoint(point, 2), ctypes.byref(monitor)):
         raise ctypes.WinError(ctypes.get_last_error())
     # The cursor can be on the taskbar; excluding it would introduce a gap.
@@ -161,8 +172,8 @@ class TrayPanel:
         self._interaction_stop = None
         self._show_generation = 0
 
-    def show(self):
-        anchor = popup_anchor()
+    def show(self, origin=None):
+        anchor = popup_anchor(origin)
         interaction = popup_interaction_at(anchor)
         with self._guard:
             if self._closed.is_set():

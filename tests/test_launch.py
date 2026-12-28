@@ -108,11 +108,10 @@ class LaunchRoutingTests(unittest.TestCase):
             on_started(server)
             callbacks["exit"]()
             callbacks["restart"]()
-            with patch("packet_inspector.window_lifecycle.tray_panel_ready", return_value=False), \
-                    patch("packet_inspector.window_lifecycle.tray_panel_host_running", return_value=False):
-                self.assertFalse(callbacks["show_panel"]())
-            with patch("packet_inspector.window_lifecycle.tray_panel_ready", return_value=True), \
-                    patch("packet_inspector.window_lifecycle.request_tray_panel", return_value=True) as signal:
+            start.assert_not_called()
+            with patch("packet_inspector.window_lifecycle.request_tray_panel", return_value=False):
+                self.assertTrue(callbacks["show_panel"]())
+            with patch("packet_inspector.window_lifecycle.request_tray_panel", return_value=True) as signal:
                 self.assertTrue(callbacks["show_panel"]())
                 signal.assert_called_once_with(self.data)
             self.assertIs(callbacks["status_reader"], server.tray_status)
@@ -130,8 +129,8 @@ class LaunchRoutingTests(unittest.TestCase):
         request.assert_called_once_with(self.data, callbacks["open"])
         restart.assert_called_once_with(self.data, callbacks["open"])
         commands = [call.args[0] for call in start.call_args_list]
-        self.assertFalse(any("--tray-panel" in command for command in commands))
-        self.assertTrue(any("--tray-preload" in command for command in commands))
+        self.assertEqual(sum("--tray-panel" in command for command in commands), 1)
+        self.assertFalse(any("--tray-preload" in command for command in commands))
         self.assertTrue(all("--background" not in command for command in commands))
         api.assert_not_called()
 

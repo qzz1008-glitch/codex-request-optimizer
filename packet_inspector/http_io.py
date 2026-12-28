@@ -4,6 +4,10 @@ from __future__ import annotations
 
 # Match Codex's default stream_idle_timeout_ms (300_000), not a turn deadline.
 UPSTREAM_READ_TIMEOUT_SECONDS = 300
+# The UI validates control requests before forwarding them. Sharing the limits
+# here keeps the desktop independent of Linux tools and proxy discovery.
+SETTINGS_BYTES = 512 * 1024
+MAX_PROXY_SETTINGS_BYTES = 64 * 1024
 
 
 def discard_small_body(handler):

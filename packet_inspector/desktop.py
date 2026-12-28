@@ -17,10 +17,10 @@ from urllib.error import URLError
 from urllib.request import Request, ProxyHandler, build_opener
 
 from .service_options import argument_parser, default_data_dir
-from .desktop_ui import DesktopUI, window_geometry
 from .app_icon import APP_ICON
 from .frontend_dev import load_profile, validate_ui_dir, resolve_profile, remember_profile, installed_profile
-from .window_lifecycle import WindowLifecycle, allow_window_activation, mark_main_window, window_control_prefix
+from .window_lifecycle import (TrayIdle, WindowLifecycle, allow_window_activation, mark_main_window,
+                               window_control_prefix, window_transition)
 from .window_chrome import WindowChrome, enable_per_monitor_dpi
 from .startup_diagnostics import StartupTrace, startup_environment, startup_wait_seconds, wait_for_startup
 
@@ -122,7 +122,7 @@ def tray_available(data_dir, status):
         return False
 
 
-def watch_service(port, lifecycle, data_dir):
+def watch_service(port, lifecycle, data_dir, *, idle=None):
     """A busy local entry or a short transport failure must not dispose the UI."""
     failures = 0
     while not lifecycle.closed.wait(1):
@@ -138,12 +138,20 @@ def watch_service(port, lifecycle, data_dir):
             lifecycle.exit()
             return
         failures = 0
+        if idle is not None:
+            idle.check()
 
 
 class SingleWindow:
     """One UI per data directory across builds, modes, and entry ports."""
 
     def __init__(self, data_dir):
+        self.prefix = window_control_prefix(data_dir)
+        self.released = threading.Event()
+        with window_transition(self.prefix):
+            self._register(self.prefix)
+
+    def _register(self, prefix):
         self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         self.kernel.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
         self.kernel.CreateEventW.restype = wintypes.HANDLE
@@ -157,7 +165,6 @@ class SingleWindow:
         self.kernel.CloseHandle.argtypes = [wintypes.HANDLE]
         # Editing the entry port or switching EXEs must not open another UI for
         # the same settings and records. A repeated launch only raises its window.
-        prefix = window_control_prefix(data_dir)
         self.event = self.kernel.CreateEventW(None, False, False, prefix + "-show")
         self.panel_event = self.kernel.CreateEventW(None, False, False, prefix + "-tray-panel")
         self.panel_ready_event = self.kernel.CreateEventW(None, True, False, prefix + "-tray-ready")
@@ -191,11 +198,23 @@ class SingleWindow:
         if self.shown_event and not self.stop.is_set():
             self.kernel.SetEvent(self.shown_event)
 
-    def watch(self, show, exit_window=None, show_panel=None):
+    def watch(self, show, exit_window=None, show_panel=None, idle=None):
         handles = (wintypes.HANDLE * 3)(self.exit_event, self.event, self.panel_event)
         panel_thread = None
         while not self.stop.is_set():
             signaled = self.kernel.WaitForMultipleObjects(3, handles, False, 250)
+            if idle is not None and signaled == 0x102 and idle.ready() and exit_window:
+                # A click either wins the last check or waits for the old
+                # registration to go away so the tray can start a fresh host.
+                with window_transition(self.prefix):
+                    signaled = self.kernel.WaitForMultipleObjects(3, handles, False, 0)
+                    if (signaled == 0x102 and idle.ready() and not self.stop.is_set()
+                            and not (panel_thread and panel_thread.is_alive())):
+                        exit_window()
+                        self.released.wait(4)
+                        return
+            if idle is not None and signaled in (1, 2):
+                idle.reset()
             if signaled == 0 and exit_window:
                 exit_window()
                 return
@@ -215,6 +234,7 @@ class SingleWindow:
             if handle:
                 self.kernel.CloseHandle(handle)
                 setattr(self, name, None)
+        self.released.set()
 
 
 def run(arguments, *, entry_window=None, prepare_entry=None):
@@ -224,6 +244,7 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
     parser.add_argument("--desktop-check", type=Path, help="isolated packaged UI verification report")
     parser.add_argument("--desktop-check-ui", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--tray-panel", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--tray-origin", type=int, nargs=2, help=argparse.SUPPRESS)
     parser.add_argument("--tray-preload", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args(arguments)
     profile = load_profile()
@@ -274,6 +295,7 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
             status = {}
         else:
             status = prepare_service()
+        from .desktop_ui import DesktopUI, window_geometry
         ui = DesktopUI(None if startup is not None else options.port, ui_dir=ui_dir,
                        live_reload=profile.development, exit_data_dir=options.data_dir).start()
 
@@ -292,6 +314,8 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
                                        js_api=chrome, text_select=True, background_color=background, hidden=bool(options.desktop_check or not main_loaded))
         chrome._bind(window)
         lifecycle = WindowLifecycle(window, lambda: tray_available(options.data_dir, status))
+        if not main_loaded:
+            lifecycle.hidden.set()
         window.events.before_show += lambda: mark_main_window(window, options.data_dir)
 
         def load_main():
@@ -310,6 +334,7 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
             trace.fail(exc)
 
         def show(thread_id=None):
+            idle.reset()
             try:
                 lifecycle.show(prepare=load_main, displayed=displayed, failed=activation_failed)
                 if thread_id is not None:
@@ -322,6 +347,13 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
         # A window created after webview.start() can already have been shown
         # and hidden by WinForms by the time create_window() returns.
         panel = TrayPanel(webview.create_window, ui.ui_url, options.data_dir, show, ready_changed=instance.set_panel_ready)
+
+        def may_release():
+            if ui.exit_requests.pending or ui.restart_requests.pending:
+                return False
+            return not main_loaded or window.evaluate_js("window.inspectorCanRelease?.()") is True
+
+        idle = TrayIdle(lifecycle, panel, may_release)
         window.events.closed += panel.destroy
         panel.prepare()
 
@@ -341,15 +373,15 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
                     startup_error = exc
                     lifecycle.exit()
                     return
-            threading.Thread(target=instance.watch, args=(show, lifecycle.exit, panel.show), daemon=True).start()
+            threading.Thread(target=instance.watch, args=(show, lifecycle.exit, panel.show, idle), daemon=True).start()
             if options.tray_panel:
-                panel.show()
-            if not lifecycle.wait_loaded(window.events.loaded):
-                if options.desktop_check and not lifecycle.exiting.is_set() and not lifecycle.closed.is_set():
-                    options.desktop_check.write_text(json.dumps({"passed": False, "error": "page_load_timeout"}), encoding="utf-8")
-                    lifecycle.exit()
-                return
+                panel.show(options.tray_origin)
             if options.desktop_check:
+                if not lifecycle.wait_loaded(window.events.loaded):
+                    if not lifecycle.exiting.is_set() and not lifecycle.closed.is_set():
+                        options.desktop_check.write_text(json.dumps({"passed": False, "error": "page_load_timeout"}), encoding="utf-8")
+                        lifecycle.exit()
+                    return
                 if options.desktop_check.with_suffix(".hold").exists():
                     from .desktop_upgrade_check import check_window
                     check_window(window, options, instance)
@@ -357,8 +389,9 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
                     from .desktop_check import check_window
                     check_window(window, options, instance, ui)
                 return
-            # Closing hides the UI; the tray or an upgrade owns its real exit.
-            watch_service(options.port, lifecycle, options.data_dir)
+            # A tray-only host starts on about:blank. It may never receive the
+            # main page's loaded event, but still needs health and idle checks.
+            watch_service(options.port, lifecycle, options.data_dir, idle=idle)
 
         webview.start(workers, gui="edgechromium", private_mode=True, debug=False, icon=str(APP_ICON))
         if startup_error is not None:

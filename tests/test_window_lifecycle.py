@@ -9,8 +9,64 @@ import unittest
 from unittest.mock import Mock, patch
 
 from packet_inspector.tray_panel import TrayPanel
-from packet_inspector.window_lifecycle import WindowLifecycle, manage_webview_memory
+from packet_inspector.window_lifecycle import TrayIdle, WindowLifecycle, manage_webview_memory
 from tests import test_router
+
+
+class TrayIdleTests(unittest.TestCase):
+    def setUp(self):
+        self.life = SimpleNamespace(hidden=threading.Event(), exiting=threading.Event(), closed=threading.Event(),
+                                    can_hide=Mock(return_value=True))
+        self.panel = SimpleNamespace(visible=False)
+        self.page = Mock(return_value=True)
+        self.idle = TrayIdle(self.life, self.panel, self.page)
+
+    def check(self, now):
+        with patch("packet_inspector.window_lifecycle.time.monotonic", return_value=now):
+            self.idle.check()
+            return self.idle.ready()
+
+    def test_no_release_for_visible_minimized_or_just_hidden_window(self):
+        self.assertFalse(self.check(0))
+        self.assertFalse(self.check(1000))
+        self.life.hidden.set()
+        self.assertFalse(self.check(1001))
+        self.assertFalse(self.check(1060))
+        self.page.assert_not_called()
+        self.assertTrue(self.check(1061))
+        self.life.hidden.clear()
+        self.assertFalse(self.idle.ready())
+
+    def test_panel_only_launch_restarts_the_grace_period_on_dismiss(self):
+        self.life.hidden.set()
+        self.assertFalse(self.check(1))
+        self.panel.visible = True
+        self.assertFalse(self.check(62))
+        self.panel.visible = False
+        self.assertFalse(self.check(100))
+        self.assertFalse(self.check(159))
+        self.assertTrue(self.check(160))
+        self.page.assert_called_once()
+        self.life.exiting.set()
+        self.assertFalse(self.idle.ready())
+
+    def test_no_tray_busy_page_and_unavailable_page_do_not_discard_work(self):
+        self.life.hidden.set()
+        self.life.can_hide.side_effect = [False, True, True, True]
+        self.page.side_effect = [False, RuntimeError("navigation"), True]
+        for t in (0, 60, 120, 121, 180, 181):
+            self.assertFalse(self.check(t))
+        self.assertTrue(self.check(240))
+        self.assertEqual(self.page.call_count, 3)
+
+    def test_click_during_page_check_invalidates_old_result(self):
+        self.life.hidden.set()
+        self.page.side_effect = lambda: (self.idle.reset(), True)[1]
+        self.assertFalse(self.check(0))
+        self.assertFalse(self.check(60))
+        self.page.side_effect = None
+        self.assertFalse(self.check(61))
+        self.assertTrue(self.check(121))
 
 
 class Callbacks(list):

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -105,6 +106,17 @@ class DesktopUITests(unittest.TestCase):
             return response.status, response.read(), dict(response.getheaders())
         finally:
             connection.close()
+
+    def test_starting_desktop_does_not_load_relay_and_diagnostic_modules(self):
+        subprocess.run([sys.executable, "-c", """
+import sys
+from packet_inspector.desktop_ui import DesktopUI
+with DesktopUI(None) as desktop:
+    for module in ('linux_images', 'config_link', 'providers', 'token_window', 'network_diagnostics'):
+        assert 'packet_inspector.' + module not in sys.modules, module
+    assert desktop.token_windows is desktop.token_windows
+    assert 'packet_inspector.token_window' in sys.modules
+"""], cwd=Path(__file__).resolve().parents[1], check=True, timeout=15)
 
     def test_desktop_reports_relay_and_ui_versions(self):
         status, body, headers = self.request("/")

@@ -9,12 +9,12 @@ import time
 
 import tomlkit
 
+from .http_io import SETTINGS_BYTES
 from .image_config import TOOL_SERVER
 from .image_names import MAX_STORAGE_DIRECTORY_BYTES, check_image_path_length
 from .linux_image_control import LINUX_IMAGE_DATA_DIR, LINUX_IMAGE_MAX
 from .providers import _get, _put
 
-SETTINGS_BYTES = 512 * 1024
 UPLOAD_BATCH_BYTES = 8 * 1024 * 1024
 MCP_TOOL = ["mcp_servers", TOOL_SERVER]
 

@@ -6897,6 +6897,12 @@ async function poll(urgent=false) {
   } catch(e) {fail(e);} finally {finishPoll();}
 }
 const pollTimer=setInterval(poll,statusPollInterval);
+// Queried only after the desktop has stayed in the tray. An open dialog
+// may contain unsaved changes even when no request is currently pending.
+globalThis.inspectorCanRelease=()=>!document.querySelector("dialog[open]")
+  && !settingsOpening && !settingsSaving && !linkSaving && !compressionSaving
+  && !exitSaving && !serviceRestartSaving && !connectSaving && !updateBusy
+  && !globalThis.InspectorSharing?.hasPendingWork?.();
 globalThis.addEventListener("inspector-appearance-change",()=>tokenTrendView.render());
 document.addEventListener("visibilitychange",()=>{
   refreshRequestClocks();

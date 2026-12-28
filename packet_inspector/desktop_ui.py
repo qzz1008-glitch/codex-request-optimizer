@@ -1,6 +1,7 @@
 """Serve this build's UI while leaving the existing forwarding service alone."""
 from __future__ import annotations
 
+from functools import cached_property
 import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,18 +16,12 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import VERSION
 from .build_info import build_info
-from .token_window import TokenWindows, is_token_request
-from .response_usage import packet_usage
-from .http_io import discard_small_body
+from .http_io import MAX_PROXY_SETTINGS_BYTES, SETTINGS_BYTES, discard_small_body
 from .exit_flow import ExitError, ExitRequests, perform_exit
 from .frontend_dev import FIRST_RUN_PENDING
-from .network_diagnostics import NetworkDiagnostics
 from .service_restart import RestartRequests, perform_restart
 from .startup_diagnostics import log_directory
 from .storage_paths import resolve_directory
-from .request_context import local_image_path
-from .proxy_settings import MAX_PROXY_SETTINGS_BYTES
-from .linux_images import SETTINGS_BYTES
 from .router import atomic_json
 
 UI_DIR = Path(__file__).with_name("ui")
@@ -73,6 +68,8 @@ def open_directory(value):
 
 
 def _image_file(value):
+    from .request_context import local_image_path
+
     value = local_image_path(value)
     if value is None or not Path(value).is_absolute():
         raise ValueError("请选择有效的本地图片路径。")
@@ -176,8 +173,7 @@ class DesktopUI(ThreadingHTTPServer):
             self.attach_relay(relay_port)
         self.ui_dir = Path(ui_dir or UI_DIR)
         self.live_reload = bool(live_reload)
-        self.token_windows = TokenWindows()
-        self.network_diagnostics = NetworkDiagnostics(log_directory(exit_data_dir), {}) if exit_data_dir is not None else None
+        self._data_dir = exit_data_dir
         self.exit_requests = ExitRequests(exit_data_dir) if exit_data_dir is not None else None
         self.first_run_pending = Path(exit_data_dir) / FIRST_RUN_PENDING if exit_data_dir is not None else None
         self.appearance_path = Path(exit_data_dir) / "ui-appearance.json" if exit_data_dir is not None else None
@@ -187,6 +183,18 @@ class DesktopUI(ThreadingHTTPServer):
         self.thread = None
         super().__init__(("127.0.0.1", 0), UIHandler)
         self.port = self.server_address[1]
+
+    @cached_property
+    def token_windows(self):
+        from .token_window import TokenWindows
+        return TokenWindows()
+
+    @cached_property
+    def network_diagnostics(self):
+        if self._data_dir is None:
+            return None
+        from .network_diagnostics import NetworkDiagnostics
+        return NetworkDiagnostics(log_directory(self._data_dir), {})
 
     @property
     def ui_url(self):
@@ -406,6 +414,9 @@ class UIHandler(BaseHTTPRequestHandler):
             requests.finish(completed=completed)
 
     def _token_window(self, packet_id):
+        from .response_usage import packet_usage
+        from .token_window import is_token_request
+
         try:
             status, packet = self._relay_json("/api/packets/" + packet_id)
             if status != 200:

@@ -46,6 +46,47 @@ class DesktopInstanceTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
 
+    def test_click_during_retirement_waits_for_unregistration_then_requests_new_host(self):
+        owner = SingleWindow(self.folder)
+        self.addCleanup(owner.close)
+        retiring, clicked, done = threading.Event(), threading.Event(), threading.Event()
+        signals = []
+        watch = threading.Thread(target=owner.watch, args=(Mock(), retiring.set, None, Mock(ready=lambda: True)), daemon=True)
+        watch.start()
+        self.assertTrue(retiring.wait(2))
+
+        def click():
+            clicked.set()
+            signals.append(request_tray_panel(self.folder))
+            done.set()
+
+        threading.Thread(target=click, daemon=True).start()
+        self.assertTrue(clicked.wait(1))
+        self.assertFalse(done.wait(.05))
+        owner.close()
+        self.assertTrue(done.wait(2))
+        self.assertEqual(signals, [False])
+        watch.join(1)
+        self.assertFalse(watch.is_alive())
+        successor = SingleWindow(self.folder)
+        self.addCleanup(successor.close)
+        self.assertFalse(successor.existing)
+
+    def test_queued_show_cancels_retirement(self):
+        owner = SingleWindow(self.folder)
+        self.addCleanup(owner.close)
+        idle, shown, exited = Mock(), threading.Event(), threading.Event()
+        idle.ready.return_value = True
+        idle.reset.side_effect = lambda: setattr(idle.ready, "return_value", False)
+        self.assertTrue(request_main_window(self.folder))
+        watch = threading.Thread(target=owner.watch, args=(shown.set, exited.set, None, idle), daemon=True)
+        watch.start()
+        self.assertTrue(shown.wait(2))
+        self.assertFalse(exited.wait(.35))
+        self.assertTrue(request_window_exit(self.folder))
+        self.assertTrue(exited.wait(1))
+        watch.join(1)
+
     def test_dev_and_release_processes_raise_existing_window_before_starting_service(self):
         owner = SingleWindow(self.folder)
         self.addCleanup(owner.close)

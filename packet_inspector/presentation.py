@@ -23,7 +23,6 @@ class WorkerPresentation:
         self.thread = None
         self.tray = None
         self.error = ""
-        self._preload_started = False
 
     def start(self):
         self.thread = threading.Thread(target=self._monitor, name="worker-presentation", daemon=True)
@@ -81,14 +80,6 @@ class WorkerPresentation:
         if not request_tray_panel(self.server.data_dir):
             self._launch_window(panel=True)
 
-    def _preload_panel(self):
-        from .window_lifecycle import tray_panel_host_running
-        try:
-            if not self.stop_event.is_set() and not tray_panel_host_running(self.server.data_dir):
-                self._launch_window(preload=True)
-        except (OSError, ValueError, KeyError):
-            pass  # A failed warmup must not affect the relay or tray actions.
-
     def _active_executable(self):
         state = self._state()
         worker = worker_info(self.server.data_dir, state["active"])
@@ -97,14 +88,13 @@ class WorkerPresentation:
             raise ValueError("desktop executable is outside managed versions")
         return executable
 
-    def _launch_window(self, *, panel=False, preload=False):
+    def _launch_window(self, *, panel=False):
         executable = self._active_executable()
         arguments = [str(executable), "--port", str(self.server.public_port), "--data-dir", str(self.server.data_dir),
                      "--config", str(self.server.link.config)]
         if panel:
-            arguments.append("--tray-panel")
-        elif preload:
-            arguments.append("--tray-preload")
+            from .tray_panel import panel_launch_arguments
+            arguments.extend(panel_launch_arguments())
         subprocess.Popen(arguments,
                          env=startup_environment(),
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -181,9 +171,6 @@ class WorkerPresentation:
                 if active == self.server.worker_id and self.server.worker_state == "active":
                     self._ensure_tray()
                     self._retire_entry_tray()
-                    if not self._preload_started:
-                        self._preload_started = True
-                        threading.Thread(target=self._preload_panel, name="tray-panel-warmup", daemon=True).start()
                 elif active != self.server.worker_id:
                     self._stop_tray()
                 self.error = ""

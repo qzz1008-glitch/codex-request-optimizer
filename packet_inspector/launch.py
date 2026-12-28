@@ -68,7 +68,7 @@ def main(argv=None):
     provided = [arg for arg in provided if arg != "--router"]
     background, use_tray = "--background" in provided, "--tray" in provided
     arguments = [arg for arg in provided if arg not in {"--background", "--tray"}]
-    tray, preload = None, None
+    tray = None
     try:
         if sys.platform.startswith("linux"):
             if upgrade_requested or router_requested or use_tray:
@@ -97,7 +97,7 @@ def main(argv=None):
             return run(arguments)
 
         def started(server):
-            nonlocal tray, preload
+            nonlocal tray
             from packet_inspector.desktop import service_arguments, start_process
             from packet_inspector.exit_flow import request_exit
             from packet_inspector.tray import NativeTray
@@ -116,36 +116,16 @@ def main(argv=None):
                 from packet_inspector.service_restart import restart_from_tray
                 return restart_from_tray(options.data_dir, open_window)
 
-            panel_launch_guard = threading.Lock()
-            panel_process = None
-            def prepare_panel():
-                nonlocal panel_process
-                from packet_inspector.window_lifecycle import tray_panel_host_running
-                with panel_launch_guard:
-                    if tray_panel_host_running(options.data_dir):
-                        return
-                    if panel_process is None or panel_process.poll() is not None:
-                        panel_process = start_process(["--tray-preload"] + service_arguments(options))
-
             def show_panel():
-                from packet_inspector.window_lifecycle import request_tray_panel, tray_panel_ready
-                if tray_panel_ready(options.data_dir) and request_tray_panel(options.data_dir):
-                    return True
-                prepare_panel()
-                # The existing native menu remains usable during cold startup.
-                # Do not queue a late popup over that menu once WebView is ready.
-                return False
+                from packet_inspector.window_lifecycle import request_tray_panel
+                if not request_tray_panel(options.data_dir):
+                    from packet_inspector.tray_panel import panel_launch_arguments
+                    start_process(panel_launch_arguments() + service_arguments(options))
+                return True
 
             tray = NativeTray(open_window, exit_app, status_reader=server.tray_status,
                               show_panel=show_panel, restart_service=restart_service).start()
             server.desktop_tray = True
-            def warm_panel():
-                try:
-                    prepare_panel()
-                except OSError:
-                    pass
-            preload = threading.Thread(target=warm_panel, name="tray-panel-warmup", daemon=True)
-            preload.start()
 
         return service_main(arguments, on_started=started if use_tray else None)
     except Exception as exc:
@@ -163,8 +143,6 @@ def main(argv=None):
                                            "Codex 请求优化器", 0x10)
         return 1
     finally:
-        if preload:
-            preload.join(timeout=2)
         if tray:
             tray.stop()
 

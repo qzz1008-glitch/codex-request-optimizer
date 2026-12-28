@@ -1,6 +1,7 @@
 """Keep the desktop window in the tray until the service exits or upgrades it."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -58,6 +59,23 @@ def manage_webview_memory(form):
 def window_control_prefix(data_dir):
     identity = hashlib.sha256(str(Path(data_dir).resolve()).casefold().encode()).hexdigest()[:20]
     return "Local\\CodexPacketInspector-" + identity
+
+
+@contextmanager
+def window_transition(prefix):
+    """Serialize window registration and wake-ups with a tray-only retirement."""
+    import win32event
+
+    gate = win32event.CreateMutex(None, False, prefix + "-transition")
+    try:
+        if win32event.WaitForSingleObject(gate, 5000) == win32event.WAIT_TIMEOUT:
+            raise TimeoutError("等待桌面窗口切换超时。")
+        try:
+            yield
+        finally:
+            win32event.ReleaseMutex(gate)
+    finally:
+        gate.Close()
 
 
 def request_window_exit(data_dir):
@@ -147,12 +165,18 @@ def tray_panel_ready(data_dir):
 def _signal_window(data_dir, suffix, *, notify=True):
     if os.name != "nt":
         return False
+    prefix = window_control_prefix(data_dir)
+    with window_transition(prefix):
+        return _send_window_event(prefix, suffix, notify)
+
+
+def _send_window_event(prefix, suffix, notify):
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.OpenEventW.restype = wintypes.HANDLE
     kernel.SetEvent.argtypes = [wintypes.HANDLE]
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    handle = kernel.OpenEventW(0x0002, False, window_control_prefix(data_dir) + suffix)
+    handle = kernel.OpenEventW(0x0002, False, prefix + suffix)
     if not handle:
         return False
     try:
@@ -241,6 +265,48 @@ def recover_hung_window(data_dir, executable, current, *, english=False):
         return win32event.WaitForSingleObject(process, 3000) == win32event.WAIT_OBJECT_0
     finally:
         process.Close()
+
+
+class TrayIdle:
+    """Release both WebViews together after a quiet spell in the tray."""
+
+    def __init__(self, lifecycle, panel, may_release, *, delay=60):
+        self.lifecycle = lifecycle
+        self.panel = panel
+        self.may_release = may_release
+        self.delay = delay
+        self.deadline = None
+        self.ticket = None
+
+    def reset(self):
+        self.deadline = None
+        self.ticket = None
+
+    def _inactive(self):
+        return (self.lifecycle.hidden.is_set() and not self.panel.visible
+                and not self.lifecycle.exiting.is_set() and not self.lifecycle.closed.is_set())
+
+    def check(self):
+        # Called by the existing health poll. Never query the page on the
+        # WinForms or activation thread, or while either window is visible.
+        if not self._inactive():
+            self.reset()
+            return
+        now = time.monotonic()
+        if self.deadline is None:
+            self.deadline = now + self.delay
+        elif now >= self.deadline:
+            self.deadline = ticket = now + self.delay
+            try:
+                if self.lifecycle.can_hide() and self.may_release():
+                    self.ticket = ticket
+            except Exception:
+                # A navigating or unavailable page cannot confirm that its work is saved.
+                self.ticket = None
+
+    def ready(self):
+        # A wake-up during the page check invalidates the previous deadline.
+        return self.ticket is not None and self.ticket == self.deadline and self._inactive()
 
 
 class WindowLifecycle:
