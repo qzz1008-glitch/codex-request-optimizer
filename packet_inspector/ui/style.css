@@ -444,9 +444,9 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .image-path-directory-row{display:flex;align-items:flex-start;gap:6px;min-width:0;margin-bottom:4px}
 .image-path-directory{display:block;flex:1;min-width:0;color:var(--muted);font:11px/1.6 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
-.image-path-action,.image-compare-button{display:inline-flex;align-items:center;justify-content:center;flex:none;inline-size:24px;block-size:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);box-shadow:none;line-height:1}
-.image-path-action svg,.image-compare-button svg{display:block;width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.image-path-action:hover:not(:disabled),.image-compare-button:hover{background:var(--soft);color:var(--accent)}
+.image-path-action,.image-comparison-key button{display:inline-flex;align-items:center;justify-content:center;flex:none;inline-size:24px;block-size:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);box-shadow:none;line-height:1}
+.image-path-action svg,.image-comparison-key button svg{display:block;width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.image-path-action:hover:not(:disabled),.image-comparison-key button:hover{background:var(--soft);color:var(--accent)}
 .image-path-list{list-style:none;margin:0;padding:0;min-width:0}
 .view-toggle{
   --tab-width:36px;--tab-gap:2px;
@@ -2283,15 +2283,15 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .image-comparison-key{display:flex;align-items:center}
 .image-comparison-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.image-comparison-label.image-identifier{font-family:Consolas,"Cascadia Mono",monospace}
+.image-comparison-label.image-identifier{font-family:Consolas,"Cascadia Mono",monospace;min-inline-size:min(7ch,100% - 24px)}
 .image-comparison-row th::before,.image-comparison-row th::after{
   content:"";position:absolute;inset-inline-start:var(--detail-subgroup-indent);inset-block-start:0;height:100%;border-inline-start:1px solid var(--line-control,#ccd9e6)
 }
 .image-comparison-row:last-child th::before{height:50%}
 .image-comparison-row th::after{top:50%;height:0;width:7px;border-top:1px solid var(--line-control,#ccd9e6)}
 .forwarding-table tbody tr:hover{--forward-row:var(--forward-surface);background:var(--forward-row)}
-.image-compare-button{color:var(--accent)}
-.image-compare-button svg{width:1.25em;height:1.25em;pointer-events:none}
+.image-comparison-key button{color:var(--accent)}
+.image-comparison-key button svg{width:1.25em;height:1.25em;pointer-events:none}
 @container forwarding (365px <= width < 520px){
   .forwarding-table thead th:last-child{width:34.5%}
 }

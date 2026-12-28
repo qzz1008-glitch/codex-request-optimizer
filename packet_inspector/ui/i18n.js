@@ -1341,7 +1341,6 @@ const uiI18n = (() => {
     "非推理输出":"Non-reasoning output",
     "图片转换":"Image conversion",
     "转路径":"File path",
-    "路径占位文本":"Path placeholder",
     "{n} 张":"Images × {n}",
     "保存失败，保留图片":"Save failed, kept inline",
     "整包压缩":"Body compression",

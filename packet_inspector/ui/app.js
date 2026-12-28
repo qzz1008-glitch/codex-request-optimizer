@@ -3832,8 +3832,9 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,id
     key.append(group);
   }
   const cell=el("td","forwarding-delta");
-  const formatSize=comparisonSizeFormatter(before,after);
-  const change=el("span","forwarding-percent",forwardingPercent(before,after));
+  const pathOnly=hasPaths&&after===0;
+  const formatSize=comparisonSizeFormatter(before,pathOnly?null:after);
+  const change=el("span","forwarding-percent",pathOnly&&before>0?"100%":forwardingPercent(before,after));
   if(before!=null&&after!=null) {
     const delta=after-before;
     change.dataset.hint=(delta>0?"+":"")+formatSize(delta,true);
@@ -3843,26 +3844,27 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,id
     }
   }
   cell.append(change);
-  // A path can be tens of bytes even for a multi-megabyte original.
-  const input=forwardingSize(before,hasPaths?comparisonSizeFormatter(before,null):formatSize,{format:imageFileFormat(image?.original_format),
+  const input=forwardingSize(before,formatSize,{format:imageFileFormat(image?.original_format),
     width:image?.original_width,height:image?.original_height});
-  const output=forwardingSize(after,formatSize,{format:method||imageFileFormat(image?.format),
+  const output=forwardingSize(after,pathOnly?()=>"0 KB":formatSize,{format:method||imageFileFormat(image?.format),
     width:image?.width,height:image?.height,lossless:image?.lossless});
   row.append(key,input,cell,output);
   return row;
 }
-function imageCompareButton(item,items) {
-  const button=el("button","image-compare-button");
+function imageRowButton(item,items,name=item.name) {
+  const view=!!item.path,button=el("button",view?"image-view-button":"image-compare-button");
   button.type="button";
-  button.dataset.hint=t("对比视图");
-  button.setAttribute("aria-label",item.name+" · "+button.dataset.hint);
+  button.dataset.hint=t(view?"查看图片":"对比视图");
+  button.setAttribute("aria-label",name+" · "+button.dataset.hint);
   button.setAttribute("aria-haspopup","dialog");
   button.setAttribute("aria-controls","image-preview-dialog");
   const icon=document.createElementNS("http://www.w3.org/2000/svg","svg"),shape=document.createElementNS(icon.namespaceURI,"path");
   icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");icon.setAttribute("focusable","false");
-  shape.setAttribute("d","M12 2v20M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M3 16l4-4 2 2m6-2 2-2 4 5");
+  shape.setAttribute("d",view
+    ?"M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 17l5-5 4 4 3-3 6 6M16 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0"
+    :"M12 2v20M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M3 16l4-4 2 2m6-2 2-2 4 5");
   icon.append(shape);button.append(icon);
-  button.onclick=()=>openImagePreview(item.packet.id,null,item,items);
+  button.onclick=()=>openImagePreview(item.packet.id,item.path,item,items);
   return button;
 }
 function imageComparisonIdentifier(image,index) {
@@ -3880,13 +3882,16 @@ function imageComparisonRows(table,packet) {
   // Each path retains its original slot. The comparison API indexes only inline images.
   const paths=new Map();
   for(const image of packet.image_history_images||[])paths.set(image.slot,image);
+  const originals=Array.isArray(packet.image_paths)?packet.image_paths.map(path=>({packet,path})):[];
   const rows=[],items=[],valid=value=>Number.isSafeInteger(value)&&value>0;
   let before=0,after=0,complete=true,nextInline=0;
   for(let slot=0;slot<inline.length+paths.size;slot++) {
     const moved=paths.has(slot),index=moved?null:nextInline++;
     const image=moved?paths.get(slot):inline[index];
-    const sizes=[image?.original_bytes,image?.bytes].every(valid);
-    if(sizes){before+=image.original_bytes;after+=image.bytes;}
+    // Path text is counted in the request body, not in the image payload.
+    const outputBytes=moved?0:image?.bytes;
+    const sizes=valid(image?.original_bytes)&&(moved||valid(outputBytes));
+    if(sizes){before+=image.original_bytes;after+=outputBytes;}
     else complete=false;
     const resolution=[image?.original_width,image?.original_height,image?.width,image?.height].every(valid);
     if(!sizes&&!resolution)continue;
@@ -3895,18 +3900,16 @@ function imageComparisonRows(table,packet) {
     if(moved) {
       options.method=t("转路径");
       options.hasPaths=true;
+      const original=originals[image.path_index];
+      if(original?.path)options.button=imageRowButton(original,originals,name);
     } else {
       const item={packet,image,index,name:image.mask&&identifier?t("编辑蒙版")+" "+name:name};
       items.push(item);
-      options.button=imageCompareButton(item,items);
+      options.button=imageRowButton(item,items);
     }
-    const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?image.bytes:null,options);
+    const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?outputBytes:null,options);
     row.dataset.renderKey=moved?"path:"+slot:"image:"+index;
-    if(moved) {
-      const path=packet.image_paths?.[image.path_index];
-      const output=row.lastChild;
-      output.dataset.hint=[t("路径占位文本")+" · "+output.dataset.hint,path].filter(Boolean).join("\n");
-    }
+    if(moved&&originals[image.path_index]?.path)row.lastChild.dataset.hint=originals[image.path_index].path;
     rows.push(row);
   }
   // 1.0.2 stored only a count and a deduplicated path list. It did not record
@@ -3914,13 +3917,15 @@ function imageComparisonRows(table,packet) {
   if(!paths.size&&valid(packet.image_history_count)) {
     complete=false;
     const label=t("{n} 张").replace("{n}",packet.image_history_count);
-    const row=forwardingRow(label,null,null,{image:{},method:t("转路径")});
+    const button=originals.length?imageRowButton(originals[0],originals,label):null;
+    const row=forwardingRow(label,null,0,{image:{},method:t("转路径"),hasPaths:true,button});
     if(Array.isArray(packet.image_paths))row.lastChild.dataset.hint=packet.image_paths.join("\n");
     rows.unshift(row);
   }
   if(!rows.length)return;
   const group=el("tbody","forwarding-images");
-  const summary=forwardingRow(t("图片转换"),complete?before:null,complete?after:null,{hasPaths:paths.size>0});
+  const summary=forwardingRow(t("图片转换"),complete?before:null,complete||!inline.length?after:null,
+    {hasPaths:paths.size>0||valid(packet.image_history_count)});
   if(packet.image_history_unavailable)summary.firstChild.dataset.hint=t("保存失败，保留图片");
   group.append(summary,...rows);
   table.append(group);
@@ -5344,7 +5349,7 @@ function bindImagePreview(dialog) {
   }
   function navigate(step) {
     const item=gallery?.[position+step];
-    if(item)openPreview(item.packet.id,null,item,gallery);
+    if(item)openPreview(item.packet.id,item.path,item,gallery);
   }
   previous.onclick=()=>navigate(-1);
   next.onclick=()=>navigate(1);
@@ -5519,9 +5524,10 @@ function bindImagePreview(dialog) {
       pane.stage.setAttribute("aria-label",label);
     }
   }
-  function openPreview(packetId,path,comparison=null,items=null) {
+  function openPreview(packetId,path,item=null,items=null) {
     clear();
-    setNavigation(items,comparison);
+    setNavigation(items,item);
+    const comparison=path?null:item;
     const first=panes[0];
     const filename=comparison?comparison.name+" · "+t("对比视图"):path.split(/[\\/]/).at(-1);
     title.textContent=filename;title.dataset.hintOverflow="";
