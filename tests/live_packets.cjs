@@ -841,21 +841,26 @@ async function checkSessionMeters(page){
     const panelEdge=()=>layout.getBoundingClientRect().left+parseFloat(panel.width)-12;
     const origin=outerEnd-long.getTotalLength(),travel=bounds.right-origin;
     const duration=motion.effect.getTiming().duration;
-    check(Math.abs(duration-63-travel*4.05)<.1,'Duration must follow the combined guide and text distance');
+    check(duration===800,'The full reveal must take 800 ms');
+    const startRatio=duration/(105+travel*6.75);
     let previous=0,step=0;
     for(let tick=1;tick<=10;tick++){
       motion.currentTime=duration*tick/10;
       const guide=drawn(long);
       const distance=guide<long.getTotalLength()-.1?guide:panelEdge()-origin;
-      if(tick===1)check(Math.abs(distance/travel-.064)<.001,'The first tenth must reveal 6.4% of the path');
+      const t=tick/10;
+      check(Math.abs(distance/travel-t*(startRatio+(1-startRatio)*t))<.001,'Guides and text must share one acceleration curve');
       check(distance-previous>step,'The reveal must keep accelerating from the guide through the last characters');
       if(tick<=2)check(drawn(short)>0&&drawn(short)<guide&&Math.abs(parseFloat(panel.height)-guide)<.1,
         'The panel must follow the outer guide while the shorter guide approaches its bend');
       step=distance-previous;
       previous=distance;
     }
-    // Invert progress = (3t + 2t²) / 5 to inspect specific horizontal positions.
-    const timeAt=x=>duration*(Math.sqrt(9+40*(x-origin)/travel)-3)/4;
+    // Invert the quadratic to inspect specific horizontal positions.
+    const timeAt=x=>{
+      const progress=(x-origin)/travel,quadratic=1-startRatio;
+      return duration*(Math.sqrt(startRatio**2+4*quadratic*progress)-startRatio)/(2*quadratic);
+    };
     const midX=(bounds.left+innerEnd)/2;
     motion.currentTime=timeAt(midX);
     check(Math.abs(tipX(short)-midX)<.5&&Math.abs(panelEdge()-midX)<1,

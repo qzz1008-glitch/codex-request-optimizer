@@ -1349,12 +1349,12 @@ function sessionMeterHint(node) {
   }
   function enter(content) {
     if(!motionEnabled()||!content.animate||!window.CSS?.registerProperty)return;
-    // Shorten the duration and reduce the initial slope in the same ratio
-    // to keep the starting speed. The guides and text accelerate together.
-    const duration=63+travel*4.05;
-    return content.animate({"--meter-progress":[0,1]},{
-      duration,easing:"cubic-bezier(.333333,.2,.666667,.533333)",fill:"both",id:"meter-reveal"
-    });
+    // Match the previous starting speed, then accelerate to finish in 800 ms.
+    // Keep some acceleration even for unusually short labels.
+    const duration=800;
+    const startRatio=Math.min(.9,duration/(105+travel*6.75));
+    const easing=`cubic-bezier(${1/3},${startRatio/3},${2/3},${(1+startRatio)/3})`;
+    return content.animate({"--meter-progress":[0,1]},{duration,easing,fill:"both",id:"meter-reveal"});
   }
   return {element,left,gap:3,placed,enter,live:true};
 }
