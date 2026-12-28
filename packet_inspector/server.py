@@ -28,6 +28,7 @@ from .remote_relay import RemoteRelays
 from .entry_port import port_status, save_port, validate_port
 from .service_options import argument_parser
 from .restart_notice import RestartNotices
+from .release_notes import with_release_notes
 from .updates import Updates
 from .token_window import TokenWindows
 from .response_usage import packet_usage
@@ -1008,7 +1009,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in UI_FILES and self.command == "GET":
             name, kind = UI_FILES[path]
-            self._bytes(200, (Path(__file__).with_name("ui") / name).read_bytes(), kind)
+            data = (Path(__file__).with_name("ui") / name).read_bytes()
+            self._bytes(200, with_release_notes(data) if path == "/" else data, kind)
             return
         if path == "/health" and self.command == "GET":
             self._json(200, {"ok": True, "app": "codex-packet-inspector", "version": VERSION,
@@ -1227,10 +1229,7 @@ class Handler(BaseHTTPRequestHandler):
                        if one("download") == "1" else None)
             self._json(200, record, headers)
         elif path == "/api/updates" and self.command == "GET":
-            if one("view") == "recent":
-                self._json(200, {"recent_release_notes": self.server.updates.recent_release_notes()})
-            else:
-                self._json(200, self.server.updates.status())
+            self._json(200, self.server.updates.status())
         elif path == "/api/updates" and self.command == "POST":
             data = json.loads(self._body(8192))
             if not isinstance(data, dict):

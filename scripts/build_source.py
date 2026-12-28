@@ -63,6 +63,26 @@ def version(text):
     return tuple(map(int, match.groups()))
 
 
+def release_note_sources(root, source, commit, current_version):
+    """Use the frozen current notes and the previous four releases on this commit's history."""
+    path = ".github/RELEASE_NOTES.md"
+    releases = [{"tag_name": "v" + current_version, "body": (source / path).read_text(encoding="utf8")}]
+    current = tuple(map(int, current_version.split(".")))
+    refs = git(root, "for-each-ref", "--merged=" + commit, "--format=%(refname:strip=2) %(objectname)",
+               "refs/tags/v*")
+    previous = {}
+    for line in refs.splitlines():
+        tag, oid = line.split()
+        if re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+            number = tuple(map(int, tag[1:].split(".")))
+            if number < current:
+                previous[number] = (tag, oid)
+    for number in sorted(previous, reverse=True)[:4]:
+        tag, oid = previous[number]
+        releases.append({"tag_name": tag, "body": git(root, "show", f"{oid}:{path}")})
+    return releases
+
+
 class Workspace:
     def __init__(self, root):
         self.root = Path(root).resolve()

@@ -3215,7 +3215,15 @@ function receiveUpdateStatus(result) {
     clearUpdateConfirmation();
     updateStoppedTimer=setTimeout(()=>{updateStoppedTimer=null;renderUpdates();},1400);
   }
+  const previous=updateStatus;
   updateStatus=result;
+  if($("updates-notes-dialog")?.open){
+    const notesKey=u=>JSON.stringify([u?.current_version,u?.latest_version,u?.release_notes,u?.release_notes_complete]);
+    if(notesKey(previous)!==notesKey(result)){
+      const active=$("updates-notes-navigation").querySelector("[aria-current]");
+      renderUpdateNotes(active?.dataset.version||result.current_version);
+    }
+  }
   if(!manualUpdateCheck||result.state==="checking")return;
   // A failed check can return the last successful result from the on-disk cache.
   if(result.state!=="current"||!result.current_version||result.manually_confirmed_version!==result.current_version||
@@ -3242,22 +3250,23 @@ function acknowledgeUpdateDot() {
   // Do not block opening settings or replace a newer check with this response.
   void api("/api/updates",{action:"acknowledge",repository:u.repository,version:u.latest_version}).catch(()=>{});
 }
-function wireUpdateNotesNavigation(navigation, content, dialog) {
+function wireUpdateNotesNavigation(navigation, content, dialog, initialIndex, offset) {
   const links=[...navigation.children],releases=[...content.querySelectorAll(".update-release-notes")];
   const nativeTracking=CSS.supports("scroll-target-group: auto");
   let lastPosition=0,navigationRequest=0;
+  const position=release=>content.scrollTop+release.getBoundingClientRect().top-content.getBoundingClientRect().top-2;
   const select=link=>{
     if(!link||link.hasAttribute("aria-current"))return;
     navigation.querySelector("[aria-current]")?.removeAttribute("aria-current");
     link.setAttribute("aria-current","location");
+    link.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant",container:"nearest"});
   };
   for(const [index,link] of links.entries()){
     link.addEventListener("click",async event=>{
       event.preventDefault();
       const release=releases[index];
       const request=++navigationRequest,invoker=document.activeElement;
-      const top=content.scrollTop+release.getBoundingClientRect().top-content.getBoundingClientRect().top-2;
-      const destination=Math.max(0,Math.min(top,content.scrollHeight-content.clientHeight));
+      const destination=Math.max(0,Math.min(position(release),content.scrollHeight-content.clientHeight));
       lastPosition=destination;
       select(link);
       const scroll=content.scrollTo({top:destination,behavior:motionEnabled()?"smooth":"instant"});
@@ -3280,7 +3289,10 @@ function wireUpdateNotesNavigation(navigation, content, dialog) {
     const top=content.getBoundingClientRect().top+3;
     select(current||links[releases.findLastIndex(release=>release.getBoundingClientRect().top<=top)]);
   };
-  select(links[0]);
+  if(!links.length)return;
+  content.scrollTop=position(releases[initialIndex])+offset;
+  lastPosition=content.scrollTop;
+  select(links[initialIndex]);
 }
 // Support the formatting used by our bilingual release notes without inserting remote HTML.
 function releaseNoteBlock(paragraph) {
@@ -3316,40 +3328,36 @@ function releaseNoteBlock(paragraph) {
   block.append(...inline(heading?heading[1]:paragraph));
   return block;
 }
-let recentNotesRequest=null;
-async function recentReleaseNotes(version) {
-  const key=JSON.stringify([updateStatus?.repository,version]);
-  if(recentNotesRequest?.key!==key){
-    const promise=api("/api/updates?view=recent",undefined,AbortSignal.timeout(15000))
-      .then(data=>data.recent_release_notes).catch(()=>null);
-    recentNotesRequest={key,promise};
-  }
-  const request=recentNotesRequest,notes=await request.promise;
-  if(!notes?.length&&recentNotesRequest===request)recentNotesRequest=null;
-  return notes;
+function openUpdateNotes(triggerId="updates-notes-open") {
+  const trigger=$(triggerId);
+  if(trigger.hidden||trigger.disabled||$("updates-notes-dialog").open)return;
+  renderUpdateNotes(trigger.textContent);
 }
-async function openUpdateNotes(triggerId="updates-notes-open") {
-  const trigger=$(triggerId),dialog=$("updates-notes-dialog"),content=$("updates-notes-content");
-  if(trigger.hidden||trigger.disabled||dialog.open)return;
-  const navigation=$("updates-notes-navigation");
-  navigation.replaceChildren();
-  navigation.hidden=true;
-  content.onscrollend=null;
-  let notes=updateStatus?.release_notes||[],complete=updateStatus?.release_notes_complete;
-  if(triggerId==="updates-versions"){
-    const loading=el("p","muted",t("正在加载更新内容"));
-    loading.setAttribute("role","status");
-    content.replaceChildren(loading);
-    dialog.showModal();
-    notes=await recentReleaseNotes(trigger.textContent);
-    // A later opening may already be showing the pending upgrade instead.
-    if(!dialog.open||!loading.isConnected)return;
-    if(!notes?.length){
-      setText(loading,t("暂时无法加载更新内容，请前往 GitHub 查看"));
-      return;
+function mergedUpdateNotes() {
+  const bundled=JSON.parse($("recent-release-notes").textContent);
+  const current=updateStatus?.current_version||state.status?.version||bundled[0]?.version;
+  const latest=updateStatus?.latest_version;
+  const compare=new Intl.Collator("en",{numeric:true}).compare;
+  const versions=new Map(bundled.map(note=>[note.version,note]));
+  if(current&&latest&&compare(latest,current)>0){
+    for(const note of updateStatus.release_notes||[]){
+      if(compare(note.version,current)>0&&compare(note.version,latest)<=0)
+        versions.set(note.version,{...note,newer:true});
     }
-    complete=true;
+    // Older update caches can identify the latest release without its notes.
+    if(!versions.has(latest))versions.set(latest,{version:latest,newer:true,missing:true});
   }
+  return [...versions.values()].sort((a,b)=>compare(b.version,a.version));
+}
+function renderUpdateNotes(version) {
+  const dialog=$("updates-notes-dialog"),content=$("updates-notes-content");
+  const navigation=$("updates-notes-navigation");
+  const notes=mergedUpdateNotes();
+  const initialIndex=notes.findIndex(note=>note.version===version);
+  // A background check can prepend releases while someone is reading the history.
+  const active=dialog.open&&initialIndex>=0&&navigation.querySelector("[aria-current]");
+  const offset=active?content.getBoundingClientRect().top+2-$(active.hash.slice(1)).getBoundingClientRect().top:0;
+  navigation.replaceChildren();
   navigation.hidden=!notes.length;
   content.replaceChildren();
   for(const [index,entry] of notes.entries()){
@@ -3360,21 +3368,24 @@ async function openUpdateNotes(triggerId="updates-notes-open") {
     heading.id=`${release.id}-heading`;
     release.setAttribute("aria-labelledby",heading.id);
     release.append(heading);
-    const link=el("a","",heading.textContent);
+    const link=el("a");
+    link.dataset.version=entry.version;
+    link.append(el("span","update-version-label",heading.textContent));
+    if(entry.newer)link.append(el("span","update-new-badge",t("新")));
     link.href="#"+release.id;
     navigation.append(link);
+    if(index===0&&entry.newer&&updateStatus.release_notes_complete===false)
+      release.append(el("p","muted",t("部分版本的更新内容暂不可用")));
     const body=entry[uiI18n.language];
     if(body){
       for(const paragraph of body.split(/\n[ \t]*\n+/))release.append(releaseNoteBlock(paragraph));
-    }else release.append(el("p","muted",t("此版本未提供当前语言的更新内容")));
+    }else release.append(el("p","muted",t(entry.missing?"暂无更新内容，可重新检查更新":"此版本未提供当前语言的更新内容")));
     content.append(release);
   }
-  if(!notes.length)content.append(el("p","muted",t("暂无更新内容，可重新检查更新")));
-  else if(complete===false)content.append(el("p","muted",t("部分版本的更新内容暂不可用")));
-  wireUpdateNotesNavigation(navigation,content,dialog);
+  if(!notes.length)content.append(el("p","muted",t("暂时无法加载更新内容，请前往 GitHub 查看")));
   if(!dialog.open)dialog.showModal();
   navigation.scrollTo(0,0);
-  content.scrollTop=0;
+  wireUpdateNotesNavigation(navigation,content,dialog,Math.max(0,initialIndex),offset);
 }
 let updatePollTimer=null,updatePollDelay=0;
 function syncUpdatePolling() {

@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from packet_inspector.build_info import build_info
-from scripts.build_inspector import PUBLIC_FILES, collect_licenses, package_release, source_files
+from packet_inspector.release_notes import NOTES_FILE
+from scripts.build_inspector import PUBLIC_FILES, collect_licenses, freeze_release_notes, package_release, source_files
 from scripts.build_source import Snapshot, SourceError, Workspace, dirty_paths, git
 from scripts.check_build_source import check_push, github_json
 from scripts.verify.verify_build_artifact import verify
@@ -52,6 +53,27 @@ class BuildSourceTests(unittest.TestCase):
     def snapshot(self):
         workspace = Workspace(self.root)
         return Snapshot(workspace, self.root / "build/source", source_files, workspace.validate("dev"))
+
+    def test_bundled_release_notes_roll_forward_from_the_frozen_source_and_stable_tags(self):
+        path = ".github/RELEASE_NOTES.md"
+        for patch_number in (8, 9, 10, 11, 13):
+            tag = f"v0.6.{patch_number}"
+            self.write(path, f"## 简体中文\n旧版 {tag}\n\n## English\nPrevious {tag}")
+            self.commit()
+            git(self.root, "tag", "-a", tag, "-m", tag)
+        for other in ("v0.6.12-rc.1", "v0.6.14", "v0.7.0"):
+            git(self.root, "tag", other)
+        self.write(path, "## 简体中文\n本次更新\n\n## English\nThis release")
+        snapshot = self.snapshot()
+        self.write(path, "Later edits are outside the frozen source")
+        freeze_release_notes(snapshot, self.root / "build")
+        raw = (self.root / "build" / NOTES_FILE).read_bytes()
+        self.assertEqual(snapshot.manifest["recent_releases_sha256"], hashlib.sha256(raw).hexdigest())
+        notes = json.loads(raw)
+        self.assertEqual([n["version"] for n in notes], ["0.6.14", "0.6.13", "0.6.11", "0.6.10", "0.6.9"])
+        self.assertEqual(notes[0], {"version": "0.6.14", "zh": "本次更新", "en": "This release"})
+        self.assertEqual(notes[-1]["zh"], "旧版 v0.6.9")
+        self.assertEqual(notes[-1]["en"], "Previous v0.6.9")
 
     def test_dev_includes_modified_and_untracked_sources(self):
         self.write("packet_inspector/ui/app.js", "const latest = 2;\n")

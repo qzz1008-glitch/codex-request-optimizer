@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.build_inspector import output_directory
-from packet_inspector import VERSION
+from packet_inspector import VERSION, release_notes
 from packet_inspector.desktop_ui import DesktopUI
 from packet_inspector.frontend_dev import FIRST_RUN_PENDING
 from packet_inspector.linux_images import SETTINGS_BYTES
@@ -117,6 +117,21 @@ with DesktopUI(None) as desktop:
     assert desktop.token_windows is desktop.token_windows
     assert 'packet_inspector.token_window' in sys.modules
 """], cwd=Path(__file__).resolve().parents[1], check=True, timeout=15)
+
+    def test_installed_notes_are_available_offline_in_the_initial_page_as_inert_json(self):
+        template = Path(__file__).resolve().parents[1] / "packet_inspector/ui/index.html"
+        (self.folder / "index.html").write_bytes(template.read_bytes())
+        notes = [{"version": VERSION, "zh": "版本更新", "en": "Text </script><script>untrusted()</script>"}]
+        (self.folder / release_notes.NOTES_FILE).write_text(json.dumps(notes, ensure_ascii=False), encoding="utf8")
+        release_notes.recent_releases.cache_clear()
+        self.addCleanup(release_notes.recent_releases.cache_clear)
+        with patch.object(sys, "frozen", True, create=True), patch.object(release_notes, "__file__", str(self.folder / "release_notes.py")):
+            status, page, _headers = self.request("/")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.backend.requests, [])
+        self.assertNotIn(b"<script>untrusted()", page)
+        value = page.split(b'<script id="recent-release-notes" type="application/json">', 1)[1].split(b"</script>", 1)[0]
+        self.assertEqual(json.loads(value), notes)
 
     def test_desktop_reports_relay_and_ui_versions(self):
         status, body, headers = self.request("/")

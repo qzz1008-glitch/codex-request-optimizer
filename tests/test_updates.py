@@ -73,27 +73,6 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(result["release_notes"], [{"version": "9.1.1", "zh": "这次修复", "en": "New fixes"}])
         self.assertTrue(result["release_notes_complete"])
 
-    def test_recent_notes_start_at_installed_version_and_leave_pending_update_untouched(self):
-        self.opener.open.return_value = self.release_reply()
-        self.updates.check()
-        before = self.updates.state_path.read_bytes()
-        next_page = '<https://api.github.com/repositories/123/releases?page=2>; rel="next"'
-        self.opener.open.reset_mock()
-        self.opener.open.side_effect = [
-            Reply(json.dumps([
-                self.release, {"tag_name": "v9.0.9"}, {"tag_name": "v9.0.12", "draft": True},
-                {"tag_name": "v9.0.11", "prerelease": True}, {"tag_name": "v9.0.9-beta"},
-                {"tag_name": "v9.1.0", "body": "## 简体中文\n当前版本\n\n## English\nInstalled"},
-                {"tag_name": "v9.0.10"},
-            ]).encode(), next_page),
-            Reply(json.dumps([{"tag_name": f"v9.0.{i}"} for i in (9, 8, 7, 6)]).encode(), next_page),
-        ]
-        notes = self.updates.recent_release_notes()
-        self.assertEqual([entry["version"] for entry in notes], ["9.1.0", "9.0.10", "9.0.9", "9.0.8", "9.0.7"])
-        self.assertEqual(notes[0], {"version": "9.1.0", "zh": "当前版本", "en": "Installed"})
-        self.assertEqual(self.opener.open.call_count, 2)
-        self.assertEqual(self.updates.state_path.read_bytes(), before)
-
     def test_caches_localized_notes_for_the_full_offered_version_range(self):
         self.updates.current_version = "9.0.7"
         self.release["body"] = "## 简体中文\n新版本\n\n## English\nLatest"
