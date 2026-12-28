@@ -1846,7 +1846,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   flex:none;min-inline-size:0;margin:0;overflow:hidden;text-align:start;text-overflow:ellipsis;white-space:nowrap
 }
 #settings-dialog #updates-versions{
-  max-inline-size:min(12em,100%);
+  display:block;max-inline-size:min(12em,100%);padding:0;background:transparent;
   font-size:var(--settings-value-size);line-height:var(--settings-label-line-height);font-variant-numeric:tabular-nums
 }
 #settings-dialog .updates-status{max-inline-size:clamp(9.75em,100% - 8.5em,28em)}
@@ -1885,7 +1885,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   font-size:var(--settings-value-size);font-weight:550;font-variant-numeric:tabular-nums
 }
 #settings-dialog #updates-notes-open:lang(en){margin-inline-start:3px}
-#settings-dialog #updates-notes-open:hover{text-decoration:underline;text-underline-offset:3px}
+#settings-dialog :is(#updates-versions,#updates-notes-open):enabled:hover,
+#updates-notes-archive:hover{text-decoration:underline;text-underline-offset:3px}
 #updates-notes-dialog{
   inline-size:min(640px,calc(100vw - 32px));max-block-size:min(680px,calc(100dvh - 40px));
   padding:20px 24px;overflow:hidden;font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif
@@ -1898,7 +1899,8 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #updates-notes-dialog .dialog-heading button>svg{
   inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round
 }
-#updates-notes-title{margin:0;font-size:17px}
+#updates-notes-title{margin:0;font-size:17px;flex:none}
+#updates-notes-archive{margin-inline-start:auto;color:var(--accent);font-size:12px;text-decoration:none;text-align:end}
 #updates-notes-layout{display:grid;grid-template-columns:minmax(0,1fr);min-block-size:0}
 #updates-notes-layout:has(#updates-notes-navigation:not([hidden])){
   grid-template-columns:7rem minmax(0,1fr);gap:16px
@@ -1919,8 +1921,12 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #updates-notes-content .update-release-notes{margin-block:0 16px;padding-block-start:14px}
 #updates-notes-content .update-release-notes:first-child{border:0;padding-block-start:0}
 #updates-notes-content .update-release-notes:last-child{margin-block-end:0}
-#updates-notes-content :is(h3,p,ul){margin-block:0 8px}
-#updates-notes-content :is(p,ul):last-child{margin-block-end:0}
+#updates-notes-content :is(h3,p,ul,table){margin-block:0 8px}
+#updates-notes-content h4{margin-block:14px 6px;font-size:1em}
+#updates-notes-content :is(th,td){padding:4px 8px;text-align:end;font-variant-numeric:tabular-nums}
+#updates-notes-content :is(th,td):first-child{text-align:start}
+#updates-notes-content th{background:var(--bg);color:var(--ink);font-weight:600}
+#updates-notes-content :is(p,ul,table):last-child{margin-block-end:0}
 #updates-notes-content p{white-space:pre-line}
 #updates-notes-content ul{padding-inline-start:22px}
 #updates-notes-content li+li{margin-block-start:3px}

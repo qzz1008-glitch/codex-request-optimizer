@@ -3123,7 +3123,13 @@ function renderUpdates({animate=true}={}) {
   const version=$("updates-versions");
   const before=animate&&$("settings-dialog").open&&!document.hidden&&motionEnabled()?version.getBoundingClientRect():null;
   const currentVersion=u?.current_version||state.status?.version;
-  setText(version,currentVersion||"");
+  const versionLink=(button,value)=>{
+    setText(button,value||"");
+    button.disabled=settingsSaving||!value;
+    if(value)button.setAttribute("aria-label",t("查看 {version} 的更新内容").replace("{version}",value));
+    else button.removeAttribute("aria-label");
+  };
+  versionLink(version,currentVersion);
   const displayedState=updateAction==="check"?"checking":updateAction==="install"?"downloading":u?.state;
   const checking=displayedState==="checking",installing=["downloading","upgrading"].includes(displayedState);
   const busy=checking||installing,available=displayedState==="available";
@@ -3152,10 +3158,7 @@ function renderUpdates({animate=true}={}) {
     if(width)message.style.inlineSize=`${width}px`;
   }
   notesLink.hidden=!latestVersion;
-  notesLink.disabled=settingsSaving;
-  setText(notesLink,latestVersion);
-  if(latestVersion)notesLink.setAttribute("aria-label",t("查看 {version} 的更新内容").replace("{version}",latestVersion));
-  else notesLink.removeAttribute("aria-label");
+  versionLink(notesLink,latestVersion);
   const labels={idle:"可检查 GitHub 上的最新版本。",checking:"正在检查更新",current:"已是最新版本",
     available:"发现新版本，可以升级。",downloading:"正在下载并校验",upgrading:"升级中"};
   const showCurrent=!!manualUpdateCheck?.timer&&u?.manually_confirmed_version===currentVersion;
@@ -3279,12 +3282,74 @@ function wireUpdateNotesNavigation(navigation, content, dialog) {
   };
   select(links[0]);
 }
-function openUpdateNotes() {
-  const trigger=$("updates-notes-open"),dialog=$("updates-notes-dialog"),content=$("updates-notes-content");
+// Support the formatting used by our bilingual release notes without inserting remote HTML.
+function releaseNoteBlock(paragraph) {
+  const inline=text=>text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part,index)=>{
+    if(index%2===0)return part;
+    return part.startsWith("`")?el("code","",part.slice(1,-1)):el("strong","",part.slice(2,-2));
+  });
+  const lines=paragraph.split("\n");
+  if(lines.every(line=>/^[-*] +/.test(line))){
+    const list=el("ul");
+    for(const line of lines){
+      const item=el("li");
+      item.append(...inline(line.replace(/^[-*] +/,"")));
+      list.append(item);
+    }
+    return list;
+  }
+  if(lines.length>2&&lines.every(line=>/^\|.*\|\s*$/.test(line))&&/^\|(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(lines[1])){
+    const table=el("table");
+    for(const [index,line] of lines.entries()){
+      if(index===1)continue;
+      const row=table.insertRow();
+      for(const text of line.trim().slice(1,-1).split("|")){
+        const cell=el(index===0?"th":"td");
+        cell.append(...inline(text.trim()));
+        row.append(cell);
+      }
+    }
+    return table;
+  }
+  const heading=paragraph.match(/^#{3,6}\s+(.+)$/);
+  const block=el(heading?"h4":"p");
+  block.append(...inline(heading?heading[1]:paragraph));
+  return block;
+}
+let recentNotesRequest=null;
+async function recentReleaseNotes(version) {
+  const key=JSON.stringify([updateStatus?.repository,version]);
+  if(recentNotesRequest?.key!==key){
+    const promise=api("/api/updates?view=recent",undefined,AbortSignal.timeout(15000))
+      .then(data=>data.recent_release_notes).catch(()=>null);
+    recentNotesRequest={key,promise};
+  }
+  const request=recentNotesRequest,notes=await request.promise;
+  if(!notes?.length&&recentNotesRequest===request)recentNotesRequest=null;
+  return notes;
+}
+async function openUpdateNotes(triggerId="updates-notes-open") {
+  const trigger=$(triggerId),dialog=$("updates-notes-dialog"),content=$("updates-notes-content");
   if(trigger.hidden||trigger.disabled||dialog.open)return;
-  const notes=updateStatus?.release_notes||[];
   const navigation=$("updates-notes-navigation");
   navigation.replaceChildren();
+  navigation.hidden=true;
+  content.onscrollend=null;
+  let notes=updateStatus?.release_notes||[],complete=updateStatus?.release_notes_complete;
+  if(triggerId==="updates-versions"){
+    const loading=el("p","muted",t("正在加载更新内容"));
+    loading.setAttribute("role","status");
+    content.replaceChildren(loading);
+    dialog.showModal();
+    notes=await recentReleaseNotes(trigger.textContent);
+    // A later opening may already be showing the pending upgrade instead.
+    if(!dialog.open||!loading.isConnected)return;
+    if(!notes?.length){
+      setText(loading,t("暂时无法加载更新内容，请前往 GitHub 查看"));
+      return;
+    }
+    complete=true;
+  }
   navigation.hidden=!notes.length;
   content.replaceChildren();
   for(const [index,entry] of notes.entries()){
@@ -3300,24 +3365,14 @@ function openUpdateNotes() {
     navigation.append(link);
     const body=entry[uiI18n.language];
     if(body){
-      for(const paragraph of body.split(/\n[ \t]*\n+/)){
-        const lines=paragraph.split("\n"),list=lines.every(line=>/^[-*] +/.test(line));
-        const block=el(list?"ul":"p");
-        for(const line of list?lines:[paragraph]){
-          const item=list?el("li"):block;
-          const text=list?line.replace(/^[-*] +/,""):line;
-          item.append(...text.split(/\*\*([^*\n]+)\*\*/g).map((part,index)=>index%2?el("strong","",part):part));
-          if(list)block.append(item);
-        }
-        release.append(block);
-      }
+      for(const paragraph of body.split(/\n[ \t]*\n+/))release.append(releaseNoteBlock(paragraph));
     }else release.append(el("p","muted",t("此版本未提供当前语言的更新内容")));
     content.append(release);
   }
   if(!notes.length)content.append(el("p","muted",t("暂无更新内容，可重新检查更新")));
-  else if(updateStatus.release_notes_complete===false)content.append(el("p","muted",t("部分版本的更新内容暂不可用")));
+  else if(complete===false)content.append(el("p","muted",t("部分版本的更新内容暂不可用")));
   wireUpdateNotesNavigation(navigation,content,dialog);
-  dialog.showModal();
+  if(!dialog.open)dialog.showModal();
   navigation.scrollTo(0,0);
   content.scrollTop=0;
 }
@@ -5663,6 +5718,7 @@ action("settings-save",saveSettings);
 action("updates-check",()=>performUpdate("check"));
 action("updates-install",()=>performUpdate($("updates-install").hasAttribute("data-stop")?"cancel":"install"));
 action("updates-notes-open",openUpdateNotes);
+action("updates-versions",()=>openUpdateNotes("updates-versions"));
 // GET reads the local release cache. The service owns the GitHub check schedule.
 function refreshUpdateNotice() {
   if(!document.hidden&&!settingsSaving&&state.status&&state.status.updates_supported!==false)void loadUpdates();

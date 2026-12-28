@@ -193,7 +193,7 @@ async function run(){
   extract('let serverList=null;', 'async function detectServers('),
   extract('function renderUpdates(','async function selectPacket('),
   app.match(/^function action\(.*$/m)[0],
-  app.match(/^action\("updates-(?:check|install|notes-open)",.*$/gm).join('\n'),
+  app.match(/^action\("updates-(?:check|install|notes-open|versions)",.*$/gm).join('\n'),
   extract('globalThis.InspectorRestartNotice = {','\nconst $ ='),
   "window.restartNotices=InspectorRestartNotice.create({status:()=>state.status,request:async()=>{},openSettings:async()=>{}});",
   extract('function setSettingsMessage(','function updateSettingsSaveState('),
@@ -205,6 +205,7 @@ async function run(){
  const updates=page.locator('#general-settings > #updates-settings');
  const checkButton=updates.locator('#updates-check'),installButton=updates.locator('#updates-install');
  const notesLink=updates.locator('#updates-notes-open'),notesDialog=page.locator('#updates-notes-dialog');
+ const installedLink=updates.locator('#updates-versions'),archive=notesDialog.locator('#updates-notes-archive');
  const repositoryLink=updates.locator('#updates-repository');
  const feedback=updates.locator('#updates-message'),controls=updates.locator('.updates-controls');
  const updateLayout=['updates-repository','settings-dialog','settings-save','settings-restore'];
@@ -220,13 +221,14 @@ async function run(){
   });
   for(const {id,offset} of offsets)assert(Math.abs(offset)<1,id+' centers on the full software version caption');
  };
- assert.equal(await updates.locator('button').count(),3);
+ assert.equal(await updates.locator('button').count(),4);
  await page.evaluate(()=>{document.documentElement.dataset.clientAnimations='false';});
  for(const width of [320,480,500,740,1120,1600]){await page.setViewportSize({width,height:900});
  for(const language of ['zh','en']){
   await page.evaluate(language=>{uiI18n.setLanguage(language,{persist:false});updateStatus={state:'idle',current_version:'1.0.0'};renderUpdates();},language);
   assert.equal(await updates.locator('.settings-key').textContent(),language==='zh'?'软件版本':'Software version');
-  assert.equal(await updates.locator('#updates-versions').textContent(),'1.0.0');
+  assert.equal(await installedLink.textContent(),'1.0.0');
+  assert.equal(await installedLink.getAttribute('aria-label'),language==='zh'?'查看 1.0.0 的更新内容':'View release notes for 1.0.0');
   assert.equal(await installButton.isVisible(),false);
   assert.equal(await notesLink.isVisible(),false);
   assert.equal(await updates.locator('.settings-note').count(),0);
@@ -421,7 +423,16 @@ async function run(){
   await page.evaluate(async language=>{
    uiI18n.setLanguage(language,{persist:false});updateStatus=null;
    window.updateRequests=[];window.cachedUpdate={state:'idle',current_version:'1.0.0'};
+   window.historyRequests=0;
    window.api=async(path,data)=>{
+    if(path==='/api/updates?view=recent'&&data===undefined){
+     historyRequests++;
+     if(historyRequests===1)throw Error('offline');
+     return {recent_release_notes:[
+      {version:'1.0.0',zh:'已安装版本\n\n### 压缩对比\n\n| 格式 | 大小 |\n|---|---:|\n| `WebP` | **50 KB** |',en:'Installed version'},
+      {version:'0.9.9',zh:'上个版本',en:'Previous release'},
+     ]};
+    }
     if(path!=='/api/updates')throw Error('Unexpected request: '+path);
     updateRequests.push(data?.action||'status');
     if(data?.action==='check'&&cachedUpdate.current_version==='1.1.0'){
@@ -438,6 +449,29 @@ async function run(){
    await openSettings();
   },language);
   assert.equal(await feedback.isVisible(),false,'unchecked settings show only the current version and check icon');
+  assert.equal(await page.evaluate(()=>historyRequests),0,'History loads only on demand');
+  if(language==='zh'){
+   await installedLink.click();
+   await notesDialog.getByText('暂时无法加载更新内容，请前往 GitHub 查看').waitFor();
+   assert(await archive.isVisible());
+   await page.keyboard.press('Escape');
+  }
+  await installedLink.press('Enter');
+  await notesDialog.getByText(language==='zh'?'已安装版本':'Installed version').waitFor();
+  assert.deepEqual(await notesDialog.locator('nav a').allTextContents(),['v1.0.0','v0.9.9']);
+  if(language==='zh'){
+   assert.equal(await notesDialog.locator('h4').textContent(),'压缩对比');
+   assert.deepEqual(await notesDialog.locator('th').allTextContents(),['格式','大小']);
+   assert.equal(await notesDialog.locator('td code').textContent(),'WebP');
+   assert.equal(await notesDialog.locator('td strong').textContent(),'50 KB');
+  }
+  assert.equal(await archive.textContent(),language==='zh'?'在 GitHub 查看更早版本':'Older releases on GitHub');
+  assert.equal(await archive.getAttribute('href'),'https://github.com/qzz1008-glitch/codex-request-optimizer/releases');
+  assert.equal(await archive.getAttribute('target'),'_blank');
+  assert.equal(await page.evaluate(()=>historyRequests),language==='zh'?2:0,'Cached notes follow the selected language');
+  await page.keyboard.press('Escape');
+  assert(await installedLink.evaluate(node=>node===document.activeElement));
+  assert.equal(await feedback.isVisible(),false);cases++;
   assert.equal(await checkButton.isDisabled(),false);
   assert.equal(await installButton.isVisible(),false);
   await page.evaluate(()=>performUpdate('install'));
@@ -528,7 +562,19 @@ async function run(){
   assert.equal(await notesLink.textContent(),'0.10.0');
   assert.deepEqual(await page.evaluate(()=>updateRequests),['status']);
   assert(await installButton.isVisible());cases++;
+  if(language==='en'){
+   await page.evaluate(()=>{
+    const api=window.api;
+    window.api=(path,data)=>path==='/api/updates?view=recent'
+     ?new Promise(resolve=>{window.finishHistory=()=>{window.api=api;resolve({recent_release_notes:[{version:'0.9.0',en:'Delayed'}]});};})
+     :api(path,data);
+   });
+   await installedLink.click();
+   await notesDialog.getByText('Loading release notes').waitFor();
+   await page.keyboard.press('Escape');
+  }
   await notesLink.click();
+  if(language==='en')await page.evaluate(()=>finishHistory());
   assert((await notesDialog.textContent()).includes(language==='zh'?'暂无更新内容，可重新检查更新':'Check for updates again to load release notes'));
   assert.equal(await notesDialog.getByRole('navigation').count(),0);
   await page.keyboard.press('Escape');

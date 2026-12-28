@@ -543,7 +543,7 @@
         </div>
         <div class="settings-controls">
           <div class="updates-controls">
-            <p id="updates-versions" class="muted help"></p>
+            <button id="updates-versions" class="link-button" type="button" aria-haspopup="dialog" aria-controls="updates-notes-dialog" disabled></button>
             <span id="updates-message" data-feedback-inline class="help updates-status" role="status" aria-atomic="true" hidden>
               <span id="updates-status-text"></span>
               <button id="updates-notes-open" class="link-button" type="button" aria-haspopup="dialog" aria-controls="updates-notes-dialog" hidden></button>
@@ -926,6 +926,7 @@
   <dialog id="updates-notes-dialog" aria-labelledby="updates-notes-title">
     <div class="dialog-heading">
       <h2 id="updates-notes-title">更新内容</h2>
+      <a id="updates-notes-archive" href="https://github.com/qzz1008-glitch/codex-request-optimizer/releases" target="_blank" rel="noopener noreferrer">在 GitHub 查看更早版本</a>
       <form method="dialog">
         <button type="submit" aria-label="关闭" autofocus>
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>

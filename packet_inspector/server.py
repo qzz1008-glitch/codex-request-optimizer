@@ -1227,7 +1227,10 @@ class Handler(BaseHTTPRequestHandler):
                        if one("download") == "1" else None)
             self._json(200, record, headers)
         elif path == "/api/updates" and self.command == "GET":
-            self._json(200, self.server.updates.status())
+            if one("view") == "recent":
+                self._json(200, {"recent_release_notes": self.server.updates.recent_release_notes()})
+            else:
+                self._json(200, self.server.updates.status())
         elif path == "/api/updates" and self.command == "POST":
             data = json.loads(self._body(8192))
             if not isinstance(data, dict):

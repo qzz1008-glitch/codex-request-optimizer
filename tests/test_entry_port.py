@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from packet_inspector.desktop_ui import DesktopUI
 from packet_inspector.entry_port import CONFIG_NAME, configured_port, port_status, save_port
@@ -46,6 +47,15 @@ class EntryPortTests(unittest.TestCase):
             return response.status, json.loads(response.read())
         finally:
             connection.close()
+
+    def test_desktop_fetches_recent_notes_only_on_request(self):
+        notes = [{"version": "1.0.0", "zh": "已安装版本"}]
+        with patch.object(self.server.updates, "recent_release_notes", return_value=notes) as history:
+            self.assertNotIn("recent_release_notes", self.api("/api/updates", port=self.ui.port)[1])
+            history.assert_not_called()
+            self.assertEqual(self.api("/api/updates?view=recent", port=self.ui.port),
+                             (200, {"recent_release_notes": notes}))
+            history.assert_called_once_with()
 
     def test_desktop_update_settings_are_independent_of_live_relay_settings(self):
         before_settings = self.server.settings_path.read_bytes()
