@@ -1888,7 +1888,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog :is(#updates-versions,#updates-notes-open):enabled:hover,
 #updates-notes-archive:hover{text-decoration:underline;text-underline-offset:3px}
 #updates-notes-dialog{
-  inline-size:min(640px,calc(100vw - 32px));max-block-size:min(680px,calc(100dvh - 40px));
+  inline-size:min(640px,calc(100vw - 32px));max-block-size:min(600px,calc(100dvh - 40px));
   padding:20px 24px;overflow:hidden;font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif
 }
 #updates-notes-dialog[open]{display:flex;flex-direction:column}

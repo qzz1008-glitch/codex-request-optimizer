@@ -20,6 +20,7 @@ from . import VERSION
 from .locking import file_lock
 from .managed_runtime import retry_windows_replace
 from .proxy_settings import SelectedProxyHandler, system_proxies
+from .release_notes import localized_release_notes
 from .router import atomic_json
 
 ASSET = "CodexPacketInspector.exe"
@@ -27,8 +28,6 @@ LEGACY_ASSET = "CodexRequestOptimizer-Upgrade.exe"
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 VERSION_CHECK_INTERVAL = 6 * 3600
 RELEASE_JSON_LIMIT = 2 * 1024 * 1024
-RECENT_RELEASE_COUNT = 5
-RELEASE_LANGUAGE_HEADING = re.compile(r"^#{1,6}[ \t]+(简体中文|中文|English)[ \t]*#*[ \t]*$", re.I | re.M)
 
 
 def version_tuple(value):
@@ -43,22 +42,6 @@ def read_release_json(response):
     if len(raw) > RELEASE_JSON_LIMIT:
         raise ValueError("版本信息过大。")
     return json.loads(raw)
-
-
-def localized_release_notes(release):
-    notes = {"version": str(release["tag_name"]).removeprefix("v")}
-    body = release.get("body")
-    if not isinstance(body, str):
-        return notes
-    body = body.replace("\r\n", "\n").replace("\r", "\n")
-    headings = list(RELEASE_LANGUAGE_HEADING.finditer(body))
-    for index, heading in enumerate(headings):
-        end = headings[index + 1].start() if index + 1 < len(headings) else len(body)
-        content = body[heading.end():end].strip()
-        if content:
-            language = "en" if heading.group(1).lower() == "english" else "zh"
-            notes[language] = content
-    return notes
 
 
 def github_credential():
@@ -326,56 +309,6 @@ class Updates:
             headers["Authorization"] = "Bearer " + token
         return self.opener.open(Request(url, headers=headers), timeout=30)
 
-    def _open_release(self, url):
-        try:
-            return self._request(url), ""
-        except HTTPError as exc:
-            if exc.code not in {401, 403, 404}:
-                raise
-            token = github_credential()
-            if not token:
-                raise ValueError("仓库尚无正式版本，或私有仓库需要先登录 GitHub CLI。") from None
-            return self._request(url, token), token
-
-    def _published_releases(self, api, token=None):
-        page = 1
-        while True:
-            url = f"{api}?per_page=30&page={page}"
-            if token is None:
-                response, token = self._open_release(url)
-            else:
-                response = self._request(url, token)
-            with response:
-                releases = read_release_json(response)
-                pagination = response.headers.get("Link", "")
-            if not isinstance(releases, list):
-                raise ValueError("版本列表格式无效。")
-            published = {}
-            for release in releases:
-                if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
-                    continue
-                try:
-                    version = version_tuple(release.get("tag_name"))
-                except ValueError:
-                    continue
-                published.setdefault(version, release)
-            yield from sorted(published.items(), reverse=True)
-            if not releases or not re.search(r';\s*rel="next"', pagination):
-                return
-            page += 1
-
-    def recent_release_notes(self):
-        """Read the installed release and its predecessors without running an update check."""
-        installed = version_tuple(self.current_version)
-        api = "https://api.github.com/repos/" + self.settings()["repository"] + "/releases"
-        notes = {}
-        for version, release in self._published_releases(api):
-            if version <= installed and version not in notes:
-                notes[version] = localized_release_notes(release)
-                if len(notes) == RECENT_RELEASE_COUNT:
-                    break
-        return [notes[version] for version in sorted(notes, reverse=True)]
-
     def _release_notes(self, api, token, latest_release, installed, latest):
         notes = {latest: localized_release_notes(latest_release)}
         # Within one minor version, this is the largest possible number of matches.
@@ -383,15 +316,29 @@ class Updates:
         if len(notes) == expected:
             return list(notes.values()), True
 
-        complete = True
+        complete, page = False, 1
         try:
-            for version, release in self._published_releases(api, token):
-                if installed < version < latest and version not in notes:
-                    notes[version] = localized_release_notes(release)
-                    if len(notes) == expected:
-                        break
+            while True:
+                with self._request(f"{api}?per_page=30&page={page}", token) as response:
+                    releases = read_release_json(response)
+                    pagination = response.headers.get("Link", "")
+                if not isinstance(releases, list):
+                    break
+                for release in releases:
+                    if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+                        continue
+                    try:
+                        version = version_tuple(release.get("tag_name"))
+                    except ValueError:
+                        continue
+                    if installed < version < latest and version not in notes:
+                        notes[version] = localized_release_notes(release)
+                if len(notes) == expected or not re.search(r';\s*rel="next"', pagination):
+                    complete = True
+                    break
+                page += 1
         except (OSError, ValueError, HTTPException):
-            complete = False
+            pass
         return [notes[version] for version in sorted(notes, reverse=True)], complete
 
     def check(self, *, manual=False, previous=None):
@@ -400,8 +347,17 @@ class Updates:
         if previous is None:
             previous = self.cached()
         repository = self.settings()["repository"]
+        token = ""
         api = "https://api.github.com/repos/" + repository + "/releases"
-        response, token = self._open_release(api + "/latest")
+        try:
+            response = self._request(api + "/latest")
+        except HTTPError as exc:
+            if exc.code not in {401, 403, 404}:
+                raise
+            token = github_credential()
+            if not token:
+                raise ValueError("仓库尚无正式版本，或私有仓库需要先登录 GitHub CLI。") from None
+            response = self._request(api + "/latest", token)
         with response:
             release = read_release_json(response)
         latest = str(release["tag_name"]).removeprefix("v")

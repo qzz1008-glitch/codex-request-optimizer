@@ -12,11 +12,12 @@ import sys
 import tarfile
 import uuid
 from datetime import datetime, timezone
-from scripts.build_source import Workspace, Snapshot, SourceError, local_development_path
+from scripts.build_source import Workspace, Snapshot, SourceError, local_development_path, release_note_sources
 
 from packet_inspector import VERSION
 from packet_inspector.app_icon import APP_ICON
 from packet_inspector.frontend_dev import PROFILE_NAME, PORTABLE_UI
+from packet_inspector.release_notes import NOTES_FILE, localized_release_notes
 from packet_inspector.managed_runtime import (EMBEDDED_RUNTIME, LAYOUT_FILE, RUNTIME_PARTS,
                                               assemble_runtime, read_layout)
 
@@ -106,6 +107,20 @@ def split_runtime(installed, modules):
             {"offset": offset, "size": len(modules), "prefix": modules[:32].hex()})
 
 
+def freeze_release_notes(snapshot, work):
+    releases = release_note_sources(snapshot.root, snapshot.source, snapshot.manifest["git_commit"],
+                                    snapshot.manifest["version"])
+    notes = [localized_release_notes(release) for release in releases]
+    if len(notes) < 5:
+        raise SourceError("Recent releases are missing. Fetch the full Git history and release tags before building.")
+    for entry in notes:
+        if not entry.get("zh") or not entry.get("en"):
+            raise SourceError("Missing bilingual release notes for v" + entry["version"])
+    data = json.dumps(notes, ensure_ascii=False, separators=(",", ":")).encode("utf8")
+    (work / NOTES_FILE).write_bytes(data)
+    snapshot.manifest["recent_releases_sha256"] = hashlib.sha256(data).hexdigest()
+
+
 def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
     source=snapshot.source
     build=work/mode
@@ -124,7 +139,7 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
     package = source / "packet_inspector"
     script = package / "launch.py"
     data = [(str(path), dest) for path, dest in (
-        (package / "ui", "packet_inspector/ui"), (profile, "packet_inspector"),
+        (package / "ui", "packet_inspector/ui"), (profile, "packet_inspector"), (work / NOTES_FILE, "packet_inspector"),
         (manifest, "packet_inspector"), (icon, "packet_inspector/assets"), (licenses, "THIRD_PARTY_LICENSES"),
         *((package / file, "packet_inspector") for file in (
             "update_channel.json",
@@ -132,7 +147,7 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
         )),
     )]
     # Pillow is used for PNG, JPEG, WebP and GIF plus drawing the upgrade progress bar.
-    excludes = ["numpy", "PIL.AvifImagePlugin"]
+    excludes = ["numpy", "PIL.AvifImagePlugin", "scripts.build_source"]
     command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                "--distpath", str(stage), "--workpath", str(build / "app")]
     if windows:
@@ -169,6 +184,9 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
     embedded=json.loads(archive.extract(entries['packet_inspector/_source_manifest.json']))
     if embedded!={**snapshot.manifest,"mode":mode}:
         raise SourceError("EXE source manifest does not match this build")
+    notes = archive.extract(entries["packet_inspector/" + NOTES_FILE])
+    if hashlib.sha256(notes).hexdigest() != embedded["recent_releases_sha256"]:
+        raise SourceError("EXE release notes do not match this build")
     from packet_inspector.frontend_dev import RESOURCES
     for asset in RESOURCES:
         key='packet_inspector/ui/'+asset
@@ -253,6 +271,7 @@ def main(argv=None):
             work=ROOT/"build"/("inspector-"+args.mode+"-"+uuid.uuid4().hex[:8])
             work.mkdir(parents=True)
             snapshot=Snapshot(workspace,work/"source",source_files,metadata)
+            freeze_release_notes(snapshot,work)
             stage=work/"deliverable"
             stage.mkdir()
             licenses=collect_licenses(snapshot.source,work)

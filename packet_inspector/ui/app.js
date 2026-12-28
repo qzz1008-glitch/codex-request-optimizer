@@ -3316,40 +3316,13 @@ function releaseNoteBlock(paragraph) {
   block.append(...inline(heading?heading[1]:paragraph));
   return block;
 }
-let recentNotesRequest=null;
-async function recentReleaseNotes(version) {
-  const key=JSON.stringify([updateStatus?.repository,version]);
-  if(recentNotesRequest?.key!==key){
-    const promise=api("/api/updates?view=recent",undefined,AbortSignal.timeout(15000))
-      .then(data=>data.recent_release_notes).catch(()=>null);
-    recentNotesRequest={key,promise};
-  }
-  const request=recentNotesRequest,notes=await request.promise;
-  if(!notes?.length&&recentNotesRequest===request)recentNotesRequest=null;
-  return notes;
-}
-async function openUpdateNotes(triggerId="updates-notes-open") {
+function openUpdateNotes(triggerId="updates-notes-open") {
   const trigger=$(triggerId),dialog=$("updates-notes-dialog"),content=$("updates-notes-content");
   if(trigger.hidden||trigger.disabled||dialog.open)return;
+  const installed=triggerId==="updates-versions";
+  const notes=installed?JSON.parse($("recent-release-notes").textContent):updateStatus?.release_notes||[];
   const navigation=$("updates-notes-navigation");
   navigation.replaceChildren();
-  navigation.hidden=true;
-  content.onscrollend=null;
-  let notes=updateStatus?.release_notes||[],complete=updateStatus?.release_notes_complete;
-  if(triggerId==="updates-versions"){
-    const loading=el("p","muted",t("正在加载更新内容"));
-    loading.setAttribute("role","status");
-    content.replaceChildren(loading);
-    dialog.showModal();
-    notes=await recentReleaseNotes(trigger.textContent);
-    // A later opening may already be showing the pending upgrade instead.
-    if(!dialog.open||!loading.isConnected)return;
-    if(!notes?.length){
-      setText(loading,t("暂时无法加载更新内容，请前往 GitHub 查看"));
-      return;
-    }
-    complete=true;
-  }
   navigation.hidden=!notes.length;
   content.replaceChildren();
   for(const [index,entry] of notes.entries()){
@@ -3369,10 +3342,10 @@ async function openUpdateNotes(triggerId="updates-notes-open") {
     }else release.append(el("p","muted",t("此版本未提供当前语言的更新内容")));
     content.append(release);
   }
-  if(!notes.length)content.append(el("p","muted",t("暂无更新内容，可重新检查更新")));
-  else if(complete===false)content.append(el("p","muted",t("部分版本的更新内容暂不可用")));
+  if(!notes.length)content.append(el("p","muted",t(installed?"暂时无法加载更新内容，请前往 GitHub 查看":"暂无更新内容，可重新检查更新")));
+  else if(!installed&&updateStatus.release_notes_complete===false)content.append(el("p","muted",t("部分版本的更新内容暂不可用")));
   wireUpdateNotesNavigation(navigation,content,dialog);
-  if(!dialog.open)dialog.showModal();
+  dialog.showModal();
   navigation.scrollTo(0,0);
   content.scrollTop=0;
 }

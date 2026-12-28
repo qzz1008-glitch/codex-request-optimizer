@@ -22,6 +22,7 @@ from .frontend_dev import FIRST_RUN_PENDING
 from .service_restart import RestartRequests, perform_restart
 from .startup_diagnostics import log_directory
 from .storage_paths import resolve_directory
+from .release_notes import with_release_notes
 from .router import atomic_json
 
 UI_DIR = Path(__file__).with_name("ui")
@@ -556,6 +557,8 @@ class UIHandler(BaseHTTPRequestHandler):
             except OSError:
                 self._json(503, {"error": "ui_files_updating"})
                 return
+            if path == "/":
+                data = with_release_notes(data)
             if path == "/" and self.server.exit_requests is not None:
                 stage = b"sessions" if self.server.relay_ready.is_set() else b"service"
                 data = data.replace(b"<body>", b'<body data-desktop-startup="' + stage + b'">', 1)
