@@ -68,14 +68,14 @@ async function run(){
       failed:failed.querySelector('.forwarding-images tr th').dataset.hint};
   });
   assert.deepEqual(history.total,['567.4 KB','5.2 KB']);
-  assert.match(history.first,/#ABCDEF.*PNG.*551\.4 KB.*↓ 100%.*转路径.*0 KB/s);
+  assert.match(history.first,/#ABCDEF.*PNG.*551\.4 KB.*↓ 100%.*路径引用.*0 KB/s);
   assert.equal(history.hints,'/images/a.png');
   assert.equal(history.view,'#ABCDEF · 查看图片');
   assert.match(history.singleTotal,/551\.4 KB.*↓ 100%.*0 KB/s);
   assert.match(history.second,/#BBBBBB.*WebP.*无损/s);
   assert.deepEqual([history.firstActions,history.secondActions,history.noReads],[1,1,true]);
-  assert.match(history.onlyPath,/图片转换.*转路径/s);
-  assert.match(history.legacy,/3 张.*转路径.*0 KB/s);
+  assert.match(history.onlyPath,/图片转换.*路径引用/s);
+  assert.match(history.legacy,/3 张.*路径引用.*0 KB/s);
   assert.equal(history.legacyView,'查看图片');
   assert.equal(history.legacyTotal,'—');
   assert.equal(history.failed,'保存失败，保留图片');
@@ -475,7 +475,7 @@ async function run(){
         slot,original_format:'PNG',original_bytes:1024851,bytes:95,path_index:i,comparison_source:'4'.repeat(32)}))});
     reconcileContent($('headers-content'),panel);
     const methods=Array.from($('headers-content').querySelectorAll('.image-comparison-row'),r=>r.querySelector('.image-compare-button')?'WebP':r.lastChild.querySelector('.forwarding-method').textContent);
-    if(methods.join()!=='File path,WebP,File path,WebP')throw Error('Incorrect image order: '+methods);
+    if(methods.join()!=='Path reference,WebP,Path reference,WebP')throw Error('Incorrect image order: '+methods);
   });
   const views=page.locator('.image-view-button');
   assert.equal(await views.count(),2);

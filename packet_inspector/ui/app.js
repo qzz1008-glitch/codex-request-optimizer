@@ -3898,7 +3898,7 @@ function imageComparisonRows(table,packet) {
     const identifier=imageComparisonIdentifier(image,slot),name=identifier??t("编辑蒙版");
     const options={image,identifier};
     if(moved) {
-      options.method=t("转路径");
+      options.method=t("路径引用");
       options.hasPaths=true;
       const original=originals[image.path_index];
       if(original?.path)options.button=imageRowButton(original,originals,name);
@@ -3918,7 +3918,7 @@ function imageComparisonRows(table,packet) {
     complete=false;
     const label=t("{n} 张").replace("{n}",packet.image_history_count);
     const button=originals.length?imageRowButton(originals[0],originals,label):null;
-    const row=forwardingRow(label,null,0,{image:{},method:t("转路径"),hasPaths:true,button});
+    const row=forwardingRow(label,null,0,{image:{},method:t("路径引用"),hasPaths:true,button});
     if(Array.isArray(packet.image_paths))row.lastChild.dataset.hint=packet.image_paths.join("\n");
     rows.unshift(row);
   }
