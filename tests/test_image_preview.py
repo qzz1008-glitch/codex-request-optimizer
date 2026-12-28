@@ -20,6 +20,8 @@ from urllib.parse import urlencode
 from PIL import Image
 
 from packet_inspector.desktop_ui import DesktopUI
+from packet_inspector.image_cache import ImageCache
+from packet_inspector.image_names import compact_image_name
 from packet_inspector.image_preview import ImageComparisons
 from packet_inspector.image_routing import DirectImages
 from packet_inspector.image_webp import compress
@@ -68,6 +70,47 @@ class ImagePreviewTests(unittest.TestCase):
 
     def request_preview(self, packet, path, headers=None):
         return self.request_image(packet, {"path": path}, headers)
+
+    def test_old_paths_recover_webp_source_ids_without_changing_history(self):
+        cache = self.backend.image_cache = ImageCache(self.root)
+        batch = self.backend.image_comparisons.capture()
+        images = [self.image + bytes([n]) for n in (3, 1, 2)]
+        files = {compact_image_name(data, "jpg"):data for data in images}
+        cache.retain(files)
+        # Original file sizes match, so matching by length or order would be ambiguous.
+        refs = [batch.remember(self.uri(data), self.uri(b"webp")) for data in images]
+        paths = [str(cache.directory / name) for name in files]
+        packet = self.store.add({"image_history_count":3, "image_paths": paths})
+        with closing(HTTPConnection("127.0.0.1", self.ui.port, timeout=4)) as connection:
+            connection.request("GET", f"/api/packets/{packet}")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            sources = json.load(response)["image_path_sources"]
+        self.assertEqual([r["comparison_source"] for r in sources], [r["comparison_source"] for r in refs])
+        self.assertTrue(all(r["original_format"] == "JPEG" and r["original_bytes"] == len(images[0]) for r in sources))
+        meta, _ = self.store.get(packet)
+        self.assertNotIn("image_path_sources", meta)
+        with patch("packet_inspector.image_preview.read_local_image", side_effect=AssertionError):
+            self.assertEqual(self.backend.image_comparisons.path_sources(meta, cache), sources)
+            self.assertIsNone(self.backend.image_comparisons.path_sources({**meta,"image_history_images":[{}]}, cache))
+
+    def test_reference_lookup_matches_retained_content_only_and_never_connects_to_remote(self):
+        cache = self.backend.image_cache = ImageCache(self.root)
+        pairs = self.backend.image_comparisons
+        _, ref = self.record(self.image, b"processed")
+        name = compact_image_name(self.image, "jpg")
+        other = compact_image_name(self.image + b"x", "jpg")
+        paths = ["/home/test/images/"+other, "/home/test/images/"+name]
+        meta = {"ssh_connection_key":"test", "image_paths":paths, "image_history_count":2}
+        with patch("packet_inspector.image_preview.read_local_image", side_effect=AssertionError):
+            sources = pairs.path_sources(meta, cache)
+            self.assertIsNone(sources[0])
+            self.assertEqual(sources[1]["comparison_source"], ref["image_upload_images"][0]["comparison_source"])
+            self.assertIsNone(ImageComparisons(b"other", self.store).path_sources(meta, cache))
+        self.backend.remote_relays.image_target.assert_not_called()
+        cache.directory.mkdir(exist_ok=True)
+        (cache.directory / other).write_bytes(self.image)
+        self.assertIsNone(pairs.path_sources({"image_paths":[str(cache.directory / other)],"image_history_count":1},cache))
 
     def request_image(self, packet, query, headers=None):
         with closing(HTTPConnection("127.0.0.1", self.ui.port, timeout=4)) as connection:
