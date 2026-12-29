@@ -620,6 +620,9 @@ async function checkPacketFollowing(page) {
     if(animations.some(a=>!a)||metrics.some(b=>!b.inert))throw Error('Unfold all totals before enabling details');
     const token=$('packet-rows').querySelector('tr.selected .packet-token-value');
     const reveals=[token.getAnimations(),...animations.map(a=>[a])];
+    const ends=metrics.map(b=>b.firstElementChild.getBoundingClientRect().right);
+    if(Math.max(...ends)-Math.min(...ends)>.5)throw Error('Align the right edges of all three totals');
+    let reference;
     for(const group of reveals){
       if(!group.length)throw Error('Unfold the list count when its dots disappear');
       const target=group[0].effect.target,range=document.createRange();
@@ -634,17 +637,23 @@ async function checkPacketFollowing(page) {
       if(delay!==0||fade.effect.getTiming().delay!==0)
         throw Error('All four indicators should fade and reveal their numbers without staggering');
       if(fade.effect.getTiming().duration>=duration)throw Error('Dots must clear before the number finishes opening');
-      const seek=fraction=>{
-        for(const animation of group){animation.pause();animation.currentTime=delay+duration*fraction;}
-        return parseFloat(getComputedStyle(target).maskPosition);
-      };
-      const early=seek(.35);
+      // A percentage of each string's own width would make shorter totals
+      // reveal ahead of the same digit positions on the other rows.
       const style=getComputedStyle(target);
-      if(style.maskImage==='none'||+style.opacity<=0||+style.opacity>=1)
+      const travel=Number(style.maskSize.match(/\+ ([\d.]+)px/)?.[1]);
+      if(!(travel>0)||!style.maskImage.includes('to left'))throw Error('Anchor the reveal to the right edge');
+      const frames=[.2,.35,.5,.65,.8].map(fraction=>{
+        for(const animation of group){animation.pause();animation.currentTime=delay+duration*fraction;}
+        return {offset:travel*parseFloat(style.maskPosition)/100,opacity:+style.opacity};
+      });
+      if(frames[1].opacity<=0||frames[1].opacity>=1)
         throw Error('The numbers must still be unfolding partway through the animation');
-      const late=seek(.65);
-      if(!(parseFloat(style.maskSize)>100&&early>50&&late<50))
+      if(!(frames[1].offset>travel/2&&frames[3].offset<travel/2))
         throw Error('The mask must reveal the first digits before the last');
+      reference??={duration,mask:style.maskImage,frames};
+      if(duration!==reference.duration||style.maskImage!==reference.mask||frames.some(({offset,opacity},i)=>
+        Math.abs(offset-reference.frames[i].offset)>.1||Math.abs(opacity-reference.frames[i].opacity)>.001))
+        throw Error('Reveal the same right-aligned positions at the same opacity in both columns');
     }
     renderHeaders(state.detail);
     if(metrics.some((b,i)=>!b.inert||!b.firstElementChild.getAnimations().includes(animations[i])))throw Error('Refreshing must keep the original unfold and interaction lock');
