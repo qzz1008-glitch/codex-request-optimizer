@@ -69,7 +69,7 @@ from .image_cache import (ImageCache, ImagePreparationError, MAX_IMAGE_BYTES, ch
 from .image_routing import DirectImages
 from .compact_images import CompactImages, ImageWindows
 from .image_webp import DEFAULT_DIRECT_BYTES, DEFAULT_WEBP_LEVEL, WEBP_LEVELS
-from .image_preview import ImageComparisons, image_content_type, read_local_image, recorded_image_path
+from .image_preview import ImageComparisons, image_preview_response, read_local_image, recorded_image_path
 from .image_names import MAX_STORAGE_DIRECTORY_BYTES
 from .linux_images import SETTINGS_BYTES, linux_data_directories
 from .sharing import Sharing, SharingError, forwarding_headers, allowed_request as sharing_request_allowed
@@ -1086,14 +1086,14 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("对应的远端图片连接不可用。")
         return target.preview(image_path)
 
-    def _image_preview(self, packet_id, value, index, side):
+    def _image_preview(self, packet_id, value, index, side, *, thumbnail=False):
         if (self.client_address[0] not in {"127.0.0.1", "::1"}
                 or self.headers.get("Sec-Fetch-Site") not in {None, "same-origin", "none"}):
             self._json(403, {"error": "local_origin_required"})
             return
         if not re.fullmatch(r"[0-9a-f]{32}", packet_id):
             raise KeyError(packet_id)
-        meta, _ = self.server.store.get(packet_id)
+        meta, _ = self.server.store.get(packet_id, include_input_items=False)
         if not self.server.image_preview_slots.acquire(blocking=False):
             self._json(503, {"error": "图片预览繁忙，请稍后重试。"})
             return
@@ -1104,7 +1104,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.server.image_comparisons.read(meta, int(index), side)
             else:
                 data = self._recorded_image(packet_id, meta, value)
-            kind = image_content_type(data)
+            data, kind = image_preview_response(data, thumbnail=thumbnail)
             try:
                 self._bytes(200, data, kind, {"Cross-Origin-Resource-Policy": "same-origin"})
             except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -1514,7 +1514,8 @@ class Handler(BaseHTTPRequestHandler):
             packet_id = parts[3]
             action = parts[4] if len(parts) > 4 else ""
             if action == "image-preview" and len(parts) == 5:
-                self._image_preview(packet_id, one("path"), one("index", None), one("side", None))
+                self._image_preview(packet_id, one("path"), one("index", None), one("side", None),
+                                    thumbnail=one("thumbnail") == "1")
                 return
             if action == "diff":
                 self._json(200, self.server.store.compare(packet_id))

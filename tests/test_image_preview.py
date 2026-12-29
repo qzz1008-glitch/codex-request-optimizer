@@ -56,6 +56,7 @@ class ImagePreviewTests(unittest.TestCase):
         backend.port = backend.public_port = backend.server_port
         backend.settings = {"relay_token": "test"}
         backend.store = self.store = Store(self.root)
+        backend.retry_journal = None
         backend.image_preview_slots = threading.BoundedSemaphore(2)
         backend.image_comparisons = ImageComparisons(b"installation", self.store)
         backend.remote_relays = SimpleNamespace(image_target=Mock(return_value=None))
@@ -145,6 +146,7 @@ class ImagePreviewTests(unittest.TestCase):
                 self.assertEqual(headers["Content-Type"], kind)
                 self.assertEqual(headers["Cache-Control"], "no-store")
                 self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
+                self.assertEqual(self.request_image(packet, {**query, "thumbnail": 1})[1], expected)
                 self.assertEqual(self.request_image(other, query)[0], 404)
                 self.assertEqual(self.request_image(packet, query, {"Sec-Fetch-Site":"cross-site"})[0], 403)
             for bad in ({"index":-1}, {"index":1}, {"side":"invalid"}, {"path":"unrelated"}):
@@ -475,6 +477,29 @@ class ImagePreviewTests(unittest.TestCase):
         self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertEqual(self.request_preview(packet, str(source))[0], 404)
         self.assertEqual(self.request_preview(packet, str(path), {"Sec-Fetch-Site": "cross-site"})[0], 403)
+
+    def test_hover_reduces_only_large_still_previews_and_preserves_originals(self):
+        path = self.root / "screenshot.png"
+        packet = self.store.add({"image_paths": [str(path)]})
+        query = {"path": str(path), "thumbnail": 1}
+        for rotation, size in ((1, (480, 320)), (6, (240, 360))):
+            with self.subTest(rotation=rotation):
+                with Image.new("RGBA", (1200, 800), (55, 80, 88, 127)) as image:
+                    exif = image.getexif()
+                    exif[274] = rotation
+                    image.save(path, "PNG", compress_level=0, exif=exif)
+                original = path.read_bytes()
+                code, data, headers = self.request_image(packet, query)
+                self.assertEqual(code, 200)
+                self.assertEqual(headers["Content-Type"], "image/png")
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertLess(len(data), len(original))
+                with Image.open(BytesIO(data)) as preview:
+                    self.assertEqual(preview.size, size)
+                    self.assertEqual(preview.getpixel((0, 0))[3], 127)
+                self.assertTrue(self.request_preview(packet, str(path))[1] == original)
+        self.assertEqual(self.request_image(packet, query, {"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.request_image(self.store.add({}), query)[0], 404)
 
     def test_remote_preview_uses_only_the_recorded_ssh_account(self):
         path = "/home/test/.cache/codex-request-optimizer/images/73k3.jpg"

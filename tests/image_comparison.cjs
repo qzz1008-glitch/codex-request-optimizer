@@ -34,7 +34,8 @@ async function run(){
     const shapes='<rect fill="red" width="30" height="30"/><rect fill="blue" x="40" width="5" height="500"/>'+
       '<rect fill="red" y="550" width="4" height="4"/>'+
       (reduced?'':'<rect fill="green" x="1075" y="1011" width="1" height="1"/>');
-    return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'">'+shapes+'</svg>'});
+    return route.fulfill({contentType:'image/svg+xml',headers:{'Cache-Control':'no-store'},
+      body:'<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'">'+shapes+'</svg>'});
   });
   await page.goto('http://images.test/');
   await page.addStyleTag({content:read('style.css')});
@@ -582,6 +583,7 @@ async function run(){
     }
   }
   // A resized read can have its own source ID and later become a path itself.
+  await page.mouse.move(0,0);
   await page.evaluate(()=>{
     const source=key=>key.repeat(32);
     const moved=(slot,path_index,key,read_from_slot)=>({slot,path_index,read_from_slot,original_bytes:30000,
@@ -662,11 +664,15 @@ async function run(){
   const narrowColumns=await columns(),beforeHover=requests.length;
   await toggle.hover();
   assert.equal(await toggle.evaluate(node=>getComputedStyle(node).cursor),'default');
+  await views.first().evaluate(node=>{
+    node.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
+    node.dispatchEvent(new PointerEvent('pointerleave',{pointerType:'mouse'}));
+  });
   await buttons.last().hover();
   await thumbnail.waitFor();
   assert.equal(await buttons.last().evaluate(node=>getComputedStyle(node).cursor),'default');
   assert.equal(requests.length,beforeHover+1,'Hover loads one preview only');
-  assert.equal(requests.at(-1),'index=1&side=before');
+  assert.equal(requests.at(-1),'index=1&side=before&thumbnail=1');
   assert(await previewInDetail(),'The preview stays to the right of the IDs inside the details pane');
   assert.deepEqual(await columns(),narrowColumns);
   await page.evaluate(()=>paintFamily(325,'zh'));
@@ -679,16 +685,24 @@ async function run(){
   assert(await thumbnail.isVisible(),'The pointer can move to the thumbnail');
   await page.keyboard.press('Escape');
   await thumbnail.waitFor({state:'detached'});
+  await page.mouse.move(0,0);
   await page.evaluate(()=>paintFamily(325,'zh'));
+  await buttons.last().hover();
+  await thumbnail.waitFor();
+  assert.equal(requests.length,beforeHover+1,'Reopening a thumbnail does not request the image again');
+  assert(await previewInDetail(),'A reused preview still follows the current pane size');
   await views.first().hover();
   await thumbnail.waitFor();
   assert.equal(await views.first().evaluate(node=>getComputedStyle(node).cursor),'default');
   assert(await previewInDetail(),'Path previews also stay inside the pane at the lower edge');
-  assert.equal(new URLSearchParams(requests.at(-1)).get('path'),'/images/b.png');
+  const pathQuery=new URL(await thumbnail.getAttribute('src'),'http://images.test/').searchParams;
+  assert.equal(pathQuery.get('path'),'/images/b.png');
+  assert.equal(pathQuery.get('thumbnail'),'1');
   await views.first().click();await images.first().waitFor();
   assert.equal(await thumbnail.count(),0);
   assert.equal(await toggle.getAttribute('aria-expanded'),'true');
   assert.equal(new URLSearchParams(requests.at(-1)).get('path'),'/images/b.png');
+  assert(!new URLSearchParams(requests.at(-1)).has('thumbnail'),'The dialog loads the full original');
   await close();
   await buttons.last().click();await images.nth(1).waitFor();
   assert.equal(new URLSearchParams(requests.at(-1)).get('index'),'1');
@@ -700,7 +714,11 @@ async function run(){
   await views.last().hover();await thumbnail.waitFor();
   await page.evaluate(()=>paintFamily(380,'en',{id:'c'.repeat(32)}));
   await thumbnail.waitFor({state:'detached'});
+  await page.mouse.move(0,0);
   await page.evaluate(()=>paintFamily(325,'zh',{image_history_images:[],image_history_count:0,image_paths:[]}));
+  const afterSwitch=requests.length;
+  await buttons.last().hover();await thumbnail.waitFor();
+  assert.equal(requests.length,afterSwitch+1,'Changing packets clears previously opened previews');
   assert.deepEqual(await columns(),narrowColumns,'Single images use the same columns as expanded groups');
   await page.evaluate(()=>paintFamily(380,'en',{id:'c'.repeat(32)}));
   assert.equal(await toggle.getAttribute('aria-expanded'),'false');

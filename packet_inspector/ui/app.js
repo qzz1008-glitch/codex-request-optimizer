@@ -3964,6 +3964,7 @@ function imageComparisonIdentifier(image,index) {
   return image.mask?null:"@"+index;
 }
 const imageHistoryExpansion={packet:null,open:new Set()};
+const imageThumbnails=new Map();
 function appendImageFamily(body,family) {
   const latest=family.at(-1);
   body.append(latest);
@@ -4006,6 +4007,7 @@ function imageComparisonRows(table,packet) {
   if(imageHistoryExpansion.packet!==packet.id) {
     imageHistoryExpansion.packet=packet.id;
     imageHistoryExpansion.open.clear();
+    imageThumbnails.clear();
   }
   const inline=packet.image_upload_optimized&&Array.isArray(packet.image_upload_images)?packet.image_upload_images:[];
   // Each path retains its original slot. The comparison API indexes only inline images.
@@ -5497,22 +5499,33 @@ async function imageComparisonReference(packet,image,signal) {
 function imagePreviewUrl(packetId,params) {
   return "/api/packets/"+packetId+"/image-preview?"+new URLSearchParams(params);
 }
+function rememberThumbnail(key,preview) {
+  // Older relays can return full originals. Bound decoded pixels as well as entry count.
+  const maxImages=12,maxPixels=6_000_000;
+  const pixels=img=>img.naturalWidth*img.naturalHeight;
+  let total=pixels(preview);
+  if(total>maxPixels)return;
+  imageThumbnails.delete(key);
+  for(const img of imageThumbnails.values())total+=pixels(img);
+  for(const [old,img] of imageThumbnails) {
+    if(imageThumbnails.size<maxImages&&total<=maxPixels)break;
+    total-=pixels(img);
+    imageThumbnails.delete(old);
+  }
+  imageThumbnails.set(key,preview);
+}
 let closeImageThumbnail;
 function previewImageThumbnail(event,{packet,path,index,image}) {
   if(event.pointerType==="touch"||!/^[a-f0-9]{32}$/.test(packet.id))return;
   closeImageThumbnail?.();
   closeImageThumbnail=hide;
   const button=event.currentTarget,controller=new AbortController(),{signal}=controller;
-  const preview=el("img","image-thumbnail");
+  const key=button.dataset.renderKey,cached=imageThumbnails.get(key);
+  const preview=cached||el("img","image-thumbnail");
   preview.alt=t("快速预览");
   preview.setAttribute("role","tooltip");
   if("popover" in HTMLElement.prototype)preview.setAttribute("popover","hint");
-  let leaveTimer,resize;
-  const timer=setTimeout(()=>{
-    if(path)preview.src=imagePreviewUrl(packet.id,{path});
-    else if(image.comparison_id)preview.src=imagePreviewUrl(packet.id,{index,side:"before"});
-    else recover();
-  },200);
+  let timer,leaveTimer,resize;
   // The details pane can replace the hovered row without a pointerleave event.
   const observer=new MutationObserver(()=>{if(!button.isConnected||!button.getClientRects().length)hide();});
   observer.observe($("headers-content"),{childList:true,subtree:true});
@@ -5524,8 +5537,8 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
     controller.abort();
     observer.disconnect();
     resize?.disconnect();
-    preview.onload=preview.onerror=null;
-    preview.removeAttribute("src");
+    preview.onload=preview.onerror=preview.ontoggle=preview.onpointerenter=preview.onpointerleave=null;
+    if(!preview.complete)preview.removeAttribute("src");
     preview.remove();
   }
   async function recover() {
@@ -5533,11 +5546,11 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
     const match=await imageComparisonReference(packet,image,signal).catch(()=>null);
     if(signal.aborted)return;
     if(!match)return hide();
-    preview.src=imagePreviewUrl(match.id,{index:match.index,side:"before"});
+    preview.src=imagePreviewUrl(match.id,{index:match.index,side:"before",thumbnail:1});
   }
-  preview.onerror=path?hide:recover;
-  preview.onload=()=>{
+  function show() {
     if(signal.aborted||!button.matches(":hover")||!button.getClientRects().length)return hide();
+    rememberThumbnail(key,preview);
     const cell=button.closest("th"),table=cell.closest("table"),pane=cell.closest(".detail-content");
     // Viewport-based flipping would let the preview cover the adjacent request list.
     function position() {
@@ -5555,13 +5568,13 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
     document.body.append(preview);
     if(preview.showPopover) {
       preview.showPopover();
-      preview.ontoggle=e=>{if(e.newState==="closed")hide();};
+      preview.ontoggle=e=>{if(e.newState==="closed"&&!preview.matches(":popover-open"))hide();};
     }
     resize=new ResizeObserver(position);
     resize.observe(pane);
     resize.observe(table);
     position();
-  };
+  }
   button.addEventListener("pointerleave",()=>{
     if(!preview.isConnected)return hide();
     leaveTimer=setTimeout(hide,150);
@@ -5573,6 +5586,15 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
   window.addEventListener("resize",hide,{signal});
   window.addEventListener("blur",hide,{signal});
   window.addEventListener("keydown",e=>{if(e.key==="Escape")hide();},{signal});
+  if(cached)return show();
+  // Ignore quick passes over adjacent rows without delaying a previously seen image.
+  timer=setTimeout(()=>{
+    preview.onload=show;
+    preview.onerror=path?hide:recover;
+    if(path)preview.src=imagePreviewUrl(packet.id,{path,thumbnail:1});
+    else if(image.comparison_id)preview.src=imagePreviewUrl(packet.id,{index,side:"before",thumbnail:1});
+    else recover();
+  },45);
 }
 function bindImagePreview(dialog) {
   const title=$("image-preview-title"),note=$("image-preview-note"),reference=$("image-preview-reference");

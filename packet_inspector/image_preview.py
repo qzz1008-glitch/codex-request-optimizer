@@ -205,8 +205,8 @@ def read_local_image(value):
         return source.read(MAX_IMAGE_BYTES + 1)
 
 
-def image_content_type(data):
-    from PIL import Image
+def image_preview_response(data, *, thumbnail=False):
+    from PIL import Image, ImageOps
 
     if not 0 < len(data) <= MAX_IMAGE_BYTES:
         raise ValueError("图片为空或超过预览限制。")
@@ -214,7 +214,19 @@ def image_content_type(data):
         with Image.open(BytesIO(data), formats=list(PREVIEW_TYPES)) as image:
             kind = PREVIEW_TYPES.get(image.format)
             if kind and image.width * image.height <= MAX_PIXELS:
-                return kind
+                # A hover is at most 240 x 180 CSS pixels. Keep 2x detail, but
+                # avoid re-encoding small files, animations or full-size views.
+                if (thumbnail and len(data) >= 256 * 1024 and (image.width > 480 or image.height > 360)
+                        and not getattr(image, "is_animated", False)
+                        and image.mode in ("RGB", "RGBA", "L", "LA")):
+                    rotated = image.getexif().get(274) in (5, 6, 7, 8)
+                    image.thumbnail((360, 480) if rotated else (480, 360), Image.Resampling.BILINEAR)
+                    ImageOps.exif_transpose(image, in_place=True)
+                    result = BytesIO()
+                    image.save(result, "PNG", compress_level=1)
+                    if result.tell() < len(data):
+                        return result.getvalue(), "image/png"
+                return data, kind
     except (OSError, Image.DecompressionBombError):
         pass
     raise ValueError("无法预览此图片格式或尺寸。")
