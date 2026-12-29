@@ -2341,7 +2341,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-image-mode[data-mode="lossy"]{color:var(--warn)}
 .forwarding-table .image-comparison-row>:is(th,td){padding-block:0;font-size:inherit}
 .forwarding-table .image-comparison-row th{
-  position:relative;padding-inline-start:calc(2 * var(--detail-subgroup-indent))
+  position:relative;padding-inline:calc(2 * var(--detail-subgroup-indent)) 1px
 }
 .image-comparison-key{display:flex;align-items:center;min-block-size:20px}
 .image-comparison-key button{
@@ -2350,13 +2350,13 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .image-comparison-key button:hover{color:var(--accent)}
 .image-comparison-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.image-comparison-label.image-identifier{letter-spacing:-.02em}
+.image-comparison-label.image-identifier{font-weight:500;letter-spacing:normal}
 .image-comparison-key button>.image-comparison-label{
-  color:var(--accent);text-underline-offset:2px;
-  text-decoration:underline dotted color-mix(in srgb,currentColor 45%,transparent) 1px
+  color:color-mix(in srgb,var(--accent) 77%,var(--ink));text-underline-offset:2px;
+  text-decoration:underline solid color-mix(in srgb,currentColor 24%,transparent) 1px
 }
 .image-comparison-key button:is(:hover,:focus-visible)>.image-comparison-label{
-  text-decoration:underline solid 1px
+  color:var(--accent);text-decoration-color:currentColor
 }
 .image-comparison-key button:focus-visible>.image-comparison-label{outline:2px solid var(--accent)}
 .image-comparison-key button:active>.image-comparison-label{color:var(--ink-primary)}

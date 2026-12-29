@@ -663,6 +663,13 @@ async function run(){
           label.scrollWidth<=label.clientWidth+1&&hit.right<=r.cells[0].getBoundingClientRect().right;
       });
     }),'Family controls and IDs stay indented on one line: '+lang+' '+width+'px');
+    assert(await page.locator('.image-history-child .image-identifier').first().evaluate(label=>{
+      const original=label.textContent;
+      label.textContent='#DDDDDD';
+      const fits=label.scrollWidth<=label.clientWidth;
+      label.textContent=original;
+      return fits;
+    }),'A wide hexadecimal ID fits in an indented row: '+lang+' '+width+'px');
   }
   const thumbnail=page.locator('img.image-thumbnail');
   // Leave space to the left, as in the desktop layout, so a viewport-based flip would fit.
