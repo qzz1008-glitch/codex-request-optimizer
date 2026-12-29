@@ -2336,6 +2336,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-image-mode::before{content:"· ";color:var(--forward-muted)}
 .forwarding-image-mode[data-mode="lossless"]{color:var(--forward-green)}
 .forwarding-image-mode[data-mode="lossy"]{color:var(--warn)}
+.image-comparison-row{font-size:11px}
 .forwarding-table .image-comparison-row>:is(th,td){padding-block:0;font-size:inherit}
 .forwarding-table .image-comparison-row th{
   position:relative;padding-inline:calc(2 * var(--detail-subgroup-indent)) 1px
@@ -2392,7 +2393,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 @container forwarding (width < 400px){
   .forwarding-table{font-size:11px}
-  .forwarding-note{font-size:10px}
+  .forwarding-note,.image-comparison-row{font-size:10px}
 }
 @container forwarding (315px <= width < 365px){
   .forwarding-table thead th:last-child{width:30%}
@@ -2407,7 +2408,8 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   .forwarding-table .forwarding-size{padding-inline:1px}
 }
 @container forwarding (width < 290px){
-  .forwarding-value,.image-comparison-row{font-size:10px;letter-spacing:-.2px}
+  .forwarding-value{font-size:10px}
+  .forwarding-value,.image-comparison-row{letter-spacing:-.2px}
 }
 /* Only the space left after the size is available for format and compression details. */
 @container format (width < 78px){

@@ -165,7 +165,10 @@ async function run(){
     assert.deepEqual(layout.outside,[],lang+' '+width+' '+JSON.stringify(layout.outside));
     assert.equal(layout.mainLabels.length,3);
     for(const label of layout.mainLabels)assert.deepEqual(label,layout.reference,'Align the first column with the overview fields');
-    for(const label of layout.childLabels)assert.equal(label.indent,layout.reference.indent*2,'Indent image rows one extra level');
+    for(const label of layout.childLabels){
+      assert.equal(label.indent,layout.reference.indent*2,'Indent image rows one extra level');
+      assert.equal(label.size,width<400?'10px':'11px','Keep image details smaller than the aggregate row');
+    }
     assert.equal(layout.columns.length,4);
     for(const columns of layout.columns)assert.deepEqual(columns,layout.columns[0],'Aligned comparison columns');
     assert.equal(layout.titleGap,6);
