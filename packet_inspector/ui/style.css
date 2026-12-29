@@ -2388,7 +2388,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .image-comparison-row{font-size:11px}
 .forwarding-table .image-comparison-row>:is(th,td){padding-block:0;font-size:inherit}
 .forwarding-table .image-comparison-row th{
-  position:relative;padding-inline:calc(2 * var(--detail-subgroup-indent)) 1px
+  position:relative;padding-inline:calc(2 * var(--detail-subgroup-indent)) 6px
 }
 .image-comparison-key{display:flex;align-items:center;min-block-size:20px}
 .image-comparison-key button{

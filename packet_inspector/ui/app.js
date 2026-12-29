@@ -5584,7 +5584,8 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
     // Viewport-based flipping would let the preview cover the adjacent request list.
     function position(pointer) {
       const anchor=cell.getBoundingClientRect(),bounds=pane.getBoundingClientRect(),gap=10;
-      const left=anchor.right+gap,top=Math.max(bounds.top,0)+gap;
+      // Place the preview border just before the tinted original-size column.
+      const left=anchor.right-4,top=Math.max(bounds.top,0)+gap;
       const right=Math.min(table.getBoundingClientRect().right,bounds.left+pane.clientWidth,innerWidth)-gap;
       const bottom=Math.min(bounds.bottom,innerHeight)-gap;
       if(right-left<=gap||bottom-top<=gap)return hide();

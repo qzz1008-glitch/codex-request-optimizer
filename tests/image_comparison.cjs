@@ -693,9 +693,11 @@ async function run(){
   const previewInDetail=(maxScale=1)=>thumbnail.evaluate((img,limit)=>{
     const box=img.getBoundingClientRect(),pane=document.querySelector('.detail-content').getBoundingClientRect();
     const table=document.querySelector('.forwarding-table').getBoundingClientRect();
-    const label=document.querySelector('.image-history-parent th').getBoundingClientRect();
+    const blue=document.querySelector('.image-history-parent td:nth-child(2)').getBoundingClientRect();
+    const labels=document.querySelectorAll('.image-comparison-label');
     return box.width>0&&box.width<=240*limit&&box.height>0&&box.height<=180*limit&&
-      box.left>label.right&&box.right<=Math.min(table.right,pane.right)&&box.top>=pane.top&&box.bottom<=pane.bottom;
+      Math.abs(blue.left-box.left-4)<0.5&&Array.from(labels).every(label=>box.left>label.getBoundingClientRect().right)&&
+      box.right<=Math.min(table.right,pane.right)&&box.top>=pane.top&&box.bottom<=pane.bottom;
   },maxScale);
   const wheelOver=(target,deltaY,count=1)=>target.evaluate((node,[delta,n])=>{
     const box=node.getBoundingClientRect();
@@ -717,7 +719,7 @@ async function run(){
   assert.equal(await buttons.last().evaluate(node=>getComputedStyle(node).cursor),'default');
   assert.equal(requests.length,beforeHover+1,'Hover loads one preview only');
   assert.equal(requests.at(-1),'index=1&side=before&thumbnail=1');
-  assert(await previewInDetail(),'The preview stays to the right of the IDs inside the details pane');
+  assert(await previewInDetail(),'The preview begins 4px before the blue column and clears the image IDs');
   const initialWidth=(await thumbnail.boundingBox()).width;
   assert(await wheelOver(buttons.last(),100),'The visible preview consumes wheel events over its ID');
   const smallerWidth=(await thumbnail.boundingBox()).width;
