@@ -33,7 +33,9 @@ assert.deepEqual(Array.from(context.events(packet({scheduled_retries:1}))), []);
 
 function node(tag,text='') {
   const classes=new Set();
-  return {tag,tagName:tag,localName:tag,text,textContent:text,children:[],dataset:{},attributes:{},style:{},
+  return {tag,tagName:tag,localName:tag,text,children:[],dataset:{},attributes:{},style:{},
+    get textContent(){return text+this.children.map(child=>child.textContent).join('');},
+    set textContent(value){text=value;this.children.length=0;},
     classList:{add(...values){values.forEach(value=>classes.add(value));},contains(value){return classes.has(value);},
       toggle(value,enabled){if(enabled)classes.add(value);else classes.delete(value);}},
     append(...children){this.children.push(...children);},setAttribute(name,value){this.attributes[name]=value;},
@@ -211,7 +213,7 @@ for(const pending of [
   {request_kind:'image_edit',path:'/images/edits'}
 ]){
   context.renderHeaders({...modelCall,...pending,state:'captured'});
-  assert.equal(descendants(rendered).filter(n=>n.className==='loading-spinner').length,3);
+  assert.equal(descendants(rendered).filter(n=>n.className==='request-metric'&&n.attributes['aria-busy']==='true').length,3);
   assert.equal(tokenPart('input'),undefined);
   assert.equal(tokenPart('output'),undefined);
 }
@@ -321,7 +323,7 @@ for(const state of ['captured','streaming']){
   const metrics=descendants(rendered).filter(el=>el.className==='request-metric');
   assert.equal(metrics.length,3);
   for(const button of metrics){
-    assert.equal(button.children[0].className,'loading-spinner');
+    assert.equal(button.children.length,0);
     assert.equal(button.attributes['aria-busy'],'true');
     assert.equal(button.disabled,true);
     assert.equal(button.textContent,'');

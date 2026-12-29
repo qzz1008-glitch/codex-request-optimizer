@@ -3614,7 +3614,11 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
     releaseRequestBody();
     if(state.tab!=="overview")$("overview").replaceChildren();
   }
-  if(changed)expandedBreakdownRows.clear();
+  if(changed){
+    expandedBreakdownRows.clear();
+    // A fast request can finish before automatic follow reaches its row.
+    packetResult=follow?{id,unfold:true}:null;
+  }
   showTab(state.tab,{loadBody:false});
   $("empty-state").hidden=true; $("packet-detail").hidden=false; renderList();
   if(reveal&&workspaceView==="records")revealPacket(id);
@@ -3639,15 +3643,17 @@ const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits
 const packetResultHoldMs=300;
 function trackPacketResult(m,metrics) {
   if(!m.id||m.id!==state.selected)return;
-  if(requestPending(m)){packetResult={id:m.id,pending:true};return;}
+  if(requestPending(m)){packetResult={id:m.id,unfold:true};return;}
   const previous=packetResult?.id===m.id?packetResult:null;
-  // Unfold only the transition from waiting to finished. Opening history or
-  // refreshing the same result should never play an artificial loading cycle.
+  // Only incoming results unfold. Reading history and refreshing an existing
+  // total should not replay the animation.
   let reveal=previous?.reveal;
-  if(previous?.pending&&motionEnabled()&&metrics[0]?.getClientRects().length){
-    reveal=Promise.allSettled(Array.from(metrics,button=>button.animate(
-      {clipPath:["inset(0 0 0 100%)","inset(0)"],opacity:[.25,1]},
-      {id:"request-metric-unfold",duration:280,easing:"cubic-bezier(.22,.7,.28,1)"}
+  if(previous?.unfold&&motionEnabled()&&metrics[0]?.getClientRects().length){
+    // Reveal the glyphs across their own width. The larger click target would
+    // otherwise spend most of the wipe uncovering empty space on the left.
+    reveal=Promise.allSettled(Array.from(metrics,button=>button.firstElementChild.animate(
+      {maskPosition:["0% 0%","100% 0%"],opacity:[0,.86,1],translate:["0 4px","0 1px","0 0"]},
+      {id:"request-metric-unfold",duration:460,easing:"cubic-bezier(.32,.08,.42,1)",fill:"backwards"}
     ).finished));
   }
   // Reconciliation can remove transient attributes during the animation.
@@ -3732,6 +3738,7 @@ function requestMetricRow(facts,label,kind,m,total,parts,format) {
   value.classList.add(duration?"request-duration":"request-token-value");
   if(duration)value.id="request-duration-value";
   button.type="button";
+  button.dataset.kind=kind;
   button.dataset.renderKey=kind+":"+m.id;
   value.append(button);
   if(requestPending(m)){
@@ -3739,11 +3746,10 @@ function requestMetricRow(facts,label,kind,m,total,parts,format) {
     button.disabled=true;
     button.setAttribute("aria-busy","true");
     button.setAttribute("aria-label",label+" · "+t("处理中"));
-    button.append(el("span","loading-spinner"));
     return row;
   }
   const text=Number.isFinite(total)&&total>=0?format(total):"—";
-  button.textContent=text;
+  button.append(el("span","request-metric-value",text));
   button.disabled=parts.length===0;
   const labels=[label+" · "+text];
   const tip=el("div","request-breakdown-hint"),bar=el("div",duration?"request-duration-bar":"token-subset");

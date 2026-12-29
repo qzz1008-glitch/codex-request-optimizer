@@ -145,11 +145,11 @@ async function checkPacketProgress(page) {
   const checkLoading=async()=>{
     const buttons=details.locator('.request-metric[aria-busy="true"]:disabled');
     assert.deepEqual(await buttons.allTextContents(),['','','']);
-    assert.ok(await buttons.evaluateAll(nodes=>nodes.every(button=>{
-      const spinner=button.firstChild;
-      return spinner.matches('.loading-spinner')&&spinner.offsetHeight>0&&
-        spinner.getAnimations().some(animation=>animation.animationName==='update-spin');
-    })));
+    assert.ok(await buttons.evaluateAll(nodes=>{
+      const bars=nodes.map(button=>getComputedStyle(button,'::before'));
+      return bars.every(bar=>bar.animationName==='metric-shimmer'&&parseFloat(bar.width)>parseFloat(bar.height))&&
+        new Set(bars.map(bar=>bar.animationDelay)).size===3;
+    }),'The three placeholders share a staggered shimmer');
     assert.equal(await details.locator('.request-breakdown-hint').count(),0);
   };
   const breakdown=details.locator('.request-breakdown-hint:visible');
@@ -311,7 +311,7 @@ async function checkPacketProgress(page) {
     await breakdown.waitFor({state:'hidden'});
   }
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
-  assert.equal(await details.locator('.request-metric .loading-spinner').count(),0);
+  assert.equal(await details.locator('.request-metric[aria-busy]').count(),0);
   const viewport=page.viewportSize();
   await page.setViewportSize({width:1200,height:720});
   const aligned=await details.locator('.request-metric').evaluateAll(buttons=>buttons.every(button=>{
@@ -505,6 +505,7 @@ async function checkPacketFollowing(page) {
     };
     const historical=state.packets[3].id;
     await selectPacket(historical);
+    if(document.querySelector('.request-metric[inert]'))throw Error('Reading history should show totals immediately');
     add();await live();
     selected(historical,'Reading a historical request must stop following');
     const source=data.rows[0];
@@ -520,10 +521,22 @@ async function checkPacketFollowing(page) {
     const metrics=Array.from($('headers-content').querySelectorAll('.request-metric'));
     const values=metrics.map(b=>b.textContent);
     if(values.join('|')!=='500 ms|6,500|200')throw Error('Show the three final totals before switching: '+values);
-    const animations=metrics.map(b=>b.getAnimations().find(a=>a.id==='request-metric-unfold'));
+    const animations=metrics.map(b=>b.firstElementChild.getAnimations().find(a=>a.id==='request-metric-unfold'));
     if(animations.some(a=>!a)||metrics.some(b=>!b.inert))throw Error('Unfold all totals together before enabling details');
+    for(const animation of animations){
+      const target=animation.effect.target,range=document.createRange();
+      range.selectNodeContents(target);
+      if(Math.abs(target.getBoundingClientRect().width-range.getBoundingClientRect().width)>1)
+        throw Error('The reveal must use the text width even for short totals');
+      animation.pause();
+      animation.currentTime=animation.effect.getTiming().duration*.35;
+      const style=getComputedStyle(target);
+      if(style.maskImage==='none'||parseFloat(style.maskPositionX)>=60||+style.opacity<=0||+style.opacity>=.85)
+        throw Error('The numbers must still be unfolding partway through the animation');
+    }
     renderHeaders(state.detail);
-    if(metrics.some((b,i)=>!b.inert||!b.getAnimations().includes(animations[i])))throw Error('Refreshing must keep the original unfold and interaction lock');
+    if(metrics.some((b,i)=>!b.inert||!b.firstElementChild.getAnimations().includes(animations[i])))throw Error('Refreshing must keep the original unfold and interaction lock');
+    for(const animation of animations)animation.play();
     await Promise.all(animations.map(a=>a.finished));
     await until(()=>metrics.every(b=>!b.inert),'Details must unlock after unfolding');
     const settled=performance.now();
@@ -532,6 +545,9 @@ async function checkPacketFollowing(page) {
     selected(source.id,'Another arrival during the hold must not skip the completed result');
     await followed('A burst should go directly to the newest request without another poll');
     if(performance.now()-settled<285)throw Error('Keep the final totals visible for 300 ms');
+    if(document.querySelectorAll('.request-metric[inert] .request-metric-value').length!==3)
+      throw Error('Automatic follow must also unfold results that are already complete');
+    await until(()=>!document.querySelector('.request-metric[inert]'),'Fast requests must unlock after unfolding');
     document.documentElement.dataset.clientAnimations='false';
     const failed=data.rows[0];
     Object.assign(failed,{state:'captured',status:null,upstream_usage:{}});
@@ -539,7 +555,7 @@ async function checkPacketFollowing(page) {
     Object.assign(failed,{state:'relay_error',duration_ms:80});
     add();await live();
     selected(failed.id,'A terminal error must also be visible before the next selection');
-    if(document.querySelector('.request-metric[inert],.request-metric .loading-spinner'))throw Error('Reduced motion must reveal failures immediately');
+    if(document.querySelector('.request-metric[inert],.request-metric[aria-busy]'))throw Error('Reduced motion must reveal failures immediately');
     await followed('A failed request with no usage must finish the hold with motion disabled');
     delete document.documentElement.dataset.clientAnimations;
     for(const [sort,direction,kind] of [['created','desc','generation'],['decoded_bytes','desc',''],
