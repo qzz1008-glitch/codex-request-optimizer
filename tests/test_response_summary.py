@@ -31,6 +31,21 @@ def collect(payload, mode="text/event-stream", chunk=7, state="complete", **kwar
 
 
 class ResponseSummaryTests(unittest.TestCase):
+    def test_only_response_failures_reach_network_diagnostics(self):
+        failures = []
+        observer = ResponseSummary(Response(b""), on_error=failures.append)
+        observer.feed(frame("response.output_item.done", error={"message": "tool failure"}))
+        observer.feed(frame("response.completed", response={"status": "completed"}))
+        self.assertEqual(observer.finish("complete")["status"], "completed")
+        self.assertEqual(failures, [])
+        for payload in ({"type": "error"}, {"type": "response.failed"}, {"status": "incomplete"},
+                        {"error": {"code": "upstream_error"}}):
+            observer = ResponseSummary(Response(b"", content_type="application/json"),
+                                       on_error=failures.append, errors_only=True)
+            observer.feed(encode(payload))
+            self.assertIsNone(observer.finish("complete"))
+            self.assertEqual(failures.pop(), payload)
+
     def test_reply_detail_is_bounded_and_redacted_across_delta_boundaries(self):
         observer = ResponseSummary(Response(b"", content_type="text/event-stream"), keep_detail=True)
         secret = "sk-" + "b" * 40

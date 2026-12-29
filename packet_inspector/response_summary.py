@@ -82,8 +82,11 @@ class ResponseSummary:
         kind = value.get("type", "") if event else ""
         response = value.get("response") if event else value
         # Error logs use the existing response parser, independent of the optional retry journal.
-        if self.on_error and (value.get("type") in ("error", "response.failed", "response.incomplete")
-                              or value.get("status") in ("failed", "incomplete") or isinstance(value.get("error"), dict)):
+        # A tool or metadata event can carry its own error while the response succeeds.
+        event_type = value.get("type")
+        if self.on_error and (event_type in ("error", "response.failed", "response.incomplete")
+                              or not event_type and (value.get("status") in ("failed", "incomplete")
+                                                     or isinstance(value.get("error"), dict))):
             try:
                 self.on_error(value)
             except Exception:
