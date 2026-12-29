@@ -3964,6 +3964,10 @@ function appendImageFamily(body,family) {
   toggle.type="button";
   toggle.setAttribute("aria-label",label.textContent+" · "+t("历史图片")+" ("+history.length+")");
   toggle.setAttribute("aria-expanded",String(expanded));
+  const arrow=document.createElementNS("http://www.w3.org/2000/svg","svg"),path=document.createElementNS(arrow.namespaceURI,"path");
+  arrow.setAttribute("viewBox","0 0 10 10");arrow.setAttribute("aria-hidden","true");
+  path.setAttribute("d","M3.5 2 6.5 5 3.5 8");
+  arrow.append(path);toggle.append(arrow);
   latest.querySelector(".image-comparison-key").prepend(toggle);
   for(const row of history) {
     row.classList.add("image-history-child");

@@ -2292,12 +2292,11 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   margin-inline-start:calc(-1 * var(--detail-subgroup-indent))
 }
 .image-history-toggle::after{content:"";position:absolute;inset:0 0 0 calc(-1 * var(--detail-subgroup-indent))}
-.image-history-toggle::before{
-  content:"";position:absolute;inset-inline-start:1px;
-  width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
-  transform:rotate(-45deg)
+.image-history-toggle svg{
+  flex:none;width:10px;height:10px;margin-block-end:1px;pointer-events:none;
+  fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round
 }
-.image-history-toggle[aria-expanded=true]::before{transform:translateY(-1px) rotate(45deg)}
+.image-history-toggle[aria-expanded=true] svg{transform:rotate(90deg)}
 .image-history-child .image-comparison-key{padding-inline-start:10px}
 .image-history-child th::after,.image-history-child:not(.image-history-end) th::before{
   content:"";position:absolute;inset-inline-start:calc(2 * var(--detail-subgroup-indent) + 1px);
