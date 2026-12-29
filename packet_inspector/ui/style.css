@@ -2294,9 +2294,19 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   padding:0;border:0;border-radius:3px;background:transparent;box-shadow:none;font:inherit;color:inherit;cursor:default
 }
 .image-comparison-key button:hover{color:var(--accent)}
-.image-comparison-key button[aria-haspopup]:hover{text-decoration:underline;text-underline-offset:2px}
 .image-comparison-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .image-comparison-label.image-identifier{font-family:Consolas,"Cascadia Mono",monospace}
+.image-comparison-key button[aria-haspopup]>.image-comparison-label{
+  padding-inline:4px;border-radius:4px;line-height:16px;
+  color:color-mix(in srgb,var(--accent) 80%,var(--ink));background:var(--soft);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent)
+}
+.image-comparison-key button:is(:hover,:focus-visible)>.image-comparison-label{
+  color:var(--ink-primary);background:color-mix(in srgb,var(--accent) 12%,var(--soft));
+  box-shadow:inset 0 0 0 1px var(--line-primary)
+}
+.image-comparison-key button:focus-visible>.image-comparison-label{outline:2px solid var(--accent);outline-offset:-1px}
+.image-comparison-key button:active>.image-comparison-label{background:var(--fill-primary-pressed)}
 .image-thumbnail{
   position:fixed;inset:auto;margin:0;z-index:1000;object-fit:contain;transform-origin:top left;
   background:var(--panel);padding:4px;border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px #0002
