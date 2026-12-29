@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -54,6 +55,7 @@ from .response_events import notify
 from .http_io import UPSTREAM_READ_TIMEOUT_SECONDS
 from .retry_diagnostics import RetryJournal, ResponseObservation
 from .network_diagnostics import NetworkDiagnostics, DiagnosticHTTPHandler, DiagnosticHTTPSHandler, windows_proxy_settings
+from .upstream_pool import UpstreamPool
 from .proxy_settings import MAX_PROXY_SETTINGS_BYTES, ProxySettings, SelectedProxyHandler, system_proxies
 from .proxy_test import ProxyTester
 from .loopback_proxy import repair_loopback_proxy
@@ -270,7 +272,9 @@ class InspectorServer(ThreadingHTTPServer):
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self._startup_step("records.open")
         self.store = Store(self.cache_dir, self.settings["max_storage_bytes"],
-                           capture_owner="relay:" + worker_id if worker_id else "relay")
+                           capture_owner="relay:" + worker_id if worker_id else "relay", reuse_writer=True)
+        self.capture_slots = threading.BoundedSemaphore(2)
+        self.capture_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="packet-capture")
         self.image_comparisons = ImageComparisons(self.settings["relay_token"].encode(), self.store)
         self.direct_images = DirectImages(self.image_comparisons)
         self.image_windows = ImageWindows(self.store)
@@ -293,6 +297,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.proxy_tester = ProxyTester(lambda values: build_opener(SelectedProxyHandler(values, self.transport_context),
             DiagnosticHTTPHandler(), DiagnosticHTTPSHandler(context=self.transport_context), NoRedirect()))
         self.local_opener = build_opener(ProxyHandler({}), DiagnosticHTTPHandler(), DiagnosticHTTPSHandler(), NoRedirect())
+        self.local_opener.inspector_pool = UpstreamPool()
         self.overflow = OverflowCompactor(self.cache_dir)
         self._startup_step("images.initialize")
         self.image_migration_error = ""
@@ -351,7 +356,20 @@ class InspectorServer(ThreadingHTTPServer):
         except ValueError:
             return ""
 
+    def start_capture(self, work):
+        """Overlap capture with zstd without queuing requests or retaining bodies."""
+        if not self.capture_slots.acquire(blocking=False):
+            return None
+        try:
+            job = self.capture_workers.submit(work)
+        except RuntimeError:  # Shutdown in progress. Finish inline.
+            self.capture_slots.release()
+            return None
+        job.add_done_callback(lambda _: self.capture_slots.release())
+        return job
+
     def _describe_transport(self, opener):
+        opener.inspector_pool = UpstreamPool()
         opener.inspector_proxies = dict(self.transport_proxies)
         opener.inspector_proxy_mode = self.transport_proxy_mode
         opener.inspector_transport_generation = self.transport_generation
@@ -369,6 +387,7 @@ class InspectorServer(ThreadingHTTPServer):
                 self.transport_proxy_mode = mode
                 self.transport_generation += 1
                 self._describe_transport(opener)
+                self.opener.inspector_pool.close()
                 self.opener = opener
                 self.network_diagnostics.proxies = dict(proxies)
                 self.network_diagnostics.proxy_mode = mode
@@ -390,6 +409,9 @@ class InspectorServer(ThreadingHTTPServer):
         self.connection_resume.ready = True
 
     def _maintenance_step(self):
+        for opener in (self.opener, self.local_opener):
+            if pool := getattr(opener, "inspector_pool", None):
+                pool.expire()
         try:
             processed = self.store.compact_usage_records(limit=16) + self.store.reclassify_pending(limit=8)
         except Exception:
@@ -685,6 +707,9 @@ class InspectorServer(ThreadingHTTPServer):
     def server_close(self):
         if getattr(self, "store", None) is not None:
             self.store.enable_revision_waits(False)
+        for opener in (getattr(self, "opener", None), getattr(self, "local_opener", None)):
+            if pool := getattr(opener, "inspector_pool", None):
+                pool.close()
         connections = getattr(self, "connections", None)
         if connections is not None:
             connections.close()
@@ -711,6 +736,10 @@ class InspectorServer(ThreadingHTTPServer):
         if worker is not None and worker.is_alive():
             worker.join(timeout=2)
         super().server_close()
+        if getattr(self, "capture_workers", None) is not None:
+            self.capture_workers.shutdown(wait=True)
+        if getattr(self, "store", None) is not None:
+            self.store.close()
 
     def save_settings(self, candidate=None):
         staging = self.settings_path.with_suffix(".new")
@@ -1748,6 +1777,7 @@ class Handler(BaseHTTPRequestHandler):
             protection_enabled = self.server.settings["packet_size_protection_enabled"]
             budget = self.server.settings["budget_bytes"]
             image_compression = self.server.settings["image_compression_enabled"]
+            capture_enabled = self.server.settings["capture_enabled"]
             webp_level = self.server.settings["webp_level"]
             direct_limit = (self.server.settings["image_direct_limit_bytes"]
                             if self.server.settings["image_lossy_compression_enabled"] else None)
@@ -1755,7 +1785,13 @@ class Handler(BaseHTTPRequestHandler):
         capture_meta = {}
         content = None
         parsed = RequestJson.for_body(body, self.headers)
-        if self.server.settings["capture_enabled"]:
+        overlap = (capture_enabled and writes_responses and compression == "zstd"
+                   and not shared_client and len(body) >= 128 * 1024)
+        stage_lock = threading.Lock()
+        pending_stage = {}
+
+        def capture():
+            nonlocal packet_id, capture_meta, content
             try:
                 meta, content = inspect_request(body, dict(self.headers.items()), suffix, parsed=parsed)
                 capture_meta = meta
@@ -1768,21 +1804,33 @@ class Handler(BaseHTTPRequestHandler):
                     meta["wsl_connection_key"] = wsl_origin
                 elif local_origin:
                     meta["local_connection"] = True
-                packet_id = self.server.store.add(meta, content)
+                # Usually compression has already started. Publish its start
+                # time in the initial row instead of writing a stale stage.
+                with stage_lock:
+                    meta.update(pending_stage)
+                    pending_stage.clear()
+                stored = self.server.store.add(meta, content)
+                with stage_lock:
+                    packet_id = stored
+                    if pending_stage:  # Compression started during the insert.
+                        update(**pending_stage)
             except Exception:
                 self.server.capture_errors += 1
-        comparisons = self.server.image_comparisons.capture() if packet_id else None
 
         def update(**fields):
             if packet_id:
                 try:
-                    if "request_stage" in fields:
+                    if "request_stage" in fields and "live_timing" not in fields:
                         fields["live_timing"] = {"started_at_ms": started_at_ms, "stage_started_ms": elapsed_ms()}
                     retained = self.server.store.update(packet_id, **fields)
                     if "image_upload_images" in fields:
                         comparisons.persist(fields["image_upload_images"] if retained else ())
                 except Exception:
                     self.server.capture_errors += 1
+
+        if capture_enabled and not overlap:
+            capture()
+        comparisons = self.server.image_comparisons.capture() if packet_id or overlap else None
         connection_tokens = {s.strip().lower() for s in self.headers.get("Connection", "").split(",")}
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() not in HOP | connection_tokens | {"host", "content-length", "x-codex-inspector-packet-id", LEGACY_IMAGE_WORKER_HEADER.lower(), EGRESS_HEADER.lower(), CLIENT_HEADER.lower()}}
@@ -1809,13 +1857,20 @@ class Handler(BaseHTTPRequestHandler):
         overflow_progress = None
         overflow_meta = {}
         transport_timing = {}
+        prepared_fields = {}
 
         def encode_transport(encoder, *args):
             compression_started = None
 
             def mark_compressing():
                 nonlocal compression_started
-                update(request_stage="compressing")
+                with stage_lock:
+                    if overlap and not packet_id:
+                        pending_stage.update(request_stage="compressing",
+                                             live_timing={"started_at_ms": started_at_ms,
+                                                          "stage_started_ms": elapsed_ms()})
+                    else:
+                        update(request_stage="compressing")
                 # Measure the encoding attempt, excluding the status write and any
                 # decoding or image work performed before the encoder is invoked.
                 compression_started = time.perf_counter()
@@ -1840,11 +1895,12 @@ class Handler(BaseHTTPRequestHandler):
             if overflow_progress:
                 fields["overflow_compaction_ms"] = overflow_progress.elapsed_ms()
             update(state="relay_error", relay_error=code, status=status,
-                   duration_ms=elapsed_ms(), **transport_timing, **fields)
+                   duration_ms=elapsed_ms(), **{**prepared_fields, **transport_timing, **fields})
 
         image_history = None
 
-        try:
+        def prepare_transport():
+            nonlocal image_history
             rewritten = None
             if writes_responses and image_compression:
                 try:
@@ -1858,7 +1914,7 @@ class Handler(BaseHTTPRequestHandler):
                     allow_paths = protection_enabled and not wsl_origin and (connected or ssh_origin or shared_client)
                     image_history = CompactImages(self.server.image_windows, upstream,
                                                   ssh_origin or wsl_origin or "local", suffix,
-                                                  image_target if allow_paths else None, capture=bool(packet_id))
+                                                  image_target if allow_paths else None, capture=bool(packet_id or overlap))
                     rewritten = self.server.direct_images.rewrite(
                         body, headers, direct_limit, level=webp_level,
                         comparisons=comparisons,
@@ -1871,12 +1927,33 @@ class Handler(BaseHTTPRequestHandler):
                     raise ImagePreparationError("image_preparation_failed", "图片处理失败，原请求未发送。", 503) from exc
             if rewritten is None:
                 encoded = encode_transport(prepare_request_info, body, headers, self.command, suffix, compression, zstd_level)
+            return rewritten, encoded
+
+        try:
+            job = None
+            if overlap:
+                # Finish lazy shared parsing on one thread. Image routing and
+                # capture can then read the same immutable tree and byte spans.
+                try:
+                    parsed.value
+                    parsed.index
+                except Exception:
+                    pass  # The capture path preserves its normal decoding error.
+                else:
+                    job = self.server.start_capture(capture)
+                if job is None:
+                    capture()
+            try:
+                rewritten, encoded = prepare_transport()
+            finally:
+                if job is not None:
+                    job.result()
             outbound_body, outbound_encoding, applied_zstd_level = encoded
 
             source_body = body
             if rewritten is not None:
                 changed, image_meta = rewritten
-                update(relay_zstd_level=applied_zstd_level, **image_meta)
+                prepared_fields.update(relay_zstd_level=applied_zstd_level, **image_meta)
                 transport_input_bytes = len(changed)
                 source_body = outbound_body
                 headers = {k: v for k, v in headers.items() if k.lower() not in {"content-md5", "digest", "content-encoding"}}
@@ -1892,7 +1969,7 @@ class Handler(BaseHTTPRequestHandler):
                     parsed=parsed)
                 outbound_body, outbound_encoding, applied_zstd_level = prepared_image
                 transport_input_bytes = upload_meta.pop("transport_input_bytes", transport_input_bytes)
-                update(**upload_meta)
+                prepared_fields.update(upload_meta)
                 if upload_meta.get("image_upload_optimized"):
                     headers = {key:value for key,value in headers.items() if key.lower() not in {"content-md5", "digest"}}
             # The displayed compressed packet is measured before summary
@@ -1901,11 +1978,15 @@ class Handler(BaseHTTPRequestHandler):
             check_overflow = protection_enabled and writes_responses
             if check_overflow and len(outbound_body) > budget:
                 overflow_progress = OverflowProgress(len(outbound_body), outbound_encoding, budget)
-            update(transport_content_encoding=outbound_encoding, transport_zstd_level=applied_zstd_level,
-                   transport_input_bytes=transport_input_bytes, transport_wire_bytes=len(outbound_body),
-                   request_stage="compacting" if overflow_progress else "preparing",
-                   **transport_timing,
-                   **(overflow_progress.packet_fields() if overflow_progress else {}))
+            prepared_fields.update(transport_content_encoding=outbound_encoding,
+                                   transport_zstd_level=applied_zstd_level,
+                                   transport_input_bytes=transport_input_bytes,
+                                   transport_wire_bytes=len(outbound_body), **transport_timing)
+            # Publish before a potentially long compaction. In the ordinary
+            # case commit the serialised sizes and image details with "sending".
+            if overflow_progress:
+                update(request_stage="compacting", **{**prepared_fields, **overflow_progress.packet_fields()})
+                prepared_fields.clear()
             if check_overflow:
                 trial_level = applied_zstd_level
                 if trial_level is None and compression == "zstd" and outbound_encoding.strip().lower() == "zstd":
@@ -1927,9 +2008,9 @@ class Handler(BaseHTTPRequestHandler):
                     image_history.release_sources()
                 applied_zstd_level = overflow_meta.pop("relay_zstd_level", applied_zstd_level)
                 if prediction and prediction.direct:
-                    update(usage_override_request_bytes=prediction.current,
-                           usage_override_trigger_bytes=prediction.threshold,
-                           usage_override_reason="current")
+                    prepared_fields.update(usage_override_request_bytes=prediction.current,
+                                           usage_override_trigger_bytes=prediction.threshold,
+                                           usage_override_reason="current")
         except ImagePreparationError as exc:
             self.server.network_diagnostics.local_error(upstream + suffix, self.command, headers, body, exc, exc.status, packet_id)
             preparation_failed(exc.code, exc.status)
@@ -1957,12 +2038,15 @@ class Handler(BaseHTTPRequestHandler):
         if outbound_body is not body:
             headers = {k: v for k, v in headers.items() if k.lower() != "content-encoding"}
             headers["Content-Encoding"] = outbound_encoding
+        # A separate local upstream may still transform the forwarded body.
+        if not local_upstream:
+            prepared_fields.update(outbound_wire_bytes=len(outbound_body), outbound_content_encoding=outbound_encoding)
+        prepared_fields.update(overflow_meta)
+        prepared_fields.update(relay_wire_bytes=len(outbound_body), relay_content_encoding=outbound_encoding,
+                               compression_applied=outbound_body is not body, relay_zstd_level=applied_zstd_level,
+                               native_retry_mode="native")
         update(request_stage="sending", send_started_ms=elapsed_ms(),
-               relay_wire_bytes=len(outbound_body), relay_content_encoding=outbound_encoding,
-               compression_applied=outbound_body is not body,
-               relay_zstd_level=applied_zstd_level,
-               native_retry_mode="native", estimate_body=content.get("body") if content else None,
-               **overflow_meta)
+               estimate_body=content.get("body") if content else None, **prepared_fields)
         del content
         retry_settings = self.server.settings
         capacity_retry = (retry_settings["capacity_retry_enabled"] and self.command == "POST"
@@ -2033,10 +2117,6 @@ class Handler(BaseHTTPRequestHandler):
             network_trace.finish()
 
         try:
-            # A separate local upstream can transform the body again, so its
-            # final upload is unknown. Direct uploads use these exact bytes.
-            if not local_upstream:
-                update(outbound_wire_bytes=len(outbound_body), outbound_content_encoding=outbound_encoding)
             response = open_attempt(0, UPSTREAM_READ_TIMEOUT_SECONDS)
             if bad_request_retry_enabled:
                 response = retry_bad_request(response, open_attempt,

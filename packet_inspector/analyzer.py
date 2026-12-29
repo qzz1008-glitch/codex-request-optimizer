@@ -31,6 +31,12 @@ def encode(value):
 
 
 def clean_text(text: str) -> str:
+    # Most large values are opaque ASCII. All matches require one of these
+    # markers. Leave Unicode case folding to the original regular expressions.
+    if text.isascii():
+        lowered = text.lower()
+        if "sk-" not in lowered and "bearer" not in lowered and "data:" not in lowered:
+            return text
     text = KEY_PATTERN.sub("[credential redacted]", text)
     return DATA_PATTERN.sub(lambda m: f"[media data URI: {len(m[0].encode())} bytes, omitted]", text)
 
@@ -193,7 +199,11 @@ class JsonBytes:
             while self.raw[self.pos] != close:
                 if first == 123:
                     a, b = self._string()
-                    key = json.loads(self.raw[a:b])
+                    # The complete document was already decoded and validated.
+                    # Only escaped keys require another JSON decode.
+                    key_bytes = self.raw[a + 1:b - 1]
+                    key = (json.loads(self.raw[a:b]) if b"\\" in key_bytes
+                           else key_bytes.decode("utf-8"))
                     self._ws()
                     self.pos += 1  # colon
                 else:

@@ -24,6 +24,8 @@ from urllib.request import HTTPHandler, HTTPSHandler, ProxyHandler
 import uuid
 import zlib
 
+from .upstream_pool import ReusableConnection, connection_factory
+
 from . import VERSION
 from .analyzer import clean_text, redact
 from .build_info import build_info
@@ -752,19 +754,19 @@ class _ObservedConnection:
             self.trace.record["timings_ms"]["response_header_wait"] = round((time.monotonic() - started) * 1000, 1)
 
 
-class DiagnosticHTTPConnection(_ObservedConnection, http.client.HTTPConnection):
+class DiagnosticHTTPConnection(ReusableConnection, _ObservedConnection, http.client.HTTPConnection):
     pass
 
 
-class DiagnosticHTTPSConnection(_ObservedConnection, http.client.HTTPSConnection):
+class DiagnosticHTTPSConnection(ReusableConnection, _ObservedConnection, http.client.HTTPSConnection):
     pass
 
 
 class DiagnosticHTTPHandler(HTTPHandler):
     def do_open(self, http_class, req, **kwargs):
-        return super().do_open(DiagnosticHTTPConnection, req, **kwargs)
+        return super().do_open(connection_factory(DiagnosticHTTPConnection, self, req), req, **kwargs)
 
 
 class DiagnosticHTTPSHandler(HTTPSHandler):
     def do_open(self, http_class, req, **kwargs):
-        return super().do_open(DiagnosticHTTPSConnection, req, **kwargs)
+        return super().do_open(connection_factory(DiagnosticHTTPSConnection, self, req), req, **kwargs)
