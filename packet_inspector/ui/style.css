@@ -823,11 +823,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-metric[aria-busy]::before,.packet-tokens[aria-busy]::before{display:block}
 @container style(--ui-motion:full){
   .request-metric:is([aria-busy],[inert])::before,.packet-tokens::before{
-    /* Two identical highlights slide by one full triplet, including the last-to-first beat. */
-    background-image:repeating-linear-gradient(90deg,transparent 0% 7%,
-      color-mix(in srgb,var(--accent) 82%,var(--muted)) 25%,transparent 43% 50%);
-    background-size:200% 100%;
-    animation:metric-shimmer var(--shimmer-cycle) linear calc(var(--shimmer-delay) - var(--shimmer-cycle)) infinite
+    /* Light just one tile at a time. Keep the muted dots visible between pulses. */
+    color:transparent;
+    background-image:linear-gradient(currentColor,currentColor);
+    background-size:8px 100%;background-repeat:no-repeat;
+    animation:metric-shimmer var(--shimmer-cycle) ease-in-out calc(var(--shimmer-delay) - var(--shimmer-cycle)) infinite
   }
   .request-metric[inert]::before,.packet-tokens:not([aria-busy])::before{
     opacity:0;transition:opacity .16s ease-out var(--shimmer-delay),display .16s var(--shimmer-delay) allow-discrete
@@ -840,13 +840,13 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   }
   .request-metric[inert]>.request-metric-value{animation:request-metric-unfold var(--unfold) backwards}
 }
-/* The gradient starts on the middle dot. Ease back from the third to the
-   first over 800 ms, keeping the other two steps at 550 ms each. */
+/* Each 500 ms pulse peaks halfway through. Move only while transparent.
+   In the 1900 ms loop the three pulses start at 0, 550 and 1100 ms. */
 @keyframes metric-shimmer{
-  from{background-position:100% 0}
-  28.9474%{background-position:66.6667% 0}
-  71.0526%{background-position:33.3333% 0}
-  to{background-position:0% 0}
+  0%,26.3158%,100%{color:transparent;background-position:0% 0}
+  28.9474%,55.2632%{color:transparent;background-position:50% 0}
+  57.8947%,84.2105%{color:transparent;background-position:100% 0}
+  13.1579%,42.1053%,71.0526%{color:color-mix(in srgb,var(--accent) 82%,var(--muted))}
 }
 @keyframes request-metric-unfold{
   from{mask-position:100% 0;opacity:0;translate:0 4px}

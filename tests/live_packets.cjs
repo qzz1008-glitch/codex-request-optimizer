@@ -192,17 +192,17 @@ async function checkPacketProgress(page) {
     const pitch=parseFloat(style.maskSize);
     if(!style.maskImage.startsWith('radial-gradient(')||style.maskRepeat!=='repeat-x'||
        pitch!==8||parseFloat(style.height)!==pitch||parseFloat(style.width)!==3*pitch)return false;
-    const width=parseFloat(style.backgroundSize);
-    const left=frame=>(100-width)*parseFloat(frame.backgroundPositionX)/100;
-    // The highlight starts over the center dot, then visits right, left and center.
-    const duration=sweep.effect.getTiming().duration;
-    const steps=[550,800,550];
-    const rhythm=frames.length===4&&steps.every((ms,i)=>
-      Math.abs((frames[i+1].computedOffset-frames[i].computedOffset)*duration-ms)<1&&
-      Math.abs(left(frames[i+1])-left(frames[i])-100/3)<.01);
-    return frames.every(f=>!f.transform&&!f.translate&&!f.maskPosition)&&style.animationTimingFunction==='linear'&&
-      style.backgroundImage.startsWith('repeating-linear-gradient(')&&rhythm;
-  })),'Both columns should use square dot tiles and a slower return from the third dot to the first');
+    if(parseFloat(style.backgroundSize)!==pitch||style.backgroundRepeat!=='no-repeat'||
+       style.animationTimingFunction!=='ease-in-out'||sweep.effect.getTiming().duration!==1900)return false;
+    // The light must be invisible whenever it changes tiles, including the wrap.
+    const at=ms=>frames.find(f=>Math.abs(f.computedOffset*1900-ms)<1);
+    const clear='rgba(0, 0, 0, 0)';
+    const peak=at(250)?.color;
+    return peak&&peak!==clear&&at(1900)?.color===clear&&[0,550,1100].every((start,i)=>{
+      const unlit=f=>f?.color===clear&&parseFloat(f.backgroundPositionX)===i*50;
+      return unlit(at(start))&&at(start+250)?.color===peak&&unlit(at(start+500));
+    });
+  })),'In both columns only one dot should pulse at a time, with matching 250 ms fades');
   assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
