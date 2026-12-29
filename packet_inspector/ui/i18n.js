@@ -1346,7 +1346,6 @@ const uiI18n = (() => {
     "整包压缩":"Body compression",
     "独立会话名称":"Independent session name",
     "独立会话 ID":"Independent session ID",
-    "结果":"Result",
     "耗时":"Duration",
     "请求准备":"Preparation",
     "前序尝试":"Prior attempts",

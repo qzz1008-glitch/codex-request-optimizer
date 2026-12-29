@@ -3847,7 +3847,7 @@ function requestBasicsPanel(m) {
   else if(m.state==="captured"&&m.request_stage==="compacting")result=t("未发送 · 压缩中");
   else if(Object.hasOwn(endings,ended))result=t(endings[ended]);
   else result=m.state==="complete"?t("已结束"):requestStageLabel(m)||states[m.state]||t("尚未收到");
-  const resultRow=fact(facts,t("结果"),result+(code!==null&&!timedOut?" · HTTP "+code:""));
+  const resultRow=fact(facts,t("状态"),result+(code!==null&&!timedOut?" · HTTP "+code:""));
   if(timedOut&&code!==null)resultRow.lastChild.dataset.hint="HTTP "+code;
   if(relayFailed||code>=400||ended==="failed")resultRow.lastChild.classList.add("danger");
   else if(ended==="completed"||!Object.hasOwn(endings,ended)&&m.state==="complete")resultRow.lastChild.classList.add("request-result-success");

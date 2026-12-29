@@ -292,7 +292,7 @@ const historicalImageRequest={source:'live',model:'example',state:'complete',sta
   decoded_bytes:2806092,transport_input_bytes:1931967,inline_image_bytes:874125,
   transport_content_encoding:'zstd',transport_zstd_level:16,overflow_original_wire_bytes:954743};
 context.renderHeaders(historicalImageRequest);
-assert.deepEqual(basicFacts(),{'模型':'example','结果':'完成 · HTTP 200','耗时':''});
+assert.deepEqual(basicFacts(),{'模型':'example','状态':'完成 · HTTP 200','耗时':''});
 const oldBar=descendants(rendered).find(n=>n.className==='request-duration-bar');
 assert.equal(oldBar.children.length,0);
 assert.equal(oldBar.dataset.hint,'耗时 · 1.3 秒');
@@ -452,7 +452,7 @@ context.renderHeaders({source:'live',state:'relay_error',status:413,relay_error:
   request_stage:'compacting',overflow_original_wire_bytes:952705,overflow_budget_bytes:100000,
   overflow_covered_items:281,overflow_input_items:372,overflow_current_wire_bytes:302323,overflow_round:3,
   overflow_round_sizes:[952705,738192,302323,null],overflow_round_durations_ms:[6530,315.2,16000]});
-assert.equal(basicFacts()['结果'],'未发送 · 压缩超时');
+assert.equal(basicFacts()['状态'],'未发送 · 压缩超时');
 assert.equal(basicFacts()['错误原因'],undefined);
 assert.equal(protectionFacts()['超限压缩'],'✓');
 assert.deepEqual(roundFacts(),[['第1轮','complete','952.7 KB → 738.2 KB'],['第2轮','complete','738.2 KB → 302.3 KB'],['第3轮','failed','302.3 KB → 超时']]);
@@ -493,7 +493,7 @@ const previewPacketId='a'.repeat(32);
 context.state.status.image_preview_supported=true;
 english=true;
 context.renderHeaders({source:'live',state:'captured',request_stage:'compacting',overflow_round_sizes:[302323,null]});
-assert.equal(basicFacts().Result,'Not sent · Compacting');
+assert.equal(basicFacts().Status,'Not sent · Compacting');
 assert.deepEqual(roundFacts(),[['Round 1','working','302.3 KB → ']]);
 context.renderHeaders({state:'relay_error',relay_error:'overflow_compaction_incomplete',overflow_round_sizes:[302323,null],
   overflow_round_durations_ms:[3280]});
