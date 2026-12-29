@@ -722,10 +722,11 @@ async function run(){
   assert.equal(requests.at(-1),'index=1&side=before&thumbnail=1');
   assert(await thumbnail.evaluate(img=>{
     const style=getComputedStyle(img);
+    const lengths=style.boxShadow.match(/-?[\d.]+px/g)||[];
     return style.borderWidth==='0px'&&style.padding==='0px'&&style.borderRadius==='4px'&&
-      style.boxShadow.includes('1px 3px')&&style.boxShadow.includes('5px 16px')&&
+      lengths.length===4&&parseFloat(lengths[2])>=20&&
       style.animationName==='hint-in'&&style.animationDuration==='0.1s';
-  }),'The borderless preview fades in with two soft shadows');
+  }),'The borderless preview fades in with one broad shadow and no tight rim');
   assert(await previewInDetail(),'The preview begins 4px before the blue column and clears the image IDs');
   const initialWidth=(await thumbnail.boundingBox()).width;
   assert(await wheelOver(buttons.last(),100),'The visible preview consumes wheel events over its ID');
