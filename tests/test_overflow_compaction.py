@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".local" / "builddeps"))
 
+from packet_inspector.developer_diagnostics import network_report
 from packet_inspector.analyzer import JsonBytes, decode_body, encode
 from packet_inspector.overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress,
                                        COMPACTION_TIMEOUT_SECONDS,
@@ -1164,7 +1165,7 @@ class OverflowRelayTests(unittest.TestCase):
         while self.server.active_requests and time.monotonic() < end:
             time.sleep(.01)
         self.assertFalse(self.server.active_requests, "Relay diagnostics did not finish")
-        return self.server.network_diagnostics.export()["records"]
+        return network_report(self.server.network_diagnostics)["records"]
 
     def test_small_cap_keeps_selected_level_on_rebuilt_summaries_and_bounds_uploads(self):
         self.server.settings.update(auto_detect_providers=True, zstd_enabled=True, zstd_level=9)

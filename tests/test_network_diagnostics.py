@@ -16,6 +16,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, ProxyHandler, build_opener
 
+from packet_inspector.developer_diagnostics import network_report
 from packet_inspector.network_diagnostics import (
     DiagnosticHTTPHandler, DiagnosticHTTPSHandler, NetworkDiagnostics, error_body,
     environment_snapshot, resolve_probe, safe_url)
@@ -60,7 +61,7 @@ class Gateway(BaseHTTPRequestHandler):
         self.wfile.write(response)
 
 
-class NetworkRelayTests(unittest.TestCase):
+class NetworkRelayFixture(unittest.TestCase):
     def setUp(self):
         repair = patch("packet_inspector.server.repair_loopback_proxy", return_value={"state": "ok", "changed": False})
         repair.start()
@@ -111,11 +112,13 @@ class NetworkRelayTests(unittest.TestCase):
         return result
 
     def records(self):
-        return self.server.network_diagnostics.export()["records"]
+        return network_report(self.server.network_diagnostics)["records"]
 
+
+class NetworkRelayTests(NetworkRelayFixture):
     def test_no_startup_sync_or_success_diagnostic(self):
         self.assertFalse(self.server.network_diagnostics.path.exists())
-        with patch("packet_inspector.network_diagnostics.process_identity") as identity:
+        with patch("packet_inspector.developer_diagnostics.process_identity") as identity:
             self.assertEqual(self.send("/ok"), (200, self.gateway.success))
             identity.assert_not_called()
         self.assertEqual(self.records(), [])
@@ -129,6 +132,8 @@ class NetworkRelayTests(unittest.TestCase):
         self.assertEqual(self.send("/html", body), (504, self.gateway.html))
         record, = self.records()
         self.assertEqual(record["status"], 504)
+        self.assertNotIn("process", record)
+        self.assertNotIn("prepared_body_sha256", record["flow"])
         self.assertIn("TEST504", record["error_body"]["text"])
         self.assertNotIn("hidden-css-marker", record["error_body"]["text"])
         self.assertEqual(record["response_headers"]["x-request-id"], "gateway-trace-123")
@@ -196,66 +201,6 @@ class NetworkRelayTests(unittest.TestCase):
             self.assertEqual(probe.call_count, 1)
             self.assertEqual(len(self.records()), 1)
 
-    def test_export_is_a_download_and_does_not_trigger_probe(self):
-        self.send("/html")
-        with patch.object(NetworkDiagnostics, "_probe") as probe:
-            with self.client.open(self.server.ui_url.rstrip("/") + "/api/network-diagnostics?download=1") as response:
-                self.assertIn("attachment", response.headers["Content-Disposition"])
-                self.assertEqual(json.load(response)["records"][0]["status"], 504)
-            probe.assert_not_called()
-
-    def test_connection_report_download_includes_recovery_and_log_paths_without_probing(self):
-        with patch.object(NetworkDiagnostics, "_probe") as probe:
-            with self.client.open(self.server.ui_url.rstrip("/") + "/api/connection-diagnostics?download=1") as response:
-                self.assertIn("codex-connection-diagnostics.json", response.headers["Content-Disposition"])
-                report = json.load(response)
-            self.assertEqual(report["log_directory"], str(self.server.log_dir))
-            self.assertIn("connection", report)
-            self.assertIn("network", report)
-            probe.assert_not_called()
-
-    def test_saved_directories_apply_on_next_launch_without_switching_active_requests(self):
-        cache, logs = self.root / "new cache", self.root / "new logs"
-        request = Request(self.server.ui_url.rstrip("/") + "/api/settings",
-                          data=json.dumps({"cache_dir": str(cache), "log_dir": str(logs)}).encode(),
-                          headers={"Content-Type": "application/json", "Origin": self.server.ui_url.rstrip("/")})
-        with self.client.open(request) as response:
-            self.assertEqual(response.status, 200)
-        self.assertEqual(self.server.store.path.parent, self.root / "data" / "cache")
-        self.assertEqual(self.server.network_diagnostics.path.parent, self.root / "data" / "logs")
-        self.assertTrue(self.server.status()["storage_paths_pending"])
-        self.send("/html")
-        self.assertTrue(self.server.network_diagnostics.path.exists())
-        with InspectorServer(("127.0.0.1", 0), self.root / "data", self.config, self.upstream) as replacement:
-            self.assertEqual(replacement.store.path.parent, cache)
-            self.assertEqual(replacement.overflow.path.parent, cache)
-            self.assertEqual(replacement.retry_journal.path.parent, logs)
-            self.assertEqual(replacement.network_diagnostics.path.parent, logs)
-            self.assertFalse(replacement.status()["storage_paths_pending"])
-            self.assertFalse(replacement.network_diagnostics.path.exists())
-
-    def test_unified_root_applies_all_three_directories_only_on_next_launch(self):
-        target = self.root / "new data"
-        active = (self.server.cache_dir, self.server.log_dir, self.server.image_cache.directory)
-        request = Request(self.server.ui_url.rstrip("/") + "/api/settings",
-                          data=json.dumps({"storage_dir": str(target)}).encode(),
-                          headers={"Content-Type": "application/json", "Origin": self.server.ui_url.rstrip("/")})
-        with self.client.open(request) as response:
-            status = json.load(response)
-        self.assertEqual(status["storage_dir"], str(target))
-        self.assertEqual(status["storage_layout"], "grouped")
-        self.assertTrue(status["storage_paths_pending"])
-        self.assertEqual((self.server.cache_dir, self.server.log_dir, self.server.image_cache.directory), active)
-        self.send("/html")  # The current relay and error logging still use the original locations.
-        with InspectorServer(("127.0.0.1", 0), self.root / "data", self.config, self.upstream) as replacement:
-            self.assertEqual(replacement.store.path.parent, target / "cache")
-            self.assertEqual(replacement.overflow.path.parent, target / "cache")
-            self.assertEqual(replacement.retry_journal.path.parent, target / "logs")
-            self.assertEqual(replacement.network_diagnostics.path.parent, target / "logs")
-            self.assertEqual(replacement.image_cache.directory, target / "images")
-            self.assertFalse(replacement.status()["storage_paths_pending"])
-        self.assertTrue(self.server.store.path.exists())
-
     def test_unwritable_child_does_not_partially_save_root_or_other_settings(self):
         target = self.root / "blocked data"
         target.mkdir()
@@ -317,7 +262,7 @@ class NetworkRelayTests(unittest.TestCase):
                     else:
                         self.fail("Synthetic proxy must fail before contacting an upstream")
                 self.assertFalse(uploaded.is_set(), "Proxy CONNECT and TLS must not count as a sent request")
-                record = next(r for r in journal.export()["records"] if r["id"] == trace.record["id"])
+                record = next(r for r in network_report(journal)["records"] if r["id"] == trace.record["id"])
                 self.assertEqual(record["failure_phase"], expected)
                 self.assertEqual(record["socket_endpoint"]["port"], self.gateway.server_port)
                 self.assertEqual(record["socket_endpoint"]["tunnel_target"], "upstream.invalid")
@@ -353,8 +298,8 @@ class NetworkRelayTests(unittest.TestCase):
                     self.assertTrue(record["proxy_authorization_sent"])
                     self.assertEqual(record["proxy_connect_response"]["headers"]["x-request-id"],"proxy-connect-123")
                     self.assertEqual(record["proxy_connect_response"]["authentication_schemes"],["basic","negotiate","ntlm"])
-                    self.assertEqual(record["process"]["pid"],os.getpid())
-                    self.assertIsInstance(record["process"]["parent_pid"],int)
+                    self.assertEqual(record["process_id"],os.getpid())
+                    self.assertNotIn("process", record)
                     self.assertNotIn("uploaded_body_bytes",record["flow"])
                     captured=json.dumps(record)+raw.decode()
                     for secret in ("proxy-password","secret-test-token","opaque-secret-token","another-secret-token", "cookie-secret","private-body-marker","private-domain"):
@@ -381,6 +326,81 @@ class NetworkRelayTests(unittest.TestCase):
         self.assertEqual(record["proxy_headers_observation_error"], "RuntimeError")
 
 
+class DevelopmentReports(NetworkRelayFixture):
+    def setUp(self):
+        identity = patch("packet_inspector.build_info.build_info", return_value={"mode": "dev"})
+        identity.start()
+        self.addCleanup(identity.stop)
+        super().setUp()
+
+    def test_only_development_adds_process_and_body_fingerprint_to_network_failures(self):
+        with patch("packet_inspector.developer_diagnostics.process_identity", return_value={"pid": 123}):
+            self.send("/html")
+        record, = self.records()
+        self.assertEqual(record["process"]["pid"], 123)
+        self.assertEqual(len(record["flow"]["prepared_body_sha256"]), 64)
+
+    def test_export_is_a_download_and_does_not_trigger_probe(self):
+        self.send("/html")
+        with patch.object(NetworkDiagnostics, "_probe") as probe:
+            with self.client.open(self.server.ui_url.rstrip("/") + "/api/network-diagnostics?download=1") as response:
+                self.assertIn("attachment", response.headers["Content-Disposition"])
+                self.assertEqual(json.load(response)["records"][0]["status"], 504)
+            probe.assert_not_called()
+
+    def test_connection_report_download_includes_recovery_and_log_paths_without_probing(self):
+        with patch.object(NetworkDiagnostics, "_probe") as probe:
+            with self.client.open(self.server.ui_url.rstrip("/") + "/api/connection-diagnostics?download=1") as response:
+                self.assertIn("codex-connection-diagnostics.json", response.headers["Content-Disposition"])
+                report = json.load(response)
+            self.assertEqual(report["log_directory"], str(self.server.log_dir))
+            self.assertIn("connection", report)
+            self.assertIn("network", report)
+            probe.assert_not_called()
+
+    def test_saved_directories_apply_on_next_launch_without_switching_active_requests(self):
+        cache, logs = self.root / "new cache", self.root / "new logs"
+        request = Request(self.server.ui_url.rstrip("/") + "/api/settings",
+                          data=json.dumps({"cache_dir": str(cache), "log_dir": str(logs)}).encode(),
+                          headers={"Content-Type": "application/json", "Origin": self.server.ui_url.rstrip("/")})
+        with self.client.open(request) as response:
+            self.assertEqual(response.status, 200)
+        self.assertEqual(self.server.store.path.parent, self.root / "data" / "cache")
+        self.assertEqual(self.server.network_diagnostics.path.parent, self.root / "data" / "logs")
+        self.assertTrue(self.server.status()["storage_paths_pending"])
+        self.send("/html")
+        self.assertTrue(self.server.network_diagnostics.path.exists())
+        with InspectorServer(("127.0.0.1", 0), self.root / "data", self.config, self.upstream) as replacement:
+            self.assertEqual(replacement.store.path.parent, cache)
+            self.assertEqual(replacement.overflow.path.parent, cache)
+            self.assertEqual(replacement.retry_journal.path.parent, logs)
+            self.assertEqual(replacement.network_diagnostics.path.parent, logs)
+            self.assertFalse(replacement.status()["storage_paths_pending"])
+            self.assertFalse(replacement.network_diagnostics.path.exists())
+
+    def test_unified_root_applies_all_three_directories_only_on_next_launch(self):
+        target = self.root / "new data"
+        active = (self.server.cache_dir, self.server.log_dir, self.server.image_cache.directory)
+        request = Request(self.server.ui_url.rstrip("/") + "/api/settings",
+                          data=json.dumps({"storage_dir": str(target)}).encode(),
+                          headers={"Content-Type": "application/json", "Origin": self.server.ui_url.rstrip("/")})
+        with self.client.open(request) as response:
+            status = json.load(response)
+        self.assertEqual(status["storage_dir"], str(target))
+        self.assertEqual(status["storage_layout"], "grouped")
+        self.assertTrue(status["storage_paths_pending"])
+        self.assertEqual((self.server.cache_dir, self.server.log_dir, self.server.image_cache.directory), active)
+        self.send("/html")  # The current relay and error logging still use the original locations.
+        with InspectorServer(("127.0.0.1", 0), self.root / "data", self.config, self.upstream) as replacement:
+            self.assertEqual(replacement.store.path.parent, target / "cache")
+            self.assertEqual(replacement.overflow.path.parent, target / "cache")
+            self.assertEqual(replacement.retry_journal.path.parent, target / "logs")
+            self.assertEqual(replacement.network_diagnostics.path.parent, target / "logs")
+            self.assertEqual(replacement.image_cache.directory, target / "images")
+            self.assertFalse(replacement.status()["storage_paths_pending"])
+        self.assertTrue(self.server.store.path.exists())
+
+
 class DiagnosticDataTests(unittest.TestCase):
     def test_connection_snapshot_includes_bounded_redacted_provider_warnings(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(NetworkDiagnostics, "_probe"):
@@ -389,7 +409,7 @@ class DiagnosticDataTests(unittest.TestCase):
                 {"file": "config.toml", "provider": "custom", "reason": "missing_http_base_url",
                  "detail": "https://user:private-password@example.invalid/v1?token=private-value",
                  "ignored": "not included"} for _ in range(20)]})
-            record, = journal.export()["records"]
+            record, = network_report(journal)["records"]
             self.assertEqual(len(record["provider_warnings"]), 16)
             self.assertEqual(record["provider_warnings"][0]["reason"], "missing_http_base_url")
             encoded = json.dumps(record["provider_warnings"])
@@ -419,7 +439,7 @@ class DiagnosticDataTests(unittest.TestCase):
             trace.stream_error({"type": "error", "message": "test failure"})
             trace.feed(b'data: {"type":"response.output_text.delta","delta":"private conversation canary"}\n\n')
             trace.finish()
-            self.assertNotIn("private conversation canary", json.dumps(journal.export()))
+            self.assertNotIn("private conversation canary", json.dumps(network_report(journal)))
 
     def test_error_pages_are_decoded_bounded_and_redacted(self):
         raw = b'<html><script>not-kept</script><body>Proxy error\nAuthorization: Bearer actual-secret\nhttps://user:password@host.invalid/path?token=secret</body></html>'
@@ -462,7 +482,7 @@ class DiagnosticDataTests(unittest.TestCase):
                 for i in range(5):
                     journal._save({"id": str(i), "created": time.time() + i, "kind": "test"})
                 journal._save({"id": "expired", "created": 1, "kind": "test"})
-            records = journal.export()["records"]
+            records = network_report(journal)["records"]
             self.assertEqual({r["id"] for r in records}, {"3", "4"})
 
     def test_legacy_database_reclaims_space_and_stays_bounded_during_error_rotation(self):

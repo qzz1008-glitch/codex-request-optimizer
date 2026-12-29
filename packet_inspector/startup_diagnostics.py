@@ -148,6 +148,15 @@ class StartupTrace:
             self.path = self.directory / self.path.name
         temporary = self.path.with_suffix(".tmp")
         try:
+            if self.record["build"].get("mode") != "dev":
+                # The entry needs the worker's last phase if it stops responding before ready.
+                # Other processes can keep their stages in memory until a failure occurs.
+                if self.record["state"] == "starting" and self.record["role"] != "worker":
+                    return
+                if self.record["state"] == "ready" and not self.record.get("storage_migration"):
+                    if self.record["role"] == "worker":
+                        self.path.unlink(missing_ok=True)
+                    return
             now = time.monotonic()
             self.record.update(updated=time.time(), elapsed_ms=round((now - self.start) * 1000, 1),
                                phase_elapsed_ms=round((now - self.phase_start) * 1000, 1))

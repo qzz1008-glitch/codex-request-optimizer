@@ -26,3 +26,8 @@ def build_info(path=None):
                 if key in value}
     except (OSError, ValueError):
         return {}
+
+
+def development_build():
+    """Only the packaged build identity enables diagnostics, never a saved UI profile."""
+    return build_info().get("mode") == "dev"

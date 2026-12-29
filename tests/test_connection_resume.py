@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from packet_inspector.config_link import PROVIDER
+from packet_inspector.developer_diagnostics import connection_report
 from packet_inspector.server import InspectorServer
 from packet_inspector.loopback_proxy import repair_loopback_proxy
 from tests.test_loopback_proxy import FakeWindows
@@ -232,7 +233,7 @@ class ConnectionResumeTests(unittest.TestCase):
         self.resume.current = {"state": "attention", "error":
             f"Bearer fixture-token\nhttp://user:fixture-password@localhost/relay/{secret}?key=fixture-query\napi_key=fixture-key"}
         with patch.object(self.server.network_diagnostics, "_probe") as probe:
-            report = self.resume.diagnostics()
+            report = connection_report(self.server)
         text = json.dumps(report)
         for private in (secret, "fixture-token", "fixture-password", "fixture-query", "fixture-key"):
             self.assertNotIn(private, text)

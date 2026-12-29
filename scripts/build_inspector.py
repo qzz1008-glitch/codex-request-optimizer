@@ -22,6 +22,9 @@ from packet_inspector.managed_runtime import (EMBEDDED_RUNTIME, LAYOUT_FILE, RUN
                                               assemble_runtime, read_layout)
 
 ROOT=Path(__file__).resolve().parents[1]
+DEV_DIAGNOSTICS = {"packet_inspector.memory_diagnostics", "packet_inspector.retry_diagnostics",
+                   "packet_inspector.developer_diagnostics", "packet_inspector.process_identity"}
+MEMORY_PROBE = "packet_inspector/memory_probe.js"
 PUBLIC_FILES = ("CodexPacketInspector.exe", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.txt")
 LINUX_FILES = ("CodexPacketInspector", "README.md", "README.en.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
                "codex-packet-inspector.service")
@@ -121,6 +124,18 @@ def freeze_release_notes(snapshot, work):
     snapshot.manifest["recent_releases_sha256"] = hashlib.sha256(data).hexdigest()
 
 
+def diagnostic_modules(mode, windows):
+    if mode != "dev":
+        return set()
+    return DEV_DIAGNOSTICS if windows else DEV_DIAGNOSTICS - {"packet_inspector.memory_diagnostics"}
+
+
+def verify_diagnostics(mode, windows, modules, entries):
+    expected = diagnostic_modules(mode, windows)
+    if DEV_DIAGNOSTICS.intersection(modules) != expected or (MEMORY_PROBE in entries) != (windows and mode == "dev"):
+        raise SourceError(f"Unexpected diagnostic modules or resources for {mode} build")
+
+
 def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
     source=snapshot.source
     build=work/mode
@@ -148,6 +163,9 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
     )]
     # Pillow is used for PNG, JPEG, WebP and GIF plus drawing the upgrade progress bar.
     excludes = ["numpy", "PIL.AvifImagePlugin", "scripts.build_source"]
+    excludes.extend(sorted(DEV_DIAGNOSTICS - diagnostic_modules(mode, windows)))
+    if mode == "dev" and windows:
+        data.append((str(source / MEMORY_PROBE), "packet_inspector"))
     command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                "--distpath", str(stage), "--workpath", str(build / "app")]
     if windows:
@@ -193,6 +211,9 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
         if hashlib.sha256(archive.extract(entries[key])).hexdigest()!=snapshot.files[key]:
             raise SourceError("EXE contains an older frontend: "+asset)
     pyz=archive.open_embedded_archive(next(name for name in archive.toc if name.startswith('PYZ')))
+    verify_diagnostics(mode, windows, pyz.toc, entries)
+    if MEMORY_PROBE in entries and hashlib.sha256(archive.extract(entries[MEMORY_PROBE])).hexdigest() != snapshot.files[MEMORY_PROBE]:
+        raise SourceError("EXE contains an older desktop memory probe")
     required=('packet_inspector.window_chrome',) if windows else ('packet_inspector.server','packet_inspector.transport')
     if any(module not in pyz.toc for module in required):
         raise SourceError("Executable is missing required platform modules")

@@ -71,7 +71,7 @@ class StartupDiagnosticsTests(unittest.TestCase):
         server.serve_forever.assert_called_once()
         self.assertGreaterEqual(self.clock.elapsed, 55)
         self.assertLess(self.clock.elapsed, 56)
-        self.assertEqual(self.records()[0]["state"], "ready")
+        self.assertEqual(self.records(), [])
 
     def test_entry_timeout_records_child_phase_and_original_probe_error(self):
         child = None
@@ -160,7 +160,7 @@ class StartupDiagnosticsTests(unittest.TestCase):
             self.assertEqual(desktop.ensure_service(options), status)
         start.assert_called_once()
         self.assertGreaterEqual(self.clock.elapsed, 55)
-        self.assertEqual(self.records()[0]["state"], "ready")
+        self.assertEqual(self.records(), [])
 
     def test_managed_desktop_waits_for_the_same_entry_without_starting_a_direct_service(self):
         options = SimpleNamespace(data_dir=self.data, config=self.config, port=47844, upstream=None)
@@ -215,6 +215,23 @@ class StartupDiagnosticsTests(unittest.TestCase):
         self.assertEqual(record["exception"][1]["errno"], 5)
         self.assertNotIn("private-secret", trace.path.read_text(encoding="utf8"))
         self.assertNotIn("another-secret", trace.path.read_text(encoding="utf8"))
+
+    def test_only_development_keeps_successful_startup_history(self):
+        for mode in ("dev", "release"):
+            with self.subTest(mode=mode), patch.object(diagnostics, "build_info", return_value={"mode": mode}):
+                trace = diagnostics.StartupTrace(self.data, "worker", worker_id=self.identity)
+                trace.step("worker.initialize")
+                self.assertTrue(trace.path.exists())
+                trace.ready()
+                self.assertEqual(trace.path.exists(), mode == "dev")
+                if mode == "dev":
+                    self.assertEqual(json.loads(trace.path.read_text(encoding="utf8"))["state"], "ready")
+
+    def test_deferred_migration_warning_survives_ready(self):
+        trace = diagnostics.StartupTrace(self.data, "worker")
+        trace.record["storage_migration"] = {"state": "deferred"}
+        trace.ready()
+        self.assertEqual(self.records()[0]["storage_migration"]["state"], "deferred")
 
     def test_snapshots_follow_log_directory_and_have_fixed_disk_bounds(self):
         (self.data / "settings.json").write_text(json.dumps({"log_dir": "diagnostics"}), encoding="utf8")

@@ -18,7 +18,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHand
 import webbrowser
 
 from . import VERSION
-from .build_info import build_info
+from .build_info import build_info, development_build
 from .analyzer import (MAX_BODY, RequestJson, clean_text, describe_node, encode, inspect_request,
                        thread_identity, resolve, safe_path, search_body)
 from .config_link import ConfigLink, validate_upstream
@@ -53,7 +53,6 @@ from .bad_request_retry import (DEFAULT_RETRIES as DEFAULT_BAD_REQUEST_RETRIES,
                                 MAX_RETRIES as MAX_BAD_REQUEST_RETRIES, retry_bad_request)
 from .response_events import notify
 from .http_io import UPSTREAM_READ_TIMEOUT_SECONDS
-from .retry_diagnostics import RetryJournal, ResponseObservation
 from .network_diagnostics import NetworkDiagnostics, DiagnosticHTTPHandler, DiagnosticHTTPSHandler, windows_proxy_settings
 from .upstream_pool import UpstreamPool
 from .proxy_settings import MAX_PROXY_SETTINGS_BYTES, ProxySettings, SelectedProxyHandler, system_proxies
@@ -278,7 +277,11 @@ class InspectorServer(ThreadingHTTPServer):
         self.image_comparisons = ImageComparisons(self.settings["relay_token"].encode(), self.store)
         self.direct_images = DirectImages(self.image_comparisons)
         self.image_windows = ImageWindows(self.store)
-        self.retry_journal = RetryJournal(self.log_dir)
+        self.development = development_build()
+        self.retry_journal = None
+        if self.development:
+            from .retry_diagnostics import RetryJournal
+            self.retry_journal = RetryJournal(self.log_dir)
         if not worker_id:
             self.save_settings()
         self._startup_step("tls.initialize")
@@ -433,8 +436,9 @@ class InspectorServer(ThreadingHTTPServer):
             if self.worker_state != "standby" and not self.overflow.busy.is_set():
                 processed += self.store.migrate_snapshot()
             self.store.reclaimer.run(self.overflow.busy)
-            self.retry_journal.prune()
-            self.retry_journal.reclaimer.run(self.overflow.busy)
+            if self.retry_journal is not None:
+                self.retry_journal.prune()
+                self.retry_journal.reclaimer.run(self.overflow.busy)
         except Exception:
             self.maintenance_errors += 1
         return processed
@@ -842,10 +846,9 @@ class InspectorServer(ThreadingHTTPServer):
                 "sharing_runtime": sharing_runtime(self),
                 "sharing_in_flight": self.sharing_handover.connections(),
                 "sharing_port": self.settings["sharing_port"], "egress_port": self.settings["egress_port"],
-                "capacity_retry_diagnostics_supported": True,
-                "capacity_retry_diagnostics_errors": self.retry_journal.errors,
-                "capacity_retry_diagnostics_last_error": self.retry_journal.last_error,
-                "network_diagnostics_supported": True,
+                "capacity_retry_diagnostics_supported": self.retry_journal is not None,
+                **(self.retry_journal.status() if self.retry_journal is not None else {}),
+                "network_diagnostics_supported": self.development,
                 "proxy_settings_supported": True, "proxy_settings": self.proxy_config.status(),
                 "loopback_proxy_repair_supported": os.name == "nt",
                 "network_diagnostics_errors": self.network_diagnostics.errors,
@@ -890,7 +893,7 @@ class InspectorServer(ThreadingHTTPServer):
                 "provider_sync_error": self.provider_sync_error,
                 "provider_warnings": self.provider_sync_result.get("warnings", []),
                 "connection_resume": self.connection_resume.status(),
-                "connection_diagnostics_supported": True,
+                "connection_diagnostics_supported": self.development,
                 "desktop_tray": bool(getattr(self, "desktop_tray", False)),
                 "desktop_refresh_supported": self.presentation is not None,
                 "desktop_integration_error": self.presentation.error if self.presentation else "",
@@ -1240,23 +1243,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(exc)})
         elif path == "/api/tray-status" and self.command == "GET":
             self._json(200, self.server.tray_status())
-        elif path == "/api/connection-diagnostics" and self.command == "GET":
-            headers = ({"Content-Disposition": 'attachment; filename="codex-connection-diagnostics.json"'}
-                       if one("download") == "1" else None)
-            self._json(200, self.server.connection_resume.diagnostics(), headers)
-        elif path == "/api/network-diagnostics" and self.command == "GET":
-            headers = ({"Content-Disposition": 'attachment; filename="codex-network-diagnostics.json"'}
-                       if one("download") == "1" else None)
-            self._json(200, self.server.network_diagnostics.export(), headers)
-        elif path == "/api/retry-diagnostics" and self.command == "GET":
-            self._json(200, {"records": self.server.retry_journal.list(
-                session_id=one("session_id"), packet_id=one("packet_id"), limit=int(one("limit", "50")),
-                before=float(one("before")) if one("before") else None)})
-        elif path.startswith("/api/retry-diagnostics/") and self.command == "GET":
-            record = self.server.retry_journal.get(path.rsplit("/", 1)[1])
-            headers = ({"Content-Disposition": 'attachment; filename="codex-retry-' + record["id"] + '.json"'}
-                       if one("download") == "1" else None)
-            self._json(200, record, headers)
         elif path == "/api/updates" and self.command == "GET":
             self._json(200, self.server.updates.status())
         elif path == "/api/updates" and self.command == "POST":
@@ -1527,6 +1513,9 @@ class Handler(BaseHTTPRequestHandler):
             light = action == "token-window" or (not action and one("view") in ("detail", "trend"))
             meta, content = self.server.store.get(packet_id, content=bool(action) and action != "token-window",
                                                  include_input_items=not light)
+            if self.server.retry_journal is None:
+                # Old captures may reference a development journal. Never open it from a release.
+                meta.pop("capacity_retry_diagnostic", None)
             if action == "token-window":
                 try:
                     if packet_usage(meta) is not None:
@@ -1574,6 +1563,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, meta)
             else:
                 self._json(404, {"error": "unknown operation"})
+        elif self.server.development and self.command == "GET":
+            from .developer_diagnostics import serve
+            serve(self.server, path, one, self._json)
         else:
             self._json(404, {"error": "not_found"})
 
@@ -2045,6 +2037,9 @@ class Handler(BaseHTTPRequestHandler):
         prepared_fields.update(relay_wire_bytes=len(outbound_body), relay_content_encoding=outbound_encoding,
                                compression_applied=outbound_body is not body, relay_zstd_level=applied_zstd_level,
                                native_retry_mode="native")
+        if writes_responses:
+            # Native retry advice and actual HTTP retries are recorded by their own handlers.
+            prepared_fields.update(capacity_retry_count=0, bad_request_retry_count=0)
         update(request_stage="sending", send_started_ms=elapsed_ms(),
                estimate_body=content.get("body") if content else None, **prepared_fields)
         del content
@@ -2058,7 +2053,7 @@ class Handler(BaseHTTPRequestHandler):
         bad_request_retry_enabled = (retry_settings["bad_request_retry_enabled"] and self.command == "POST"
                                      and response_path.endswith(("/responses", "/responses/compact")))
         diagnostic = None
-        if self.command == "POST" and (response_path.endswith("/responses") or response_path.endswith("/responses/compact")):
+        if writes_responses and self.server.retry_journal is not None:
             try:
                 diagnostic = self.server.retry_journal.begin(
                     packet_id=packet_id, session_id=capture_meta.get("thread_id") or thread_identity(dict(self.headers), {}),
@@ -2067,11 +2062,10 @@ class Handler(BaseHTTPRequestHandler):
                     max_retries=retry_settings["capacity_retry_max_retries"],
                     bad_request_enabled=bad_request_retry_enabled,
                     bad_request_max_retries=retry_settings["bad_request_retry_max_retries"],
-                    on_summary=lambda summary: update(capacity_retry_count=max(0, summary["retry_count"]-summary["bad_request_retry_count"]),
-                                                       bad_request_retry_count=summary["bad_request_retry_count"],
-                                                       capacity_retry_diagnostic=summary))
+                    on_summary=lambda summary: update(capacity_retry_diagnostic=summary))
             except Exception as exc:
                 self.server.retry_journal._error(exc)
+        on_event = diagnostic.record if diagnostic else None
         if capacity_retry or bad_request_retry_enabled or prediction is not None:
             headers = {key: value for key, value in headers.items() if key.lower() != "accept-encoding"}
             headers["Accept-Encoding"] = "identity"
@@ -2100,15 +2094,17 @@ class Handler(BaseHTTPRequestHandler):
                 update(request_stage="sending", retry_started_ms=elapsed_ms(), sent_ms=None)
             if packet_id:
                 network_trace.on_uploaded = lambda: update(request_stage="sent", sent_ms=elapsed_ms())
-            notify(diagnostic.record if diagnostic else None, "attempt_started", attempt=retry + 1,
-                   reason="bad_request" if retry else "initial", timeout_ms=round(timeout * 1000))
+            if on_event:
+                notify(on_event, "attempt_started", attempt=retry + 1,
+                       reason="bad_request" if retry else "initial", timeout_ms=round(timeout * 1000))
             try:
                 with network_trace.active():
                     response = request_opener.open(request, timeout=timeout)
             except HTTPError as exc:
                 response = exc
             network_trace.response(response)
-            notify(diagnostic.record if diagnostic else None, "response_headers", status=response.status)
+            if on_event:
+                notify(on_event, "response_headers", status=response.status)
             return response
 
         def rejected_attempt(prefix):
@@ -2123,24 +2119,25 @@ class Handler(BaseHTTPRequestHandler):
                     max_retries=retry_settings["bad_request_retry_max_retries"], started=started,
                     enabled=lambda: self.server.settings["bad_request_retry_enabled"],
                     before_retry=rejected_attempt, record=update,
-                    on_event=diagnostic.record if diagnostic else None)
+                    on_event=on_event)
             if shared_client:
                 response = prepare_shared_error(response)
-            response = prepare_http_error(response, native_policy, update, diagnostic.record if diagnostic else None)
+            response = prepare_http_error(response, native_policy, update, on_event)
             with response:
                 status = response.status
                 if diagnostic:
                     try:
-                        observation = ResponseObservation(diagnostic, response.headers, on_error=network_trace.stream_error)
+                        observation = diagnostic.observe(response.headers)
                     except Exception as exc:
                         self.server.retry_journal._error(exc)
                 observe_usage = self.command == "POST" and urlsplit(suffix).path.rstrip("/").endswith("/responses")
                 watch_images = status == 200 and image_history and image_history.observe()
-                if packet_id or watch_images:
-                    # None follows the packet retention limit. Only zero disables details.
-                    response_summary = ResponseSummary(response, keep_detail=bool(packet_id))
+                if packet_id or watch_images or writes_responses:
+                    response_summary = ResponseSummary(response, keep_detail=bool(packet_id),
+                        on_error=network_trace.stream_error if writes_responses else None,
+                        errors_only=not (packet_id or watch_images))
                 usage_stream = NativeRetryStream(response, update, prediction=prediction,
-                                                policy=native_policy, on_event=diagnostic.record if diagnostic else None) if observe_usage else None
+                                                policy=native_policy, on_event=on_event) if observe_usage else None
                 rewrite_response = bool(getattr(response, "changed", False) or (
                     usage_stream is not None and usage_stream.enabled and usage_stream.rewrite_response))
                 relay_phase = "downstream_headers"
@@ -2157,7 +2154,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Connection", "close")
                 self.end_headers()
                 sent_headers = True
-                notify(diagnostic.record if diagnostic else None, "downstream_headers_sent", status=status)
+                if on_event:
+                    notify(on_event, "downstream_headers_sent", status=status)
                 if self.command != "HEAD":
                     relay_phase = "upstream_read"
                     for chunk in usage_stream.chunks() if usage_stream is not None else raw_chunks(response):
@@ -2170,8 +2168,8 @@ class Handler(BaseHTTPRequestHandler):
                         self.wfile.write(chunk)
                         self.wfile.flush()
                         network_trace.forwarded_bytes += len(chunk)
-                        if not received:
-                            notify(diagnostic.record if diagnostic else None, "downstream_first_bytes_sent")
+                        if not received and on_event:
+                            notify(on_event, "downstream_first_bytes_sent")
                         received += len(chunk)
                         relay_phase = "upstream_read"
                 relay_state = "complete"
@@ -2191,7 +2189,9 @@ class Handler(BaseHTTPRequestHandler):
             fields = {"relay_error": relay_error} if relay_error else {}
             try:
                 if response_summary:
-                    fields["response_summary"] = response_summary.finish(relay_state)
+                    summary = response_summary.finish(relay_state)
+                    if summary is not None:
+                        fields["response_summary"] = summary
                     if response_summary.detail:
                         fields["response_detail"] = response_summary.detail
             finally:

@@ -115,8 +115,7 @@ class OutboundRefreshTests(unittest.TestCase):
         self.select(1)
         self.relay.outgoing_opener()
         with patch.object(journal, "_save") as save, \
-                patch("packet_inspector.network_diagnostics.environment_snapshot", side_effect=lambda p: {"proxies": p}), \
-                patch("packet_inspector.network_diagnostics.process_identity", return_value={}):
+                patch("packet_inspector.network_diagnostics.environment_snapshot", side_effect=lambda p: {"proxies": p}):
             trace.finish(ConnectionRefusedError(10061, "connection refused"))
         record = save.call_args.args[0]
         self.assertEqual(record["configured_proxy_for_scheme"], first_proxy)

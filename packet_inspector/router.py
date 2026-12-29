@@ -758,7 +758,8 @@ if __name__ == "__main__":
         try:
             folder = Path(sys.argv[sys.argv.index("--data-dir") + 1]) if "--data-dir" in sys.argv else Path.home() / ".codex-packet-inspector"
             folder.mkdir(parents=True, exist_ok=True)
-            (folder / "router-error.txt").write_text(type(error).__name__ + ": " + str(error), encoding="utf8")
+            from .network_diagnostics import safe_text
+            (folder / "router-error.txt").write_text(type(error).__name__ + ": " + safe_text(error, limit=1600), encoding="utf8")
         except (OSError, ValueError, IndexError):
             pass
         if getattr(sys, "frozen", False) and "--background" not in sys.argv:

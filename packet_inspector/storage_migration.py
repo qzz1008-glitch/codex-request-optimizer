@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sqlite3
 
+from .build_info import development_build
 from .locking import file_lock
 from .managed_runtime import retry_windows_replace
 from .router import atomic_json, process_alive
@@ -67,6 +68,9 @@ def _prepare(root, paths):
             check_directory(target)
     files = []
     for name, folder in _STORES.items():
+        if name == "retry-diagnostics.sqlite" and not development_build():
+            # Preserve old developer logs in place. Recovery must still recognize earlier journals.
+            continue
         if ("log_dir" if folder == "logs" else "cache_dir") not in paths:
             continue
         source, target = root / name, root / folder / name

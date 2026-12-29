@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from packet_inspector.developer_diagnostics import network_report
 from packet_inspector.loopback_proxy import (
     ENV_LOCAL, WINDOWS_LOCAL, ProxyRepairError, WindowsProxySettings, append_entries, repair_loopback_proxy)
 from packet_inspector.server import InspectorServer
@@ -227,7 +228,7 @@ class ConnectRepairIntegrationTests(unittest.TestCase):
         self.server.set_connection(False)
         self.server.auto_sync_providers()
         self.assertEqual(self.repair.call_count, 1)
-        records = self.server.network_diagnostics.export()["records"]
+        records = network_report(self.server.network_diagnostics)["records"]
         self.assertEqual(records[0]["loopback_proxy"], {"state": "ok", "changed": False})
 
     def test_proxy_only_change_requires_restart_even_when_provider_matches(self):
@@ -248,7 +249,7 @@ class ConnectRepairIntegrationTests(unittest.TestCase):
         self.assertFalse(self.server.settings["auto_detect_providers"])
         self.server.auto_sync_providers()
         self.assertEqual(self.config.read_bytes(), original, "Background sync must not bypass a failed precheck")
-        records = self.server.network_diagnostics.export()["records"]
+        records = network_report(self.server.network_diagnostics)["records"]
         self.assertEqual(records[0]["outcome"], "failed")
         self.assertEqual(records[0]["loopback_proxy"]["state"], "failed")
 
@@ -256,7 +257,7 @@ class ConnectRepairIntegrationTests(unittest.TestCase):
         self.repair.return_value = {"state": "repaired", "changed": True,
             "changes": [{"setting": "user_NO_PROXY", "before": "https://user:secret@bad.example/path?token=private", "after": "localhost"}]}
         self.server.set_connection(True)
-        value = str(self.server.network_diagnostics.export()["records"])
+        value = str(network_report(self.server.network_diagnostics)["records"])
         self.assertNotIn("secret", value)
         self.assertNotIn("token=private", value)
         self.assertIn("localhost", value)

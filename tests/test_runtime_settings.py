@@ -19,7 +19,8 @@ from packet_inspector.analyzer import encode, inspect_request
 class RuntimeSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        fixtures.RelayTests.setUpClass.__func__(cls)
+        with patch("packet_inspector.server.development_build", return_value=True):
+            fixtures.RelayTests.setUpClass.__func__(cls)
 
     @classmethod
     def tearDownClass(cls):

@@ -1,4 +1,4 @@
-"""Small, bounded retry audit records, independent of captured request bodies."""
+"""Development-only retry audit records, independent of the actual retry decisions."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -10,11 +10,12 @@ import threading
 import time
 import uuid
 
-from .response_events import (SSEBuffer, MAX_OBSERVATION_BYTES, TERMINAL_EVENTS as TERMINALS,
-                             TERMINAL_STATUSES, capacity_error, event_shape, notify,
-                             response_media_type, sse_fields, sse_payload, stream_event_class)
+from .response_events import (MAX_OBSERVATION_BYTES, SSEBuffer, TERMINAL_STATUSES, capacity_error,
+                              notify, response_media_type, sse_fields, sse_payload)
 from .maintenance import SQLiteReclaimer
 
+HANDSHAKE_EVENTS = {"response.created", "response.in_progress", "response.queued", "ping", "keepalive"}
+TERMINALS = {*TERMINAL_STATUSES, "error"}
 RETENTION_DAYS = 30
 MAX_RECORDS = 20000
 MAX_BYTES = 32 * 1024 * 1024
@@ -62,6 +63,10 @@ class RetryJournal:
     def _error(self, error):
         self.errors += 1
         self.last_error = type(error).__name__
+
+    def status(self):
+        return {"capacity_retry_diagnostics_errors": self.errors,
+                "capacity_retry_diagnostics_last_error": self.last_error}
 
     def begin(self, *, packet_id=None, session_id="", endpoint="responses", enabled=False,
               eligible=True, max_retries=3, on_summary=None, bad_request_enabled=False, bad_request_max_retries=3):
@@ -195,6 +200,9 @@ class RetryTrace:
         self.record("request_started")
         journal.prune()
 
+    def observe(self, headers):
+        return ResponseObservation(self, headers)
+
     def summary(self):
         keys = ("version", "id", "updated", "enabled", "eligible", "max_retries", "attempt_count", "retry_count",
                 "scheduled_retries", "capacity_error_seen", "final_capacity_error", "state", "outcome",
@@ -289,11 +297,59 @@ class RetryTrace:
         self.journal.prune()
 
 
+def event_shape(payload):
+    """Structural evidence only: no text, arguments, ciphertext or item IDs."""
+    item = payload.get("item") if isinstance(payload, dict) else None
+    if not isinstance(item, dict):
+        return {}
+    return {"item_type": item.get("type"),
+            "summary_items": len(item["summary"]) if isinstance(item.get("summary"), list) else 0,
+            "content_items": len(item["content"]) if isinstance(item.get("content"), list) else 0,
+            "has_encrypted_content": bool(item.get("encrypted_content"))}
+
+def stream_event_class(payload):
+    """Classify protocol structure, never user text or opaque metadata values.
+
+    Output evidence wins over labels, including empty output-item lifecycles.
+    Metadata extensions stay opaque; other unknown semantics are passed through
+    as unknown for diagnostics. Only capacity_error identifies the explicit
+    capacity errors eligible for native retry advice.
+    """
+    if not isinstance(payload, dict):
+        return "unknown"
+    response = payload.get("response")
+    if payload.get("output") or isinstance(response, dict) and response.get("output"):
+        return "output"
+    if any(key in payload for key in ("item", "part", "delta", "output_index")):
+        return "output"
+    kind = payload.get("type")
+    if isinstance(kind, str):
+        # Output families and positions also cover new item/media/tool types.
+        if (kind.endswith(".delta") or kind.startswith(("response.output_", "response.content_part.",
+                "response.reasoning_", "response.function_call_", "response.custom_tool_call_"))
+                or kind.startswith("response.") and any(part.endswith("_call") for part in kind.split("."))):
+            return "output"
+    if isinstance(payload.get("error"), dict) or isinstance(kind, str) and kind in TERMINALS:
+        return "terminal"
+    status = payload.get("status")
+    if not kind and isinstance(status, str) and status in TERMINAL_STATUSES.values():
+        return "terminal"
+    if not isinstance(kind, str):
+        return "unknown"
+    if kind in HANDSHAKE_EVENTS:
+        return "control"
+    # Codex consumes these as response metadata, not generated output. Match the
+    # family so new metadata subevents/fields do not need individual allowlists.
+    native_kind = kind.removeprefix("codex.")
+    if native_kind == "response.metadata" or native_kind.startswith("response.metadata."):
+        return "control"
+    return "unknown"
+
+
 class ResponseObservation:
     """Observe only structural events in the final response; never change bytes."""
-    def __init__(self, trace, headers, on_error=None):
+    def __init__(self, trace, headers):
         self.trace = trace
-        self.on_error = on_error
         kind = response_media_type(headers)
         self.mode = "sse" if kind == "text/event-stream" else "json" if kind == "application/json" else None
         self.sse = SSEBuffer(MAX_OBSERVATION_BYTES)
@@ -331,13 +387,10 @@ class ResponseObservation:
             response = payload.get("response")
             error = (response.get("error") if isinstance(response, dict) else None) or payload.get("error")
             error = error or (payload if event_type == "error" else {})
-            if event_type in {"error", "response.failed", "response.incomplete"}:
-                self._error(payload)
             self.trace.record("terminal", event_type=event_type,
                               capacity=capacity_error(payload, include_output=True),
                               error_code=error.get("code") if isinstance(error, dict) else None)
         elif not event_type and isinstance(payload.get("error"), dict):
-            self._error(payload)
             self.trace.record("terminal", event_type="error", capacity=capacity_error(payload, include_output=True),
                               error_code=payload["error"].get("code"))
         event_class = stream_event_class(payload)
@@ -347,13 +400,6 @@ class ResponseObservation:
         elif event_class == "unknown" and not self.unknown_seen:
             self.unknown_seen = True
             self.trace.record("unclassified_event", event_type=event_type, event_class=event_class)
-
-    def _error(self, payload):
-        if self.on_error:
-            try:
-                self.on_error(payload)
-            except Exception:
-                pass  # Diagnostic failure must not change a response.
 
     def feed(self, chunk):
         if self.stopped:

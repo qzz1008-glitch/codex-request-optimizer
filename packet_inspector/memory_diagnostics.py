@@ -21,14 +21,7 @@ HIGH_STEP_MIB = 64
 EVENT_FILES = 8
 MIB = 1024 * 1024
 # Collect page counts without reading text, taking heap snapshots or forcing GC.
-PAGE = """(() => ({
-    ...globalThis.inspectorMemoryMetrics?.(),
-    hidden: document.hidden,
-    elements: document.getElementsByTagName('*').length,
-    images: document.images.length,
-    animations: document.getAnimations().filter(a => a.playState === 'running').length,
-    dialogs: document.querySelectorAll('dialog[open]').length
-}))()"""
+PAGE = Path(__file__).with_name("memory_probe.js").read_text(encoding="utf8")
 COUNTERS = ("animations", "dialogs", "elements", "images", "packet_rows", "session_rows", "list_reads", "detail_reads",
             "token_cache", "body_nodes", "active_requests", "timers", "input_labels")
 HEAP = {"usedSize": "js_used_mib", "totalSize": "js_capacity_mib",

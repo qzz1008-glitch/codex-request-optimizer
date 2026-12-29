@@ -18,6 +18,7 @@ from urllib.request import Request, ProxyHandler, build_opener
 
 from .service_options import argument_parser, default_data_dir
 from .app_icon import APP_ICON
+from .build_info import development_build
 from .frontend_dev import load_profile, validate_ui_dir, resolve_profile, remember_profile, installed_profile
 from .window_lifecycle import (TrayIdle, WindowLifecycle, allow_window_activation, mark_main_window,
                                window_control_prefix, window_transition)
@@ -389,9 +390,10 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
                     from .desktop_check import check_window
                     check_window(window, options, instance, ui)
                 return
-            from .memory_diagnostics import monitor
-            threading.Thread(target=monitor, args=(options.data_dir, window, panel, lifecycle.closed),
-                             name="desktop-memory", daemon=True).start()
+            if development_build():
+                from .memory_diagnostics import monitor
+                threading.Thread(target=monitor, args=(options.data_dir, window, panel, lifecycle.closed),
+                                 name="desktop-memory", daemon=True).start()
             # A tray-only host starts on about:blank. It may never receive the
             # main page's loaded event, but still needs health and idle checks.
             watch_service(options.port, lifecycle, options.data_dir, idle=idle)

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
-import hashlib
 from html.parser import HTMLParser
 import http.client
 import io
@@ -17,7 +16,6 @@ import sqlite3
 import ssl
 import threading
 import time
-import traceback
 from urllib import request as urllib_request
 from urllib.parse import unquote, urlsplit, urlunsplit
 from urllib.request import HTTPHandler, HTTPSHandler, ProxyHandler
@@ -28,8 +26,7 @@ from .upstream_pool import ReusableConnection, connection_factory
 
 from . import VERSION
 from .analyzer import clean_text, redact
-from .build_info import build_info
-from .process_identity import process_identity
+from .build_info import build_info, development_build
 from .proxy_settings import bypass_proxy, proxy_configuration_source, system_proxies
 
 RETENTION_SECONDS = 14 * 86400
@@ -84,11 +81,14 @@ def safe_text(value, secrets=(), limit=MAX_ERROR_TEXT):
 def exception_detail(exc, secrets=()):
     result = []
     seen = set()
+    frames = None
+    if development_build():
+        from .developer_diagnostics import exception_frames
+        frames = exception_frames
     while exc is not None and id(exc) not in seen and len(result) < 4:
         seen.add(id(exc))
         result.append({"type": type(exc).__name__, "message": safe_text(exc, secrets, 2000),
-                       "frames": [{"file": Path(frame.filename).name, "line": frame.lineno, "function": frame.name}
-                                  for frame in traceback.extract_tb(exc.__traceback__)[-8:]],
+                       **({"frames": frames(exc)} if frames else {}),
                        **({"errno": exc.errno} if isinstance(getattr(exc, "errno", None), int) else {}),
                        **({"winerror": exc.winerror} if isinstance(getattr(exc, "winerror", None), int) else {}),
                        **({"verify_code": exc.verify_code, "verify_message": safe_text(exc.verify_message, secrets, 500)}
@@ -306,22 +306,6 @@ class NetworkDiagnostics:
         except Exception as exc:
             self.errors += 1
             self.last_error = type(exc).__name__ + ": " + safe_text(exc, limit=300)
-
-    def export(self):
-        records = []
-        try:
-            if self.path.exists():
-                with self.lock, closing(sqlite3.connect(self.path, timeout=.2)) as db:
-                    records = [json.loads(row[0]) for row in db.execute(
-                        "SELECT document FROM diagnostics WHERE created >= ? ORDER BY created DESC,id DESC LIMIT ?",
-                        (time.time() - RETENTION_SECONDS, MAX_RECORDS))]
-        except Exception:
-            self.errors += 1
-        from .startup_diagnostics import startup_records
-        return {"version": 1, "application_version": VERSION, "records": records,
-                "startup": startup_records(self.path.parent), "write_errors": self.errors,
-                "last_write_error": self.last_error,
-                "retention_days": 14, "max_records": MAX_RECORDS, "max_bytes": MAX_BYTES}
 
     def connection(self, before, after, routes, settings, result=None, error=None):
         try:
@@ -594,13 +578,14 @@ class RequestTrace:
                                                 else self.record.get("failure_phase", self.record["phase"]))
                 self.record["relay_phase"] = phase
             self.record["timings_ms"]["total"] = round((time.monotonic() - self.start) * 1000, 1)
-            self.record["flow"].update(response_body_bytes=self.response_bytes, forwarded_body_bytes=self.forwarded_bytes,
-                                       prepared_body_sha256=hashlib.sha256(self.body).hexdigest())
+            self.record["flow"].update(response_body_bytes=self.response_bytes, forwarded_body_bytes=self.forwarded_bytes)
             if self.captured:
                 self.record["error_body"] = error_body(bytes(self.captured), self.record["response_headers"],
                                                          self.secrets, self.response_bytes > len(self.captured))
             self.record["environment"] = selected_environment(self.proxies, self.proxy_mode)
-            self.record["process"] = process_identity()
+            if development_build():
+                from .developer_diagnostics import enrich_failure
+                enrich_failure(self.record, self.body)
             destination = urlsplit(self.record["upstream"])
             self.record["configured_proxy_for_scheme"] = (safe_proxy(self.proxies[destination.scheme])
                 if self.record["proxy_policy"] != "direct_for_loopback" and destination.scheme in self.proxies else None)

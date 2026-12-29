@@ -22,7 +22,9 @@ def safe_text(value):
 
 
 class ResponseSummary:
-    def __init__(self, response, *, keep_detail=False):
+    def __init__(self, response, *, keep_detail=False, on_error=None, errors_only=False):
+        self.on_error = on_error
+        self.errors_only = errors_only
         self.mode = response_media_type(response.headers)
         self.enabled = response.headers.get("Content-Encoding", "identity").lower() in {"", "identity"} and self.mode in {
             "", "text/event-stream", "application/json"}
@@ -79,6 +81,15 @@ class ResponseSummary:
             return
         kind = value.get("type", "") if event else ""
         response = value.get("response") if event else value
+        # Error logs use the existing response parser, independent of the optional retry journal.
+        if self.on_error and (value.get("type") in ("error", "response.failed", "response.incomplete")
+                              or value.get("status") in ("failed", "incomplete") or isinstance(value.get("error"), dict)):
+            try:
+                self.on_error(value)
+            except Exception:
+                pass  # Logging must never interrupt forwarding.
+        if self.errors_only:
+            return
         if isinstance(response, dict):
             identity = response.get("id")
             if isinstance(identity, str):
@@ -162,6 +173,8 @@ class ResponseSummary:
             except (ValueError, TypeError, UnicodeError):
                 self.observation_limited = True
         self.pending.clear()
+        if self.errors_only:
+            return None
         if self.status not in {"completed", "failed", "incomplete", "cancelled"}:
             self.status = "interrupted" if relay_state != "complete" else "unknown"
         text = safe_text(self.text)

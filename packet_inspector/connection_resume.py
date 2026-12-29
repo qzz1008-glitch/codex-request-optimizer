@@ -8,7 +8,6 @@ import time
 from .network_diagnostics import safe_text
 from .loopback_proxy import ProxyRepairError
 from .providers import ProviderManager
-from . import VERSION
 
 
 RECOVERY_DELAYS = (3, 10)
@@ -63,28 +62,6 @@ class ConnectionResume:
             if not (self.server.settings["auto_detect_providers"] and self.server.connection_profile()["active"]):
                 raise ValueError("当前未接入，无需同步。")
             return self.schedule()
-
-    def diagnostics(self):
-        server = self.server
-        secrets = (server.settings.get("relay_token", ""), server.worker_token)
-
-        def clean(value, depth=0):
-            if depth > 12:
-                return "[limit]"
-            if isinstance(value, str):
-                return safe_text(value, secrets, limit=24000)
-            if isinstance(value, dict):
-                return {str(key): clean(item, depth + 1) for key, item in list(value.items())[:64]}
-            if isinstance(value, list):
-                return [clean(item, depth + 1) for item in value[:500]]
-            return value
-
-        return clean({"version": 1, "application_version": VERSION, "created": time.time(),
-                      "log_directory": str(server.log_dir),
-                      "connection_snapshot": str(server.data_dir / "connection-resume.json"),
-                      "connection": self.status(), "provider_error": server.provider_sync_error,
-                      "provider_warnings": server.provider_sync_result.get("warnings", []),
-                      "network": server.network_diagnostics.export()})
 
     def _watch_deferred(self):
         if self.waiting_local and time.monotonic() >= self.next_migration_check and self.is_active():

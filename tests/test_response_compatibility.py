@@ -6,9 +6,9 @@ import unittest
 
 from packet_inspector.native_retry import NativeRetryStream
 from packet_inspector.overflow import CheckpointStream, OverflowFailure
-from packet_inspector.response_events import decode_sse, stream_event_class
+from packet_inspector.response_events import decode_sse
 from packet_inspector.response_summary import ResponseSummary
-from packet_inspector.retry_diagnostics import ResponseObservation
+from packet_inspector.retry_diagnostics import ResponseObservation, stream_event_class
 from packet_inspector.usage_trigger import REPORTED_INPUT_TOKENS, UsageStream
 from tests.response_fixtures import Response
 

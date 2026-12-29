@@ -111,12 +111,17 @@ class StoragePathTests(unittest.TestCase):
             self.assertEqual(server.image_cache.directory, self.data / "images")
             self.assertNotIn("max_packets", server.settings)
             self.assertEqual(server.log_dir, self.data / "logs")
-        trace.ready()
         self.assertEqual(trace.path.parent, self.data / "logs" / "startup")
         self.assertTrue(trace.path.exists())
+        trace.ready()
+        self.assertFalse(trace.path.exists())
         self.assertFalse((self.data / "startup").exists())
         self.assertTrue((self.data / "cache" / "remote-connections.json").exists())
         for name, folder in diagnostics.items():
+            if name == "retry-diagnostics.sqlite":
+                self.assertTrue((self.data / name).exists())
+                self.assertFalse((self.data / folder / name).exists())
+                continue
             self.assertFalse((self.data / name).exists())
             with closing(sqlite3.connect(self.data / folder / name)) as db:
                 self.assertEqual(db.execute("SELECT value FROM history").fetchone(), (123,))

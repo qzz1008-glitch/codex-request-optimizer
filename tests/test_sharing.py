@@ -298,7 +298,8 @@ class LANSharingTests(unittest.TestCase):
         self.upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
         self.upstream.daemon_threads = True
         self.target = f"http://127.0.0.1:{self.upstream.server_port}"
-        self.owner = self.make_relay("owner")
+        with patch("packet_inspector.server.development_build", return_value=True):
+            self.owner = self.make_relay("owner")
         self.guest = self.make_relay("guest")
         self.authorization = DummyAuthorization()
         self.owner.sharing.authorization_factory = lambda: self.authorization

@@ -382,17 +382,21 @@ async function checkPacketProgress(page) {
 async function checkPacketMotion(page) {
   await page.waitForFunction(()=>!state.listController&&!state.polling&&data.wake);
   await page.emulateMedia({reducedMotion:'no-preference'});
+  assert.equal(await page.evaluate(()=>typeof globalThis.inspectorMemoryMetrics),'undefined');
+  const metrics=await page.evaluate(fs.readFileSync(path.join(__dirname,'../packet_inspector/memory_probe.js'),'utf8'));
+  assert.equal(metrics.view,'records');
+  assert.equal(metrics.tab,await page.evaluate(()=>state.tab));
+  assert.equal(metrics.packet_rows,await page.locator('#packet-rows > *').count());
+  assert.equal(metrics.detail_reads,await page.evaluate(()=>state.detailRequest));
+  assert.ok(metrics.session_rows>0);
+  assert.ok(Object.entries(metrics).every(([key,v])=>['view','tab','hidden'].includes(key)||v===undefined||Number.isInteger(v)),
+    'Memory counters must exclude request and session content');
   await page.evaluate(async()=>{
     stopPacketWatch();
     const list=$('packet-list'),body=$('packet-rows'),header=list.querySelector('th');
     const slide=()=>packetScroll;
     const top=row=>row.getBoundingClientRect().top;
     const check=(condition,message)=>{if(!condition)throw Error(message);};
-    const metrics=inspectorMemoryMetrics();
-    check(metrics.view==='records'&&metrics.tab===state.tab&&metrics.packet_rows===body.childElementCount&&
-      metrics.detail_reads===state.detailRequest&&metrics.session_rows>0,'Memory samples must describe the visible list');
-    check(Object.entries(metrics).every(([key,v])=>['view','tab'].includes(key)||v===undefined||Number.isInteger(v)),
-      'Memory counters must exclude request and session content');
     const live=()=>loadPackets({background:true});
     data.add(32,'s24');await live();
     check(slide()&&list.scrollHeight===list.clientHeight&&body.getAnimations().length===1,

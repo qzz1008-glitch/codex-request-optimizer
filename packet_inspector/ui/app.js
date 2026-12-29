@@ -3594,7 +3594,7 @@ function packetDetailVersion(p) {
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
     p.decoded_bytes,p.transport_input_bytes,p.transport_wire_bytes,
     p.usage_override_request_bytes,p.usage_override_applied,p.capacity_retry_count,p.bad_request_retry_count,p.native_retry_advised,
-    p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.capacity_retry_diagnostic?.updated,p.details_evicted,
+    p.native_retry_delay_ms,p.configured_retry_delay_ms,p.upstream_retry_delay_ms,p.details_evicted,
     p.upstream_usage,p.reported_usage,p.response_summary?.status,p.overflow_compaction_calls,p.overflow_cache_hit,p.overflow_original_wire_bytes,
     p.image_paths,p.image_history_count,p.image_history_images,p.image_history_original_bytes,p.image_history_unavailable,
     p.image_upload_optimized,p.image_upload_before_bytes,p.image_upload_images]);
@@ -7226,15 +7226,6 @@ async function poll(urgent=false) {
   } catch(e) {fail(e);} finally {finishPoll();}
 }
 const pollTimer=setInterval(poll,statusPollInterval);
-// Read on demand by the desktop monitor. No page text, request IDs or contents.
-globalThis.inspectorMemoryMetrics=()=>({
-  view:workspaceView,tab:workspaceView==="records"?state.tab:null,
-  packet_rows:$("packet-rows").childElementCount,session_rows:$("session-list").childElementCount,
-  list_reads:state.listRequest,detail_reads:state.detailRequest,token_cache:listTokenCache.size,
-  body_nodes:requestBodyView?.nodes?.size||0,input_labels:state.detail?.input_items?.length||0,
-  active_requests:state.status?.relay_active_requests??state.status?.active_requests,
-  timers:document.querySelectorAll("[data-running-request]").length
-});
 // Queried only after the desktop has stayed in the tray. An open dialog
 // may contain unsaved changes even when no request is currently pending.
 globalThis.inspectorCanRelease=()=>!document.querySelector("dialog[open]")

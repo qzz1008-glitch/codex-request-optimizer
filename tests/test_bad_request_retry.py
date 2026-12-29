@@ -9,6 +9,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from packet_inspector.developer_diagnostics import network_report
 from packet_inspector.bad_request_retry import MAX_ERROR_BYTES, inspect_bad_request, retry_bad_request
 from packet_inspector.http_io import UPSTREAM_READ_TIMEOUT_SECONDS
 from tests import test_packet_inspector as fixtures
@@ -129,7 +130,8 @@ class BadRequestRetryTests(unittest.TestCase):
 class BadRequestRelayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        fixtures.RelayTests.setUpClass.__func__(cls)
+        with patch("packet_inspector.server.development_build", return_value=True):
+            fixtures.RelayTests.setUpClass.__func__(cls)
         cls.initial_settings = dict(cls.server.settings)
 
     @classmethod
@@ -174,7 +176,7 @@ class BadRequestRelayTests(unittest.TestCase):
         self.assertEqual(trace["outcome"], "success")
         self.assertLess([e["event"] for e in trace["events"]].index("bad_request_retry_finished"),
                         [e["event"] for e in trace["events"]].index("downstream_headers_sent"))
-        records = [r for r in self.server.network_diagnostics.export()["records"] if r.get("packet_id") == meta["id"]]
+        records = [r for r in network_report(self.server.network_diagnostics)["records"] if r.get("packet_id") == meta["id"]]
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["error_body"]["text"], BAD_REQUEST.decode())
         self.assertFalse(records[0]["downstream_headers_sent"])
@@ -193,7 +195,7 @@ class BadRequestRelayTests(unittest.TestCase):
         self.assertEqual(trace["bad_request_retry_max_retries"], 2)
         self.assertEqual(trace["outcome"], "http_error")
         self.assertEqual([e["status"] for e in trace["events"] if e["event"] == "response_headers"], [400, 400, 400])
-        records = [r for r in self.server.network_diagnostics.export()["records"] if r.get("packet_id") == meta["id"]]
+        records = [r for r in network_report(self.server.network_diagnostics)["records"] if r.get("packet_id") == meta["id"]]
         self.assertEqual(len(records), 3)
         self.assertEqual(sorted(r["downstream_headers_sent"] for r in records), [False, False, True])
 

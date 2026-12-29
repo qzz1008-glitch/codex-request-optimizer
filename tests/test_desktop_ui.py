@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from scripts.build_inspector import output_directory
 from packet_inspector import VERSION, release_notes
+from packet_inspector.developer_diagnostics import network_report
 from packet_inspector.desktop_ui import DesktopUI
 from packet_inspector.frontend_dev import FIRST_RUN_PENDING
 from packet_inspector.linux_images import SETTINGS_BYTES
@@ -486,7 +487,7 @@ with DesktopUI(None) as desktop:
         with patch.object(RelayHandler, "do_GET", disconnect):
             code, body, _ = self.request("/api/packets?view=trend&after=private-id&q=private-search")
         self.assertEqual((code, json.loads(body)), (502, {"error": "forwarding_service_unavailable"}))
-        record, = journal.export()["records"]
+        record, = network_report(journal)["records"]
         self.assertEqual((record["kind"], record["error_code"]), ("desktop_forwarding_error", json.loads(body)["error"]))
         self.assertEqual((record["method"], record["path"], record["view"], record["page"]),
                          ("GET", "/api/packets", "trend", "next"))
@@ -511,7 +512,7 @@ with DesktopUI(None) as desktop:
         with patch.object(RelayHandler, "do_GET", malformed):
             self.assertEqual(self.request(f"/api/packets/{packet_id}/image-preview?path=private-file")[0], 502)
             self.assertEqual(self.request("/api/status")[0], 502)
-        records = {record["path"]: record for record in journal.export()["records"]}
+        records = {record["path"]: record for record in network_report(journal)["records"]}
         preview = records["/api/packets/{id}/image-preview"]
         self.assertEqual((preview["timeout_seconds"], preview["exception"][0]["type"]), (35, "BadStatusLine"))
         status = records["/api/status"]
@@ -530,7 +531,7 @@ with DesktopUI(None) as desktop:
 
         with patch.object(http.client.HTTPConnection, "connect", refuse_relay):
             self.assertEqual(self.request("/api/packets?view=trend")[0], 502)
-        record, = journal.export()["records"]
+        record, = network_report(journal)["records"]
         self.assertEqual((record["phase"], record["page"]), ("connect_and_send", "first"))
         error = record["exception"][0]
         self.assertEqual((error["type"], error["errno"], error["message"]),
@@ -552,7 +553,7 @@ with DesktopUI(None) as desktop:
         with patch.object(RelayHandler, "do_GET", stall), \
                 patch.object(http.client.HTTPConnection, "getresponse", short_read_timeout):
             self.assertEqual(self.request("/api/packets?q=private-search")[0], 502)
-        record, = journal.export()["records"]
+        record, = network_report(journal)["records"]
         self.assertNotIn("view", record)
         self.assertNotIn("private-search", json.dumps(record))
         self.assertEqual((record["phase"], record["exception"][0]["type"]), ("response_headers", "TimeoutError"))
@@ -562,7 +563,7 @@ with DesktopUI(None) as desktop:
         journal = self.enable_diagnostics()
         self.assertEqual(self.request("/api/settings", "POST", b"drop-response")[0], 502)
         self.assertEqual(len(self.backend.requests), 1)
-        record, = journal.export()["records"]
+        record, = network_report(journal)["records"]
         self.assertEqual((record["method"], record["path"]), ("POST", "/api/settings"))
         self.assertNotIn("drop-response", json.dumps(record))
 
