@@ -88,21 +88,25 @@ async function checkRequestColumns(page) {
           }
           $('tab-overview').hidden=true;$('tab-headers').hidden=false;
           renderHeaders(packet);
-          const bar=$('headers-content').querySelector('.request-duration-bar');
-          const compress=bar.querySelector('[data-phase="compress"]');
-          if(rect(compress).width<3||compress.dataset.share!=='<0.1%')throw Error('Tiny measured phases must remain visible');
-          const edges=$('headers-content').querySelectorAll('.token-subset[data-kind="input"]>span:last-child,.token-subset[data-kind="output"]>span:first-child');
-          if(edges.length!==2||[...edges].some(s=>edgeTokens===0?rect(s).width!==0:rect(s).width<3||s.dataset.share!=='<0.1%'))
-            throw Error('Keep small token shares visible at both ends without showing zero counts');
-          for(const segment of $('headers-content').querySelectorAll(':is(.token-subset,.request-duration-bar)>span:not([hidden])+span:not([hidden])')){
-            if(rect(segment).left!==rect(segment.previousElementSibling).right||getComputedStyle(segment).boxShadow!=='none')
-              throw Error('Adjacent segments must meet without a gap or separator');
+          const metrics=$('headers-content').querySelectorAll('.request-metric');
+          if(metrics.length!==3)throw Error('Missing request totals');
+          for(const button of metrics){
+            const tip=button.nextElementSibling,bar=tip.firstChild,kind=bar.dataset.kind;
+            if(rect(tip).height||!button.textContent||Math.abs(rect(button).right-rect(button.closest('.fact-row')).right)>.5)
+              throw Error('Only totals should be visible, aligned to the right');
+            const before=rect($('packet-protection-panel')).top;
+            button.click();
+            const index=kind==='duration'?1:kind==='input'?1:0;
+            const segment=bar.children[index],share=tip.children[index+1].lastChild.textContent;
+            if(kind!=='duration'&&edgeTokens===0?rect(segment).width!==0:rect(segment).width<3||share!=='<0.1%')
+              throw Error('Keep tiny measured shares visible without showing zero widths as nonzero');
+            if(rect(tip).right>rect(button).left||rect(tip).left<0||rect($('packet-protection-panel')).top!==before)
+              throw Error('The breakdown must leave numbers visible and preserve the layout');
+            button.click();
           }
-          if(Math.abs(rect(bar).width-100)>.5||bar.parentElement.textContent||Math.abs(rect(bar).right-rect(bar.closest('.fact-row')).right)>.5)
-            throw Error('Duration bar must end at the right edge without a text column');
           const anchors=[...$('headers-content').querySelectorAll(
-            '.request-duration-bar,.forwarding-table thead th,.overflow-round-after,.overflow-round-time'
-          )].map(node=>rect(node).left);
+            '.request-duration .request-metric,.forwarding-table thead th,.overflow-round-after,.overflow-round-time'
+          )].map(node=>node.matches('.request-metric')?rect(node).right:rect(node).left);
           return {tracks,anchors};
         };
         const values=[measure(5),measure(128*1024*1024-32,1,{images:true}),measure(328,134217728),measure(328,328,{edgeTokens:0})];
@@ -136,9 +140,10 @@ async function checkPacketProgress(page) {
       state.detail?.request_stage===p.request_stage&&state.detail?.overflow_round===p.overflow_round,packet);
   };
   const baseline=await height();
-  const durationBar=details.locator('.request-duration-bar'),elapsed=()=>durationBar.getAttribute('data-summary');
+  const duration=details.locator('.request-duration .request-metric'),elapsed=()=>duration.textContent();
+  const durationBar=details.locator('.request-duration-bar');
   const activePhase=()=>durationBar.locator('.running').getAttribute('data-phase');
-  const breakdown=page.locator('.hover-hint .request-breakdown-hint');
+  const breakdown=details.locator('.request-breakdown-hint:visible');
   const started_at_ms=Date.now()-13500;
   const p={...original,state:'captured',status:null,upstream_usage:null,outbound_wire_bytes:null,request_stage:'preparing',
     live_timing:{started_at_ms,stage_started_ms:0}};
@@ -146,11 +151,10 @@ async function checkPacketProgress(page) {
   assert.equal(await activePhase(),'prepare');
   assert.equal(await durationBar.locator('span').count(),1);
   const firstDuration=await elapsed();
-  assert.match(firstDuration,/^耗时 · 1\d\.\d 秒$/,'Elapsed time starts with the request, not selection or capture');
-  await page.waitForFunction(previous=>$('request-duration-value').firstChild.dataset.summary!==previous,firstDuration);
-  assert.deepEqual(await details.locator('.request-duration-bar,.token-subset').evaluateAll(bars=>bars.map(bar=>[
-    bar.parentElement.textContent,bar.offsetWidth,getComputedStyle(bar.parentElement,'::before').height
-  ])),Array(3).fill(['',100,'7px']));
+  assert.match(firstDuration,/^1\d\.\d 秒$/,'Elapsed time starts with the request, not selection or capture');
+  await page.waitForFunction(previous=>$('request-duration-value').firstChild.textContent!==previous,firstDuration);
+  assert.equal(await breakdown.count(),0);
+  assert.deepEqual(await details.locator('.request-token-value .request-metric:disabled').allTextContents(),['—','—']);
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
   assert.equal(await activePhase(),'compress');
   assert.match(await details.textContent(),/传输压缩中/);
@@ -203,7 +207,8 @@ async function checkPacketProgress(page) {
   assert.deepEqual(await rounds.locator('.overflow-round-after').allTextContents(),[' → 738.5 KB',' → 超时']);
   assert.deepEqual(await times.allTextContents(),['6.8 秒','228.2 秒']);
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
-  assert.equal(await elapsed(),'耗时 · —','A failed request without a measured duration must stop the clock');
+  assert.equal(await elapsed(),'—','A failed request without a measured duration must stop the clock');
+  assert.ok(await duration.isDisabled());
   assert.equal(await durationBar.locator('span').count(),0);
   await refresh(Object.assign(p,{request_stage:'sending',overflow_compaction_calls:2,relay_wire_bytes:90000,outbound_wire_bytes:90000,
     send_started_ms:10000,overflow_compaction_ms:8000,
@@ -228,16 +233,16 @@ async function checkPacketProgress(page) {
   assert.equal(await durationBar.evaluate(bar=>Array.from(bar.children).some(segment=>
     getComputedStyle(segment).transitionDuration!=='0s'&&/flex-grow|all/.test(getComputedStyle(segment).transitionProperty)
   )),false,'Clock updates must not animate the layout between ticks');
-  await durationBar.hover();
+  await duration.hover();
   await breakdown.waitFor({state:'visible'});
   const live=await durationBar.evaluate(bar=>{
     data.durationBar=bar;
-    return {time:bar.dataset.summary,grow:Number(bar.lastChild.style.flexGrow),
+    return {time:$('request-duration-value').firstChild.textContent,grow:Number(bar.lastChild.style.flexGrow),
       hint:document.querySelector('.request-breakdown-hint').textContent};
   });
   await page.waitForFunction(previous=>{
     const bar=data.durationBar,hint=document.querySelector('.request-breakdown-hint');
-    return bar.dataset.summary!==previous.time&&Number(bar.lastChild.style.flexGrow)>previous.grow&&
+    return $('request-duration-value').firstChild.textContent!==previous.time&&Number(bar.lastChild.style.flexGrow)>previous.grow&&
       hint?.getClientRects().length&&hint.textContent!==previous.hint;
   },live);
   assert.ok(await durationBar.evaluate(bar=>bar===data.durationBar),'Clock ticks reuse the visible bar');
@@ -248,15 +253,7 @@ async function checkPacketProgress(page) {
   assert.equal(await activePhase(),'receive');
   assert.equal(await page.evaluate(()=>requestClockTimer!==null),true);
   assert.equal(await details.locator('.token-subset:empty').count(),2);
-  await details.locator('.token-subset').evaluateAll(bars=>{
-    data.pendingBars=bars;
-    data.reveals=[];
-    for(const bar of bars)bar.animate=function(frames,options){
-      const animation=Element.prototype.animate.call(this,frames,options);
-      if(animation.id==='request-bar-reveal')data.reveals.push([bar.dataset.kind,frames.clipPath]);
-      return animation;
-    };
-  });
+  await details.locator('.request-token-value .request-metric').evaluateAll(buttons=>{data.pendingMetrics=buttons;});
   const completed={...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
     transport_compression_ms:1000,overflow_compaction_ms:8000,
     send_started_ms:10000,sent_ms:11000,headers_ms:13000,duration_ms:20000,
@@ -280,7 +277,7 @@ async function checkPacketProgress(page) {
     const stopped=await page.evaluate(()=>{
       const snapshot=()=>({
         green:!!document.querySelector('#packet-rows .selected.request-complete'),
-        elapsed:$('request-duration-value').firstChild.dataset.summary,running:!!document.querySelector('.request-duration-bar .running'),
+        elapsed:$('request-duration-value').firstChild.textContent,running:!!document.querySelector('.request-duration-bar .running'),
         timer:requestClockTimer!==null
       });
       const first=snapshot();
@@ -289,27 +286,34 @@ async function checkPacketProgress(page) {
       refreshRequestClocks();
       return [first,snapshot()];
     });
-    for(const snapshot of stopped)assert.deepEqual(snapshot,{green:true,elapsed:'耗时 · 20.0 秒',running:false,timer:false});
+    for(const snapshot of stopped)assert.deepEqual(snapshot,{green:true,elapsed:'20.0 秒',running:false,timer:false});
   } finally {
     await page.evaluate(()=>data.restoreReads());
   }
   await page.waitForFunction(()=>data.wake&&state.detail?.state==='complete'&&!state.listController);
-  assert.equal(await elapsed(),'耗时 · 20.0 秒');
-  assert.deepEqual(await details.locator('.request-token-value').allTextContents(),['','']);
-  assert.ok(await page.evaluate(()=>data.pendingBars.every(bar=>bar.isConnected&&bar.children.length===2)));
-  await page.waitForFunction(()=>data.reveals.length>=2,null,{timeout:3000});
-  assert.deepEqual(await page.evaluate(()=>data.reveals),['input','output'].map(kind=>[kind,['inset(0 100% 0 0)','inset(0)']]));
+  assert.equal(await elapsed(),'20.0 秒');
+  assert.deepEqual(await details.locator('.request-token-value .request-metric').allTextContents(),['9,456','460']);
+  assert.ok(await page.evaluate(()=>data.pendingMetrics.every(button=>button.isConnected&&!button.disabled)));
+  assert.equal(await breakdown.count(),0);
   const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
   for(const [kind,parts] of [
     ['input',['缓存命中','7,092','75%','未命中','2,364','25%']],
     ['output',['推理','125','27.2%','非推理输出','335','72.8%']]
   ]){
     const bar=details.locator(`.token-subset[data-kind="${kind}"]`);
-    await bar.hover();
+    const button=details.locator(`[aria-controls="request-breakdown-${kind}"]`);
+    await button.hover();
     await breakdown.waitFor({state:'visible'});
-    assert.equal(await breakdown.locator('strong').textContent(),kind==='input'?'输入 Token · 9,456':'输出 Token · 460');
-    assert.deepEqual(await breakdown.locator('span').allTextContents(),parts);
+    assert.deepEqual(await breakdown.locator('.request-breakdown-part span').allTextContents(),parts);
     assert.deepEqual(await breakdown.locator('i').evaluateAll(colors),await bar.locator('span').evaluateAll(colors));
+    const shares=await bar.evaluate(node=>{
+      const widths=[...node.children].map(s=>s.getBoundingClientRect().width);
+      return widths.map(w=>Math.round(w*100/(widths[0]+widths[1])));
+    });
+    assert.deepEqual(shares,kind==='input'?[75,25]:[27,73]);
+    await breakdown.hover();
+    await page.waitForTimeout(200);
+    assert.equal(await button.getAttribute('aria-expanded'),'true','The pointer can enter the breakdown');
     await page.mouse.move(1,1);
     await breakdown.waitFor({state:'hidden'});
   }
@@ -317,34 +321,41 @@ async function checkPacketProgress(page) {
   assert.equal(await durationBar.locator('.running').count(),0);
   const viewport=page.viewportSize();
   await page.setViewportSize({width:1200,height:720});
-  const tokenBars=await details.locator('.token-subset').evaluateAll(bars=>bars.map(bar=>{
-    const row=bar.closest('.fact-row'),time=row.closest('dl').querySelector('.request-duration-bar');
-    const rect=bar.getBoundingClientRect(),reference=time.getBoundingClientRect();
-    return {widths:[...bar.children].map(s=>Math.round(s.getBoundingClientRect().width)),
-      aligned:Math.abs(rect.right-reference.right)<1&&Math.abs(rect.left-reference.left)<1,
-      thin:[...bar.children].every(s=>s.offsetHeight===time.firstChild.offsetHeight),
-      fits:row.scrollWidth<=row.clientWidth&&row.offsetHeight===row.previousElementSibling.offsetHeight};
+  const aligned=await details.locator('.request-metric').evaluateAll(buttons=>buttons.every(button=>{
+    const row=button.closest('.fact-row');
+    return row.offsetHeight===row.previousElementSibling.offsetHeight&&row.scrollWidth<=row.clientWidth&&
+      Math.abs(button.getBoundingClientRect().right-row.getBoundingClientRect().right)<1;
   }));
-  assert.deepEqual(tokenBars,[[75,25],[27,73]].map(widths=>({widths,aligned:true,thin:true,fits:true})));
+  assert.ok(aligned,'Metric totals align with existing rows at the minimum window width');
+  assert.equal(await page.evaluate(()=>packetFollowPaused),false,'Hovering keeps live following active');
+  await duration.click();
+  await page.mouse.move(1,1);
+  await page.waitForTimeout(240);
+  assert.equal(await duration.getAttribute('aria-expanded'),'true');
+  assert.equal(await page.evaluate(()=>packetFollowPaused),true);
   const timing=await durationBar.evaluate(bar=>{
-    const row=bar.closest('.fact-row'),width=bar.getBoundingClientRect().width;
-    return {label:row.firstChild.textContent,text:row.lastChild.textContent,
-      fit:Math.abs(width-100)<.5&&row.scrollWidth<=row.clientWidth&&row.offsetHeight===row.previousElementSibling.offsetHeight,
-      segments:[...bar.children].map(part=>Math.round(part.getBoundingClientRect().width/width*100)),
+    const widths=[...bar.children].map(part=>part.getBoundingClientRect().width);
+    const width=widths.reduce((sum,w)=>sum+w,0);
+    return {segments:widths.map(w=>Math.round(w/width*100)),
       colors:new Set([...bar.children].map(part=>getComputedStyle(part).backgroundColor)).size};
   });
-  assert.deepEqual(timing,{label:'耗时',text:'',fit:true,segments:[5,5,40,5,10,35],colors:6});
+  assert.deepEqual(timing,{segments:[5,5,40,5,10,35],colors:6});
   const hintCursors=await details.locator('.request-duration-bar > span,.protection-status').evaluateAll(
     nodes=>[...new Set(nodes.map(node=>getComputedStyle(node).cursor))]);
   assert.deepEqual(hintCursors,['default'],'Time and protection hints keep the standard arrow');
-  await durationBar.hover();
-  await breakdown.waitFor({state:'visible'});
-  assert.equal(await breakdown.locator('strong').textContent(),'耗时 · 20.0 秒');
-  assert.deepEqual(await breakdown.locator('span').allTextContents(),
+  assert.deepEqual(await breakdown.locator('.request-breakdown-part span').allTextContents(),
     ['请求准备','1.0 秒','5%','传输压缩','1.0 秒','5%','超限压缩','8.0 秒','40%',
       '连接与发送','1.0 秒','5%','等待响应','2.0 秒','10%','接收响应','7.0 秒','35%']);
   assert.deepEqual(await breakdown.locator('i').evaluateAll(colors),await durationBar.locator('span').evaluateAll(colors));
-  assert.ok(await breakdown.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+  await page.evaluate(()=>renderHeaders(state.detail));
+  assert.equal(await breakdown.count(),1,'Same-request refresh keeps pinned details');
+  await page.keyboard.press('Escape');
+  assert.equal(await breakdown.count(),0);
+  await page.keyboard.press('Tab');
+  assert.equal(await breakdown.getAttribute('id'),'request-breakdown-input','Keyboard focus shows details');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  assert.equal(await breakdown.count(),0);
   await page.mouse.move(1,1);
   await page.setViewportSize(viewport);
   for(const language of ['en','zh'])for(const reused of [true,false]){
@@ -513,18 +524,14 @@ async function checkPacketFollowing(page) {
       input_tokens:6500,input_tokens_details:{cached_tokens:3000},
       output_tokens:200,output_tokens_details:{reasoning_tokens:120}}});
     await live();
-    const bars=Array.from($('headers-content').querySelectorAll('.request-duration-bar,.token-subset'));
-    if(bars.length!==3||bars.some(bar=>!bar.childElementCount))throw Error('All three results must appear before switching');
-    const animations=bars.flatMap(bar=>bar.getAnimations({subtree:true})).filter(
-      move=>move.id==='request-bar-reveal'||move.transitionProperty==='flex-grow');
-    if(!animations.some(move=>move.id==='request-bar-reveal'))throw Error('Expected the token bars to slide in');
-    await Promise.all(animations.map(move=>move.finished));
+    const values=Array.from($('headers-content').querySelectorAll('.request-metric'),b=>b.textContent);
+    if(values.join('|')!=='500 ms|6,500|200')throw Error('Show the three final totals before switching: '+values);
     const settled=performance.now();
-    selected(source.id,'The completed request must stay visible through the last animation');
+    selected(source.id,'The completed request must stay visible through the final totals');
     add();await live();
     selected(source.id,'Another arrival during the hold must not skip the completed result');
     await followed('A burst should go directly to the newest request without another poll');
-    if(performance.now()-settled<285)throw Error('Keep the finished bars for 300 ms after the animation');
+    if(performance.now()-settled<285)throw Error('Keep the final totals visible for 300 ms');
     document.documentElement.dataset.clientAnimations='false';
     const failed=data.rows[0];
     Object.assign(failed,{state:'captured',status:null,upstream_usage:{}});
@@ -1450,6 +1457,9 @@ async function run(browser){
   // The size breakdown above was expanded in the detail pane. Resume live following.
   await page.locator('#packet-rows tr.selected .packet-open').click();
   await checkPacketProgress(page);
+  // Pinning a breakdown pauses the detail pane until the reader reselects the latest row.
+  await page.locator('#packet-rows tr.selected .packet-open').click();
+  await page.waitForFunction(()=>!packetFollowPaused);
   await page.evaluate(()=>{const p=data.rows.find(p=>p.thread_id==='s24');p.status=429;p.state='error';data.publish();});
   await page.waitForFunction(()=>state.detail.status===429&&state.packets[0].status===429);
   await page.evaluate(()=>{setWorkspaceView('trends');data.add(28,'s5');});

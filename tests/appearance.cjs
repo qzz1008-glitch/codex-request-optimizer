@@ -33,8 +33,7 @@ async function checkRequestBarContrast(page,theme){
     try{
       return [...panel.querySelectorAll('.request-duration-bar,.token-subset')].map(bar=>{
         const edge=getComputedStyle(bar,'::after');
-        const legend=requestBreakdownHint(bar).element;
-        panel.append(legend);
+        const legend=bar.closest('.request-breakdown-hint');
         return {kind:bar.dataset.kind||'duration',outline:edge.borderTopWidth,
           legend:[...legend.querySelectorAll('i')].map(dot=>getComputedStyle(dot).backgroundColor),
           colors:[...bar.children].map(part=>getComputedStyle(part).backgroundColor)};

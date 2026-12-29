@@ -1563,7 +1563,7 @@ uiI18n.hoverHints((node,hint)=>{
   if(!row||row.dataset.packetId!==state.detail?.id||!$("tab-headers").getClientRects().length)return hint;
   const value=node.closest(".packet-compressed")?compressedBytes(state.detail):originalBytes(state.detail);
   return hint===bytes(value)?"":hint;
-},node=>node.matches(".request-duration-bar,.token-subset")?requestBreakdownHint(node):sessionMeterHint(node));
+},sessionMeterHint);
 function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.request_token_estimate?.state,packet.request_token_estimate?.input_tokens,packet.upstream_usage?.input_tokens].join(":"); }
 function cancelTokenRead() {
   clearTimeout(tokenTimer);tokenTimer=null;
@@ -3641,21 +3641,16 @@ function renderProtectionPanelState() {
   }
 }
 const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
-const revealedRequestBars=new WeakSet();
 const packetResultHoldMs=300;
-function trackPacketResult(m,bars) {
+function trackPacketResult(m,metrics) {
   if(!m.id||m.id!==state.selected)return;
   if(liveRequestStart(m)!==null){packetResult=null;return;}
-  // Start the hold when the final bars settle, even if the next request hasn't arrived yet.
-  // An ended request can legitimately have empty tracks, e.g. on failure or tool search.
-  const signature=Array.from(bars,bar=>bar.dataset.hint).join("\n");
+  // Only the visible totals matter. A later breakdown or a hover animation
+  // must not restart the hold. Failed requests can have no usage at all.
+  const signature=Array.from(metrics,metric=>metric.textContent).join("\n");
   if(packetResult?.id===m.id&&packetResult.signature===signature)return;
   const result=packetResult={id:m.id,signature,ready:false};
-  requestAnimationFrame(async()=>{
-    if(result!==packetResult)return;
-    const moves=Array.from(bars).flatMap(bar=>bar.getAnimations({subtree:true})).filter(
-      animation=>animation.id==="request-bar-reveal"||animation.transitionProperty==="flex-grow");
-    if(moves.length)await Promise.allSettled(moves.map(animation=>animation.finished));
+  requestAnimationFrame(()=>{
     if(result!==packetResult)return;
     setTimeout(()=>{
       if(result!==packetResult)return;
@@ -3663,19 +3658,6 @@ function trackPacketResult(m,bars) {
       followLatestPacket().catch(fail);
     },packetResultHoldMs);
   });
-}
-function revealRequestBar(bar) {
-  // Reconciliation keeps a bar for the lifetime of its request. A CSS
-  // entrance animation would replay whenever the tab becomes visible again.
-  if(!bar.children.length){
-    revealedRequestBars.delete(bar);
-    return;
-  }
-  if(revealedRequestBars.has(bar))return;
-  revealedRequestBars.add(bar);
-  if(motionEnabled()&&bar.animate)bar.animate(
-    {clipPath:["inset(0 100% 0 0)","inset(0)"]},
-    {id:"request-bar-reveal",duration:360,easing:"cubic-bezier(.22,.7,.28,1)"});
 }
 function durationText(ms) {
   if(!Number.isFinite(ms)||ms<0)return "—";
@@ -3746,53 +3728,63 @@ function updateRequestDuration(value,m,start) {
     m.headers_ms??m.sent_ms??m.retry_started_ms??m.send_started_ms??0):m.duration_ms;
   const parts=requestDurationParts(m,total);
   const active=m.state==="streaming"?"receive":liveDurationPhases[m.request_stage];
-  updateRequestBar(value.children[0],t("耗时"),parts,total,durationText,running?active:null);
+  updateRequestMetric(value,t("耗时"),parts,total,durationText,running?active:null);
 }
-function updateRequestBar(bar,label,parts,total,format,active=null) {
-  const summary=label+" · "+(Number.isFinite(total)&&total>=0?format(total):"—");
-  const labels=[summary];
+function requestMetricRow(facts,label,kind,id) {
+  const row=fact(facts,label),value=row.lastChild;
+  const button=el("button","request-metric"),tip=el("div","request-breakdown-hint");
+  const duration=kind==="duration",bar=el("div",duration?"request-duration-bar":"token-subset");
+  value.classList.add(duration?"request-duration":"request-token-value");
+  button.type="button";
+  button.dataset.renderKey=kind+":"+id;
+  tip.id="request-breakdown-"+kind;
+  tip.setAttribute("popover","manual");
+  tip.setAttribute("role","tooltip");
+  button.setAttribute("aria-controls",tip.id);
+  button.setAttribute("aria-expanded","false");
+  bar.dataset.kind=kind;
+  bar.setAttribute("aria-hidden","true");
+  tip.append(bar);
+  value.append(button,tip);
+  return row;
+}
+function updateRequestMetric(valueNode,label,parts,total,format,active=null) {
+  const [button,tip]=valueNode.children,bar=tip.children[0];
+  const text=Number.isFinite(total)&&total>=0?format(total):"—";
+  setText(button,text);
+  button.disabled=parts.length===0;
+  const labels=[label+" · "+text];
   for(const [index,{phase,label,value}] of parts.entries()){
-    let segment=bar.children[index];
-    if(!segment){segment=el("span");bar.append(segment);}
+    let segment=bar.children[index],row=tip.children[index+1];
+    if(!segment){
+      segment=el("span");bar.append(segment);
+      row=el("div","request-breakdown-part");
+      row.append(el("i"),el("span"),el("span"),el("span"));
+      tip.append(row);
+    }
     const percent=value/total*100,rounded=Math.round(percent*10)/10,amount=format(value);
     const share=percent>0&&percent<.1?"<0.1%":percent<100&&percent>99.9?">99.9%":nf.format(rounded)+"%";
-    if(segment.dataset.phase!==phase)Object.assign(segment.dataset,{phase,label});
+    const [dot,name,count,ratio]=row.children;
+    if(segment.dataset.phase!==phase)segment.dataset.phase=dot.dataset.phase=phase;
+    setText(name,label);setText(count,amount);setText(ratio,share);
     // Zero counts belong in the tooltip but must not use any bar width.
     if(segment.hidden!==(value===0))segment.hidden=value===0;
     segment.classList.toggle("running",phase===active);
-    if(segment.dataset.amount!==amount)segment.dataset.amount=amount;
-    if(segment.dataset.share!==share)segment.dataset.share=share;
     // Live widths only need to move when their displayed share changes.
     const weight=String(active&&percent>0?Math.max(.1,rounded):percent);
     if(segment.style.flexGrow!==weight)segment.style.flexGrow=weight;
     labels.push(label+" · "+amount+" · "+share);
   }
-  const hint=labels.join("\n");
-  if(bar.dataset.hint!==hint){
-    bar.dataset.summary=summary;
-    bar.dataset.hint=hint;
-    bar.setAttribute("role","img");
-    bar.setAttribute("aria-label",hint);
+  while(bar.children.length>parts.length){
+    bar.lastChild.remove();tip.lastChild.remove();
   }
+  button.setAttribute("aria-label",labels.join("\n"));
 }
 function renderRequestDuration(facts,m) {
-  const start=liveRequestStart(m),value=fact(facts,t("耗时")).lastChild;
+  const start=liveRequestStart(m),value=requestMetricRow(facts,t("耗时"),"duration",m.id).lastChild;
   value.id="request-duration-value";
-  value.classList.add("request-duration");
-  const bar=el("span","request-duration-bar");
-  bar.dataset.renderKey="duration:"+m.id;
-  value.append(bar);
   if(start!==null)value.dataset.runningRequest=m.id;
   updateRequestDuration(value,m,start);
-}
-function requestBreakdownHint(bar) {
-  const element=el("div","request-breakdown-hint");
-  element.append(el("strong","",bar.dataset.summary));
-  for(const {dataset:{phase,label,amount,share}} of bar.children){
-    const dot=el("i");dot.dataset.phase=phase;
-    element.append(dot,el("span","",label),el("span","",amount),el("span","",share));
-  }
-  return {element,live:!!bar.parentElement.dataset.runningRequest};
 }
 function renderRequestTokens(facts,m) {
   // Cache hits describe the actual upstream input, never the pre-compaction
@@ -3806,18 +3798,13 @@ function renderRequestTokens(facts,m) {
   }
   const valid=value=>Number.isSafeInteger(value)&&value>=0;
   function addRow(kind,label,total,partLabel,part,otherLabel) {
-    const row=fact(facts,label);
-    const bar=el("span","token-subset");
-    bar.dataset.renderKey=kind+":"+m.id;
-    bar.dataset.kind=kind;
-    // Reserve the same track while waiting. Missing details are not a 0% share.
+    const row=requestMetricRow(facts,label,kind,m.id);
+    // A total can be known without its breakdown. Do not infer a 0% share.
     const parts=valid(total)&&total>0&&valid(part)&&part<=total?[
       {phase:kind==="input"?"cached":"reasoning",label:partLabel,value:part},
       {phase:kind==="input"?"uncached":"remainder",label:otherLabel,value:total-part}
     ]:[];
-    updateRequestBar(bar,label,parts,valid(total)?total:null,nf.format);
-    row.lastChild.classList.add("request-token-value");
-    row.lastChild.append(bar);
+    updateRequestMetric(row.lastChild,label,parts,valid(total)?total:null,nf.format);
     return row;
   }
   const input=addRow("input",t("输入 Token"),usage?.input_tokens,t("缓存命中"),usage?.input_tokens_details?.cached_tokens,t("未命中"));
@@ -3848,6 +3835,7 @@ function requestBasicsPanel(m) {
   else if(Object.hasOwn(endings,ended))result=t(endings[ended]);
   else result=m.state==="complete"?t("已结束"):requestStageLabel(m)||states[m.state]||t("尚未收到");
   const resultRow=fact(facts,t("状态"),result+(code!==null&&!timedOut?" · HTTP "+code:""));
+  resultRow.lastChild.classList.add("request-status");
   if(timedOut&&code!==null)resultRow.lastChild.dataset.hint="HTTP "+code;
   if(relayFailed||code>=400||ended==="failed")resultRow.lastChild.classList.add("danger");
   else if(ended==="completed"||!Object.hasOwn(endings,ended)&&m.state==="complete")resultRow.lastChild.classList.add("request-result-success");
@@ -4153,9 +4141,13 @@ let requestClockTimer=null;
 function refreshRequestClocks() {
   if(requestClockTimer!==null)clearTimeout(requestClockTimer);
   requestClockTimer=null;
+  if(document.hidden||workspaceView!=="records"||$("packet-detail").hidden||$("tab-headers").hidden){
+    requestMetrics.close();
+    return;
+  }
   const clock=$("overflow-round-clock"),value=$("request-duration-value"),m=state.detail;
   const start=m&&value&&value.dataset.runningRequest===m.id?liveRequestStart(m):null;
-  if((!clock&&start===null)||document.hidden||workspaceView!=="records"||$("packet-detail").hidden||$("tab-headers").hidden)return;
+  if(!clock&&start===null)return;
   let delay=1000;
   if(clock) {
     const elapsed=Math.max(0,Date.now()-Number(clock.dataset.startedMs));
@@ -4164,7 +4156,6 @@ function refreshRequestClocks() {
   }
   if(start!==null) {
     updateRequestDuration(value,m,start);
-    revealRequestBar(value.children[0]);
     delay=Math.min(delay,100);
   }
   requestClockTimer=setTimeout(refreshRequestClocks,delay);
@@ -5950,9 +5941,8 @@ function renderHeaders(m,finished=finishedRequestSummary(m)) {
   root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
   const container=$("headers-content");
   reconcileContent(container,root);renderProtectionPanelState();
-  const bars=container.querySelectorAll(".request-duration-bar,.token-subset");
-  for(const bar of bars)revealRequestBar(bar);
-  trackPacketResult(m,bars);
+  requestMetrics.place();
+  trackPacketResult(m,container.querySelectorAll(".request-metric"));
   refreshRequestClocks();
 }
 async function setInterfaceLanguage(language,{persist=true}={}) {
@@ -6136,8 +6126,92 @@ async function linkAction(which) {
 $("session-search").addEventListener("input",renderSessions);
 $("packet-list").addEventListener("scroll",loadMorePackets,{passive:true});
 const requestInfoTabs=$("request-info-tabs");
-// Listen for reader actions, not focus or scroll events caused by rendering a response.
 const requestDetailPane=requestInfoTabs.closest(".detail");
+const requestMetrics=bindRequestMetrics($("headers-content"));
+function bindRequestMetrics(root) {
+  const selector="button.request-metric:enabled",viewport=root.closest(".detail-content");
+  let anchor,tip,timer,pinned=false;
+  const resize=new ResizeObserver(place);
+  function close() {
+    clearTimeout(timer);
+    if(!anchor)return;
+    resize.disconnect();
+    anchor.setAttribute("aria-expanded","false");
+    if(tip.hidePopover&&tip.matches(":popover-open"))tip.hidePopover();
+    anchor=tip=null;pinned=false;
+  }
+  function place() {
+    if(!anchor)return;
+    if(!anchor.isConnected||anchor.disabled)return close();
+    // Detail refreshes reconcile attributes. Restore the open state only for
+    // the same keyed button, never for a new request at the same coordinates.
+    anchor.setAttribute("aria-expanded","true");
+    const r=anchor.getBoundingClientRect(),bounds=viewport.getBoundingClientRect();
+    const center=r.top+r.height/2;
+    if(center<bounds.top||center>bounds.bottom)return close();
+    const facts=anchor.closest("dl"),height=tip.offsetHeight;
+    const bottom=Math.min(bounds.bottom,facts.getBoundingClientRect().bottom);
+    // Prefer the space between labels and values. Wider translations and
+    // multi-attempt timings can extend below the facts instead of over the status.
+    const labels=Array.from(facts.querySelectorAll("dt"),dt=>dt.getBoundingClientRect().right);
+    const right=Math.min(r.left-12,Math.max(r.left-37,Math.max(...labels)+10+tip.offsetWidth));
+    const status=facts.querySelector(".request-status").getBoundingClientRect();
+    const minimum=right+8>status.left?status.bottom+3:bounds.top+8;
+    const preferred=Math.max(minimum,Math.min(center-height/2,bottom-height));
+    const top=Math.max(8,Math.min(bounds.bottom-height,preferred));
+    tip.style.top=Math.round(top)+"px";
+    tip.style.right=Math.round(innerWidth-right)+"px";
+    tip.style.setProperty("--metric-arrow",Math.round(center-top)+"px");
+    tip.style.setProperty("--metric-gap",Math.ceil(r.left-right+1)+"px");
+  }
+  function show(button,pin=false) {
+    clearTimeout(timer);
+    if(anchor===button){pinned=pin;return;}
+    close();
+    if(!button.isConnected||button.disabled||!button.getClientRects().length)return;
+    anchor=button;tip=button.nextElementSibling;pinned=pin;
+    if(tip.showPopover)tip.showPopover({source:button});
+    place();
+    if(!anchor)return;
+    resize.observe(tip);resize.observe(anchor);
+  }
+  // Delegate to the stable container so live replacements need no listeners.
+  root.addEventListener("pointerover",event=>{
+    if(pinned||event.pointerType==="touch"||event.buttons)return;
+    if(tip?.contains(event.target)){clearTimeout(timer);return;}
+    const button=event.target.closest(selector);
+    if(!button)return;
+    clearTimeout(timer);
+    if(anchor!==button)timer=setTimeout(()=>show(button),anchor?30:95);
+  });
+  root.addEventListener("pointerout",event=>{
+    if(pinned||(!event.target.closest(selector)&&!tip?.contains(event.target)))return;
+    const next=event.relatedTarget;
+    if(next&&(anchor?.contains(next)||tip?.contains(next)))return;
+    clearTimeout(timer);
+    if(anchor)timer=setTimeout(close,155);
+  });
+  root.addEventListener("focusin",event=>{
+    if(event.target.matches(selector+":focus-visible"))show(event.target);
+  });
+  root.addEventListener("focusout",event=>{
+    if(event.target===anchor&&event.relatedTarget&&!tip.contains(event.relatedTarget))close();
+  });
+  root.addEventListener("click",event=>{
+    const button=event.target.closest(selector);
+    if(!button)return;
+    if(button===anchor&&pinned)close();else show(button,true);
+  });
+  document.addEventListener("pointerdown",event=>{
+    if(!anchor?.contains(event.target)&&!tip?.contains(event.target))close();
+  },true);
+  document.addEventListener("keydown",event=>{if(event.key==="Escape")close();},true);
+  viewport.addEventListener("scroll",place,{passive:true});
+  window.addEventListener("resize",place);
+  window.addEventListener("blur",close);
+  return {place,close};
+}
+// Listen for reader actions, not focus or scroll events caused by rendering a response.
 for(const type of ["pointerdown","click","wheel","keydown","input"])
   requestDetailPane.addEventListener(type,pausePacketFollow,{capture:true,passive:true});
 for(const button of requestInfoTabs.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>showTab(button.dataset.tab));
