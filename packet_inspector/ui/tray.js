@@ -41,7 +41,8 @@
       item.type="button";
       item.className="tray-session-item";
       name.className="tray-session-name";
-      name.textContent=sidebarSessionTitle(group.title);
+      // The meters change the available width. Let CSS clip only what does not fit.
+      name.textContent=group.title;
       const meters=sessionMeters(group,snapshot.limits,sizes.get(group.thread_id),snapshot.budget);
       item.setAttribute("aria-label",group.title+" · "+activity[group.activity]+"\n"+meters.dataset.hint);
       delete meters.dataset.hint;

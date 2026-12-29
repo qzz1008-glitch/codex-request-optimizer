@@ -76,7 +76,12 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     assert.deepEqual(await first.locator('.session-meter .session-light').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).animationName)),
       ['session-spin','session-sweep']);
     assert.equal(await rows.nth(1).locator('.session-size.over-limit').count(),1);
-    assert.ok(await first.locator('.tray-session-name').evaluate(n=>n.scrollWidth>n.clientWidth));
+    const names=rows.locator('.tray-session-name');
+    assert.ok(await names.evaluateAll(nodes=>nodes.every(n=>{
+      const style=getComputedStyle(n);
+      return style.fontSize==='11px'&&style.whiteSpace==='nowrap'&&style.textOverflow==='ellipsis';
+    })));
+    assert.ok(await names.first().evaluate(n=>n.textContent===payload.sessions[0].title&&n.scrollWidth>n.clientWidth));
     assert.ok(await first.evaluate(n=>n.scrollWidth===n.clientWidth&&n.querySelector('b')===null));
     assert.match(await first.locator('button').getAttribute('aria-label'),/请求中[\s\S]*25,000 \/ 100,000[\s\S]*400 kB \/ 1,000 kB/);
     assert.equal(await section.locator('[data-hint],[data-hint-overflow],[title]').count(),0);
@@ -109,12 +114,16 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
       payload.version='9.0';
       payload.packet_size_protection_enabled=false;
       for(let i=0;i<6;i++)payload.sessions.push({thread_id:'new'+i,title:'More '+i,in_flight:true});
+      payload.sessions.at(-1).title='i'.repeat(36);
       trayPanel.setVisible(true);
     });
     await page.waitForFunction(()=>document.querySelectorAll('.session-row').length===8);
     assert.equal(await section.locator('h2').innerText(),'Active sessions');
     assert.match(await first.locator('button').getAttribute('aria-label'),/In progress/);
     assert.equal(await rows.locator('.session-size').count(),0);
+    assert.ok(await names.last().evaluate(n=>n.textContent===payload.sessions.at(-1).title&&
+      n.scrollWidth===n.clientWidth&&getComputedStyle(n).fontSize==='11px'),
+      'A narrow title that fits must not be truncated at the sidebar character limit');
     assert.ok(await list.evaluate(n=>n.clientHeight===5*n.firstChild.offsetHeight&&
       n.scrollHeight>n.clientHeight&&n.scrollWidth===n.clientWidth&&document.body.scrollWidth<=240));
     assert.equal(await list.evaluate(n=>n.clientWidth),rowWidth,'The scrollbar must not shift session meters');
