@@ -419,7 +419,7 @@ class UIHandler(BaseHTTPRequestHandler):
         from .token_window import is_token_request
 
         try:
-            status, packet = self._relay_json("/api/packets/" + packet_id)
+            status, packet = self._relay_json("/api/packets/" + packet_id + "?view=detail")
             if status != 200:
                 self._json(status, {"state": "unavailable"})
                 return

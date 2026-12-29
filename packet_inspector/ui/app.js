@@ -1510,6 +1510,7 @@ function revealSessionRow(value) {
 }
 async function selectSession(value,targetId=null,{reveal=false}={}) {
   if(value===state.filters.thread&&!targetId&&!reveal)return;
+  packetScroll?.cancel();
   packetFollowPaused=false;
   cancelTokenRead();tokenWindow=null;
   state.filters.thread=value;
@@ -1992,7 +1993,7 @@ function renderList() {
   if(refreshVisible)loadListTokens();
 }
 const packetPageSize=100;
-let packetFollowPaused=false;
+let packetFollowPaused=false,packetScroll=null;
 function pausePacketFollow(event) {
   if(!state.selected||packetFollowPaused)return;
   if(event.type==="keydown"&&["Shift","Control","Alt","Meta"].includes(event.key))return;
@@ -2001,15 +2002,14 @@ function pausePacketFollow(event) {
   const body=$("packet-rows"),pinned=body.parentElement.dataset.pinnedPacket;
   if(!pinned||pinned===state.selected)return;
   clearPacketPin();
-  const slide=body.getAnimations?.().find(animation=>animation.id==="packet-scroll");
-  if(slide) {
+  if(packetScroll) {
     const top=body.getBoundingClientRect().top;
-    slide.cancel();
+    packetScroll.cancel();
     $("packet-list").scrollTop+=body.getBoundingClientRect().top-top;
   }
 }
 function followsLatestPackets() {
-  return !state.older||(!state.canLoadPrevious&&$("packet-list").scrollTop<1);
+  return !state.older||(!state.canLoadPrevious&&(packetScroll!==null||$("packet-list").scrollTop<1));
 }
 function shouldFollowNewPacket(next) {
   const latest=state.packets[0];
@@ -2024,8 +2024,7 @@ function clearPacketPin() {
   table.style.removeProperty("--pinned-packet-height");
 }
 function pinLatestPacket(id,slide,selection) {
-  // The header stays still while the entire tbody slides beneath it. Keep
-  // its outline until both the first row and the new selection are in place.
+  // Keep the outline fixed until both scrolling and detail loading finish.
   const body=$("packet-rows"),table=body.parentElement;
   table.style.setProperty("--pinned-packet-height",body.firstElementChild.getBoundingClientRect().height+"px");
   table.dataset.pinnedPacket=id;
@@ -2048,17 +2047,38 @@ function revealPacket(id) {
   list.scrollTop+=bounds.top-list.getBoundingClientRect().top-(list.clientHeight-bounds.height)/2;
   row.querySelector(".packet-open")?.focus({preventScroll:true});
 }
+function slidePacketList(list,body,distance) {
+  if(list.scrollHeight-list.clientHeight<distance) {
+    // A short list has no scroll range. Its layer is bounded by the viewport.
+    return body.animate([{transform:`translateY(-${distance}px)`},{transform:"none"}],listMoveTiming);
+  }
+  // Scroll the viewport instead of compositing a layer as tall as the history.
+  let resolve;
+  const finished=new Promise(done=>resolve=done);
+  list.scrollTop=distance;
+  const start=list.scrollTop;
+  function end(event) {
+    // The initial jump can also dispatch scrollend, before smooth scrolling starts.
+    if(event&&list.scrollTop===start)return;
+    list.removeEventListener("scrollend",end);
+    resolve();
+  }
+  list.addEventListener("scrollend",end);
+  list.scrollTo({top:0,behavior:"smooth"});
+  return {finished,cancel(){list.scrollTo({top:list.scrollTop,behavior:"instant"});end();}};
+}
 function preparePacketScroll(list,packets,live) {
   const body=$("packet-rows"),first=body.firstElementChild;
-  const active=body.getAnimations?.().find(animation=>animation.id==="packet-scroll");
+  const active=packetScroll;
   if(!live||!packets.length||state.sort!=="created"||state.direction!=="desc") {
     active?.cancel();
     return;
   }
   if(first?.dataset.packetId===packets[0].id)return;
   // Capture the running slide before cancelling it, so bursts continue from the visible position.
-  const reading=packetFollowPaused||list.scrollTop>=1,top=first?.getBoundingClientRect().top;
+  const reading=packetFollowPaused||(!active&&list.scrollTop>=1),top=first?.getBoundingClientRect().top;
   active?.cancel();
+  if(active&&!reading)list.scrollTop=0;
   if(!reading&&(document.hidden||!motionEnabled()||!body.animate))return;
   return ()=>{
     if(first&&first.parentElement!==body)return;
@@ -2068,10 +2088,13 @@ function preparePacketScroll(list,packets,live) {
       if(Math.abs(shift)>=.5)list.scrollTop+=shift;
       return;
     }
-    const distance=Math.min(shift,list.clientHeight);
+    const distance=Math.min(shift+list.scrollTop,list.clientHeight);
     if(distance<.5)return;
-    // Move the rows together under the sticky header, using the actual inserted height.
-    return body.animate([{transform:`translateY(-${distance}px)`},{transform:"none"}],{...listMoveTiming,id:"packet-scroll"});
+    const slide=slidePacketList(list,body,distance);
+    packetScroll=slide;
+    const clear=()=>{if(packetScroll===slide)packetScroll=null;};
+    slide.finished.then(clear,clear);
+    return slide;
   };
 }
 async function loadPackets({page="first",background=false,targetId=null}={}) {
@@ -2145,7 +2168,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     if((!state.selected||follow)&&state.packets.length) {
       const id=targetId||state.packets[0].id;
       const selection=selectPacket(id,false,{expectedListRequest:requestId,reveal:!!targetId,follow});
-      if(follow&&list.scrollTop<1)pinLatestPacket(id,slide,selection);
+      if(follow&&(slide||list.scrollTop<1))pinLatestPacket(id,slide,selection);
       await selection;
       // If reading interrupted the switch, this same batch may have completed the old request.
       if(!follow||!packetFollowPaused||requestId!==state.listRequest||state.manualPacketRequest===state.detailRequest)return;
@@ -3585,7 +3608,7 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
   const superseded=()=>requestId!==state.detailRequest||(follow&&packetFollowPaused);
   if(!refresh&&expectedListRequest===null){clearPacketPin();state.manualPacketRequest=requestId;}
   let m;
-  try {m=await api("/api/packets/"+id);}
+  try {m=await api("/api/packets/"+id+"?view=detail");}
   catch(error) {
     if(superseded())return;
     if(error.status!==404||!refresh||state.selected!==id)throw error;
@@ -5265,7 +5288,7 @@ async function loadBreakdownComparison(current) {
     if(!active()||!data?.previous_id)return;
     const previousId=data.previous_id;
     let previous;
-    try {previous=await api("/api/packets/"+previousId);}
+    try {previous=await api("/api/packets/"+previousId+"?view=detail");}
     catch(error) {if(error.status===404)return;throw error;}
     // Neither the field deltas nor the tool highlights are valid without the same baseline.
     if(!active()||previous?.id!==previousId||!isPreviousComparisonPacket(previous,current))return;
@@ -5412,12 +5435,20 @@ function imageMessageKey(packet,image) {
   const hash=packet.input_items.find(item=>item?.index===Number(match[1]))?.fingerprint;
   return /^[a-f0-9]{64}$/.test(hash||"")?hash+"/"+match[2]:"";
 }
+async function imageComparisonDetail(packet,signal) {
+  if(Array.isArray(packet.input_items))return packet;
+  try {
+    const detail=await api("/api/packets/"+packet.id,undefined,signal);
+    if(detail?.id===packet.id&&detail.thread_id===packet.thread_id)return detail;
+  } catch(error){if(signal.aborted)throw error;}
+  return null;
+}
 async function imageComparisonReference(packet,image,signal) {
-  const thread=packet?.thread_id,proof=imageMessageKey(packet,image);
-  if(!thread||(!image.comparison_source&&!proof))return null;
+  const thread=packet?.thread_id;
+  if(!thread||(!image.comparison_source&&!image.field))return null;
   const recent=await api("/api/packets?"+new URLSearchParams({thread,limit:"50"}),undefined,signal);
   const seen=new Set([image.comparison_id]);
-  let remaining=3;
+  let remaining=3,proof;
   for(const row of recent) {
     if(row.thread_id!==thread||row.id===packet.id||!/^[a-f0-9]{32}$/.test(row.id)||!Array.isArray(row.image_upload_images))continue;
     let detail;
@@ -5428,13 +5459,15 @@ async function imageComparisonReference(packet,image,signal) {
         continue;
       }
       // Size only limits the metadata lookups. Never identify an image by size.
-      if(!proof||row.details_evicted||part.original_bytes!==image.original_bytes)continue;
+      if(row.details_evicted||part.original_bytes!==image.original_bytes)continue;
+      // Only legacy comparisons need the full set of input fingerprints.
+      proof??=imageMessageKey(await imageComparisonDetail(packet,signal),image);
+      if(!proof)continue;
       if(!detail) {
         if(!remaining)break;
         remaining--;
-        try {detail=await api("/api/packets/"+row.id,undefined,signal);}
-        catch(error){if(signal.aborted)throw error;break;}
-        if(detail?.thread_id!==thread||detail.id!==row.id)break;
+        detail=await imageComparisonDetail(row,signal);
+        if(!detail)break;
       }
       const candidate=detail.image_upload_images?.[index];
       if(candidate?.comparison_id!==part.comparison_id)continue;

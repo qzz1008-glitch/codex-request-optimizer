@@ -152,7 +152,7 @@ function fixture() {
       return previous;
     };
     await c.loadBreakdownComparison(current);
-    assert.deepEqual(paths,['/api/packets/basic/diff','/api/packets/old']);
+    assert.deepEqual(paths,['/api/packets/basic/diff','/api/packets/old?view=detail']);
     const comparison=c.breakdownComparison;
     assert.equal(comparison.items.length,0,'Only basic statistics are available');
     assert.equal(c.fieldBreakdown(current,comparison)[0].delta,missing?null:20);

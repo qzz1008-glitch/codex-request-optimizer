@@ -1495,7 +1495,9 @@ class Handler(BaseHTTPRequestHandler):
             if action == "diff":
                 self._json(200, self.server.store.compare(packet_id))
                 return
-            meta, content = self.server.store.get(packet_id, content=bool(action) and action != "token-window")
+            light = action == "token-window" or (not action and one("view") in ("detail", "trend"))
+            meta, content = self.server.store.get(packet_id, content=bool(action) and action != "token-window",
+                                                 include_input_items=not light)
             if action == "token-window":
                 try:
                     if packet_usage(meta) is not None:

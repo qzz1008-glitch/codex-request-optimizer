@@ -52,7 +52,7 @@ class RelayHandler(BaseHTTPRequestHandler):
             status, value = self.server.summaries
         elif self.path == "/api/packets/wait?after=41":
             value = {"revision": 42}
-        elif self.path == "/api/packets/" + "a" * 32:
+        elif self.path == "/api/packets/" + "a" * 32 + "?view=detail":
             value = self.server.test_packet
         elif self.path.startswith("/api/packets?") and hasattr(self.server, "test_packet"):
             value = getattr(self.server, "test_following", [{"created": 103}])

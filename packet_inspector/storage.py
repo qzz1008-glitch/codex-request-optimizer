@@ -334,15 +334,19 @@ class Store:
                         c.execute("SELECT 1 FROM packets WHERE id=?", (packet_id,)).fetchone() is not None)
             return False
 
-    def get(self, packet_id, content=False):
+    def get(self, packet_id, content=False, *, include_input_items=True):
         with self.connect() as c:
             c.execute("BEGIN")
             row = c.execute("SELECT meta" + (",content" if content else "") + " FROM packets WHERE id=?", (packet_id,)).fetchone()
             if row is None:
                 raise KeyError("packet_not_found")
             meta = json.loads(row["meta"])
-            packet_chunks.restore_labels(c, packet_id, meta)
+            if include_input_items:
+                packet_chunks.restore_labels(c, packet_id, meta)
+            # Legacy inline labels may still be needed to classify the request.
             meta = packet_metadata(meta)
+            if not include_input_items:
+                meta.pop("input_items", None)
             body = packet_chunks.restore(c, packet_id, row["content"]) if content else None
         if overflow_applied(meta) and "request_token_estimate" not in meta:
             try:

@@ -256,7 +256,7 @@ async function checkPacketProgress(page) {
   await page.evaluate(packet=>{
     const read=api;
     api=async(path,...rest)=>{
-      if(path==='/api/packets/'+packet.id)await new Promise(resolve=>{data.releaseDetail=resolve;});
+      if(path==='/api/packets/'+packet.id+'?view=detail')await new Promise(resolve=>{data.releaseDetail=resolve;});
       return read(path,...rest);
     };
     data.restoreReads=()=>{api=read;data.releaseDetail?.();data.release?.();};
@@ -385,11 +385,15 @@ async function checkPacketMotion(page) {
   await page.evaluate(async()=>{
     stopPacketWatch();
     const list=$('packet-list'),body=$('packet-rows'),header=list.querySelector('th');
-    const slide=()=>body.getAnimations().find(a=>a.id==='packet-scroll');
+    const slide=()=>packetScroll;
     const top=row=>row.getBoundingClientRect().top;
     const check=(condition,message)=>{if(!condition)throw Error(message);};
     const live=()=>loadPackets({background:true});
-    for(let n=32;n<=68;n++)data.add(n,'s24');
+    data.add(32,'s24');await live();
+    check(slide()&&list.scrollHeight===list.clientHeight&&body.getAnimations().length===1,
+      'A short list must still slide when there is no scroll range');
+    await slide().finished;
+    for(let n=33;n<=68;n++)data.add(n,'s24');
     await loadPackets();
     await selectPacket(state.packets[0].id);
     check(!slide(),'Initial page loads must not slide');
@@ -411,7 +415,8 @@ async function checkPacketMotion(page) {
     check(batch&&body.children[2]===first&&Math.abs(top(first)-origin)<1,'A batch must start at the old visual position');
     check(top(body.firstElementChild)<origin&&top(header)===headerTop,'New packets must enter under the fixed header');
     checkPin();
-    batch.currentTime=batch.effect.getTiming().duration/3;
+    check(list.scrollTop>0&&!body.getAnimations().length,'Long lists must scroll without a table-sized animation layer');
+    while(top(first)<=origin&&slide())await new Promise(requestAnimationFrame);
     const midway=top(first);
     check(midway>origin&&top(body.firstElementChild)<origin,'Existing rows must move down');
     checkPin();
@@ -432,6 +437,7 @@ async function checkPacketMotion(page) {
     data.add(72,'s24');await live();await new Promise(requestAnimationFrame);
     check(!table.hasAttribute('data-pinned-packet'),'Reading history must not pin the first row');
     check(!slide()&&Math.abs(top(anchor)-position)<1,'Reading history must not scroll to the new packet');
+    check(top(header)===headerTop,'The header must stay fixed when reading history without a pin');
     list.scrollTop=0;
     document.documentElement.dataset.clientAnimations='false';
     data.add(73,'s24');await live();
@@ -485,7 +491,7 @@ async function checkPacketFollowing(page) {
     const old=state.packets[2].id,read=api;
     let release;
     api=async(path,...args)=>{
-      if(path==='/api/packets/'+old)await new Promise(resolve=>release=resolve);
+      if(path==='/api/packets/'+old+'?view=detail')await new Promise(resolve=>release=resolve);
       return read(path,...args);
     };
     try{
@@ -501,14 +507,13 @@ async function checkPacketFollowing(page) {
     let resume,started;
     const pending=new Promise(resolve=>started=resolve);
     api=async(path,...args)=>{
-      if(path==='/api/packets/'+latest){started();await new Promise(resolve=>resume=resolve);}
+      if(path==='/api/packets/'+latest+'?view=detail'){started();await new Promise(resolve=>resume=resolve);}
       return read(path,...args);
     };
     try{
       const update=live();
       await Promise.race([pending,update]);
-      const motion=body.getAnimations().find(a=>a.id==='packet-scroll');
-      motion.finish();await motion.finished;await Promise.resolve();
+      await packetScroll.finished;await Promise.resolve();
       if(body.parentElement.dataset.pinnedPacket!==latest||state.selected===latest)throw Error('The outline must stay fixed until delayed details arrive');
       resume();await update;
       selected(latest,'Delayed selection must land on the newest request');
@@ -519,7 +524,7 @@ async function checkPacketFollowing(page) {
     const checkReading=(id,top)=>{
       selected(id,'Interacting with request details must keep the current selection');
       if(body.firstElementChild.dataset.packetId!==data.rows[0].id)throw Error('Paused following must still fetch arrivals');
-      if(body.parentElement.hasAttribute('data-pinned-packet')||body.getAnimations().some(a=>a.id==='packet-scroll'))
+      if(body.parentElement.hasAttribute('data-pinned-packet')||packetScroll)
         throw Error('Reading details must not slide or pin the newest request');
       if(Math.abs(body.querySelector('tr.selected').getBoundingClientRect().top-top)>1)throw Error('The selected row moved during reading');
     };
@@ -544,7 +549,7 @@ async function checkPacketFollowing(page) {
     data.rows[0].status=503;
     add();
     api=async(path,...args)=>{
-      if(path==='/api/packets/'+data.rows[0].id){
+      if(path==='/api/packets/'+data.rows[0].id+'?view=detail'){
         await Promise.resolve();
         if(!body.parentElement.dataset.pinnedPacket)throw Error('Expected an in-flight automatic selection');
         panel.dispatchEvent(new PointerEvent('pointerdown'));
@@ -552,6 +557,8 @@ async function checkPacketFollowing(page) {
       return read(path,...args);
     };
     try{await live();}finally{api=read;}
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
     checkReading(current,origin);
     if(state.detail.status!==503)throw Error('An interrupted automatic selection must not lose a status change');
     list.scrollTop=0;

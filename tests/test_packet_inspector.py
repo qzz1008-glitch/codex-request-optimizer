@@ -1299,6 +1299,26 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertEqual([r["method"] for r in rows],["GET","POST"])
 
+    def test_packet_detail_skips_input_labels_without_changing_full_detail_or_export(self):
+        raw = encode({"input": [{"role": "user", "content": "A question about a picture"}] * 80})
+        for thread in ("detail-blocks", ""):
+            with self.subTest(thread=thread):
+                meta, content = inspect_request(raw, {}, "/responses")
+                meta.update(method="POST", path="/responses", thread_id=thread)
+                pid = self.server.store.add(meta, content)
+                path = "/api/packets/" + pid
+                status, full = self.api(path)
+                self.assertEqual(status, 200)
+                labels = full.pop("input_items")
+                self.assertEqual(len(labels), 80)
+                with patch("packet_inspector.storage.packet_chunks.restore_labels",
+                           side_effect=AssertionError("unneeded input labels")):
+                    self.assertEqual(self.api(path + "?view=detail"), (200, full))
+                    self.assertEqual(self.api(path + "?view=trend")[0], 200)
+                    self.assertEqual(self.api(path + "/token-window")[0], 200)
+                self.assertEqual(self.api(path + "/export")[1]["metadata"]["input_items"], labels)
+                self.assertEqual(self.api(path)[1]["input_items"], labels)
+
     def test_packet_sort_api_validates_fields_and_keeps_page_order(self):
         for status in [500,200,429]:
             self.server.store.add({"method":"POST","thread_id":"sorted-api","status":status})

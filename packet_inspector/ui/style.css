@@ -132,7 +132,8 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
 .packet-table .col-size{width:18%}
 .packet-table .col-tokens{width:19%}
 .packet-table .col-thread{width:20%}
-.packet-table th{position:sticky;top:0;z-index:1;background:var(--surface-raised,#f3f5f9);padding:0;border-bottom:1px solid var(--line-subtle,#dde3ec);text-align:center;white-space:nowrap}
+.packet-table thead{position:sticky;top:0;z-index:1}
+.packet-table th{background:var(--surface-raised,#f3f5f9);padding:0;border-bottom:1px solid var(--line-subtle,#dde3ec);text-align:center;white-space:nowrap}
 .packet-table th button,.column-filter{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:34px;margin:0;padding:0 4px;border:0;border-radius:0;background:transparent;font-family:inherit;font-size:12px;font-weight:600;line-height:1;color:var(--ink-secondary,#627087);text-align:center}
 .packet-table th button{height:auto;min-height:34px;padding-block:4px}
 .packet-table th button>span:first-child{min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.2}
@@ -212,7 +213,6 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
 .packet-table tbody tr:hover{background:var(--row-hover)}
 .packet-table:not([data-pinned-packet]) tbody tr.selected,
 .packet-table[data-pinned-packet] thead::after{outline:1px solid var(--accent);outline-offset:-1px}
-.packet-table[data-pinned-packet] thead{position:relative;z-index:1}
 .packet-table[data-pinned-packet] thead::after{
   content:"";position:absolute;inset-inline:0;top:100%;height:var(--pinned-packet-height);pointer-events:none
 }

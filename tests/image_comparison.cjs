@@ -412,7 +412,8 @@ async function run(){
     window.compareHistorical=(mode)=>{
       const image={field:'/input/12/content/2/image_url',original_format:'PNG',format:'WEBP',
         original_bytes:551366,bytes:22154,comparison_id:'old',palette_colors:64};
-      const packet={id:'a'.repeat(32),thread_id:'test',input_items:[{index:12,fingerprint:'1'.repeat(64)}]};
+      const packet={id:'a'.repeat(32),thread_id:'test'};
+      const full={...packet,input_items:[{index:12,fingerprint:'1'.repeat(64)}]};
       const stable=mode==='stable'||mode==='different-source';
       if(stable)image.comparison_source='source';
       const candidate={...image,field:'/input/1/content/2/image_url',bytes:22160,webp_level:4,comparison_id:'new'};
@@ -425,11 +426,12 @@ async function run(){
         window.lookups.push(path);
         if(mode==='wait')return new Promise(resolve=>{window.pendingLookup={resolve,signal};});
         if(path.startsWith('/api/packets?'))return [{...same,thread_id:'other'},other,same];
+        if(path==='/api/packets/'+packet.id)return full;
         const selected=path.endsWith(same.id)?same:other;
         const match=selected===same&&mode!=='wrong-item';
         return {...selected,input_items:[{index:1,fingerprint:(match?'1':'2').repeat(64)}]};
       };
-      openImagePreview(packet.id,null,{packet,image,index:mode==='exact'?0:2,name:'图1'});
+      openImagePreview(packet.id,null,{packet:mode==='legacy'?full:packet,image,index:mode==='exact'?0:2,name:'图1'});
     };
   });
   const compare=mode=>page.evaluate(mode=>window.compareHistorical(mode),mode);
@@ -439,7 +441,7 @@ async function run(){
   assert.deepEqual(await page.evaluate(()=>window.lookups),[]);
   assert(await reference.isHidden());
   await close();
-  for(const mode of ['legacy','stable']){
+  for(const mode of ['legacy','stable','lazy']){
     await compare(mode);
     await images.nth(1).waitFor();
     assert(await reference.isVisible());
@@ -449,7 +451,7 @@ async function run(){
     await counted();
     assert.deepEqual(await captions.locator('[data-field="colors"] dd').allTextContents(),['3','2']);
     assert((await images.first().getAttribute('src')).includes('/'+'b'.repeat(32)+'/image-preview?'));
-    assert.equal(await page.evaluate(()=>window.lookups.length),mode==='legacy'?3:1);
+    assert.equal(await page.evaluate(()=>window.lookups.length),{legacy:3,stable:1,lazy:4}[mode]);
     await close();
   }
   for(const mode of ['wrong-item','wrong-slot','different-source','cleared']){

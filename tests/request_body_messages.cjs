@@ -301,7 +301,7 @@ async function checkAddedTools() {
   let resolveDiff, comparisons = 0;
   context.api = async route => {
     if (route === '/api/packets/after/export') return { view: { body }, metadata: current };
-    if (route === '/api/packets/before') return previous;
+    if (route === '/api/packets/before?view=detail') return previous;
     assert.equal(route, '/api/packets/after/diff');
     comparisons++;
     return new Promise(resolve => { resolveDiff = resolve; });
@@ -339,7 +339,7 @@ async function checkAddedTools() {
     context.breakdownComparison = context.requestBodyView = null;
     context.api = async route => {
       if (route.endsWith('/diff')) return { ...diff, fields: [{ name: 'input', before: 0, after: 200 }] };
-      if (route.endsWith('/before')) return { ...previous, ...invalid };
+      if (route.endsWith('/before?view=detail')) return { ...previous, ...invalid };
       throw new Error('Unexpected request: ' + route);
     };
     await context.loadBreakdownComparison(current);

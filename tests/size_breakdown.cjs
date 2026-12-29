@@ -68,7 +68,7 @@ async function checkExpansion() {
   context.api=async path=>{
     apiCalls.push(path);
     if(path.endsWith('/diff'))return {previous_id:previous.id,added:[item(734,11004),item(735,5345)]};
-    if(path.endsWith('/previous'))return previous;
+    if(path.endsWith('/previous?view=detail'))return previous;
     assert.equal(path,'/api/packets/current/export');
     return {metadata:current,view:{body:{input:inputs},source_sizes:{'/input/734':11004,'/input/735':5345,
       '/input/734/encrypted_content':10726,'/input/735/encrypted_content':5134}}};
