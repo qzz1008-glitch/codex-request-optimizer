@@ -96,8 +96,10 @@ async function run(){
     const original={...image,comparison_source:'a3f82c'+'1'.repeat(26)};
     const items=[original,{...image,width:1076,height:1012,original_bytes:603,bytes:305,lossless:true,palette_colors:null,comparison_id:'unchanged',field:'/input/28/content/2/image_url'},
       {...image,original_bytes:1000123,bytes:100234,quality:66,palette_colors:null},{...image,comparison_id:null}];
-    window.dividerCells=table=>Array.from(table.querySelectorAll('tbody tr'),row=>
-      Array.from(row.cells).filter(cell=>getComputedStyle(cell).boxShadow.includes('inset')).length);
+    window.hasTableDividers=table=>Array.from(table.querySelectorAll('th,td')).some(cell=>{
+      const css=getComputedStyle(cell);
+      return css.borderWidth!=='0px'||css.boxShadow.includes('inset');
+    });
     window.render=(width,lang,dark=false,mixed=false)=>{
       uiI18n.setLanguage(lang,{persist:false});
       document.documentElement.toggleAttribute('data-system-dark',dark);
@@ -135,11 +137,7 @@ async function run(){
         childLabels:files.map(row=>labelStyle(row.cells[0])),
         names:files.map(row=>row.cells[0].textContent),
         labelHasHint:files.some(row=>row.querySelector('.image-comparison-label').closest('[data-hint],[data-hint-overflow],[title]')),
-        backgrounds,dividerCells:window.dividerCells(table),changeWidth:table.tHead.rows[0].cells[2].offsetWidth,
-        hasDividers:Array.from(table.querySelectorAll('th,td')).some(cell=>{
-          const css=getComputedStyle(cell);
-          return css.borderInlineStartWidth!=='0px'||css.borderInlineEndWidth!=='0px';
-        }),
+        backgrounds,hasDividers:window.hasTableDividers(table),changeWidth:table.tHead.rows[0].cells[2].offsetWidth,
         sizes:Array.from(table.querySelectorAll('.forwarding-value'),el=>el.textContent),
         totalWeights:Array.from(table.querySelectorAll('.forwarding-total :is(.forwarding-value,.forwarding-percent)'),el=>getComputedStyle(el).fontWeight),
         detailWeights:changes.map(el=>getComputedStyle(el).fontWeight),
@@ -164,7 +162,8 @@ async function run(){
     assert.equal(layout.scheme==='dark',dark);
     assert.deepEqual(layout.outside,[],lang+' '+width+' '+JSON.stringify(layout.outside));
     assert.equal(layout.mainLabels.length,3);
-    for(const label of layout.mainLabels)assert.deepEqual(label,layout.reference,'Align the first column with the overview fields');
+    assert.deepEqual(layout.mainLabels[0],{...layout.reference,weight:'600'},'Emphasize the summary without changing its alignment');
+    for(const label of layout.mainLabels.slice(1))assert.deepEqual(label,layout.reference,'Align the first column with the overview fields');
     for(const label of layout.childLabels){
       assert.equal(label.indent,layout.reference.indent*2,'Indent image rows one extra level');
       assert.equal(label.size,width<400?'10px':'11px','Keep image details smaller than the aggregate row');
@@ -188,9 +187,7 @@ async function run(){
     assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Percentage change',null]:['字段',null,'变化百分比',null]);
     assert.equal(layout.headerHeight,layout.referenceHeight);
     assert(layout.changeWidth<=62,'Keep the percentage column compact');
-    assert.equal(layout.hasDividers,false);
-    assert.equal(layout.dividerCells[0],4,'Separate the request total across all four columns');
-    assert(layout.dividerCells.slice(1).every(count=>count===0),'Keep detail rows free of separators');
+    assert.equal(layout.hasDividers,false,'Reserve separator lines for sections outside the table');
     assert.notEqual(layout.backgrounds[0][0],layout.backgrounds[0][1]);
     for(const pair of layout.backgrounds){
       assert.deepEqual(pair,layout.backgrounds[0],'Tint the full before and after columns');
@@ -235,12 +232,13 @@ async function run(){
       const method=output.querySelector('.forwarding-method').getBoundingClientRect();
       const value=output.querySelector('.forwarding-value').getBoundingClientRect();
       return {rows:table.querySelectorAll('tbody tr').length,height:output.offsetHeight,headerHeight:table.tHead.offsetHeight,
-        dividerCells:window.dividerCells(table),
+        hasDividers:window.hasTableDividers(table),labelWeight:getComputedStyle(table.querySelector('.forwarding-total th')).fontWeight,
         labels:Array.from(output.querySelector('.forwarding-measure').children,node=>node.textContent),
         fits:output.scrollWidth<=output.clientWidth+1&&(method.right<value.left||method.bottom<=value.top)};
     },{lang,width});
     assert.equal(plain.rows,1);
-    assert.deepEqual(plain.dividerCells,[0],'A single request row needs no divider');
+    assert.equal(plain.hasDividers,false,'A single request row needs no divider');
+    assert.equal(plain.labelWeight,'400','Keep a standalone request label consistent with the overview');
     assert(plain.headerHeight>=26,'Keep the request headers visible even without image details');
     assert.deepEqual(plain.labels,[lang==='en'?'zstd · Level 16':'zstd · 16 级','503.1 KB']);
     assert(plain.fits,'Keep the compression label separate from the final size');
