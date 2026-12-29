@@ -58,7 +58,8 @@ async function run(){
     const legacy=requestForwardingPanel({...packet,image_history_images:undefined,image_history_count:3,image_history_bytes:500});
     const single=requestForwardingPanel({...packet,image_upload_images:[]});
     const failed=requestForwardingPanel({image_upload_optimized:true,image_upload_images:[inline],image_history_unavailable:true});
-    return {hints:first.lastChild.dataset.hint,total:[...total.querySelectorAll('.forwarding-value')].map(c=>c.textContent),
+    return {pathHint:first.lastChild.hasAttribute('data-hint'),inlineHint:second.lastChild.dataset.hint,
+      total:[...total.querySelectorAll('.forwarding-value')].map(c=>c.textContent),
       view:first.querySelector('button')?.getAttribute('aria-label'),singleTotal:single.querySelector('.forwarding-images tr').innerText,
       legacyView:legacy.querySelector('.image-view-button')?.getAttribute('aria-label'),
       first:first.innerText,second:second.innerText,firstActions:first.querySelectorAll('button').length,
@@ -70,7 +71,8 @@ async function run(){
   });
   assert.deepEqual(history.total,['567.4 KB','5.2 KB']);
   assert.match(history.first,/#ABCDEF.*PNG.*551\.4 KB.*↓ 100%.*路径引用.*0 KB/s);
-  assert.equal(history.hints,'/images/a.png');
+  assert.equal(history.pathHint,false);
+  assert.match(history.inlineHint,/WebP/);
   assert.equal(history.view,'#ABCDEF · 查看图片');
   assert.match(history.singleTotal,/551\.4 KB.*↓ 100%.*0 KB/s);
   assert.match(history.second,/#BBBBBB.*WebP.*无损/s);
@@ -574,7 +576,7 @@ async function run(){
       assert.deepEqual(await row.locator('.forwarding-value').allTextContents(),[(i+1)*90+'.0 KB','0 KB']);
       assert.equal(await row.locator('.forwarding-percent').textContent(),'↓ 100%');
       assert.equal(await views.nth(i).getAttribute('aria-label'),['#ABCDEF','#F12345','#BBBBBB'][i]+' · '+(lang==='zh'?'查看图片':'View image'));
-      assert.equal(await row.locator('td:last-child').getAttribute('data-hint'),'/images/'+(i+1)+'.png');
+      assert.equal(await row.locator('td:last-child').getAttribute('data-hint'),null);
       await views.nth(i).click();
       await images.first().waitFor();
       assert.equal(await position.textContent(),(i+1)+' / 3');
@@ -772,7 +774,12 @@ async function run(){
   });
   assert.deepEqual(await visibleIDs(),['—','#DDDDDD']);
   await toggle.click();
-  assert.equal(await page.locator('.image-history-child td:last-child').getAttribute('data-hint'),'C:\\images\\a.png');
+  const legacyChild=page.locator('.image-history-child');
+  assert.equal(await legacyChild.locator('td:last-child').getAttribute('data-hint'),null);
+  await legacyChild.locator('.image-view-button').click();
+  await images.first().waitFor();
+  assert.equal(new URLSearchParams(requests.at(-1)).get('path'),'C:\\images\\a.png');
+  await close();
   await page.evaluate(()=>paintFamily(380,'zh',{id:'e'.repeat(32),image_upload_images:[],image_paths:['/images/one.png'],
     image_history_images:familyPacket.image_history_images.map((p,slot)=>({...p,slot,path_index:0,read_from_slot:undefined}))}));
   assert.deepEqual(await visibleIDs(),['#BBBBBB']);

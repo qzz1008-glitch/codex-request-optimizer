@@ -3902,7 +3902,7 @@ function forwardingPercent(before,after) {
   if(after>0&&after<before&&percentage>=99.95)return ">99.9%";
   return percentage<0.1?"<0.1%":percentage.toFixed(1)+"%";
 }
-function forwardingSize(size,formatSize,{format="",shortFormat,width,height,lossless}={}) {
+function forwardingSize(size,formatSize,{format="",shortFormat,width,height,lossless,showHint=true}={}) {
   const cell=el("td","forwarding-size"),value=el("span","forwarding-measure");
   const resolution=[width,height].every(n=>Number.isSafeInteger(n)&&n>0)?width+"×"+height:"";
   const hint=[format];
@@ -3919,7 +3919,7 @@ function forwardingSize(size,formatSize,{format="",shortFormat,width,height,loss
     value.append(note);
   }
   value.append(el("span","forwarding-value",size==null?resolution||"—":formatSize(size)));
-  cell.dataset.hint=[...hint,size!=null&&formatSize(size,true),resolution].filter(Boolean).join(" · ");
+  if(showHint)cell.dataset.hint=[...hint,size!=null&&formatSize(size,true),resolution].filter(Boolean).join(" · ");
   cell.append(value);
   return cell;
 }
@@ -3948,8 +3948,9 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,id
   cell.append(change);
   const input=forwardingSize(before,formatSize,{format:imageFileFormat(image?.original_format),
     width:image?.original_width,height:image?.original_height});
+  const pathReference=pathOnly&&!!method;
   const output=forwardingSize(after,pathOnly?()=>"0 KB":formatSize,{format:method||imageFileFormat(image?.format),
-    shortFormat:pathOnly&&method?t("路径"):null,
+    shortFormat:pathReference?t("路径"):null,showHint:!pathReference,
     width:image?.width,height:image?.height,lossless:image?.lossless});
   row.append(key,input,cell,output);
   return row;
@@ -4054,7 +4055,6 @@ function imageComparisonRows(table,packet) {
     const row=forwardingRow(name,valid(image.original_bytes)?image.original_bytes:null,0,
       {image,identifier:name,method:t("路径引用"),hasPaths:true,button});
     row.dataset.renderKey="path:"+slot;
-    if(original?.path)row.lastChild.dataset.hint=original.path;
     return row;
   }
   // Older captures only list distinct paths in first-seen order. A single path
