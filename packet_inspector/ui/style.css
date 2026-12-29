@@ -2298,7 +2298,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .image-comparison-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .image-comparison-label.image-identifier{font-family:Consolas,"Cascadia Mono",monospace}
 .image-thumbnail{
-  position:fixed;inset:auto;margin:0;z-index:1000;object-fit:contain;
+  position:fixed;inset:auto;margin:0;z-index:1000;object-fit:contain;transform-origin:top left;
   background:var(--panel);padding:4px;border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px #0002
 }
 .image-comparison-key .image-history-toggle{

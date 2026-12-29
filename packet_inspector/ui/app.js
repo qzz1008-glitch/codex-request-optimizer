@@ -5564,8 +5564,9 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
     if(signal.aborted||!button.matches(":hover")||!button.getClientRects().length)return hide();
     rememberThumbnail(key,preview);
     const cell=button.closest("th"),table=cell.closest("table"),pane=cell.closest(".detail-content");
+    let scale=1;
     // Viewport-based flipping would let the preview cover the adjacent request list.
-    function position() {
+    function position(pointer) {
       const anchor=cell.getBoundingClientRect(),bounds=pane.getBoundingClientRect(),gap=10;
       const left=anchor.right+gap,top=Math.max(bounds.top,0)+gap;
       const right=Math.min(table.getBoundingClientRect().right,bounds.left+pane.clientWidth,innerWidth)-gap;
@@ -5573,16 +5574,36 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
       if(right-left<=gap||bottom-top<=gap)return hide();
       preview.style.maxWidth=Math.min(240,right-left)+"px";
       preview.style.maxHeight=Math.min(180,bottom-top)+"px";
-      preview.style.left=left+"px";
-      const height=preview.offsetHeight;
-      preview.style.top=Math.max(top,Math.min(anchor.top+(anchor.height-height)/2,bottom-height))+"px";
+      const w=preview.offsetWidth,h=preview.offsetHeight;
+      scale=Math.min(scale,1.5,(right-left)/w,(bottom-top)/h);
+      const width=w*scale,height=h*scale;
+      let x=left,y=anchor.top+(anchor.height-height)/2;
+      // Keep the hovered point under the pointer when shrinking near an edge.
+      if(pointer) {
+        const box=preview.getBoundingClientRect();
+        x=pointer.clientX-(pointer.clientX-box.left)*width/box.width;
+        y=pointer.clientY-(pointer.clientY-box.top)*height/box.height;
+      }
+      preview.style.scale=scale;
+      preview.style.left=Math.max(left,Math.min(x,right-width))+"px";
+      preview.style.top=Math.max(top,Math.min(y,bottom-height))+"px";
+    }
+    function adjustSize(event) {
+      const mode=event.deltaMode;
+      const delta=event.deltaY*(mode===1?16:mode===2?120:1);
+      if(!delta||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      event.preventDefault();
+      scale=Math.max(.65,scale*Math.exp(-Math.max(-120,Math.min(120,delta))/1000));
+      position(event.currentTarget===preview?event:null);
     }
     document.body.append(preview);
     if(preview.showPopover) {
       preview.showPopover();
       preview.ontoggle=e=>{if(e.newState==="closed"&&!preview.matches(":popover-open"))hide();};
     }
-    resize=new ResizeObserver(position);
+    button.addEventListener("wheel",adjustSize,{passive:false,signal});
+    preview.addEventListener("wheel",adjustSize,{passive:false,signal});
+    resize=new ResizeObserver(()=>position());
     resize.observe(pane);
     resize.observe(table);
     position();

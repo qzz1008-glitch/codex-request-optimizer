@@ -654,13 +654,21 @@ async function run(){
     $('headers-content').style.cssText='position:fixed;right:24px;top:110px;width:420px;height:210px;padding:10px';
     paintFamily(325,'zh');
   });
-  const previewInDetail=()=>thumbnail.evaluate(img=>{
+  const previewInDetail=(maxScale=1)=>thumbnail.evaluate((img,limit)=>{
     const box=img.getBoundingClientRect(),pane=document.querySelector('.detail-content').getBoundingClientRect();
     const table=document.querySelector('.forwarding-table').getBoundingClientRect();
     const label=document.querySelector('.image-history-parent th').getBoundingClientRect();
-    return box.width>0&&box.width<=240&&box.height>0&&box.height<=180&&
+    return box.width>0&&box.width<=240*limit&&box.height>0&&box.height<=180*limit&&
       box.left>label.right&&box.right<=Math.min(table.right,pane.right)&&box.top>=pane.top&&box.bottom<=pane.bottom;
-  });
+  },maxScale);
+  const wheelOver=(target,deltaY,count=1)=>target.evaluate((node,[delta,n])=>{
+    const box=node.getBoundingClientRect();
+    for(let i=0;i<n;i++){
+      const event=new WheelEvent('wheel',{deltaY:delta,bubbles:true,cancelable:true,clientX:box.right-4,clientY:box.bottom-4});
+      if(node.dispatchEvent(event))return false;
+    }
+    return true;
+  },[deltaY,count]);
   const narrowColumns=await columns(),beforeHover=requests.length;
   await toggle.hover();
   assert.equal(await toggle.evaluate(node=>getComputedStyle(node).cursor),'default');
@@ -674,6 +682,13 @@ async function run(){
   assert.equal(requests.length,beforeHover+1,'Hover loads one preview only');
   assert.equal(requests.at(-1),'index=1&side=before&thumbnail=1');
   assert(await previewInDetail(),'The preview stays to the right of the IDs inside the details pane');
+  const initialWidth=(await thumbnail.boundingBox()).width;
+  assert(await wheelOver(buttons.last(),100),'The visible preview consumes wheel events over its ID');
+  const smallerWidth=(await thumbnail.boundingBox()).width;
+  assert(smallerWidth<initialWidth&&smallerWidth>initialWidth*.85,'One notch changes the size gradually');
+  assert(await wheelOver(buttons.last(),-100,10));
+  assert((await thumbnail.boundingBox()).width>initialWidth);
+  assert(await previewInDetail(1.5),'Zoom stays inside the detail pane even at its upper limit');
   assert.deepEqual(await columns(),narrowColumns);
   await page.evaluate(()=>paintFamily(325,'zh'));
   assert(await thumbnail.isVisible(),'An unchanged refresh keeps the preview');
@@ -681,15 +696,22 @@ async function run(){
   await page.evaluate(()=>paintFamily(258,'zh'));
   await page.waitForFunction(width=>document.querySelector('.image-thumbnail')?.offsetWidth<width,previewWidth);
   assert(await previewInDetail(),'Narrowing the table resizes the open preview');
-  await thumbnail.hover();
+  const smallBox=await thumbnail.boundingBox();
+  await page.mouse.move(smallBox.x+smallBox.width-4,smallBox.y+smallBox.height-4);
   assert(await thumbnail.isVisible(),'The pointer can move to the thumbnail');
+  assert(await wheelOver(thumbnail,120,10));
+  const reducedBox=await thumbnail.boundingBox();
+  assert(reducedBox.width>=smallBox.width*.64&&reducedBox.width<smallBox.width);
+  assert(await thumbnail.evaluate(img=>img.matches(':hover')),'Shrinking near the edge keeps the preview open');
   await page.keyboard.press('Escape');
   await thumbnail.waitFor({state:'detached'});
+  assert(!await wheelOver(buttons.last(),100),'Wheel scrolling is restored after dismissal');
   await page.mouse.move(0,0);
   await page.evaluate(()=>paintFamily(325,'zh'));
   await buttons.last().hover();
   await thumbnail.waitFor();
   assert.equal(requests.length,beforeHover+1,'Reopening a thumbnail does not request the image again');
+  assert.equal((await thumbnail.boundingBox()).width,initialWidth,'A cached thumbnail starts at its default size');
   assert(await previewInDetail(),'A reused preview still follows the current pane size');
   await views.first().hover();
   await thumbnail.waitFor();
