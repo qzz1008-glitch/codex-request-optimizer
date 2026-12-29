@@ -11,7 +11,7 @@ const context = {t:key=>english?(dictionary[key]||key):key,tokenSortCache:null,l
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('const nf = '),source.indexOf('let workspaceView=')),context);
 vm.runInContext(source.slice(source.indexOf('function tokenVersion('),source.indexOf('function cancelTokenRead(')),context);
-vm.runInContext(source.slice(source.indexOf('function autoRetryCount('), source.indexOf('function renderListTokens(')), context);
+vm.runInContext(source.slice(source.indexOf('function packetStatus('), source.indexOf('function renderListTokens(')), context);
 vm.runInContext(fs.readFileSync('packet_inspector/ui/session_ui.js','utf8'),context);
 vm.runInContext('class Trends {\n' + source.slice(source.indexOf('  static events(packet)'), source.indexOf('  static markerShape(')) + '\n}\nthis.events=Trends.events;', context);
 function packet(fields={}, count=0) {
@@ -105,6 +105,7 @@ function basicFacts(){
   for(const row of descendants(rendered.children[0]).filter(child=>child.className==='fact-row')){
     const button=row.lastChild.children[0];
     if(button?.className==='request-metric')facts[row.children[0].text]=button.textContent;
+    if(row.lastChild.id==='request-status-value')facts[row.children[0].text]=button.textContent;
   }
   return facts;
 }
@@ -227,7 +228,7 @@ for(const pending of [
   {request_kind:'image_edit',path:'/images/edits'}
 ]){
   context.renderHeaders({...modelCall,...pending,state:'captured'});
-  assert.equal(descendants(rendered).filter(n=>n.className==='request-metric'&&n.attributes['aria-busy']==='true').length,3);
+  assert.equal(descendants(rendered).filter(n=>n.className==='request-metric').length,0);
   assert.equal(tokenPart('input'),undefined);
   assert.equal(tokenPart('output'),undefined);
 }
@@ -323,7 +324,10 @@ const historicalImageRequest={source:'live',model:'example',state:'complete',sta
   decoded_bytes:2806092,transport_input_bytes:1931967,inline_image_bytes:874125,
   transport_content_encoding:'zstd',transport_zstd_level:16,overflow_original_wire_bytes:954743};
 context.renderHeaders(historicalImageRequest);
-assert.deepEqual(basicFacts(),{'模型':'example','状态':'完成 · HTTP 200','耗时':'1.3 秒'});
+assert.deepEqual(basicFacts(),{'模型':'example','状态':'完成'});
+const statusField=descendants(rendered).find(n=>n.id==='request-status-value');
+assert.equal(statusField.children[1].children[0],metric('duration'));
+assert.equal(metric('duration').textContent,'1.3 秒');
 const oldBar=descendants(rendered).find(n=>n.className==='request-duration-bar');
 assert.equal(oldBar.children.length,0);
 assert.equal(metricDescription('duration'),'耗时 · 1.3 秒');
@@ -335,13 +339,26 @@ for(const state of ['captured','streaming']){
   assert.deepEqual(phases(active),[]);
   context.renderHeaders(active);
   const metrics=descendants(rendered).filter(el=>el.className==='request-metric');
-  assert.equal(metrics.length,3);
-  for(const button of metrics){
-    assert.equal(button.children.length,0);
-    assert.equal(button.attributes['aria-busy'],'true');
-    assert.equal(button.disabled,true);
-    assert.equal(button.textContent,'');
-  }
+  assert.equal(metrics.length,0);
+  assert.equal(basicFacts()['状态'],state==='streaming'?'响应中':'待响应');
+  assert.equal(descendants(rendered).some(n=>n.className==='request-result-fields'),false);
+}
+for(const [failure,phase] of [
+  [{status:429},'failed'],[{response_summary:{status:'failed'}},'failed'],
+  [{response_summary:{status:'cancelled'}},'interrupted'],[{state:'client_disconnected'},'interrupted'],
+  [{state:'relay_error',client_error_status:502,network_error:{message:'Timeout'}},'failed']
+]){
+  const packet={...modelCall,source:'live',duration_ms:1250,upstream_usage:usage,...failure};
+  context.renderHeaders(packet);
+  assert.equal(context.packetStatus(packet),phase);
+  const value=descendants(rendered).find(n=>n.id==='request-status-value');
+  assert.equal(value.children[0].className,'request-status request-'+phase);
+  assert.equal(basicFacts()['输入 Token'],undefined);
+  assert.equal(basicFacts()['输出 Token'],undefined);
+  assert.equal(metric('duration').textContent,'1.3 秒');
+  const errorCode=failure.client_error_status||failure.status;
+  assert.equal(basicFacts()['错误代码'],errorCode?'HTTP '+errorCode:undefined);
+  if(failure.network_error)assert.equal(basicFacts()['错误原因'],'Timeout');
 }
 for(const state of ['interrupted','client_disconnected','complete','relay_error'])
   assert.equal(context.requestPending({state}),false);
@@ -378,7 +395,8 @@ for(const field of ['transport_compression_ms','overflow_compaction_ms'])
 english=true;
 context.renderHeaders({...historicalImageRequest,...timed});
 const durationBar=descendants(rendered).find(n=>n.className==='request-duration-bar');
-assert.equal(basicFacts().Duration,'2.0 s');
+assert.equal(basicFacts().Duration,undefined);
+assert.equal(metric('duration').textContent,'2.0 s');
 assert.match(metricDescription('duration'),/^Duration · 2\.0 s/);
 assert.deepEqual(durationBar.children.map(s=>Number(s.style.flexGrow)),[5,10,10,15,60]);
 assert.match(metricDescription('duration'),/Prior attempts · 200 ms · 10%/);
@@ -482,6 +500,7 @@ context.renderHeaders({source:'live',state:'relay_error',status:413,relay_error:
   overflow_covered_items:281,overflow_input_items:372,overflow_current_wire_bytes:302323,overflow_round:3,
   overflow_round_sizes:[952705,738192,302323,null],overflow_round_durations_ms:[6530,315.2,16000]});
 assert.equal(basicFacts()['状态'],'未发送 · 压缩超时');
+assert.equal(basicFacts()['错误代码'],'HTTP 413');
 assert.equal(basicFacts()['错误原因'],undefined);
 assert.equal(protectionFacts()['超限压缩'],'✓');
 assert.deepEqual(roundFacts(),[['第1轮','complete','952.7 KB → 738.2 KB'],['第2轮','complete','738.2 KB → 302.3 KB'],['第3轮','failed','302.3 KB → 超时']]);
@@ -508,9 +527,8 @@ assert.equal(basicFacts()['独立会话 ID'],'image-session');
 assert.equal(basicFacts()['任务类型'],undefined);
 function imagePathField(label='图片路径'){
   const basic=rendered.children[0];
-  assert.equal(basic.children.length,2,'The path belongs inside the basic information list');
-  const list=basic.children[1],row=list.lastChild;
-  assert.equal(list.tag,'dl');
+  const list=basic.lastChild,row=list.lastChild;
+  assert.equal(list.tag,'dl','The path belongs inside a basic information list');
   assert.equal(row.children[0].tag,'dt');
   assert.equal(row.children[0].text,label);
   assert.equal(row.lastChild.tag,'dd');
@@ -522,7 +540,7 @@ const previewPacketId='a'.repeat(32);
 context.state.status.image_preview_supported=true;
 english=true;
 context.renderHeaders({source:'live',state:'captured',request_stage:'compacting',overflow_round_sizes:[302323,null]});
-assert.equal(basicFacts().Status,'Not sent · Compacting');
+assert.equal(basicFacts().Status,'Compacting oversized request');
 assert.deepEqual(roundFacts(),[['Round 1','working','302.3 KB → ']]);
 context.renderHeaders({state:'relay_error',relay_error:'overflow_compaction_incomplete',overflow_round_sizes:[302323,null],
   overflow_round_durations_ms:[3280]});

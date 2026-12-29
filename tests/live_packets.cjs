@@ -163,14 +163,19 @@ async function checkPacketProgress(page) {
   const listTokens=row.locator('.packet-tokens');
   const duration=details.locator('.request-duration .request-metric'),elapsed=()=>duration.textContent();
   const durationBar=details.locator('.request-duration-bar');
+  const status=details.locator('.request-status');
+  const checkStatus=async()=>{
+    assert.ok(await status.evaluate(label=>{
+      const selected=document.querySelector('#packet-rows .selected');
+      const phase=node=>getComputedStyle(node).getPropertyValue('--phase');
+      return selected.classList.contains(label.classList[1])&&phase(selected)===phase(label);
+    }),'The status text shares the selected row’s phase and palette');
+  };
   const checkLoading=async()=>{
-    const buttons=details.locator('.request-metric[aria-busy="true"]:disabled');
-    assert.deepEqual(await buttons.allTextContents(),['','','']);
-    assert.ok(await buttons.evaluateAll(nodes=>{
-      const dots=nodes.map(button=>getComputedStyle(button,'::before'));
-      return dots.every(s=>s.animationName==='metric-shimmer'&&s.animationDelay==='0s');
-    }),'All three pending metrics should start together');
-    assert.equal(await details.locator('.request-breakdown-hint').count(),0);
+    await checkStatus();
+    assert.equal(await details.locator('.request-metric,.request-result-fields,.request-breakdown-hint').count(),0);
+    assert.doesNotMatch(await status.textContent(),/HTTP|[.·…]/);
+    assert.equal(await details.evaluate(root=>root.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer')),false);
   };
   const breakdown=details.locator('.request-breakdown-hint:visible');
   const started_at_ms=Date.now()-13500;
@@ -184,7 +189,7 @@ async function checkPacketProgress(page) {
       dots.animationName==='metric-shimmer'&&Math.abs(parseFloat(dots.left)*2+parseFloat(dots.width)-cell.clientWidth)<=1;
   }),'Awaiting input tokens should use centered dots in the list');
   const placeholders=page.locator('#packet-rows .selected .packet-tokens[aria-busy], #headers-content .request-metric[aria-busy]');
-  assert.equal(await placeholders.count(),4);
+  assert.equal(await placeholders.count(),1);
   assert.ok(await placeholders.evaluateAll(nodes=>nodes.every(node=>{
     const sweep=node.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer');
     const style=getComputedStyle(node,'::before');
@@ -213,27 +218,21 @@ async function checkPacketProgress(page) {
         return alpha()===0;
       });
     }finally{sweep.currentTime=originalTime;}
-  })),'Both columns should sweep across adjacent dots continuously and go dark only between passes');
+  })),'Only the list sweeps across adjacent dots and goes dark between passes');
   assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
   await listTokens.hover();
   await page.waitForTimeout(390);
   assert.equal(await page.locator('.hover-hint:visible').count(),0,'Loading tokens must not show their own or the row tooltip');
-  await duration.hover();
+  await status.hover();
   await page.waitForTimeout(390);
   assert.equal(await page.locator('.hover-hint:visible').count(),0);
   assert.equal(await breakdown.count(),0);
   await page.mouse.move(1,1);
   // Details can be opened long after the row started waiting for tokens.
   await page.evaluate(()=>{$('headers-content').replaceChildren();renderHeaders(state.detail);});
-  await page.waitForFunction(()=>{
-    const nodes=[document.querySelector('#packet-rows .selected .packet-tokens'),...document.querySelectorAll('#headers-content .request-metric')];
-    const sweeps=nodes.map(n=>n.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer'));
-    if(sweeps.length!==4||sweeps.some(a=>a?.startTime==null))return false;
-    const offsets=sweeps.map(a=>a.startTime+a.effect.getTiming().delay);
-    return offsets.every(time=>Math.abs(time-offsets[0])<1);
-  },null,{timeout:2000});
+  await checkLoading();
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
   await checkLoading();
   assert.match(await details.textContent(),/传输压缩中/);
@@ -245,7 +244,7 @@ async function checkPacketProgress(page) {
   await checkLoading();
   assert.match(await row.getAttribute('class'),/request-compressing/);
   assert.equal(await color(),purple);
-  assert.match(await details.textContent(),/未发送 · 压缩中/);
+  assert.equal(await status.textContent(),'超限压缩中');
   assert.equal(await overflow.locator('.protection-status').textContent(),'✓');
   assert.equal(await rounds.count(),1);
   const icon=rounds.first().locator('.overflow-round-after .overflow-round-spinner');
@@ -289,8 +288,9 @@ async function checkPacketProgress(page) {
   assert.deepEqual(await rounds.locator('.overflow-round-after').allTextContents(),[' → 738.5 KB',' → 超时']);
   assert.deepEqual(await times.allTextContents(),['6.8 秒','228.2 秒']);
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
-  assert.equal(await elapsed(),'—','A failed request without a measured duration must stop the clock');
-  assert.ok(await duration.isDisabled());
+  await checkStatus();
+  assert.equal(await duration.count(),0,'A missing duration leaves no dangling separator');
+  assert.deepEqual(await details.locator('.request-result-fields dd').allTextContents(),['HTTP 413']);
   assert.equal(await durationBar.locator('span').count(),0);
   await refresh(Object.assign(p,{request_stage:'sending',overflow_compaction_calls:2,relay_wire_bytes:90000,outbound_wire_bytes:90000,
     send_started_ms:10000,overflow_compaction_ms:8000,
@@ -304,7 +304,7 @@ async function checkPacketProgress(page) {
   await checkLoading();
   assert.match(await row.getAttribute('class'),/request-waiting/);
   assert.equal(await listTokens.getAttribute('aria-busy'),'true','Overflow processing can still receive real usage');
-  assert.match(await details.textContent(),/已发送 · 等待响应/);
+  assert.equal(await status.textContent(),'等待响应');
   assert.doesNotMatch((await rounds.allTextContents()).join(''),/✓/);
   assert.deepEqual(await times.allTextContents(),['6.8 秒','875 ms']);
   assert.match(await rounds.last().textContent(),/738.5 KB → 90.0 KB/);
@@ -321,8 +321,8 @@ async function checkPacketProgress(page) {
   assert.equal(await page.evaluate(()=>requestClockTimer),null,'No live duration updates while receiving');
   await page.evaluate(()=>{showTab('overview');showTab('headers');});
   await checkLoading();
-  await duration.hover();
-  await details.locator('.request-token-value .request-metric').evaluateAll(buttons=>{data.pendingMetrics=buttons;});
+  await status.hover();
+  const pendingHeight=await status.evaluate(n=>n.closest('section').offsetHeight);
   const completed={...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
     transport_compression_ms:1000,overflow_compaction_ms:8000,
     send_started_ms:10000,sent_ms:11000,headers_ms:13000,duration_ms:20000,
@@ -362,13 +362,18 @@ async function checkPacketProgress(page) {
   await page.waitForFunction(()=>data.wake&&state.detail?.state==='complete'&&!state.listController);
   await page.waitForFunction(()=>!document.querySelector('.request-metric[inert]'));
   assert.equal(await elapsed(),'20.0 秒');
+  await checkStatus();
+  assert.equal(await status.textContent(),'完成');
+  assert.doesNotMatch(await details.textContent(),/HTTP 200/);
+  assert.ok(await duration.evaluate(b=>b.closest('.fact-row').querySelector('.request-status')!==null));
+  assert.equal(await status.evaluate(n=>n.closest('section').offsetHeight)-pendingHeight,
+    await details.locator('.request-result-fields').evaluate(n=>n.offsetHeight));
   assert.equal(new Set([preparing,purple,sending,waiting,receiving,await color()]).size,6,
     'Prepare, compress, send, wait, receive and complete must be visually distinct');
   assert.deepEqual(await details.locator('.request-token-value .request-metric').allTextContents(),['9,456','460']);
-  assert.ok(await page.evaluate(()=>data.pendingMetrics.every(button=>button.isConnected&&!button.disabled)));
   await breakdown.waitFor({state:'visible',timeout:2000});
   assert.equal(await breakdown.getAttribute('id'),'request-breakdown-duration','A stationary pointer opens details once the totals have unfolded');
-  assert.equal(await duration.evaluate(b=>getComputedStyle(b,'::before').content),'none','Hovering must not restore the placeholder');
+  assert.equal(await duration.evaluate(b=>getComputedStyle(b,'::before').maskImage),'none','Hovering must not restore the placeholder');
   await page.mouse.move(1,1);
   await breakdown.waitFor({state:'hidden'});
   const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
@@ -399,7 +404,7 @@ async function checkPacketProgress(page) {
   await page.setViewportSize({width:1200,height:720});
   const aligned=await details.locator('.request-metric').evaluateAll(buttons=>buttons.every(button=>{
     const row=button.closest('.fact-row');
-    return row.offsetHeight===row.previousElementSibling.offsetHeight&&row.scrollWidth<=row.clientWidth&&
+    return row.offsetHeight===row.closest('section').querySelector('.fact-row').offsetHeight&&row.scrollWidth<=row.clientWidth&&
       Math.abs(button.getBoundingClientRect().right-row.getBoundingClientRect().right)<1;
   }));
   assert.ok(aligned,'Metric totals align with existing rows at the minimum window width');
@@ -618,6 +623,15 @@ async function checkPacketFollowing(page) {
     if(values.join('|')!=='500 ms|6,500|200')throw Error('Show the three final totals before switching: '+values);
     const animations=metrics.map(b=>b.firstElementChild.getAnimations().find(a=>a.animationName==='request-metric-unfold'));
     if(animations.some(a=>!a)||metrics.some(b=>!b.inert))throw Error('Unfold all totals before enabling details');
+    const fields=$('headers-content').querySelector('.request-result-fields');
+    const expansion=fields.getAnimations().find(a=>a.effect.getKeyframes().some(frame=>frame.gridTemplateRows));
+    if(!expansion)throw Error('Incoming usage should expand below the status');
+    const heights=[0,.25,1].map(fraction=>{
+      expansion.pause();expansion.currentTime=expansion.effect.getTiming().duration*fraction;
+      return fields.offsetHeight;
+    });
+    if(heights[0]!==0||heights[1]<=0||heights[1]>=heights[2])throw Error('Expected a smooth two-row expansion: '+heights);
+    expansion.play();
     const token=$('packet-rows').querySelector('tr.selected .packet-token-value');
     const reveals=[token.getAnimations(),...animations.map(a=>[a])];
     const ends=metrics.map(b=>b.firstElementChild.getBoundingClientRect().right);
@@ -631,12 +645,13 @@ async function checkPacketFollowing(page) {
         throw Error('The reveal must use the text width even for short totals');
       const fade=target.parentElement.getAnimations({subtree:true}).find(a=>
         a.effect.pseudoElement==='::before'&&a.transitionProperty==='opacity');
-      if(!fade)throw Error('Each set of dots should fade out when the total arrives');
       const wipe=group.find(a=>a.animationName==='request-metric-unfold'||a.transitionProperty?.includes('mask-position'));
       const {delay,duration}=wipe.effect.getTiming();
-      if(delay!==0||fade.effect.getTiming().delay!==0)
-        throw Error('All four indicators should fade and reveal their numbers without staggering');
-      if(fade.effect.getTiming().duration>=duration)throw Error('Dots must clear before the number finishes opening');
+      if(delay!==0)throw Error('All four numbers should appear without staggering');
+      if(target===token){
+        if(!fade||fade.effect.getTiming().delay!==0||fade.effect.getTiming().duration>=duration)
+          throw Error('List dots must fade immediately and clear before the number finishes opening');
+      }else if(fade)throw Error('The detail pane should have no loading dots to fade');
       // A percentage of each string's own width would make shorter totals
       // reveal ahead of the same digit positions on the other rows.
       const style=getComputedStyle(target);
@@ -657,7 +672,7 @@ async function checkPacketFollowing(page) {
     }
     renderHeaders(state.detail);
     if(metrics.some((b,i)=>!b.inert||!b.firstElementChild.getAnimations().includes(animations[i])))throw Error('Refreshing must keep the original unfold and interaction lock');
-    // Only the digits were scrubbed. Let the actual dot transitions finish on the document clock.
+    // Let the list dots finish fading on the document clock.
     await until(()=>[token.parentElement,...metrics].every(n=>!n.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer')),
       'Finished totals must not keep a shimmer running');
     for(const animation of reveals.flat())animation.play();
@@ -665,10 +680,10 @@ async function checkPacketFollowing(page) {
     await until(()=>metrics.every(b=>!b.inert),'Details must unlock after unfolding');
     const settled=performance.now();
     if(getComputedStyle(token).maskImage!=='none')throw Error('Finished list numbers should not keep a mask');
-    if(metrics.some(b=>getComputedStyle(b,'::before').content!=='none'))
+    if(metrics.some(b=>getComputedStyle(b,'::before').maskImage!=='none'))
       throw Error('The placeholder must disappear without a background flash when the totals unlock');
     selected(source.id,'The completed request must stay visible through the final totals');
-    add();await live();
+    add();data.rows[0].duration_ms=80;await live();
     selected(source.id,'Another arrival during the hold must not skip the completed result');
     await followed('A burst should go directly to the newest request without another poll');
     if(performance.now()-settled<285)throw Error('Keep the final totals visible for 300 ms');

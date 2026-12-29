@@ -1684,13 +1684,31 @@ function showTab(tab,{loadBody=true}={}) {
   } else loadLegacyFields(state.detail).catch(fail);
 }
 function packetStatus(p) {
-  if(p.state==="relay_error" || p.status>=400)return "failed";
+  if(p.state==="relay_error"||p.status>=400||p.client_error_status>=400)return "failed";
   if(["client_disconnected","interrupted"].includes(p.state))return "interrupted";
   if(p.state==="streaming")return "streaming";
+  // A stream can report an unsuccessful final result after HTTP 200.
+  const ended=p.response_summary?.status;
+  if(ended==="failed")return "failed";
+  if(["interrupted","cancelled","incomplete"].includes(ended))return "interrupted";
   if(p.state==="complete")return "complete";
   if(p.state==="captured"&&["compressing","compacting"].includes(p.request_stage))return "compressing";
   if(p.state==="captured"&&["preparing","sending"].includes(p.request_stage))return p.request_stage;
   return "waiting";
+}
+function requestStatusLabel(m,phase) {
+  if(m.relay_error==="overflow_compaction_limit")return t("未发送 · 压缩超时");
+  if(["relay_error","client_disconnected","interrupted"].includes(m.state))return states[m.state];
+  if(phase==="failed")return t("失败");
+  if(m.state==="captured"&&m.request_stage==="compacting")return t("超限压缩中");
+  if(m.state==="captured"&&m.request_stage==="sent")return t("等待响应");
+  if(requestPending(m))return requestStageLabel(m)||states[m.state];
+  const endings={completed:"完成",failed:"失败",incomplete:"未完成",cancelled:"已取消",interrupted:"已中断"};
+  const ended=m.response_summary?.status;
+  return Object.hasOwn(endings,ended)?t(endings[ended]):states[m.state]||t("尚未收到");
+}
+function requestErrorCode(m) {
+  return [m.status,m.client_error_status].find(n=>Number.isInteger(n)&&n>=400&&n<=599);
 }
 function autoRetryCount(p) {
   return [p.capacity_retry_count,p.bad_request_retry_count].reduce((sum,n)=>sum+(Number.isInteger(n)&&n>0?n:0),0);
@@ -1971,7 +1989,7 @@ function renderList({countsOnly=false}={}) {
     remaining.delete(p.id);
     const flags=packetProtection(p),type=requestKind(p),status=packetStatus(p),selected=state.selected===p.id;
     const original=originalBytes(p),upload=compressedBytes(p),stage=requestStageLabel(p),details=overflowSizeRows(p);
-    const version=JSON.stringify([uiI18n.language,p.created,p.thread_id,type,status,original,upload,stage,details,
+    const version=JSON.stringify([uiI18n.language,p.created,p.thread_id,type,status,p.response_summary?.status,p.client_error_status,original,upload,stage,details,
       flags,autoRetryCount(p),p.native_retry_advised,tokenVersion(p)]);
     if(current&&rowVersions.get(current)===version){
       current.classList.toggle("selected",selected);
@@ -1991,7 +2009,10 @@ function renderList({countsOnly=false}={}) {
     after.dataset.hint=[stage,...sizes].filter(Boolean).join("\n");
     row.dataset.packetId=p.id;row.dataset.session=p.thread_id||"";
     const hints=[];
-    if(status!=="complete")hints.push((stage||states[p.state]||p.state)+(p.status?" · HTTP "+p.status:""));
+    if(status!=="complete"){
+      const code=requestErrorCode(p);
+      hints.push((stage||requestStatusLabel(p,status))+(code?" · HTTP "+code:""));
+    }
     if(flags.retry)hints.push(p.native_retry_advised===true?t("已向 Codex 发送重试提示"):t("自动重试：{count} 次").replace("{count}",nf.format(autoRetryCount(p))));
     if(hints.length)row.dataset.hint=hints.join("\n");
     for (const [index,value] of [time,type,before].entries()) {
@@ -2016,7 +2037,7 @@ function renderList({countsOnly=false}={}) {
   reconcileContent(root,rows);
   // Show the final totals as soon as the list has them, even while the
   // full detail read is pending.
-  if(state.detail&&$("request-duration-value")?.dataset.pendingRequest===state.detail.id) {
+  if(state.detail&&$("request-status-value")?.dataset.pendingRequest===state.detail.id) {
     const finished=finishedRequestSummary(state.detail);
     if(finished)renderHeaders(state.detail,finished);
   }
@@ -3624,7 +3645,8 @@ async function openSettings() {
   }
 }
 function packetDetailVersion(p) {
-  return JSON.stringify([p.state,p.status,p.relay_error,transferVersion(p),p.overflow_round_sizes,p.overflow_round_durations_ms,
+  return JSON.stringify([p.state,p.status,p.client_error_status,p.network_error?.message,p.relay_error,
+    transferVersion(p),p.overflow_round_sizes,p.overflow_round_durations_ms,
     p.overflow_round_started_ms,p.transport_compression_ms,p.overflow_compaction_ms,
     p.send_started_ms,p.retry_started_ms,p.sent_ms,p.headers_ms,p.duration_ms,
     p.outbound_wire_bytes,p.outbound_content_encoding,
@@ -3711,6 +3733,15 @@ function trackPacketResult(m,metrics) {
     if(!reveal){
       const animations=Array.from(metrics,button=>button.firstElementChild.getAnimations()
         .find(animation=>animation.animationName==="request-metric-unfold"));
+      const root=$("headers-content"),fields=root.querySelector(".request-result-fields");
+      const timing=root.querySelector(".request-duration"),status=root.querySelector(".request-status");
+      const transition={duration:240,easing:"cubic-bezier(.22,.7,.25,1)"};
+      if(fields)animations.push(fields.animate([
+        {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
+      ],transition));
+      if(timing&&status)animations.push(status.animate([
+        {transform:"translateX("+timing.offsetWidth+"px)"},{transform:"translateX(0)"}
+      ],transition));
       reveal=Promise.allSettled(animations.map(animation=>animation?.finished));
     }
   }
@@ -3785,8 +3816,7 @@ function requestDurationParts(m) {
   through("receive","接收响应",total);
   return parts.length>1?parts:[];
 }
-function requestMetricRow(facts,label,kind,m,total,parts,format) {
-  const row=fact(facts,label),value=row.lastChild;
+function requestMetric(value,label,kind,m,total,parts,format) {
   const button=el("button","request-metric"),duration=kind==="duration";
   value.classList.add(duration?"request-duration":"request-token-value");
   if(duration)value.id="request-duration-value";
@@ -3794,13 +3824,6 @@ function requestMetricRow(facts,label,kind,m,total,parts,format) {
   button.dataset.kind=kind;
   button.dataset.renderKey=kind+":"+m.id;
   value.append(button);
-  if(requestPending(m)){
-    if(duration)value.dataset.pendingRequest=m.id;
-    button.disabled=true;
-    button.setAttribute("aria-busy","true");
-    button.setAttribute("aria-label",label+" · "+t("处理中"));
-    return row;
-  }
   const text=Number.isFinite(total)&&total>=0?format(total):"—";
   button.append(el("span","request-metric-value",text));
   button.disabled=parts.length===0;
@@ -3829,7 +3852,6 @@ function requestMetricRow(facts,label,kind,m,total,parts,format) {
     labels.push(label+" · "+amount+" · "+share);
   }
   button.setAttribute("aria-label",labels.join("\n"));
-  return row;
 }
 function renderRequestTokens(facts,m) {
   const valid=value=>Number.isSafeInteger(value)&&value>=0;
@@ -3843,7 +3865,9 @@ function renderRequestTokens(facts,m) {
       {phase:kind==="input"?"cached":"reasoning",label:partLabel,value:part},
       {phase:kind==="input"?"uncached":"remainder",label:otherLabel,value:total-part}
     ]:[];
-    return requestMetricRow(facts,label,kind,m,valid(total)?total:null,parts,nf.format);
+    const row=fact(facts,label);
+    requestMetric(row.lastChild,label,kind,m,valid(total)?total:null,parts,nf.format);
+    return row;
   }
   const input=addRow("input",t("输入 Token"),usage?.input_tokens,t("缓存命中"),usage?.input_tokens_details?.cached_tokens,t("未命中"));
   if(!requestPending(m)&&valid(usage?.input_tokens)&&usage?.source!=="codex_history")
@@ -3860,29 +3884,42 @@ function requestSessionInfo(m) {
   const name=kind&&!["index_task","subagent","input"].includes(session?.title_source)?sessionTitle(session):null;
   return {kind,name};
 }
+function renderRequestResult(section,facts,m) {
+  const phase=packetStatus(m);
+  const value=fact(facts,t("状态")).lastChild;
+  value.id="request-status-value";
+  const status=el("span","request-status request-"+phase,requestStatusLabel(m,phase));
+  status.dataset.renderKey="status:"+m.id;
+  value.append(status);
+  if(requestPending(m)){
+    value.dataset.pendingRequest=m.id;
+    return;
+  }
+  if(Number.isFinite(m.duration_ms)&&m.duration_ms>=0){
+    const timing=el("div");
+    requestMetric(timing,t("耗时"),"duration",m,m.duration_ms,requestDurationParts(m),durationText);
+    value.append(timing);
+  }
+  const rows=el("dl","request-overview-facts");
+  if(phase==="failed"||phase==="interrupted"){
+    const code=requestErrorCode(m),timedOut=m.relay_error==="overflow_compaction_limit";
+    const reason=m.network_error?.message||(timedOut?null:m.relay_error);
+    if(code)fact(rows,t("错误代码"),"HTTP "+code);
+    if(typeof reason==="string"&&reason)fact(rows,t("错误原因"),t(reason)).classList.add("request-error-detail");
+    else if(!code&&phase==="failed"&&!timedOut)fact(rows,t("错误原因"),t("未记录具体原因"));
+  } else renderRequestTokens(rows,m);
+  if(rows.children.length){
+    const fields=el("div","request-result-fields");
+    fields.dataset.renderKey="result:"+m.id;
+    fields.append(rows);section.append(fields);
+  }
+}
 function requestBasicsPanel(m) {
-  const section=panel(t("基本信息"),{headingTag:"h2"}),facts=el("dl","request-overview-facts");
-  fact(facts,t("模型"),m.model||t("未标记"));
-  const endings={completed:"完成",failed:"失败",incomplete:"未完成",cancelled:"已取消",interrupted:"已中断"};
-  const ended=m.response_summary?.status,code=Number.isInteger(m.status)&&m.status>=100&&m.status<=599?m.status:null;
-  const relayFailed=["relay_error","client_disconnected","interrupted"].includes(m.state);
-  const timedOut=m.relay_error==="overflow_compaction_limit";
-  let result;
-  if(timedOut)result=t("未发送 · 压缩超时");
-  else if(relayFailed)result=states[m.state];
-  else if(code>=400)result=t("失败");
-  else if(m.state==="captured"&&m.request_stage==="compacting")result=t("未发送 · 压缩中");
-  else if(Object.hasOwn(endings,ended))result=t(endings[ended]);
-  else result=m.state==="complete"?t("已结束"):requestStageLabel(m)||states[m.state]||t("尚未收到");
-  const resultRow=fact(facts,t("状态"),result+(code!==null&&!timedOut?" · HTTP "+code:""));
-  resultRow.lastChild.classList.add("request-status");
-  if(timedOut&&code!==null)resultRow.lastChild.dataset.hint="HTTP "+code;
-  if(relayFailed||code>=400||ended==="failed")resultRow.lastChild.classList.add("danger");
-  else if(ended==="completed"||!Object.hasOwn(endings,ended)&&m.state==="complete")resultRow.lastChild.classList.add("request-result-success");
-  requestMetricRow(facts,t("耗时"),"duration",m,m.duration_ms,requestDurationParts(m),durationText);
-  renderRequestTokens(facts,m);
-  const errorReason=m.network_error?.message||(timedOut?null:m.relay_error);
-  if(typeof errorReason==="string"&&errorReason)fact(facts,t("错误原因"),t(errorReason)).classList.add("request-error-detail");
+  const section=panel(t("基本信息"),{headingTag:"h2"}),head=el("dl","request-overview-facts");
+  fact(head,t("模型"),m.model||t("未标记"));
+  section.append(head);
+  renderRequestResult(section,head,m);
+  const facts=el("dl","request-overview-facts");
   if(m.source!=="live")fact(facts,t("数据来源"),t("历史重建（大小为估算）"));
   if(m.details_evicted)fact(facts,t("请求详情"),t("已回收"));
   const {kind:specialKind,name}=requestSessionInfo(m);
@@ -3899,7 +3936,7 @@ function requestBasicsPanel(m) {
       }
     }
   }
-  section.append(facts);
+  if(facts.children.length)section.append(facts);
   return section;
 }
 function forwardingHeader() {
@@ -6166,8 +6203,7 @@ $("session-search").addEventListener("input",renderSessions);
 $("packet-list").addEventListener("scroll",loadMorePackets,{passive:true});
 const requestInfoTabs=$("request-info-tabs");
 const requestDetailPane=requestInfoTabs.closest(".detail");
-// The selected row and its details can mount in different frames. Join the
-// same document clock on the first frame so all four indicators stay in sync.
+// Pending list rows can mount in different frames. Share one animation clock.
 document.addEventListener("animationstart",event=>{
   if(event.animationName!=="metric-shimmer")return;
   const sweep=event.target.getAnimations({subtree:true}).find(a=>a.animationName==="metric-shimmer");
@@ -6195,7 +6231,7 @@ function bindRequestMetrics(root) {
     const r=anchor.getBoundingClientRect(),bounds=viewport.getBoundingClientRect();
     const center=r.top+r.height/2;
     if(center<bounds.top||center>bounds.bottom)return close();
-    const facts=anchor.closest("dl"),height=tip.offsetHeight;
+    const facts=anchor.closest(".detail-section"),height=tip.offsetHeight;
     const bottom=Math.min(bounds.bottom,facts.getBoundingClientRect().bottom);
     // Prefer the space between labels and values. Wider translations and
     // multi-attempt timings can extend below the facts instead of over the status.

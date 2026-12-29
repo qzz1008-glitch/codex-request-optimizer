@@ -191,11 +191,11 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
   --row-bg:light-dark(hsl(from var(--phase) h var(--tint-light)),hsl(from var(--phase) h var(--tint-dark)));
   --row-hover:color-mix(in srgb,var(--row-bg),var(--phase) var(--phase-hover,8%))
 }
-.packet-table tbody tr.request-preparing{--phase:var(--phase-prepare);--tint-light:18% 97%;--tint-dark:18% 18%}
-.packet-table tbody tr.request-compressing{--phase:var(--phase-compress);--tint-light:100% 96%;--tint-dark:33% 21%}
-.packet-table tbody tr.request-sending{--phase:var(--phase-send);--tint-light:27% 92%;--tint-dark:21% 23%}
-.packet-table tbody tr.request-waiting{--phase:var(--phase-wait);--tint-light:100% 95%;--tint-dark:47% 19%}
-.packet-table tbody tr.request-streaming{--phase:var(--phase-receive);--tint-light:100% 91%;--tint-dark:63% 28%}
+:is(.packet-table tbody tr,.request-status).request-preparing{--phase:var(--phase-prepare);--tint-light:18% 97%;--tint-dark:18% 18%}
+:is(.packet-table tbody tr,.request-status).request-compressing{--phase:var(--phase-compress);--tint-light:100% 96%;--tint-dark:33% 21%}
+:is(.packet-table tbody tr,.request-status).request-sending{--phase:var(--phase-send);--tint-light:27% 92%;--tint-dark:21% 23%}
+:is(.packet-table tbody tr,.request-status).request-waiting{--phase:var(--phase-wait);--tint-light:100% 95%;--tint-dark:47% 19%}
+:is(.packet-table tbody tr,.request-status).request-streaming{--phase:var(--phase-receive);--tint-light:100% 91%;--tint-dark:63% 28%}
 .packet-table tbody tr.request-complete{--row-bg:light-dark(#eaf8eb,#183925);--row-hover:light-dark(#d9f1dc,#20492f)}
 .packet-table tbody tr.request-failed{--row-bg:var(--surface-error,#fff0ef);--row-hover:var(--surface-error-hover,#ffe0dd)}
 .packet-table tbody tr.request-interrupted{--row-bg:var(--surface-raised,#f0f1f4);--row-hover:var(--surface-active,#e4e6ec)}
@@ -787,8 +787,18 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-overview-facts dd{margin:0}
 .detail-content .fact-row>.image-path-value{text-align:start}
 .image-path-value .image-path-item{padding-block:2px}
-.request-result-success{color:var(--green);font-weight:600}
-.request-overview-facts .fact-row:has(.request-duration,.request-token-value){align-items:center}
+.request-overview-facts .fact-row:has(#request-status-value,.request-token-value){align-items:center}
+#request-status-value{display:flex;align-items:center;justify-content:flex-end}
+.request-status{
+  font-weight:600;
+  color:light-dark(hsl(from var(--phase) h s min(l,33)),hsl(from var(--phase) h s max(l,70)))
+}
+.request-status.request-complete{color:var(--green)}
+.request-status.request-failed{color:var(--danger)}
+.request-status.request-interrupted{color:var(--muted)}
+.request-result-fields{display:grid;grid-template-rows:1fr}
+.request-result-fields>.request-overview-facts{min-height:0;min-width:0}
+.request-duration{flex:none}
 .request-duration,.request-token-value{height:18px}
 .request-metric,.packet-tokens{
   --metric-width:64px;--unfold-travel:calc(var(--metric-width) + 16px);
@@ -802,6 +812,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   font-variant-numeric:tabular-nums;text-align:end;white-space:nowrap;cursor:pointer;opacity:1
 }
 .request-overview-facts .request-metric:disabled{cursor:default}
+.request-duration .request-metric{min-width:0}
+.request-duration .request-metric::before{
+  content:"·";position:absolute;left:0;width:15px;text-align:center;color:var(--muted)
+}
+.request-duration .request-metric:enabled:not([inert]):is(:hover,:focus-visible,[aria-expanded=true])::before{opacity:0}
 .request-metric-value{display:inline-block;vertical-align:top;pointer-events:none}
 .packet-token-value{display:block;width:fit-content;margin-inline:auto}
 /* Anchor the soft edge to the right of each value. Only the opaque part
@@ -812,23 +827,24 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .packet-tokens{position:relative}
 /* Square tiles keep each dot centered on the same pixel grid in both axes. */
-.request-metric:is([aria-busy],[inert])::before,.packet-tokens::before{
+.packet-tokens::before{
   content:"";display:none;position:absolute;top:calc(50% - 4px);width:24px;height:8px;pointer-events:none;
   mask:radial-gradient(circle,#000 2px,transparent 3px) center/8px 100% repeat-x;
   background-color:color-mix(in srgb,var(--muted) 46%,transparent)
 }
-.request-metric::before{right:0}
 .packet-tokens::before{left:calc(50% - 12px)}
-.request-metric[aria-busy]::before,.packet-tokens[aria-busy]::before{display:block}
+.packet-tokens[aria-busy]::before{display:block}
 @container style(--ui-motion:full){
-  .request-metric:is([aria-busy],[inert])::before,.packet-tokens::before{
+  .request-status{transition:color .12s ease}
+  .request-duration .request-metric[inert]::before{animation:duration-separator-in .17s .12s backwards}
+  .packet-tokens::before{
     /* One moving highlight spans adjacent dots without wrapping onto the first. */
     color:transparent;
     background-image:linear-gradient(90deg,transparent 32%,currentColor 50%,transparent 68%);
     background-size:200% 100%;background-repeat:no-repeat;
     animation:metric-shimmer 1.9s linear infinite
   }
-  .request-metric[inert]::before,.packet-tokens:not([aria-busy])::before{
+  .packet-tokens:not([aria-busy])::before{
     opacity:0;transition:opacity .16s ease-out,display .16s allow-discrete
   }
   .packet-tokens[aria-busy]>.packet-token-value{mask-position:100% 0;opacity:0}
@@ -839,6 +855,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   }
   .request-metric[inert]>.request-metric-value{animation:request-metric-unfold var(--unfold) backwards}
 }
+@keyframes duration-separator-in{from{opacity:0}to{opacity:1}}
 /* Cross one dot every 550 ms, at full intensity from the first center to
    the third. Reset invisibly during the final 250 ms of the 1900 ms loop. */
 @keyframes metric-shimmer{
