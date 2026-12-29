@@ -784,10 +784,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-metric[inert]>.request-metric-value{
   mask-image:linear-gradient(90deg,transparent 40%,#000 60%);mask-size:250% 100%;mask-position:100% 0%
 }
-.request-metric[data-kind=input]{--placeholder-width:46px;--shimmer-delay:.09s}
-.request-metric[data-kind=output]{--placeholder-width:28px;--shimmer-delay:.18s}
+.request-metric[data-kind=input]{--shimmer-delay:.09s}
+.request-metric[data-kind=output]{--shimmer-delay:.18s}
+/* Retire the placeholder after its fade so its fill cannot flash behind the total. */
 .request-metric:is([aria-busy],[inert])::before{
-  content:"";position:absolute;right:0;top:6px;width:var(--placeholder-width,36px);height:6px;border-radius:4px;
+  content:"";position:absolute;right:0;top:6px;width:36px;height:6px;border-radius:4px;
   background-color:color-mix(in srgb,var(--muted) 17%,transparent);pointer-events:none
 }
 .request-metric[inert]::before{opacity:0}
@@ -799,15 +800,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   .request-metric[inert]::before{transition:opacity .18s ease-out}
 }
 @keyframes metric-shimmer{0%{background-position:0% 0}72%,100%{background-position:100% 0}}
-.request-metric:enabled:not([inert])::before{
-  content:"";position:absolute;inset:-2px 0 -2px -4px;z-index:-1;border-radius:5px;box-shadow:6px 0 transparent
-}
 .request-metric:enabled:not([inert])::after{
   content:"";position:absolute;left:3px;top:50%;width:5px;height:5px;border-left:1.5px solid;border-bottom:1.5px solid;
   opacity:0;transform:translate(3px,-50%) rotate(45deg)
 }
 .request-overview-facts .request-metric:enabled:is(:hover,:focus-visible,[aria-expanded=true]){color:var(--accent)}
-.request-metric:enabled:is(:hover,:focus-visible,[aria-expanded=true])::before{background:var(--soft);box-shadow:6px 0 var(--soft)}
 .request-metric:enabled:is(:hover,:focus-visible,[aria-expanded=true])::after{opacity:1;transform:translate(0,-50%) rotate(45deg)}
 .request-metric:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .request-breakdown-hint{
@@ -837,7 +834,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 :is(.request-duration-bar,.token-subset)>span{flex-basis:0;min-width:3px;border-radius:1px}
 @container style(--ui-motion:full){
-  .request-metric,.request-metric:enabled:not([inert])::before{transition:color .13s,background-color .15s,box-shadow .15s}
+  .request-metric{transition:color .13s}
   .request-metric:enabled::after{transition:opacity .15s,transform .15s}
   .request-breakdown-hint{animation:metric-in .14s ease-out}
   :is(.request-duration-bar,.token-subset){animation:metric-reveal .23s cubic-bezier(.2,.7,.3,1)}

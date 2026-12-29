@@ -147,9 +147,9 @@ async function checkPacketProgress(page) {
     assert.deepEqual(await buttons.allTextContents(),['','','']);
     assert.ok(await buttons.evaluateAll(nodes=>{
       const bars=nodes.map(button=>getComputedStyle(button,'::before'));
-      return bars.every(bar=>bar.animationName==='metric-shimmer'&&parseFloat(bar.width)>parseFloat(bar.height))&&
+      return bars.every(bar=>bar.animationName==='metric-shimmer'&&bar.width==='36px'&&parseFloat(bar.width)>parseFloat(bar.height))&&
         new Set(bars.map(bar=>bar.animationDelay)).size===3;
-    }),'The three placeholders share a staggered shimmer');
+    }),'The three equal-width placeholders share a staggered shimmer');
     assert.equal(await details.locator('.request-breakdown-hint').count(),0);
   };
   const breakdown=details.locator('.request-breakdown-hint:visible');
@@ -286,6 +286,7 @@ async function checkPacketProgress(page) {
   assert.ok(await page.evaluate(()=>data.pendingMetrics.every(button=>button.isConnected&&!button.disabled)));
   await breakdown.waitFor({state:'visible',timeout:2000});
   assert.equal(await breakdown.getAttribute('id'),'request-breakdown-duration','A stationary pointer opens details once the totals have unfolded');
+  assert.equal(await duration.evaluate(b=>getComputedStyle(b,'::before').content),'none','Hovering must not restore the placeholder');
   await page.mouse.move(1,1);
   await breakdown.waitFor({state:'hidden'});
   const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
@@ -540,6 +541,8 @@ async function checkPacketFollowing(page) {
     await Promise.all(animations.map(a=>a.finished));
     await until(()=>metrics.every(b=>!b.inert),'Details must unlock after unfolding');
     const settled=performance.now();
+    if(metrics.some(b=>getComputedStyle(b,'::before').content!=='none'))
+      throw Error('The placeholder must disappear without a background flash when the totals unlock');
     selected(source.id,'The completed request must stay visible through the final totals');
     add();await live();
     selected(source.id,'Another arrival during the hold must not skip the completed result');
