@@ -389,6 +389,9 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
                     from .desktop_check import check_window
                     check_window(window, options, instance, ui)
                 return
+            from .memory_diagnostics import monitor
+            threading.Thread(target=monitor, args=(options.data_dir, window, panel, lifecycle.closed),
+                             name="desktop-memory", daemon=True).start()
             # A tray-only host starts on about:blank. It may never receive the
             # main page's loaded event, but still needs health and idle checks.
             watch_service(options.port, lifecycle, options.data_dir, idle=idle)

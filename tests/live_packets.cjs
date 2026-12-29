@@ -388,6 +388,11 @@ async function checkPacketMotion(page) {
     const slide=()=>packetScroll;
     const top=row=>row.getBoundingClientRect().top;
     const check=(condition,message)=>{if(!condition)throw Error(message);};
+    const metrics=inspectorMemoryMetrics();
+    check(metrics.view==='records'&&metrics.tab===state.tab&&metrics.packet_rows===body.childElementCount&&
+      metrics.detail_reads===state.detailRequest&&metrics.session_rows>0,'Memory samples must describe the visible list');
+    check(Object.entries(metrics).every(([key,v])=>['view','tab'].includes(key)||v===undefined||Number.isInteger(v)),
+      'Memory counters must exclude request and session content');
     const live=()=>loadPackets({background:true});
     data.add(32,'s24');await live();
     check(slide()&&list.scrollHeight===list.clientHeight&&body.getAnimations().length===1,

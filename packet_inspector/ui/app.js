@@ -7159,6 +7159,15 @@ async function poll(urgent=false) {
   } catch(e) {fail(e);} finally {finishPoll();}
 }
 const pollTimer=setInterval(poll,statusPollInterval);
+// Read on demand by the desktop monitor. No page text, request IDs or contents.
+globalThis.inspectorMemoryMetrics=()=>({
+  view:workspaceView,tab:workspaceView==="records"?state.tab:null,
+  packet_rows:$("packet-rows").childElementCount,session_rows:$("session-list").childElementCount,
+  list_reads:state.listRequest,detail_reads:state.detailRequest,token_cache:listTokenCache.size,
+  body_nodes:requestBodyView?.nodes?.size||0,input_labels:state.detail?.input_items?.length||0,
+  active_requests:state.status?.relay_active_requests??state.status?.active_requests,
+  timers:document.querySelectorAll("[data-running-request]").length
+});
 // Queried only after the desktop has stayed in the tray. An open dialog
 // may contain unsaved changes even when no request is currently pending.
 globalThis.inspectorCanRelease=()=>!document.querySelector("dialog[open]")
