@@ -25,7 +25,7 @@ html,body{margin:0;padding:0;overflow:hidden}
 .hover-hint{position:fixed;inset:auto;z-index:5;margin:0;padding:0;width:max-content;max-width:calc(100vw - 16px);border-radius:8px;border:1px solid var(--tray-line,#d8e0ed);background:var(--tray-surface,#fff);color:var(--tray-text);font:12px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;box-shadow:0 2px 5px #11274c0a,0 6px 18px #1932571c;overflow:visible;white-space:pre-wrap;overflow-wrap:anywhere}
 .hover-hint>div{max-height:calc(100dvh - 20px);padding:5px 9px;overflow:auto;scrollbar-width:thin}
 body{width:max(var(--tray-width),var(--tray-min-width,0px));background:var(--tray-surface,#fff)}
-.tray-panel{--row-inset:8px;padding:8px 5px;border:1px solid var(--tray-line,#e8ebef);border-radius:12px;background:var(--tray-surface,#fff);user-select:none}
+.tray-panel{--row-inset:8px;--panel-inset:5px;padding:8px var(--panel-inset);border:1px solid var(--tray-line,#e8ebef);border-radius:12px;background:var(--tray-surface,#fff);user-select:none}
 .tray-heading{display:flex;align-items:center;gap:8px;min-height:28px;padding:2px var(--row-inset);font-size:12px;font-weight:600;line-height:18px}
 .tray-heading:has(#tray-error:not([hidden])) #tray-status{display:none}
 .tray-heading:has(#tray-status progress):has(#tray-error[hidden]) .status-dot{display:none}
@@ -43,6 +43,7 @@ body{width:max(var(--tray-width),var(--tray-min-width,0px));background:var(--tra
 .status-dot[data-state=unavailable]{background:var(--tray-warning,#c68b32)}
 hr{height:1px;border:0;background:var(--tray-line,#edf0f3);margin:5px 6px}
 .tray-sessions{
+  container-type:inline-size;
   --accent:var(--tray-accent,#315fd7);--green:var(--tray-online,#247558);
   --danger:var(--tray-error,#bc3d37);--muted:var(--tray-muted);--ui-motion:full
 }
@@ -50,9 +51,13 @@ hr{height:1px;border:0;background:var(--tray-line,#edf0f3);margin:5px 6px}
 .tray-sessions h2{margin:0;padding:4px var(--row-inset) 2px;font-size:11px;font-weight:400;color:var(--tray-muted)}
 #tray-session-list{
   --row-height:26px;max-height:calc(5 * var(--row-height));overflow-x:hidden;overflow-y:auto;
-  margin:0;padding:0;list-style:none;overscroll-behavior:contain;scrollbar-gutter:stable
+  margin:0;margin-inline-end:calc(-1 * var(--panel-inset));padding:0;list-style:none;overscroll-behavior:contain;scrollbar-gutter:stable
 }
-.tray-session-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;height:var(--row-height);min-height:0;cursor:pointer}
+.tray-session-item{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;height:var(--row-height);min-height:0;cursor:pointer;
+  /* 100% is the row after the scrollbar gutter, 100cqi is the statistics width. */
+  padding-inline-end:calc(var(--row-inset) + 100% - 100cqi)
+}
 .tray-session-item:focus-visible{background:var(--tray-hover,#f2f4f7)}
 .tray-session-name{margin-inline-start:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
 .tray-sessions .session-meters{grid-column:2}

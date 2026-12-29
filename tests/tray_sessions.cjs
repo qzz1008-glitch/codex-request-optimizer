@@ -68,6 +68,13 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     const list=page.locator('#tray-session-list');
     const rowWidth=await list.evaluate(n=>n.clientWidth);
     const first=rows.first(),ring=first.locator('.session-token'),bar=first.locator('.session-size');
+    const checkMeterAlignment=async()=>{
+      const right=await page.locator('.record-totals').evaluate(n=>n.getBoundingClientRect().right);
+      assert.ok(await rows.evaluateAll((nodes,edge)=>nodes.every(node=>
+        Math.abs(node.querySelector('.session-meters').lastElementChild.getBoundingClientRect().right-edge)<1
+      ),right),'Session meters must end at the same edge as the tray statistics');
+    };
+    await checkMeterAlignment();
     assert.equal(await ring.locator('circle').count(),2);
     assert.equal(await ring.evaluate(n=>n.style.getPropertyValue('--session-fill')),'25');
     assert.equal(await bar.evaluate(n=>n.style.getPropertyValue('--session-fill')),'40');
@@ -127,6 +134,7 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     assert.ok(await list.evaluate(n=>n.clientHeight===5*n.firstChild.offsetHeight&&
       n.scrollHeight>n.clientHeight&&n.scrollWidth===n.clientWidth&&document.body.scrollWidth<=240));
     assert.equal(await list.evaluate(n=>n.clientWidth),rowWidth,'The scrollbar must not shift session meters');
+    await checkMeterAlignment();
     assert.deepEqual(await list.evaluate(n=>{
       const thumb=getComputedStyle(n,'::-webkit-scrollbar-thumb');
       return [getComputedStyle(n,'::-webkit-scrollbar').width,thumb.borderLeftWidth,thumb.backgroundClip,
