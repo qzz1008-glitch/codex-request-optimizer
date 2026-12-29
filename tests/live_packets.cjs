@@ -944,7 +944,6 @@ async function checkSessionMeters(page){
       session('missing','unknown',null,null),session('zero','main',0,0)];
     sessionSummaries[1].origin.address='192.168.125.233';
     state.sessions=sessionSummaries.map(r=>r.thread_id);
-    Object.assign(sessionSummaries[1].token_window,{estimated:true,source:'codex_estimate'});
     Object.assign(state.status,{packet_size_protection_enabled:false,budget_bytes:100000});
     await loadSessionContext();
     check(fill('regular','token')===50&&fill('other-model','token')===25,'Use each model window, not the compact threshold');
@@ -977,7 +976,7 @@ async function checkSessionMeters(page){
     for(const id of ['zero','missing']){
       check(getComputedStyle(meter(id,'token').querySelector('circle+circle')).opacity==='0','No residual dot on an empty ring');
     }
-    check(hint('other-model').includes('≈')&&!hint('regular').includes('\n'),'Show only token details on hover');
+    check(!hint('other-model').includes('≈')&&!hint('regular').includes('\n'),'Show only real token details on hover');
     state.status.packet_size_protection_enabled=true;renderSessions();
     checkAddress();
     list.style.maxHeight='100px';

@@ -1415,7 +1415,7 @@ function renderSessions() {
     }
     const tokens=data.token_window,size=sessionMeterSizes.get(id),limit=protection?budget:null;
     const version=JSON.stringify([uiI18n.language,trends,value===selected,!!data.active,label,data.updated_at,
-      sortInputTokens(tokens),!!tokens?.estimated,sessionTokenLimit(sessionContext,tokens?.model),limit,limit==null?null:size]);
+      sortInputTokens(tokens),sessionTokenLimit(sessionContext,tokens?.model),limit,limit==null?null:size]);
     const current=existing.get(value);
     if(current&&rowVersions.get(current)===version){rows.push(current);continue;}
     const row=el("div",idOnly?"session-row session-row-id-only":"session-row");row.dataset.session=value;
@@ -1564,7 +1564,7 @@ uiI18n.hoverHints((node,hint)=>{
   const value=node.closest(".packet-compressed")?compressedBytes(state.detail):originalBytes(state.detail);
   return hint===bytes(value)?"":hint;
 },sessionMeterHint);
-function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.request_token_estimate?.state,packet.request_token_estimate?.input_tokens,packet.upstream_usage?.input_tokens].join(":"); }
+function tokenVersion(packet) { return [packet.state,packet.status,packet.duration_ms,packet.method,packet.path,packet.is_compaction,packet.request_kind,packet.overflow_compaction_calls,packet.overflow_cache_hit,packet.usage_override_applied,packet.upstream_usage?.input_tokens].join(":"); }
 function cancelTokenRead() {
   clearTimeout(tokenTimer);tokenTimer=null;
   tokenController?.abort();tokenController=null;
@@ -1733,18 +1733,13 @@ function overflowSizeRows(p) {
   return rows;
 }
 function requestTokenUsage(p,data=null) {
-  if(overflowApplied(p)) {
-    const estimate=p.request_token_estimate??(data?.source==="codex_estimate"?data:null);
-    if(!estimate)return data&&data.state!=="available"?data:null;
-    return estimate.source==="codex_estimate"&&estimate.estimated===true&&estimate.state==="available"&&Number.isSafeInteger(estimate.input_tokens)&&estimate.input_tokens>=0?
-      estimate:{state:"unavailable",source:"codex_estimate",estimated:true};
-  }
   const real=p.upstream_usage?.input_tokens;
   if(Number.isSafeInteger(real)&&real>=0)return {state:"available",input_tokens:real};
-  return p.usage_override_applied?{state:"unavailable"}:data;
+  // Codex may have received a synthetic protection signal instead of the actual count.
+  return p.usage_override_applied||overflowApplied(p)||p.is_compaction?{state:"unavailable"}:data;
 }
 function listTokens(p) {
-  if(!hasModelTokenUsage(p))return {state:"unavailable"};
+  if(!p.is_compaction&&!hasModelTokenUsage(p))return {state:"unavailable"};
   const direct=requestTokenUsage(p);if(direct)return direct;
   const sorted=tokenSortCache?.entries.get(p.id);
   if(sorted && sorted.version===tokenVersion(p) && (sorted.expires>Date.now() || p.state==="complete" && sortInputTokens(sorted.data)!==null))return requestTokenUsage(p,sorted.data);
@@ -1752,14 +1747,14 @@ function listTokens(p) {
   if(cached)return requestTokenUsage(p,cached);
   const entry=listTokenCache.get(p.id);
   if(entry && entry.version===tokenVersion(p) && entry.expires>Date.now())return requestTokenUsage(p,entry.data);
-  if(p.method!=="POST" || p.is_compaction || p.status!==200 || !["streaming","complete"].includes(p.state))return {state:p.state==="captured"?"pending":"unavailable"};
+  if(p.method!=="POST" || p.status!==200 || !["streaming","complete"].includes(p.state))return {state:p.state==="captured"?"pending":"unavailable"};
   return null;
 }
 function renderListTokens(p,cell=listTokenCells.get(p.id)) {
   if(!cell)return;
   const data=listTokens(p), value=sortInputTokens(data), available=value!==null;
-  setText(cell,available?(data.estimated?"≈ ":"")+nf.format(value):"—");
-  const hint=available?(data.estimated?t("超限摘要前估算值"):""):!data || ["loading","pending"].includes(data.state)?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
+  setText(cell,available?nf.format(value):"—");
+  const hint=available?"":!data || ["loading","pending"].includes(data.state)?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
   if(cell.dataset.hint!==hint)cell.dataset.hint=hint;
 }
 function tokenDataLifetime(data) {
@@ -1910,7 +1905,7 @@ async function tokenSortedPackets(query,revision,signal,backward=false) {
     for(const p of records) {
       const version=tokenVersion(p),data=listTokens(p);
       const reusable=[previous?.entries.get(p.id),listTokenCache.get(p.id),tokenCache.get(p.id)].find(entry=>entry?.version===version && entry.data===data);
-      const native=hasModelTokenUsage(p) && p.status===200 && ["streaming","complete"].includes(p.state) && (!p.usage_override_applied||overflowApplied(p)) && requestTokenUsage(p)===null;
+      const native=hasModelTokenUsage(p) && p.status===200 && ["streaming","complete"].includes(p.state) && requestTokenUsage(p)===null;
       entries.set(p.id,{version,data,expires:!native?Infinity:reusable?.expires??(data?Date.now()+tokenDataLifetime(data):0)});
     }
     tokenSortCache?.controller?.abort();
@@ -1944,7 +1939,7 @@ function renderList() {
     const flags=packetProtection(p),type=requestKind(p),status=packetStatus(p),selected=state.selected===p.id;
     const original=originalBytes(p),upload=compressedBytes(p),stage=requestStageLabel(p),details=overflowSizeRows(p);
     const version=JSON.stringify([uiI18n.language,selected,p.created,p.thread_id,type,status,original,upload,stage,details,
-      flags,autoRetryCount(p),p.native_retry_advised,tokenVersion(p),p.request_token_estimate?.source,p.request_token_estimate?.estimated]);
+      flags,autoRetryCount(p),p.native_retry_advised,tokenVersion(p)]);
     if(current&&rowVersions.get(current)===version){rows.push(current);continue;}
     const row=el("tr",["request-"+status,selected?"selected":""].filter(Boolean).join(" ")), date=new Date(p.created*1000);
     rowVersions.set(current||row,version);
@@ -3778,15 +3773,9 @@ function requestMetricRow(facts,label,kind,m,total,parts,format) {
   return row;
 }
 function renderRequestTokens(facts,m) {
-  // Cache hits describe the actual upstream input, never the pre-compaction
-  // estimate or the value reported to trigger predictive protection.
-  const usage=m.upstream_usage,compacted=overflowApplied(m);
+  const usage=m.upstream_usage;
   const imageRequest=m.request_kind==="image_generation"||m.request_kind==="image_edit";
-  if(!usage&&!compacted&&!m.is_compaction&&!imageRequest&&!hasModelTokenUsage(m))return;
-  if(compacted) {
-    const estimate=requestTokenUsage(m);
-    fact(facts,t("输入 Token（估算）"),sortInputTokens(estimate)!==null?"≈ "+nf.format(estimate.input_tokens):"—").dataset.hint=t("超限摘要前估算值");
-  }
+  if(!usage&&!overflowApplied(m)&&!m.is_compaction&&!imageRequest&&!hasModelTokenUsage(m))return;
   const valid=value=>Number.isSafeInteger(value)&&value>=0;
   function addRow(kind,label,total,partLabel,part,otherLabel) {
     // A total can be known without its breakdown. Do not infer a 0% share.
@@ -6730,7 +6719,7 @@ class TokenTrendView {
   hydrate() {
     if(!this.active||document.hidden||this.hydrating)return;
     const now=Date.now(),jobs=[...this.packets.values()].filter(packet=>{
-      if(!packet.thread_id||!this.services.isGeneration(packet)||packet.usage_override_applied&&!overflowApplied(packet)||packet.status!==200||!["streaming","complete"].includes(packet.state)||this.input(packet)!==null)return false;
+      if(!packet.thread_id||!this.services.isGeneration(packet)||requestTokenUsage(packet)!==null||packet.status!==200||!["streaming","complete"].includes(packet.state)||this.input(packet)!==null)return false;
       const cached=this.native.get(packet.id);return !cached||cached.version!==tokenVersion(packet)||cached.expires<=now;
     }).sort((a,b)=>b.created-a.created).slice(0,8);
     if(!jobs.length)return;
@@ -6766,7 +6755,7 @@ class TokenTrendView {
       const id=session.thread_id;
       if(!groups.has(id))groups.set(id,{id,title:session.title,session,points:[]});
       const group=groups.get(id);
-      group.points.push({packet,input:packet.is_compaction?null:this.input(packet),size:TokenTrendView.size(packet),events:TokenTrendView.events(packet)});
+      group.points.push({packet,input:this.input(packet),size:TokenTrendView.size(packet),events:TokenTrendView.events(packet)});
     }
     const order=(a,b)=>a.packet.created-b.packet.created||a.packet.id.localeCompare(b.packet.id);
     for(const group of groups.values()) {
@@ -7211,9 +7200,8 @@ class TokenTrendView {
       else if(point)chart.focusLayer.append(this.svgNode("circle",{cx:point.x,cy:point.y,r:3.6,fill:point.series.color,class:"trend-sample trend-hover-node"}));
       chart.tooltip.hidden=false;
       const isSize=chart.key==="size";
-      const estimated=!isSize&&requestTokenUsage(anchor.packet,this.tokenData(anchor.packet))?.estimated===true;
-      const label=isSize?"转发请求":estimated?"输入 Token（估算）":"输入 Token";
-      const value=!point?"—":isSize?TokenTrendView.sizeLabel(point.value):(estimated?"≈ ":"")+nf.format(point.value);
+      const label=isSize?"转发请求":"输入 Token";
+      const value=!point?"—":isSize?TokenTrendView.sizeLabel(point.value):nf.format(point.value);
       chart.tooltip.replaceChildren(el("span","",t(label)),el("strong","",value));
       const rect=chart.svg.getBoundingClientRect(),panelTop=rect.top-originY;
       const px=rect.left-originX+chart.bounds.x(anchor.packet.created)*rect.width/chart.bounds.width;

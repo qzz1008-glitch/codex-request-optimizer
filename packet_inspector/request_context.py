@@ -1,7 +1,6 @@
 """Read request purpose and local image paths without opening any attachments."""
 import json
 import re
-from .token_estimate import overflow_applied
 from urllib.parse import unquote, urlsplit
 from .token_window import is_token_request
 
@@ -149,7 +148,13 @@ def temporary_kind_from_metadata(meta):
 def packet_metadata(meta):
     """Expose a canonical purpose without rewriting stored or native history."""
     kind = temporary_kind_from_metadata(meta)
-    return {**meta, "request_purpose": kind} if kind else meta
+    if kind or "request_token_estimate" in meta:
+        # Older captures include a pre-compaction estimate. Ignore it without rewriting history.
+        meta = meta.copy()
+        meta.pop("request_token_estimate", None)
+        if kind:
+            meta["request_purpose"] = kind
+    return meta
 
 
 def is_conversation_generation(meta):
@@ -198,10 +203,6 @@ def trend_packet_metadata(meta):
     usage = meta.get("upstream_usage")
     if isinstance(usage, dict) and "input_tokens" in usage:
         result["upstream_usage"] = {"input_tokens": usage["input_tokens"]}
-    estimate = meta.get("request_token_estimate")
-    if overflow_applied(meta) and isinstance(estimate, dict):
-        result["request_token_estimate"] = {key: estimate[key] for key in
-            ("state", "source", "estimated", "input_tokens") if key in estimate}
     return result
 
 

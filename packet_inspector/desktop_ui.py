@@ -423,7 +423,7 @@ class UIHandler(BaseHTTPRequestHandler):
             if status != 200:
                 self._json(status, {"state": "unavailable"})
                 return
-            if not is_token_request(packet):
+            if not is_token_request(packet, include_compaction=True):
                 self._json(200, {"state": "unavailable"})
                 return
             if packet_usage(packet) is not None:

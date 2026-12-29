@@ -14,7 +14,6 @@ import time
 from urllib.parse import urlsplit
 from .response_usage import packet_usage
 from .native_state import read_state, state_databases
-from .token_estimate import estimate_usage, overflow_applied, unavailable
 
 READ_BUDGET = 8 * 1024 * 1024
 LINE_LIMIT = 2 * 1024 * 1024
@@ -37,6 +36,23 @@ def is_token_request(packet, *, include_compaction=False):
     except ValueError:
         return False
     return endpoint.endswith("/responses") or include_compaction and endpoint.endswith("/responses/compact")
+
+
+def captured_token_window(packet):
+    """Use final upstream counters. Only unmodified turns can use native history."""
+    if not is_token_request(packet, include_compaction=True):
+        return {"state": "unavailable"}
+    usage = packet_usage(packet)
+    if usage is not None:
+        return {"state": "available", "source": "upstream_response",
+                "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
+                "used_tokens": usage["total_tokens"], "recorded_at": packet.get("created"),
+                "usage_override_applied": bool(packet.get("usage_override_applied"))}
+    calls = packet.get("overflow_compaction_calls")
+    if (not is_token_request(packet) or packet.get("usage_override_applied")
+            or packet.get("overflow_cache_hit") is True or (type(calls) is int and calls > 0)):
+        return {"state": "unavailable"}
+    return None
 
 
 def _number(value):
@@ -250,20 +266,9 @@ class TokenWindows:
 
     def lookup_ready(self, packet, next_created=None):
         """Read consecutive bounded chunks without waiting for the browser's next poll."""
-        if not is_token_request(packet):
-            return {"state": "unavailable"}
-        if overflow_applied(packet):
-            estimate = estimate_usage(packet) or unavailable("request_estimate_unavailable")
-            return {**estimate, "recorded_at": packet.get("created"), "upstream_usage": packet_usage(packet)}
-        usage = packet_usage(packet)
-        if usage is not None:
-            return {"state": "available", "source": "upstream_response",
-                    "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
-                    "used_tokens": usage["total_tokens"], "recorded_at": packet.get("created"),
-                    "usage_override_applied": bool(packet.get("usage_override_applied")),
-                    "reported_input_tokens": (packet.get("reported_usage") or {}).get("input_tokens")}
-        if packet.get("usage_override_applied"):
-            return {"state": "unavailable"}
+        window = captured_token_window(packet)
+        if window is not None:
+            return window
         deadline = time.monotonic() + .12
         for _ in range(8):
             result = self.lookup(packet, next_created)

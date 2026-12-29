@@ -20,7 +20,6 @@ from .size_thresholds import thresholds_for
 from .locking import file_lock
 from .request_context import is_native_context_item, request_session_context
 from .response_events import decode_sse, EVENT_BOUNDARY
-from .token_estimate import item_bytes
 
 
 # Codex compact_remote_v2::RETAINED_MESSAGE_TOKEN_BUDGET. A relay must also
@@ -165,6 +164,24 @@ def _text_tokens(text):
     return (len(text.encode("utf8")) + 3) // 4
 
 
+def _agent_part_bytes(part):
+    """Content weights for the V2 retained-message budget, independent of response usage."""
+    if not isinstance(part, dict):
+        return None
+    kind = part.get("type")
+    if kind in {"input_text", "output_text", "text"}:
+        text = part.get("text")
+        return len(text.encode("utf8")) if isinstance(text, str) else 0
+    if kind == "encrypted_content":
+        blob = part.get("encrypted_content")
+        return (len(blob.encode("utf8")) * 9 + 15) // 16 if isinstance(blob, str) else 0
+    if kind == "input_image":
+        if part.get("detail") == "original":
+            return 40_000 if part.get("file_id") else None
+        return 7373
+    return None
+
+
 def _retained_agent_tokens(item):
     """V2 keeps direct agent messages but omits descendant progress and final reports."""
     author, recipient = item.get("author"), item.get("recipient")
@@ -179,10 +196,13 @@ def _retained_agent_tokens(item):
         if author.startswith(recipient + "/") and text.startswith(("Message Type: MESSAGE\n",
                                                                   "Message Type: CHANNEL_POST\n")):
             return 0
-    try:
-        tokens = max(1, (item_bytes(item) + 3) // 4)
-    except ValueError:
-        return 0
+    size = len(author.encode("utf8")) + len(recipient.encode("utf8"))
+    for part in content:
+        weight = _agent_part_bytes(part)
+        if weight is None:
+            return 0
+        size += weight
+    tokens = max(1, (size + 3) // 4)
     return tokens if tokens <= MAX_RETAINED_AGENT_MESSAGE_TOKENS else 0
 
 

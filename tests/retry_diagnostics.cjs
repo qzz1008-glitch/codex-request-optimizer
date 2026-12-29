@@ -261,11 +261,10 @@ assert.equal(protectionFacts()['大小预测'],'—');
 context.renderHeaders({...interrupted,state:'complete',usage_override_applied:true,
   request_token_estimate:{source:'codex_estimate',estimated:true,state:'available',input_tokens:230000},
   upstream_usage:{input_tokens:19643,input_tokens_details:{cached_tokens:15000}},reported_usage:{input_tokens:500000},relay_wire_bytes:95000,outbound_wire_bytes:91000});
-assert.equal(basicFacts()['输入 Token（估算）'],'≈ 230,000');
+assert.deepEqual(Object.keys(basicFacts()).filter(label=>label.startsWith('输入 Token')),['输入 Token']);
 assert.equal(metric('input').textContent,'19,643');
 assert.match(metricDescription('input'),/缓存命中 · 15,000 · 76.4%/);
 assert.equal(forwardedFacts()['上游实际输入 Token'],undefined);
-assert.equal(descendants(rendered.children[0]).find(row=>row.children[0]?.text==='输入 Token（估算）').dataset.hint,'超限摘要前估算值');
 assert.equal(protectionFacts()['大小预测'],'✓');
 assert.deepEqual(fields(details('predictive')),{'上下文占用':'19,643 Token'});
 assert.deepEqual(roundFacts(),[['第1轮','complete','1.00 MB → 95.0 KB']]);

@@ -18,11 +18,6 @@ def usage(inputs):
     return {"input_tokens": inputs, "output_tokens": 10, "total_tokens": inputs + 10}
 
 
-def estimate(inputs, **fields):
-    return {"state": "available", "source": "codex_estimate", "estimated": True,
-            "input_tokens": inputs, **fields}
-
-
 class TrayStatisticsTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -82,49 +77,28 @@ class TrayStatisticsTests(unittest.TestCase):
         self.assertEqual(result["compaction_samples"], 5)
         self.assertEqual(result["average_compact_input_tokens"], 400000)
 
-    def test_rewritten_compactions_use_original_estimates_with_equal_session_weight(self):
-        self.record(compact=True, thread_id="replaced", overflow_cache_hit=True,
-                    upstream_usage=usage(67062), request_token_estimate=estimate(277176),
-                    reported_usage=usage(500000))
+    def test_overflow_uses_final_input_only_and_keeps_equal_session_weight(self):
+        first = self.record(compact=True, thread_id="replaced", overflow_cache_hit=True,
+                            upstream_usage=usage(67062), reported_usage=usage(500000))
         self.record(compact=True, thread_id="replaced", overflow_compaction_calls=1,
-                    request_token_estimate=estimate(300000))
+                    upstream_usage=usage(69000))
         self.record(compact=True, thread_id="unchanged", usage_override_applied=True,
-                    upstream_usage=usage(250000), request_token_estimate=estimate(900000))
-        self.record(compact=True, status=500, overflow_cache_hit=True,
-                    upstream_usage=usage(67062), request_token_estimate=estimate(900000))
-        self.record(overflow_cache_hit=True, upstream_usage=usage(67062),
-                    request_token_estimate=estimate(900000))
-        self.record(compact=True, method="GET", overflow_cache_hit=True,
-                    upstream_usage=usage(67062), request_token_estimate=estimate(900000))
-
+                    upstream_usage=usage(250000))
+        missing = self.record(compact=True, overflow_compaction_calls=1, reported_usage=usage(500000))
+        with self.store.connect() as db:
+            db.execute("""UPDATE packets SET meta=json_set(meta,'$.request_token_estimate',
+                json('{"state":"available","source":"codex_estimate","estimated":true,"input_tokens":277176}'))
+                WHERE id IN (?,?)""", (first, missing))
         with patch.object(self.store, "get", side_effect=AssertionError("loaded request body")), \
                 patch("packet_inspector.storage.json.loads", side_effect=AssertionError("decoded metadata")):
             result = self.store.tray_statistics()
         self.assertEqual(result["compaction_samples"], 3)
-        self.assertEqual(result["average_compact_input_tokens"], 269294)
+        self.assertEqual(result["average_compact_input_tokens"], ((67062 + 69000) / 2 + 250000) / 2)
 
-    def test_rewritten_compactions_without_valid_original_estimates_are_not_samples(self):
-        invalid = [None, {}, estimate(277176, state="unavailable"),
-                   estimate(277176, source="upstream_response"),
-                   estimate(277176, estimated=False), estimate(277176, estimated="true"),
-                   estimate(True), estimate(-1), estimate(1.5), estimate("277176")]
-        for value in invalid:
-            with self.subTest(value=value):
-                self.record(compact=True, overflow_cache_hit=True, upstream_usage=usage(67062),
-                            request_token_estimate=value)
-                result = self.store.tray_statistics()
-                self.assertEqual(result["compaction_samples"], 0)
-                self.assertIsNone(result["average_compact_input_tokens"])
-        self.record(compact=True, request_token_estimate=estimate(277176))
+    def test_overflow_waits_for_real_usage_and_refreshes_after_it_arrives(self):
+        packet = self.record(compact=True, overflow_cache_hit=True, reported_usage=usage(500000))
         self.assertIsNone(self.store.tray_statistics()["average_compact_input_tokens"])
-
-    def test_revision_cache_tracks_original_estimate_and_replacement_changes(self):
-        packet = self.record(compact=True, overflow_cache_hit=True, upstream_usage=usage(67062),
-                             request_token_estimate=estimate(277176))
-        self.assertEqual(self.store.tray_statistics()["average_compact_input_tokens"], 277176)
-        self.store.update(packet, request_token_estimate=estimate(300000))
-        self.assertEqual(self.store.tray_statistics()["average_compact_input_tokens"], 300000)
-        self.store.update(packet, overflow_cache_hit=False)
+        self.store.update(packet, upstream_usage=usage(67062))
         self.assertEqual(self.store.tray_statistics()["average_compact_input_tokens"], 67062)
 
     def test_revision_cache_tracks_usage_updates_and_retention_without_writing_data(self):

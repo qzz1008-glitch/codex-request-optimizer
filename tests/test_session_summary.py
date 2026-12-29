@@ -119,8 +119,7 @@ class SessionSummaryTests(unittest.TestCase):
             self.assertEqual(row["latest_packet"]["wire_bytes"], 1030000)
             self.assertEqual(row["meter_wire_bytes"], 1030000)
             self.assertEqual((row["token_window"]["model"], row["token_window"]["input_tokens"]), ("first", 700))
-            newest["request_token_estimate"] = {"state": "available", "source": "codex_estimate",
-                                                "estimated": True, "input_tokens": 720}
+            newest["upstream_usage"] = {"input_tokens": 720, "output_tokens": 2, "total_tokens": 722}
             db.execute("UPDATE packet_summaries SET meta=? WHERE id='b'", (json.dumps(newest),))
             db.commit()
         window = self.reader.read(self.capture)["sessions"][0]["token_window"]
@@ -306,7 +305,7 @@ class SessionSummaryTests(unittest.TestCase):
                     self.assertEqual(rows[THREAD]["meter_wire_bytes"], expected)
                     self.assertIsNone(rows["tool-only"]["meter_wire_bytes"])
 
-    def test_overflow_uses_original_estimate_even_when_prediction_also_applies(self):
+    def test_overflow_uses_real_usage_even_with_legacy_estimate_and_prediction(self):
         estimate = {"state": "available", "source": "codex_estimate", "estimated": True, "input_tokens": 260000}
         meta = {"path": "/v1/responses", "status": 200, "state": "complete", "usage_override_applied": True,
                 "upstream_usage": {"input_tokens": 30000, "output_tokens": 2, "total_tokens": 30002},
@@ -322,8 +321,9 @@ class SessionSummaryTests(unittest.TestCase):
                                    (json.dumps({**meta, **protection, "request_token_estimate": request_estimate}),))
                         db.commit()
                         row = self.reader.read(self.capture)["sessions"][0]
-                        expected = {**estimate, "recorded_at": 105} if request_estimate is estimate else {"state": "unavailable"}
-                        self.assertEqual(row["token_window"], expected)
+                        window = row["token_window"]
+                        self.assertEqual((window["input_tokens"], window["source"]), (30000, "upstream_response"))
+                        self.assertNotIn("estimated", window)
 
     def test_compact_boundaries_do_not_inherit_predictions_and_real_500k_is_preserved(self):
         with self.rollout.open("a", encoding="utf8") as stream:
@@ -382,8 +382,8 @@ class SessionSummaryTests(unittest.TestCase):
 
     def test_sidebar_uses_last_captured_tokens_until_new_usage_is_available(self):
         generation = {"path": "/v1/responses", "status": 200, "state": "complete"}
-        prior = {**generation, "overflow_cache_hit": True, "request_token_estimate": {
-            "state": "available", "source": "codex_estimate", "estimated": True, "input_tokens": 260000}}
+        prior = {**generation, "overflow_cache_hit": True,
+                 "upstream_usage": {"input_tokens": 16000, "output_tokens": 2, "total_tokens": 16002}}
         prediction = {**generation, "usage_override_applied": True,
                       "reported_usage": {"input_tokens": 500000, "output_tokens": 2, "total_tokens": 500002}}
         with closing(sqlite3.connect(self.capture / "packets.sqlite")) as db:
@@ -398,7 +398,7 @@ class SessionSummaryTests(unittest.TestCase):
             summary = self.reader.read(self.capture)
             row = next(row for row in summary["sessions"] if row["thread_id"] == THREAD)
             self.assertEqual(row["latest_packet"]["id"], "next")
-            self.assertEqual(row["token_window"], {**prior["request_token_estimate"], "recorded_at": 105})
+            self.assertEqual((row["token_window"]["input_tokens"], row["token_window"]["recorded_at"]), (16000, 105))
 
             generation["upstream_usage"] = {"input_tokens": 175000, "output_tokens": 3, "total_tokens": 175003}
             db.execute("UPDATE packet_summaries SET meta=? WHERE id='next'", (json.dumps(generation),))

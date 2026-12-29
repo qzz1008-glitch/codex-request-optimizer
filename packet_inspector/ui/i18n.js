@@ -533,8 +533,6 @@ const uiI18n = (() => {
     "操作已完成":"Completed",
     "关闭提示":"Dismiss notification",
     "无法检查或修复本机代理例外，未完成接入。请查看网络诊断日志。":"Could not check or repair proxy exclusions for local addresses. Connection was not completed. See the network diagnostics log.",
-    "超限摘要前估算值":"Estimate before overflow summarization",
-    "输入 Token（估算）":"Input tokens (estimated)",
     "上游实际输入 Token":"Actual upstream input tokens",
     "已接入":"Connected",
     "未接入":"Disconnected",

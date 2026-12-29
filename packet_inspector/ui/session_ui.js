@@ -116,7 +116,7 @@ function sessionLimits(data) {
   return {configured:data.context_tokens,model:data.model,fallback:data.default_context_tokens,defaults};
 }
 function sortInputTokens(data) {
-  return data?.state==="available" && (!data.estimated||data.source==="codex_estimate") && Number.isSafeInteger(data.input_tokens) && data.input_tokens>=0?data.input_tokens:null;
+  return data?.state==="available" && !data.estimated && Number.isSafeInteger(data.input_tokens) && data.input_tokens>=0?data.input_tokens:null;
 }
 function sessionTokenLimit(sessionContext,model) {
   if(!sessionContext)return null;
@@ -136,7 +136,7 @@ function sessionTokenRing() {
   return ring;
 }
 const sessionNumber=new Intl.NumberFormat("zh-CN");
-function sessionUsageBar(kind,value,limit,estimated=false) {
+function sessionUsageBar(kind,value,limit) {
   const tokens=kind==="token",bar=document.createElement("span");
   bar.className="session-meter session-"+kind;
   if(tokens)bar.append(sessionTokenRing());
@@ -148,7 +148,7 @@ function sessionUsageBar(kind,value,limit,estimated=false) {
   const known=Number.isSafeInteger(value)&&value>=0,hasLimit=Number.isSafeInteger(limit)&&limit>0;
   // Round like compact() before grouping the digits, including at half steps.
   const format=n=>sessionNumber.format(tokens?n:(n/1000).toFixed(1));
-  const current=known?(tokens&&estimated?"≈":"")+format(value):"—";
+  const current=known?format(value):"—";
   const maximum=hasLimit?format(limit):"—";
   if(known&&hasLimit) {
     bar.style.setProperty("--session-fill",Math.min(100,value/limit*100));
@@ -239,7 +239,7 @@ function sessionMeterSuffix(value,unit) {
 function sessionMeters(group,limits,size,budget) {
   const tokens=group.token_window,meters=document.createElement("span");
   meters.className="session-meters";
-  meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(limits,tokens?.model),tokens?.estimated));
+  meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(limits,tokens?.model)));
   if(budget!=null)meters.append(sessionUsageBar("size",size,budget));
   meters.dataset.hint=Array.from(meters.children,({dataset:{label,current,maximum,unit}})=>
     label+" "+[current,maximum].map(value=>value+sessionMeterSuffix(value,unit)).join(" / ")).join("\n");

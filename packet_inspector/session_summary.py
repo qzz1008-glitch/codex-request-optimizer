@@ -15,10 +15,8 @@ from .analyzer import compressed_packet_size
 from .request_context import (AUTOMATED_REQUEST_KINDS, INDEX_TASK_PREFIX, input_title_from_labels,
                               is_conversation_generation, last_user_text, request_session_context,
                               session_id, temporary_kind_from_metadata, temporary_request_kind)
-from .response_usage import packet_usage
 from .native_state import read_state, state_databases, thread_origins
-from .token_estimate import estimate_usage, overflow_applied
-from .token_window import is_token_request
+from .token_window import captured_token_window, is_token_request
 from .usage_trigger import REPORTED_INPUT_TOKENS
 
 MAX_SESSIONS = 300
@@ -231,24 +229,14 @@ def _meter_wire_bytes(db, model_packet):
 
 
 def _captured_token_window(packet):
-    if overflow_applied(packet):
-        estimate = estimate_usage(packet)
-        return {**estimate, "recorded_at": packet["created"]} if estimate else {"state": "unavailable"}
-    usage = packet_usage(packet)
-    if usage is not None:
-        return {"state": "available", "source": "upstream_response",
-                "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
-                "used_tokens": usage["total_tokens"], "recorded_at": packet["created"],
-                "usage_override_applied": bool(packet.get("usage_override_applied"))}
-    if (not is_token_request(packet) or packet.get("usage_override_applied")
-            or packet.get("usage_override_request_bytes") is not None):
+    window = captured_token_window(packet)
+    if window is None and packet.get("usage_override_request_bytes") is not None:
         return {"state": "unavailable"}
-    return None
+    return window
 
 
 def _has_input_tokens(window):
-    return (window is not None and window["state"] == "available"
-            and (not window.get("estimated") or window.get("source") == "codex_estimate"))
+    return window is not None and window["state"] == "available" and not window.get("estimated")
 
 
 def _with_token_model(packet, window):

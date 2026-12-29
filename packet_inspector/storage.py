@@ -19,8 +19,7 @@ from .request_context import (AUTOMATED_REQUEST_KINDS, comparison_group, input_t
                               is_conversation_generation,
                               packet_metadata, request_input_title, request_session_context,
                               temporary_request_kind, trend_packet_metadata)
-from .response_usage import compact_packet_usage, packet_usage
-from .token_estimate import SOURCE, request_basis, calibrate, overflow_applied, unavailable
+from .response_usage import compact_packet_usage
 from .token_window import is_token_request
 from .request_types import image_request_kind
 
@@ -225,14 +224,6 @@ class Store:
                 title = request_input_title(body)
                 if title:
                     meta["title"] = title
-            if meta.get("source") == "live" and is_token_request(meta, include_compaction=True):
-                # Store only the basis needed to anchor a future overflow. Normal
-                # requests use real upstream usage and never need a history lookup.
-                try:
-                    meta["request_token_estimate"] = (self._input_estimate(meta, body)
-                                                      if overflow_applied(meta) else request_basis(body))
-                except (ValueError, TypeError, KeyError):
-                    meta["request_token_estimate"] = unavailable("estimation_failed")
         snapshot = packet_chunks.prepare(meta, content)
         with self.lock, self.connect(writer=True) as c:
             c.execute("INSERT INTO packets VALUES(?,?,?,?,?,?,?)",
@@ -322,21 +313,8 @@ class Store:
                     c.rollback()  # A conversion must never evict a neighbouring record.
         return 1
 
-    def update(self, packet_id, *, estimate_body=None, **fields):
+    def update(self, packet_id, **fields):
         """Report whether the record survived retention before saving related data."""
-        if overflow_applied(fields) and "request_token_estimate" not in fields:
-            # Calibrate only on the first replacement. Do the history read and
-            # prefix hashing outside the write lock. The relay still has the
-            # redacted input while the response is in progress.
-            try:
-                current, retained = self.get(packet_id, content=estimate_body is None)
-                if estimate_body is None and retained:
-                    estimate_body = retained.get("body")
-                if not overflow_applied(current) and isinstance(estimate_body, dict):
-                    fields["request_token_estimate"] = self._input_estimate(current, estimate_body)
-            except (KeyError, ValueError, TypeError, OSError, sqlite3.Error, zlib.error):
-                # A missing or unreadable copy must not prevent the relay status update.
-                pass
         with self.lock, self.connect(writer=True) as c:
             # Both the relay and the existing exit can update this record.
             # Lock before reading so neither writer overwrites the other's fields.
@@ -373,69 +351,7 @@ class Store:
             if not include_input_items:
                 meta.pop("input_items", None)
             body = packet_chunks.restore(c, packet_id, row["content"]) if content else None
-        if overflow_applied(meta) and "request_token_estimate" not in meta:
-            try:
-                if not content:
-                    with self.connect() as c:
-                        c.execute("BEGIN")
-                        saved = c.execute("SELECT content FROM packets WHERE id=?", (packet_id,)).fetchone()
-                        retained = packet_chunks.restore(c, packet_id, saved[0]) if saved else None
-                else:
-                    retained = body
-                estimate = (self._input_estimate(meta, retained["body"])
-                            if isinstance(retained, dict) and isinstance(retained.get("body"), dict)
-                            else unavailable("request_details_unavailable"))
-            except (ValueError, TypeError, OSError, sqlite3.Error, zlib.error):
-                estimate = unavailable("request_details_unavailable")
-            meta["request_token_estimate"] = estimate
-            self.update(packet_id, request_token_estimate=estimate)
         return meta, body
-
-    def _input_estimate(self, meta, body):
-        """Keep the native coarse basis, calibrated only against an exact prefix.
-
-        Authentic usage from an unreplaced request is the anchor. Both detail
-        and summary records retain the small basis; old browsing copies are
-        consulted only when a historical record has no basis yet.
-        """
-        try:
-            basis = meta.get("request_token_estimate") or request_basis(body)
-            if basis["state"] != "available" or not meta.get("thread_id"):
-                return basis
-            with self.connect() as c:
-                c.execute("BEGIN")
-                rows = c.execute("""SELECT id,meta FROM packet_summaries
-                    WHERE thread=? AND created<? AND method='POST' AND kind='generation'
-                    AND status=200 AND state='complete'
-                    AND json_extract(meta,'$.source')='live' AND json_extract(meta,'$.model')=?
-                    AND coalesce(json_extract(meta,'$.overflow_compaction_calls'),0)=0
-                    AND coalesce(json_extract(meta,'$.overflow_cache_hit'),0)=0
-                    ORDER BY created DESC,id DESC LIMIT 16""",
-                    (meta["thread_id"], meta["created"], meta.get("model"))).fetchall()
-                read_legacy = False
-                for row in rows:
-                    previous_meta = json.loads(row["meta"])
-                    usage = packet_usage(previous_meta)
-                    if (not is_token_request(previous_meta) or usage is None
-                            or previous_meta.get("source") != "live"
-                            or previous_meta.get("model") != meta.get("model")):
-                        continue
-                    previous = previous_meta.get("request_token_estimate")
-                    if not isinstance(previous, dict):
-                        if read_legacy:
-                            continue
-                        read_legacy = True
-                        saved = c.execute("SELECT content FROM packets WHERE id=?", (row["id"],)).fetchone()
-                        if not saved or not saved[0]:
-                            continue
-                        retained = packet_chunks.restore(c, row["id"], saved[0])
-                        previous = request_basis(retained.get("body"))
-                    result = calibrate(basis, body, previous, usage["input_tokens"], row["id"])
-                    if "basis_packet_id" in result:
-                        return result
-            return basis
-        except (ValueError, TypeError, OSError, KeyError, sqlite3.Error, zlib.error):
-            return unavailable("estimation_failed")
 
     def reclassify_pending(self, limit=8):
         with self.connect() as c:
@@ -565,15 +481,6 @@ class Store:
             usage_valid = " AND ".join(
                 f"json_type(meta,'$.upstream_usage.{key}')='integer' AND json_extract(meta,'$.upstream_usage.{key}')>=0"
                 for key in ("input_tokens", "output_tokens", "total_tokens"))
-            replaced = """(json_type(meta,'$.overflow_compaction_calls')='integer'
-                AND json_extract(meta,'$.overflow_compaction_calls')>0)
-                OR json_type(meta,'$.overflow_cache_hit')='true'"""
-            # Use the original context estimate when a summary replaced the input.
-            estimate_valid = """json_extract(meta,'$.request_token_estimate.state')='available'
-                AND json_extract(meta,'$.request_token_estimate.source')=?
-                AND json_type(meta,'$.request_token_estimate.estimated')='true'
-                AND json_type(meta,'$.request_token_estimate.input_tokens')='integer'
-                AND json_extract(meta,'$.request_token_estimate.input_tokens')>=0"""
             row = c.execute(f"""WITH counters AS (
                 SELECT thread,created,CASE WHEN json_type(meta,'$.usage_override_applied')='true'
                     OR (json_type(meta,'$.overflow_compaction_calls')='integer' AND json_extract(meta,'$.overflow_compaction_calls')>0)
@@ -583,10 +490,8 @@ class Store:
                     OR (json_type(meta,'$.capacity_retry_count')='integer' AND json_extract(meta,'$.capacity_retry_count')>0)
                     THEN 1 ELSE 0 END AS protected,
                 CASE WHEN kind='compaction' AND method='POST' AND status=200
-                    AND state IN ('streaming','complete') THEN
-                    CASE WHEN {replaced} THEN
-                        CASE WHEN {estimate_valid} THEN json_extract(meta,'$.request_token_estimate.input_tokens') END
-                    WHEN {usage_valid} THEN json_extract(meta,'$.upstream_usage.input_tokens') END
+                    AND state IN ('streaming','complete') AND {usage_valid}
+                    THEN json_extract(meta,'$.upstream_usage.input_tokens')
                 END AS compact_tokens
                 FROM packet_summaries),
                 session_compactions AS (
@@ -598,7 +503,7 @@ class Store:
                     min(created) AS first_recorded_at,max(created) AS last_recorded_at,
                     count(compact_tokens) AS compaction_samples,
                     (SELECT avg(average_tokens) FROM session_compactions) AS average_compact_input_tokens
-                FROM counters""", (SOURCE,)).fetchone()
+                FROM counters""").fetchone()
             result = dict(row)
             self._tray_cache = revision, result
             return dict(result)

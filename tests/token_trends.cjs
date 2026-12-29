@@ -95,7 +95,7 @@ async function clocked(fn){
 function dualRows(){return [
  packet(101,{created:now-300,upstream_usage:{input_tokens:100},outbound_wire_bytes:100000}),
  packet(102,{created:now-200,usage_override_applied:true,usage_override_request_bytes:250000,outbound_wire_bytes:200000}),
- packet(103,{created:now-100,upstream_usage:{input_tokens:300},request_token_estimate:estimate(300),overflow_cache_hit:true,overflow_original_wire_bytes:400000,overflow_budget_bytes:350000,outbound_wire_bytes:300000}),
+ packet(103,{created:now-100,upstream_usage:{input_tokens:300},request_token_estimate:estimate(900),overflow_cache_hit:true,overflow_original_wire_bytes:400000,overflow_budget_bytes:350000,outbound_wire_bytes:300000}),
  packet(104,{created:now-50,is_compaction:true,outbound_wire_bytes:150000})];}
 function idleRows(){return [12,1].flatMap((hours,chunk)=>Array.from({length:13},(_,index)=>packet(800+chunk*20+index,{
  created:now-hours*3600+index*300,upstream_usage:{input_tokens:100+index*100},outbound_wire_bytes:100000+index*10000
@@ -108,7 +108,7 @@ function eventRows(){return [
  packet(701,{usage_override_applied:true}),packet(702,{overflow_cache_hit:true,native_retry_advised:true}),
  packet(703,{thread_id:'session-b',native_retry_advised:true}),packet(704,{thread_id:'session-b',is_compaction:true}),
  packet(705),packet(706,{thread_id:'session-b',usage_override_applied:true,native_retry_advised:true})
-].map((row,index)=>({...row,upstream_usage:{input_tokens:100+index*100},...(row.overflow_cache_hit?{request_token_estimate:estimate(100+index*100)}:{}),outbound_wire_bytes:100000+index*100000}));}
+].map((row,index)=>({...row,upstream_usage:{input_tokens:100+index*100},outbound_wire_bytes:100000+index*100000}));}
 (async()=>{
  await test('a curve crossing the viewport stays visible with neither endpoint in view',()=>{
   const {result}=rendered(crossingRows()),start=now-12*3600;
@@ -193,23 +193,39 @@ function eventRows(){return [
   assert.equal(View.input(packet(1,{upstream_usage:{input_tokens:12345},usage_override_applied:true,reported_usage:{input_tokens:500000}}),{state:'available',input_tokens:500000}),12345);
   assert.equal(View.input(packet(1,{usage_override_applied:true}),{state:'available',input_tokens:500000}),null);
  });
- await test('list sorting and token chart only show the input before summary replacement',()=>{
+ await test('list, sort and trend tooltip use the final upstream count after overflow',()=>{
   const row=packet(51,{overflow_compaction_calls:1,usage_override_applied:true,upstream_usage:{input_tokens:81292},request_token_estimate:estimate(248652),outbound_wire_bytes:525140});
   vm.runInContext(source.slice(source.indexOf('function listTokens('),source.indexOf('function tokenDataLifetime(')),context);
   context.listTokenCells=new Map([[row.id,{textContent:'',dataset:{}}]]);context.setText=(node,text)=>{node.textContent=text;};
   context.renderListTokens(row);
-  assert.equal(context.listTokenCells.get(row.id).textContent,'≈ 248,652');
-  assert.equal(context.sortInputTokens(context.listTokens(row)),248652);
+  assert.equal(context.listTokenCells.get(row.id).textContent,'81,292');
+  assert.equal(context.listTokenCells.get(row.id).dataset.hint,'');
+  assert.equal(context.sortInputTokens(context.listTokens(row)),81292);
   const {result}=rendered([row]);
-  assert.equal(result.charts[1].points[0].value,248652);
+  assert.equal(result.charts[1].points[0].value,81292);
   result.hover=row.id;result.renderFocus();
-  assert.equal(result.charts[1].tooltip.children[1].textContent,'≈ 248,652');
+  assert.deepEqual(result.charts[1].tooltip.children.map(n=>n.textContent),['输入 Token','81,292']);
   assert.equal(row.upstream_usage.input_tokens,81292);
  });
- await test('missing pre-summary estimates cannot fall back to short or synthetic usage',()=>{
+ await test('reused summaries ignore legacy estimates, the client signal and adjacent usage',()=>{
   const row=packet(52,{overflow_cache_hit:true,usage_override_applied:true,upstream_usage:{input_tokens:81292}});
-  assert.equal(View.input(row,{state:'available',input_tokens:500000,source:'codex_history'}),null);
-  assert.equal(View.input(row,estimate(248652)),248652);
+  assert.equal(View.input(row,{state:'available',input_tokens:500000,source:'codex_history'}),81292);
+  assert.equal(View.input(row,estimate(248652)),81292);
+  const waiting=packet(53,{overflow_cache_hit:true,request_token_estimate:estimate(248652)});
+  assert.equal(View.input(waiting,{state:'available',input_tokens:500000}),null);
+  assert.equal(View.input(waiting,estimate(248652)),null);
+  assert.equal(View.input(packet(54),estimate(248652)),null);
+  const version=context.tokenVersion(waiting);
+  waiting.upstream_usage={input_tokens:0};
+  assert.notEqual(context.tokenVersion(waiting),version);
+  assert.equal(View.input(waiting,null),0);
+ });
+ await test('native compaction contributes only explicitly captured input',()=>{
+  const row=packet(55,{is_compaction:true,overflow_compaction_calls:1,upstream_usage:{input_tokens:12345}});
+  assert.equal(context.sortInputTokens(context.listTokens(row)),12345);
+  assert.equal(rendered([row]).result.charts[1].points[0].value,12345);
+  delete row.upstream_usage;
+  assert.equal(View.input(row,{state:'available',input_tokens:500000}),null);
  });
  await test('metadata-only records retain both charts and protection markers',()=>{
   const rows=[packet(601,{details_evicted:true,upstream_usage:{input_tokens:12345},outbound_wire_bytes:345678,
@@ -218,7 +234,7 @@ function eventRows(){return [
   const {result}=rendered(rows);
   assert.equal(result.charts[0].points.length,2);
   assert.equal(result.charts[1].points.length,2);
-  assert.equal(View.input(rows[0],null),23456);
+  assert.equal(View.input(rows[0],null),12345);
   assert.deepEqual(Array.from(View.events(rows[0])),['predictive','overflow']);
  });
  await test('invalid and missing usage never becomes zero',()=>{
@@ -727,7 +743,7 @@ function eventRows(){return [
   assert.equal('pinned' in result,false);
   const next=token.points.at(-1);token.svg.onpointermove({clientX:next.x,clientY:next.y});
   assert.equal(result.hover,id(103));assert.equal(token.tooltip.hidden,false);assert.equal(size.tooltip.hidden,false);
-  assert.equal(token.tooltip.children.length,2);assert.match(nodeText(token.tooltip),/输入 Token（估算）\s*≈\s*300/);
+  assert.equal(token.tooltip.children.length,2);assert.deepEqual(token.tooltip.children.map(n=>n.textContent),['输入 Token','300']);
   assert.equal(result.timeTooltip.textContent,result.time(next.packet.created,true));
   assert.deepEqual(size.tooltip.children.map(node=>node.textContent),['转发请求','400 KB'],
    'Overflow markers show only the plotted size, like ordinary points');
@@ -792,7 +808,7 @@ function eventRows(){return [
  await test('all mechanism markers retain their session color and existing priority shapes',()=>{
   const {result}=rendered(eventRows());
   for(const chart of result.charts) {
-   const curves=chart.svg.querySelectorAll('[data-series]');assert.equal(chart.eventNodes.length,chart.key==='size'?5:4);
+   const curves=chart.svg.querySelectorAll('[data-series]');assert.equal(chart.eventNodes.length,5);
    for(const node of chart.eventNodes) {
     const point=chart.points.find(point=>point.packet.id===node.dataset.packet),curve=curves.find(curve=>curve.dataset.series===point.series.id);
      const color=chartNodes({svg:curve},'trend-curve')[0].attrs.stroke;
@@ -842,7 +858,7 @@ function eventRows(){return [
    assert.equal(result.highlightedSeries,point.series.id);
    assert.equal(focusLines(result).length,1);assert.equal(result.timeTooltip.hidden,false);
    assert.equal(size.tooltip.hidden,false);assert.equal(token.tooltip.hidden,false);
-   if(key==='compact')assert.equal(token.tooltip.children[1].textContent,'—');
+   assert.equal(token.tooltip.children[1].textContent,String(point.packet.upstream_usage.input_tokens));
    result.render();
    assert.equal(chartNodes(size,'trend-hover-node')[0].dataset.packet,id(n));
    assert.deepEqual(highlighted(),matches);

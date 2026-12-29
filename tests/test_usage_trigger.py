@@ -550,34 +550,28 @@ class UsageRelayTests(unittest.TestCase):
             self.assertEqual(response["usage"]["input_tokens"],
                              REPORTED_INPUT_TOKENS if signal else USAGE["input_tokens"])
 
-    def test_relay_calibrates_only_after_replacement_with_full_storage(self):
+    def test_relay_stores_only_actual_usage_with_and_without_overflow(self):
         from tests.test_overflow_compaction import make_body, message
         store = self.server.store
         self.server.settings.update(budget_bytes=100_000, zstd_enabled=False)
         items = [message(i, 30_000) for i in range(8)]
-        with patch.object(store, "_input_estimate", wraps=store._input_estimate) as estimate:
-            for count in (1, 8):
-                client, response = self.post(make_body(items[:count]))
-                try:
-                    self.assertEqual(response.status, 200)
-                    response.read()
-                finally:
-                    client.close()
-                packet = self.recorded_packet()
-                self.assertNotIn("details_evicted", packet)
-                self.assertIsNotNone(store.get(packet["id"], True)[1])
-                self.assertNotIn("estimate_body", packet)
-                basis = packet["request_token_estimate"]
-                if count == 1:
-                    estimate.assert_not_called()
-                    anchor = packet["id"]
-                    previous = basis["coarse_input_tokens"]
-                else:
-                    estimate.assert_called_once()
-                    self.assertGreater(packet["overflow_compaction_calls"], 0)
-                    self.assertEqual(basis["basis_packet_id"], anchor)
-                    self.assertEqual(basis["input_tokens"],
-                                     USAGE["input_tokens"] + basis["coarse_input_tokens"] - previous)
+        for count in (1, 8):
+            client, response = self.post(make_body(items[:count]))
+            try:
+                self.assertEqual(response.status, 200)
+                response.read()
+            finally:
+                client.close()
+            packet = self.recorded_packet()
+            self.assertNotIn("details_evicted", packet)
+            self.assertIsNotNone(store.get(packet["id"], True)[1])
+            self.assertNotIn("estimate_body", packet)
+            self.assertNotIn("request_token_estimate", packet)
+            self.assertEqual(packet["upstream_usage"], USAGE)
+            actual = self.server.token_windows.lookup_ready(packet)
+            self.assertEqual(actual["input_tokens"], USAGE["input_tokens"])
+            if count == 8:
+                self.assertGreater(packet["overflow_compaction_calls"], 0)
 
     def test_fixed_mode_signals_on_first_overflow_and_on_reuse(self):
         from tests.test_overflow_compaction import message

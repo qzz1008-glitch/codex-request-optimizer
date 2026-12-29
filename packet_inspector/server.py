@@ -1809,7 +1809,6 @@ class Handler(BaseHTTPRequestHandler):
             direct_limit = (self.server.settings["image_direct_limit_bytes"]
                             if self.server.settings["image_lossy_compression_enabled"] else None)
         capture_meta = {}
-        estimate_body = None
         parsed = RequestJson.for_body(body, self.headers)
         # Reserve the ID and stage updates now. Large JSON indexing and
         # redaction compete with the relay thread even in a background worker.
@@ -1820,10 +1819,7 @@ class Handler(BaseHTTPRequestHandler):
         job = None
 
         def persist(fields):
-            nonlocal estimate_body
             try:
-                if "send_started_ms" in fields:
-                    fields["estimate_body"], estimate_body = estimate_body, None
                 retained = self.server.store.update(packet_id, **fields)
                 if "image_upload_images" in fields:
                     comparisons.persist(fields["image_upload_images"] if retained else ())
@@ -1839,7 +1835,7 @@ class Handler(BaseHTTPRequestHandler):
                 persist(fields)
 
         def capture(request_json):
-            nonlocal packet_id, capture_meta, estimate_body
+            nonlocal packet_id, capture_meta
             try:
                 meta, content = inspect_request(body, dict(self.headers.items()), suffix, parsed=request_json)
                 meta.update(method=self.command, path=safe_path(suffix), source="live", request_stage="preparing",
@@ -1856,7 +1852,6 @@ class Handler(BaseHTTPRequestHandler):
                     packet_id = self.server.store.add(meta, content)
                 else:
                     self.server.store.add(meta, content, packet_id=packet_id, created=started_at)
-                estimate_body = content.get("body") if content else None
             except Exception:
                 self.server.capture_errors += 1
                 return  # No row. Leave any deferred fields local to this request.
