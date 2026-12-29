@@ -1784,8 +1784,9 @@ function renderListTokens(p,cell=listTokenCells.get(p.id)) {
   // A native lookup can be unavailable while the upstream response is still in flight.
   const waiting=!available && (p.status??0)<400 && (!data || ["loading","pending"].includes(data.state) ||
     (requestPending(p) && (p.is_compaction || hasModelTokenUsage(p))));
-  const hint=available?"":waiting?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
-  const busy=waiting?"true":null,label=waiting?hint:null;
+  // An explicit empty hint also blocks the parent row's progress tooltip.
+  const hint=available||waiting?"":t("暂无对应的输入 Token 记录");
+  const busy=waiting?"true":null,label=waiting?t("等待输入 Token 记录"):null;
   if(cell.ariaBusy!==busy)cell.ariaBusy=busy;
   if(cell.ariaLabel!==label)cell.ariaLabel=label;
   setText(cell,available?nf.format(value):waiting?"":"—");

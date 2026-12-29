@@ -821,7 +821,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   .packet-tokens:not([aria-busy]){transition:color .16s ease-out}
   .request-metric[inert]::before{transition:opacity .18s ease-out}
 }
-@keyframes metric-shimmer{0%{background-position:0% 0}72%,100%{background-position:100% 0}}
+/* The gradient is wider than its track, so right-align it to start the highlight on the left. */
+@keyframes metric-shimmer{0%{background-position:100% 0}72%,100%{background-position:0% 0}}
 .request-metric:enabled:not([inert])::after{
   content:"";position:absolute;left:3px;top:50%;width:5px;height:5px;border-left:1.5px solid;border-bottom:1.5px solid;
   opacity:0;transform:translate(3px,-50%) rotate(45deg)

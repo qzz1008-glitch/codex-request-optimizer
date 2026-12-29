@@ -181,14 +181,27 @@ async function checkPacketProgress(page) {
   await checkLoading();
   assert.ok(await listTokens.evaluate(cell=>{
     const bar=getComputedStyle(cell,'::before');
-    return cell.ariaBusy==='true'&&cell.ariaLabel===cell.dataset.hint&&!cell.textContent&&
+    return cell.ariaBusy==='true'&&cell.ariaLabel==='等待输入 Token 记录'&&cell.dataset.hint===''&&!cell.textContent&&
       bar.animationName==='metric-shimmer'&&bar.width==='36px'&&bar.height==='6px';
   }),'Awaiting input tokens should use a single, centered shimmer in the list');
+  const placeholders=page.locator('#packet-rows .selected .packet-tokens[aria-busy], #headers-content .request-metric[aria-busy]');
+  assert.equal(await placeholders.count(),4);
+  assert.ok(await placeholders.evaluateAll(nodes=>nodes.every(node=>{
+    const sweep=node.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer');
+    const frames=sweep.effect.getKeyframes();
+    const width=parseFloat(getComputedStyle(node,'::before').backgroundSize);
+    const left=frame=>(100-width)*parseFloat(frame.backgroundPositionX)/100;
+    return left(frames[0])<left(frames.at(-1));
+  })),'The list and all three detail highlights must travel left to right');
   assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
+  await listTokens.hover();
+  await page.waitForTimeout(390);
+  assert.equal(await page.locator('.hover-hint:visible').count(),0,'Loading tokens must not show their own or the row tooltip');
   await duration.hover();
-  await page.waitForTimeout(160);
+  await page.waitForTimeout(390);
+  assert.equal(await page.locator('.hover-hint:visible').count(),0);
   assert.equal(await breakdown.count(),0);
   await page.mouse.move(1,1);
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
@@ -240,6 +253,7 @@ async function checkPacketProgress(page) {
     overflow_round_durations_ms:[6750,228200],overflow_round_started_ms:null});
   assert.equal(await listTokens.textContent(),'—');
   assert.equal(await listTokens.getAttribute('aria-busy'),null);
+  assert.equal(await listTokens.getAttribute('data-hint'),'暂无对应的输入 Token 记录');
   assert.match(await details.textContent(),/未发送 · 压缩超时/);
   assert.equal(await overflow.locator('.protection-status').textContent(),'✓');
   assert.deepEqual(await rounds.locator('.overflow-round-after').allTextContents(),[' → 738.5 KB',' → 超时']);
