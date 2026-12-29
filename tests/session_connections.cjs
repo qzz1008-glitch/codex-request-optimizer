@@ -20,9 +20,9 @@ function test(name,fn){try{fn();passed++;}catch(error){error.message=name+': '+e
 test('sidebar titles fit one line and keep their full text searchable',()=>{
  const prefix='会'.repeat(30)+'👩‍💻';
  const title=prefix+'\n'+'议'.repeat(460)+'\nsearchable tail';
- assert.equal(context.sidebarSessionTitle(title),prefix+'…');
+ assert.equal(context.sidebarSessionTitle(title),title.replaceAll('\n',' '));
  assert.equal(context.sidebarSessionTitle('短标题\n第二行'),'短标题 第二行');
- assert.equal(context.sidebarSessionTitle('A'.repeat(32)),'A'.repeat(32));
+ assert.equal(context.sidebarSessionTitle('i'.repeat(40)),'i'.repeat(40));
  assert.equal(context.sessionGroupMatchesQuery(group('long',{title}),'searchable tail'),true);
 });
 test('ordinary fork provenance never creates subagent links',()=>{

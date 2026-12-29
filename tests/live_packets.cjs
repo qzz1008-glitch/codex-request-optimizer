@@ -1372,6 +1372,35 @@ async function checkSessionMeterMotion(page){
       'Disabling motion mid-growth shows the final reading immediately');
   });
 }
+async function checkSidebarTitles(page){
+  await page.setViewportSize({width:1200,height:720});
+  const full='这是一个很长的会话名称，用于检查省略位置和完整会话名称的显示效果';
+  await page.evaluate(title=>{
+    state.sessions=['long','narrow'];state.filters.thread='thread:long';
+    sessionSummaries=[
+      {thread_id:'long',title,updated_at:200,packet_count:1,latest_packet:{created:200,wire_bytes:345678},
+        token_window:{state:'available',model:'test-model',input_tokens:12345}},
+      {thread_id:'narrow',title:'i'.repeat(40),updated_at:100,packet_count:1}
+    ];
+    $('session-list').scrollTop=0;
+    renderSessions();
+  },full);
+  const row=page.locator('#session-list .session-row[data-session="thread:long"]');
+  const title=row.locator('.session-title'),popup=page.locator('#session-title-tooltip');
+  await row.evaluate(n=>Promise.all(n.getAnimations().map(a=>a.finished)));
+  const before=await title.boundingBox();
+  await title.hover();await popup.waitFor();
+  assert.deepEqual(await title.boundingBox(),before,'Showing the copy button does not move or resize the title');
+  const copy=await row.locator('[data-session-copy="title"]').boundingBox();
+  assert.ok(Math.abs(copy.x-before.x-before.width)<1,'Reserve just the copy button hit area');
+  assert.equal(await popup.evaluate(n=>n.firstChild.textContent),full);
+  assert.equal(await popup.locator('.session-title-summary').textContent(),'test-model · 输入 Token 12,345 · 请求大小 345.7 KB');
+  await page.keyboard.press('Escape');
+  const narrow=page.locator('#session-list [data-session="thread:narrow"] .session-title');
+  assert.equal(await narrow.textContent(),'i'.repeat(40));
+  await narrow.hover();await page.waitForTimeout(360);
+  assert.equal(await popup.isVisible(),false,'Fitting names do not need a tooltip');
+}
 async function openPage(browser,initialSession=null){
   const page=await browser.newPage({viewport:{width:1280,height:760}}),errors=[];
   page.setDefaultTimeout(4000);
@@ -1575,6 +1604,7 @@ async function run(browser){
   await checkSessionMotion(page);
   await checkSessionMeters(page);
   await checkSessionMeterMotion(page);
+  await checkSidebarTitles(page);
   const work=await page.evaluate(()=>globalThis.inspectorMemoryMetrics());
   assert.ok(work.ring_transitions>0&&work.bar_transitions>0,'Count short meter transitions between desktop snapshots');
   assert.deepEqual(await page.evaluate(()=>data.errors),[]);

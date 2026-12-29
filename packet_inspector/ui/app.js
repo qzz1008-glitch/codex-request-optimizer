@@ -1177,6 +1177,14 @@ function sessionCopy(field,text,previousFeedback) {
   button.onclick=event=>copyWithFeedback(text,event.currentTarget.nextElementSibling);
   return [button,feedback];
 }
+function sessionTitleSummary(id) {
+  const usage=sessionSummaries.find(row=>row.thread_id===id)?.token_window;
+  const tokens=sortInputTokens(usage),size=sessionMeterSizes.get(id),parts=[];
+  if(usage?.model)parts.push(usage.model);
+  if(tokens!==null)parts.push(t("输入 Token")+" "+nf.format(tokens));
+  if(size!=null)parts.push(t("请求大小")+" "+compact(size));
+  return parts.join(" · ");
+}
 function bindSessionTitleTooltip(list,popup) {
   const titleSelector=".session-title[data-full-title]",popover=typeof popup.showPopover==="function";
   if(!popover)popup.removeAttribute("popover");
@@ -1192,14 +1200,14 @@ function bindSessionTitleTooltip(list,popup) {
     hide();
     title=label;
     timer=setTimeout(()=>{
-      const full=label.dataset.fullTitle;
-      if(!full||!label.getClientRects().length||
-          (label.textContent===full.replace(/\s+/g," ").trim()&&label.scrollWidth<=label.clientWidth)){hide();return;}
+      const full=label.dataset.fullTitle,row=label.closest(".session-row");
+      if(!full||!row||!label.getClientRects().length||label.scrollWidth<=label.clientWidth){hide();return;}
       popup.textContent=full;
+      const summary=sessionTitleSummary(row.dataset.session.slice("thread:".length));
+      if(summary)popup.append(el("div","session-title-summary",summary));
       popup.hidden=false;
       if(popover)popup.showPopover();
       const margin=8;
-      const row=label.closest(".session-row")||label;
       const left=Math.max(margin,Math.min(row.getBoundingClientRect().right+6,innerWidth-popup.offsetWidth-margin));
       const top=Math.max(margin,Math.min(label.getBoundingClientRect().top-2,innerHeight-popup.offsetHeight-margin));
       popup.style.inset=`${top}px auto auto ${left}px`;

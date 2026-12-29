@@ -6,17 +6,7 @@ const auxiliaryLabels={image_analysis:"图片解析",next_message_suggestion:"�
 function auxiliarySessionKind(row) {return Object.hasOwn(auxiliaryLabels,row?.session_kind)?row.session_kind:row?.title_source==="index_task"?"session_index":row?.title_source==="subagent"?"subagent":null;}
 function sessionTitle(row) {return typeof row?.title==="string"&&row.title.trim()?row.title:null;}
 function knownSessionTitle(row) {return row?.title_source==="input"?null:sessionTitle(row);}
-const SIDEBAR_SESSION_TITLE_LIMIT = 32;
-const sidebarTitleSegmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter() : null;
-function sidebarSessionTitle(title) {
-  const oneLine = title.replace(/\s+/g, " ").trim();
-  if (oneLine.length <= SIDEBAR_SESSION_TITLE_LIMIT) return oneLine;
-  const characters = sidebarTitleSegmenter
-    ? Array.from(sidebarTitleSegmenter.segment(oneLine), ({segment}) => segment)
-    : Array.from(oneLine);
-  if (characters.length <= SIDEBAR_SESSION_TITLE_LIMIT) return oneLine;
-  return characters.slice(0, SIDEBAR_SESSION_TITLE_LIMIT - 1).join("").trimEnd() + "…";
-}
+function sidebarSessionTitle(title) {return title.replace(/\s+/g," ").trim();}
 function sessionIdentifier(row) {
   const id=row?.thread_id;
   return typeof id==="string"&&id.trim()&&id!==OTHER_SESSION_GROUP?id:null;
