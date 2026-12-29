@@ -2412,7 +2412,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .image-comparison-key button:active>.image-comparison-label{color:var(--ink-primary)}
 .image-thumbnail{
   position:fixed;inset:auto;margin:0;z-index:1000;object-fit:contain;transform-origin:top left;
-  background:var(--panel);padding:0;border:0
+  background:var(--panel);padding:4px;border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px #0002
 }
 .image-comparison-key .image-history-toggle{
   position:relative;flex:none;inline-size:var(--detail-subgroup-indent);
