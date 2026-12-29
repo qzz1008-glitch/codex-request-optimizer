@@ -1016,31 +1016,28 @@ class RelayTests(unittest.TestCase):
             time.sleep(.005)
         self.fail("relay did not finish")
 
-    def test_large_request_captures_during_compression_without_changing_payload(self):
-        from packet_inspector.transport import prepare_request_info
-
+    def test_large_request_defers_capture_until_after_size_check_without_changing_payload(self):
         raw = encode({"input": "A" * (200 * 1024), "metadata": {"access_token": "hidden-value"}})
-        inspecting, compressing = threading.Event(), threading.Event()
-        overlapped = []
+        steps = []
+        protect = self.server.overflow.prepare
+        submit = self.server.start_capture
 
-        def inspect(*args, **kwargs):
-            inspecting.set()
-            overlapped.append(compressing.wait(3))
-            return inspect_request(*args, **kwargs)
+        def check(*args, **kwargs):
+            result = protect(*args, **kwargs)
+            steps.append("checked")
+            return result
 
-        def prepare(*args, on_compress, **kwargs):
-            def start():
-                overlapped.append(inspecting.wait(3))
-                on_compress()
-                compressing.set()
-            return prepare_request_info(*args, on_compress=start, **kwargs)
+        def start(work):
+            steps.append("capture")
+            return submit(work)
 
         with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,
-                        zstd_level=16, image_compression_enabled=False, capture_enabled=True), \
-             patch("packet_inspector.server.inspect_request", side_effect=inspect), \
-             patch("packet_inspector.server.prepare_request_info", side_effect=prepare):
+                        zstd_level=16, image_compression_enabled=False, capture_enabled=True,
+                        packet_size_protection_enabled=True), \
+             patch.object(self.server.overflow, "prepare", side_effect=check), \
+             patch.object(self.server, "start_capture", side_effect=start):
             self.assertEqual(self.relay(raw)[0], 200)
-        self.assertEqual(overlapped, [True, True])
+        self.assertEqual(steps, ["checked", "capture"])
         upstream = self.up.requests[-1]["body"]
         self.assertEqual(zstandard.ZstdDecompressor().decompress(upstream), raw)
         meta, view = self.latest()
@@ -1139,6 +1136,30 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(meta["wire_bytes"], len(raw))
         self.assertIn("input", view["body"])
 
+    def test_large_overflow_starts_capture_before_compaction_even_if_it_fails(self):
+        from packet_inspector.overflow import OverflowFailure
+
+        raw = encode({"input": [{"role": "user", "content": os.urandom(120_000).hex()}]})
+        count = len(self.up.requests)
+        stages = []
+
+        def fail(*args, **kwargs):
+            stages.append(submit.call_count)
+            raise OverflowFailure("overflow_compaction_limit", "limit")
+
+        with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,
+                        image_compression_enabled=False, capture_enabled=True,
+                        packet_size_protection_enabled=True, budget_bytes=100_000), \
+             patch.object(self.server, "start_capture", wraps=self.server.start_capture) as submit, \
+             patch.object(self.server.overflow, "prepare", side_effect=fail):
+            self.assertEqual(self.relay(raw)[0], 413)
+            submit.assert_called_once()
+        self.assertEqual(stages, [1])
+        self.assertEqual(len(self.up.requests), count)
+        meta, _ = self.latest()
+        self.assertEqual((meta["status"], meta["relay_error"]), (413, "overflow_compaction_limit"))
+        self.assertGreater(meta["transport_wire_bytes"], 100_000)
+
     def test_busy_capture_workers_do_not_queue_a_large_request(self):
         raw = encode({"input": "A" * (200 * 1024)})
         with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,
@@ -1175,6 +1196,50 @@ class RelayTests(unittest.TestCase):
             sent = self.up.requests[-1]
             body = json.loads(decode_body(sent["body"], sent["headers"].get("Content-Encoding", "identity")))
             self.assertTrue(body["input"][-1]["content"][-1]["image_url"].startswith("data:image/webp;"))
+
+    def test_large_ssh_request_starts_capture_before_remote_image_upload(self):
+        from tests.test_compact_images import turn, checkpoint_item
+
+        raw = encode({"input": [turn(1), checkpoint_item(), {"role": "user", "content": "a" * 140000}]})
+        stages = []
+        with patch.dict(self.server.settings, auto_detect_providers=True, packet_size_protection_enabled=True,
+                        zstd_enabled=True, image_compression_enabled=True, capture_enabled=True), \
+             patch.object(self.server, "start_capture", wraps=self.server.start_capture) as submit, \
+             patch.object(self.server, "remote_relays") as ssh:
+            ssh.route.return_value = (self.server.settings["upstream"], "fixture-account")
+            target = ssh.image_target.return_value
+            target.directory = "/fixture/images"
+            target.retain.side_effect = lambda files: stages.append(submit.call_count)
+            self.assertEqual(self.relay(raw, "/ssh/fixture/p/default/responses")[0], 200)
+            submit.assert_called_once()
+        self.assertEqual(stages, [1])
+        meta, _ = self.latest()
+        self.assertEqual(meta["image_history_count"], 1)
+        self.assertEqual(meta["ssh_connection_key"], "fixture-account")
+
+    def test_protection_reads_rewritten_json_without_decoding_the_new_wire_frame(self):
+        from tests.test_compact_images import turn, checkpoint_item
+
+        raw = encode({"input": [turn(1), checkpoint_item(), turn(2), {"role": "user", "content": "a" * 140000}]})
+        with patch.dict(self.server.settings, auto_detect_providers=True, packet_size_protection_enabled=True,
+                        zstd_enabled=True, image_compression_enabled=True, capture_enabled=True):
+            for original, coding, wire_coding in [(raw, "identity", "zstd"), (gzip.compress(raw), "gzip", "gzip"),
+                                                   (zstandard.ZstdCompressor().compress(raw), "zstd", "zstd")]:
+                with self.subTest(encoding=coding), patch("packet_inspector.analyzer.decode_body", wraps=decode_body) as decode:
+                    self.assertEqual(self.relay(original, headers={"Content-Encoding": coding})[0], 200)
+                    compressed = [args[0] for args, _ in decode.call_args_list if args[1] != "identity"]
+                    self.assertEqual(compressed, [] if coding == "identity" else [original])
+                    sent = self.up.requests[-1]
+                    self.assertEqual(sent["headers"]["Content-Encoding"], wire_coding)
+                    wire = sent["body"]
+                    rewritten = decode_body(wire, wire_coding)
+                    items = json.loads(rewritten)["input"]
+                    self.assertEqual(items[0]["content"][1]["type"], "input_text")
+                    self.assertTrue(items[2]["content"][1]["image_url"].startswith("data:image/webp;"))
+                    meta, view = self.latest()
+                    self.assertEqual(view["body"]["input"][0]["content"][1]["type"], "input_image")
+                    self.assertEqual(meta["transport_input_bytes"], len(rewritten))
+                    self.assertEqual(meta["overflow_original_wire_bytes"], len(wire))
 
     def test_hot_compression_covers_generation_and_compaction_without_rewriting(self):
         previous=self.server.settings["auto_detect_providers"]

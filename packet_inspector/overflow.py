@@ -677,15 +677,18 @@ class OverflowCompactor:
 
     def prepare(self, original, original_encoding, body, headers, path, upstream,
                 compression, budget, compact, *, request_scope=None, zstd_level=DEFAULT_ZSTD_LEVEL,
-                progress=None, image_history=None, parsed=None):
+                progress=None, image_history=None):
+        # The relay can supply the uncompressed post-rewrite document directly.
+        # Byte callers supply the body in the encoding described by headers.
+        parsed = body if isinstance(body, RequestJson) else RequestJson.for_body(body, headers)
         context = self.request_scope() if request_scope is None else nullcontext(request_scope)
         with context as scope:
-            return self._prepare(original, original_encoding, body, headers, path, upstream,
+            return self._prepare(original, original_encoding, parsed, headers, path, upstream,
                                  compression, budget, compact, scope, zstd_level, progress,
-                                 image_history, parsed)
+                                 image_history)
 
-    def _prepare(self, original, original_encoding, body, headers, path, upstream,
-                 compression, budget, compact, scope, zstd_level, progress, image_history, parsed):
+    def _prepare(self, original, original_encoding, parsed, headers, path, upstream,
+                 compression, budget, compact, scope, zstd_level, progress, image_history):
         """Return wire bytes/encoding/metrics; compact accepts the shared deadline.
 
         The original turn has NOT been sent. No inference retries occur here.
@@ -694,7 +697,6 @@ class OverflowCompactor:
         metrics = {"overflow_original_wire_bytes": len(original), "overflow_compaction_calls": 0,
                    "overflow_cache_hit": False, "overflow_cache_reset": False}
         try:
-            parsed = RequestJson.for_body(body, headers, parsed)
             decoded, value = parsed.decoded, parsed.value
             thread = thread_identity(headers, value)
         except Exception:

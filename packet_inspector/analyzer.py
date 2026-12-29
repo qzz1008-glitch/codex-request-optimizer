@@ -228,9 +228,13 @@ class JsonBytes:
 class RequestJson:
     """Lazy, read-only parsing shared within one upload. Never persist this object."""
 
+    _UNREAD = object()
+
     def __init__(self, raw, encoding):
         self.raw = raw
         self.encoding = encoding
+        self._value = self._UNREAD
+        self.unique_keys_verified = False
         self._index = None
         self._index_lock = threading.Lock()
 
@@ -246,9 +250,31 @@ class RequestJson:
     def decoded(self):
         return decode_body(self.raw, self.encoding)
 
-    @cached_property
+    @property
     def value(self):
-        return json.loads(self.decoded)
+        if self._value is self._UNREAD:
+            self._value = json.loads(self.decoded)
+        return self._value
+
+    def read_for_rewrite(self):
+        # Only check keys when editing is the first reader. An earlier capture
+        # already has the full index, so it doesn't need a second parse or a hint.
+        if self._value is not self._UNREAD:
+            return self._value
+        # A later duplicate key can shadow an image in an otherwise identical
+        # prefix. Keep json.loads' last-key-wins semantics but disallow span reuse.
+        unique = True
+
+        def collect(pairs):
+            nonlocal unique
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                unique = False
+            return obj
+
+        self._value = json.loads(self.decoded, object_pairs_hook=collect)
+        self.unique_keys_verified = unique
+        return self._value
 
     @property
     def index(self):

@@ -388,7 +388,7 @@ class InspectorServer(ThreadingHTTPServer):
             return ""
 
     def start_capture(self, work):
-        """Overlap capture with compression and upload without a backlog of bodies."""
+        """Overlap capture with I/O without a backlog of bodies."""
         if not self.capture_slots.acquire(blocking=False):
             return None
         try:
@@ -1808,13 +1808,15 @@ class Handler(BaseHTTPRequestHandler):
             webp_level = self.server.settings["webp_level"]
             direct_limit = (self.server.settings["image_direct_limit_bytes"]
                             if self.server.settings["image_lossy_compression_enabled"] else None)
-        packet_id = None
         capture_meta = {}
         estimate_body = None
         parsed = RequestJson.for_body(body, self.headers)
-        overlap = (capture_enabled and writes_responses and compression == "zstd"
-                   and not shared_client and len(body) >= 128 * 1024)
-        pending = None
+        # Reserve the ID and stage updates now. Large JSON indexing and
+        # redaction compete with the relay thread even in a background worker.
+        deferred_capture = (capture_enabled and writes_responses and compression == "zstd"
+                            and not shared_client and len(body) >= 128 * 1024)
+        pending = _PendingCapture() if deferred_capture else None
+        packet_id = secrets.token_hex(16) if deferred_capture else None
         job = None
 
         def persist(fields):
@@ -1862,28 +1864,18 @@ class Handler(BaseHTTPRequestHandler):
                 pending.publish(persist)
 
         def start_capture():
-            nonlocal packet_id, pending, job, capture_meta
-            if not overlap or pending is not None:
+            nonlocal deferred_capture, job
+            if not deferred_capture:
                 return
-            pending = _PendingCapture()
-            packet_id = secrets.token_hex(16)
-            try:
-                # Resolve routing from the immutable tree. Leave the byte index
-                # to the worker unless image rewriting or overflow needs it.
-                value = parsed.value
-                capture_meta = {"thread_id": thread_identity(self.headers, value),
-                                "decoded_bytes": len(parsed.decoded)}
-            except Exception:
-                capture(parsed)  # Preserve normal capture errors for unreadable input.
-                return
+            deferred_capture = False
             # Bind the object now. The relay drops its reference before streaming.
             job = self.server.start_capture(lambda request_json=parsed: capture(request_json))
             if job is None:
                 capture(parsed)
 
-        if capture_enabled and not overlap:
+        if capture_enabled and not deferred_capture:
             capture(parsed)
-        comparisons = self.server.image_comparisons.capture() if packet_id or overlap else None
+        comparisons = self.server.image_comparisons.capture() if packet_id else None
         connection_tokens = {s.strip().lower() for s in self.headers.get("Connection", "").split(",")}
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() not in HOP | connection_tokens | {"host", "content-length", "x-codex-inspector-packet-id", LEGACY_IMAGE_WORKER_HEADER.lower(), EGRESS_HEADER.lower(), CLIENT_HEADER.lower()}}
@@ -1913,9 +1905,6 @@ class Handler(BaseHTTPRequestHandler):
         prepared_fields = {}
 
         def encode_transport(encoder, *args):
-            # Local image rewriting and redaction both do substantial Python work.
-            # Finish image rewriting first, then overlap capture with native compression.
-            start_capture()
             compression_started = None
 
             def incremental(decoded, level, original_size):
@@ -1957,6 +1946,7 @@ class Handler(BaseHTTPRequestHandler):
                 opener=request_opener, deadline=deadline, round_progress=overflow_progress.rounds[-1])
 
         def preparation_failed(code, status):
+            start_capture()
             fields = overflow_progress.packet_fields() if overflow_progress else {}
             if overflow_progress:
                 fields["overflow_compaction_ms"] = overflow_progress.elapsed_ms()
@@ -1983,7 +1973,7 @@ class Handler(BaseHTTPRequestHandler):
                     allow_paths = protection_enabled and not wsl_origin and (connected or ssh_origin or shared_client)
                     image_history = CompactImages(self.server.image_windows, upstream,
                                                   ssh_origin or wsl_origin or "local", suffix,
-                                                  image_target if allow_paths else None, capture=bool(packet_id or overlap))
+                                                  image_target if allow_paths else None, capture=bool(packet_id))
                     rewritten = self.server.direct_images.rewrite(
                         body, headers, direct_limit, level=webp_level,
                         comparisons=comparisons,
@@ -1999,19 +1989,21 @@ class Handler(BaseHTTPRequestHandler):
             return rewritten, encoded
 
         try:
-            try:
-                rewritten, encoded = prepare_transport()
-            except Exception:
-                start_capture()  # Image preparation may fail before reaching the encoder.
-                raise
+            rewritten, encoded = prepare_transport()
             outbound_body, outbound_encoding, applied_zstd_level = encoded
+            if pending is not None:
+                # Use the original document for attribution, including SSH uploads
+                # whose capture may already be in progress.
+                try:
+                    capture_meta = {"thread_id": thread_identity(self.headers, parsed.value),
+                                    "decoded_bytes": len(parsed.decoded)}
+                except Exception:
+                    start_capture()  # Unreadable bodies still get an inspection record.
 
-            source_body = body
             if rewritten is not None:
                 changed, image_meta = rewritten
                 prepared_fields.update(relay_zstd_level=applied_zstd_level, **image_meta)
                 transport_input_bytes = len(changed)
-                source_body = outbound_body
                 headers = {k: v for k, v in headers.items() if k.lower() not in {"content-md5", "digest", "content-encoding"}}
                 headers["Content-Encoding"] = outbound_encoding
             else:
@@ -2041,6 +2033,7 @@ class Handler(BaseHTTPRequestHandler):
             # Publish before a potentially long compaction. In the ordinary
             # case commit the serialised sizes and image details with "sending".
             if overflow_progress:
+                start_capture()
                 update(request_stage="compacting", **{**prepared_fields, **overflow_progress.packet_fields()})
                 prepared_fields.clear()
             if check_overflow:
@@ -2051,10 +2044,13 @@ class Handler(BaseHTTPRequestHandler):
                 prediction = request_prediction(
                     body, self.headers, self.command, suffix, len(outbound_body), budget,
                     zstd_level=trial_level, meta=capture_meta, parsed=parsed)
+                # The wire headers describe the compressed upload. The JSON to
+                # inspect is already available, including every image substitution.
                 outbound_body, outbound_encoding, overflow_meta = self.server.overflow.prepare(
-                    outbound_body, outbound_encoding, source_body, headers, suffix, upstream, compression, budget,
+                    outbound_body, outbound_encoding, RequestJson(changed, "identity") if rewritten is not None else parsed,
+                    headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
-                    progress=overflow_progress, image_history=image_history, parsed=parsed)
+                    progress=overflow_progress, image_history=image_history)
                 overflow_meta["overflow_budget_bytes"] = budget
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
@@ -2090,6 +2086,7 @@ class Handler(BaseHTTPRequestHandler):
                 error_code="overflow_preparation_failed", overflow_progress=overflow_progress)
             self._json(503, {"error": {"code": "overflow_preparation_failed", "message": "本地上传包准备失败；原请求未发送。"}})
             return
+        start_capture()  # Overlap ordinary capture with upstream I/O after the size check.
         del parsed  # Do not hold the original JSON tree and spans while the response streams.
         if outbound_body is not body:
             headers = {k: v for k, v in headers.items() if k.lower() != "content-encoding"}

@@ -93,11 +93,11 @@ def read_image(uri, path, *, is_mask=False, allow_generic=False):
         raise UnsupportedImage("invalid_image") from None
 
 
-def replace_strings(raw, index, replacements):
+def replace_strings(raw, spans, replacements):
     chunks = []
     offset = 0
-    for path, value in sorted(replacements.items(), key=lambda item:index.spans[item[0]][0]):
-        start, end = index.spans[path]
+    for path, value in sorted(replacements.items(), key=lambda item:spans[item[0]][0]):
+        start, end = spans[path]
         chunks.extend((raw[offset:start], encode(value)))
         offset = end
     chunks.append(raw[offset:])
@@ -171,8 +171,8 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
             images[0].format = "PNG"
         if sum(image.image.width*image.image.height for image in images) > MAX_PIXELS:
             raise UnsupportedImage("image_pixel_limit")
-        index = parsed.index
-        empty = replace_strings(decoded, index, {item.path:"" for item in images})
+        spans = parsed.index.spans
+        empty = replace_strings(decoded, spans, {item.path:"" for item in images})
         fixed_bytes = len(prepare_request_info(empty, {"Content-Type":"application/json"}, "POST", path, compression, zstd_level).body)
         target = metrics["image_upload_target_bytes"]
         if fixed_bytes >= target:
@@ -200,7 +200,7 @@ def optimize_image_request(raw, headers, path, prepared, *, budget_bytes, zstd_l
                 if item.format in {"JPEG", "WEBP"}:
                     info["quality"] = RESIZE_QUALITY
                 current_details.append(info)
-            changed = replace_strings(decoded, index, replacements)
+            changed = replace_strings(decoded, spans, replacements)
             candidate = prepare_request_info(changed, {"Content-Type":"application/json"}, "POST", path, compression, zstd_level)
             metrics["image_upload_iterations"] = attempt
             if len(candidate.body) < len(best.body):

@@ -31,10 +31,13 @@ class DirectImages:
     """Bounded hot copies of request-backed WebP results."""
     MAX_BYTES = 128 * 1024 * 1024
     MAX_ENTRIES = 1024
+    MAX_SPAN_SESSIONS = 128
+    MAX_SPAN_IMAGES = 64
 
     def __init__(self, comparisons=None):
         self.comparisons = comparisons
         self.cache = OrderedDict()
+        self._image_spans = OrderedDict()
         self.size = 0
         self.lock = threading.Condition()
         self.pending = set()
@@ -103,6 +106,35 @@ class DirectImages:
             item.image.close()
         return webp_result(uri, payload, info)
 
+    def _replacement_spans(self, parsed, session, replacements):
+        """Remember offsets only, never the document, image bytes or replacement values."""
+        if not session or not parsed.unique_keys_verified or len(replacements) > self.MAX_SPAN_IMAGES:
+            return parsed.index.spans
+        with self.lock:
+            cached = self._image_spans.get(session)
+            if cached:
+                self._image_spans.move_to_end(session)
+
+        # Newly appended input is allowed. Every byte through the last edit
+        # and the complete set of pointers (whole part vs URL) must match.
+        raw = memoryview(parsed.decoded)
+        if cached:
+            end, fingerprint, spans = cached
+            if (spans.keys() == replacements.keys() and len(raw) >= end
+                    and hashlib.sha256(raw[:end]).digest() == fingerprint):
+                return spans
+
+        index = parsed.index
+        spans = {path: index.spans[path] for path in replacements}
+        end = max(stop for _, stop in spans.values())
+        fingerprint = hashlib.sha256(raw[:end]).digest()
+        with self.lock:
+            self._image_spans[session] = end, fingerprint, spans
+            self._image_spans.move_to_end(session)
+            if len(self._image_spans) > self.MAX_SPAN_SESSIONS:
+                self._image_spans.popitem(last=False)
+        return spans
+
     def rewrite(self, raw, headers, target=None, *, level=DEFAULT_WEBP_LEVEL, comparisons=None,
                 history=None, parsed=None):
         try:
@@ -110,7 +142,7 @@ class DirectImages:
             decoded = parsed.decoded
             if b"input_image" not in decoded and b"\\u" not in decoded:
                 return None
-            body = parsed.value
+            body = parsed.read_for_rewrite() if history is not None else parsed.value
         except (TypeError, ValueError, RecursionError):
             raise ImagePreparationError("image_request_invalid", "无法检查图片请求，原请求未发送。", 400) from None
         if not isinstance(body, dict):
@@ -142,7 +174,8 @@ class DirectImages:
                 part["cached"] = True
             if comparisons is not None:
                 part.update(comparisons.remember(uri, encoded, reference, encoding=(key, info)))
-        changed = replace_strings(decoded, parsed.index, replacements)
+        spans = self._replacement_spans(parsed, history.key if history is not None else None, replacements)
+        changed = replace_strings(decoded, spans, replacements)
         if history is not None:
             history.record_readbacks()
         return changed, {"image_direct_count": len(parts), "image_direct_bytes": sum(p["bytes"] for p in parts),

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+from packet_inspector.analyzer import JsonBytes, RequestJson
 from packet_inspector.compact_images import CompactImages, ImageWindows
 from packet_inspector.image_cache import ATTACHMENT_TTL, ImageCache
 from packet_inspector.image_names import compact_image_name
@@ -453,6 +454,47 @@ class CompactImageTests(unittest.TestCase):
         self.assertEqual(restored, expected)
         self.assertEqual(decode.call_count, 1)
         self.assertEqual(path.read_bytes(), original(items[0]))
+
+    def test_image_spans_skip_only_the_forwarding_index_for_unchanged_history(self):
+        items = [turn(1), checkpoint_item(), turn(2)]
+        expected, _, _ = self.run_turn(items)
+        tail = overflow.message("next", 30)
+        raw = make_body([*items, tail])
+        doc = RequestJson(raw, "identity")
+        plan = CompactImages(self.windows, "test", "local", "/responses", lambda: self.target)
+        with patch("packet_inspector.analyzer.JsonBytes", wraps=JsonBytes) as index:
+            changed, _ = self.direct.rewrite(raw, {"session_id": "s"}, history=plan, parsed=doc)
+            index.assert_not_called()
+            self.assertEqual(json.loads(changed)["input"], [*expected, tail])
+            # Capture still needs the complete, current index of the original document.
+            self.assertIn("/input/3/content", doc.index.spans)
+            self.assertEqual(doc.value["input"], [*items, tail])
+            index.assert_called_once()
+
+    def test_image_span_misses_on_prefix_pointer_or_scope_change_and_is_bounded(self):
+        self.direct.MAX_SPAN_SESSIONS = 2
+        items = [turn(1), checkpoint_item()]
+        self.run_turn(items)
+        items[0]["content"][0]["text"] = "图9"  # Same length, different prefix.
+        with patch("packet_inspector.analyzer.JsonBytes", wraps=JsonBytes) as index:
+            result, _, _ = self.run_turn(items)
+            self.assertEqual(result[0]["content"][0]["text"], "图9")
+            result, _, _ = self.run_turn([*items, turn(2)])
+            self.assertTrue(result[-1]["content"][1]["image_url"].startswith("data:image/webp;"))
+            for other in ("other", "third", "s"):
+                self.run_turn([*items, turn(2)], session=other)
+            self.assertEqual(index.call_count, 5)
+        self.assertEqual(len(self.direct._image_spans), 2)
+
+    def test_later_duplicate_input_key_cannot_shadow_cached_image_offsets(self):
+        items = [turn(1)]
+        self.run_turn(items)
+        prefix = make_body(items)[:-1]
+        raw = prefix + b', "inpu\\u0074":' + json.dumps([turn(2)]).encode() + b'}'
+        plan = CompactImages(self.windows, "test", "local", "/responses", lambda: self.target)
+        changed, _ = self.direct.rewrite(raw, {"session_id": "s"}, history=plan)
+        self.assertTrue(changed.startswith(prefix))
+        self.assertTrue(json.loads(changed)["input"][0]["content"][1]["image_url"].startswith("data:image/webp;"))
 
     def test_cached_image_cannot_hide_changed_file_or_cross_directories(self):
         items = [turn(1), checkpoint_item()]
