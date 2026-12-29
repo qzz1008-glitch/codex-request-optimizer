@@ -2267,8 +2267,9 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-image-mode::before{content:"· ";color:var(--forward-muted)}
 .forwarding-image-mode[data-mode="lossless"]{color:var(--forward-green)}
 .forwarding-image-mode[data-mode="lossy"]{color:var(--warn)}
+.forwarding-table .image-comparison-row>*{padding-block:0}
 .forwarding-table .image-comparison-row th{
-  position:relative;padding-block:1px;padding-inline-start:calc(2 * var(--detail-subgroup-indent));font-size:11px
+  position:relative;padding-inline-start:calc(2 * var(--detail-subgroup-indent));font-size:11px
 }
 .image-comparison-key{display:flex;align-items:center;min-block-size:24px}
 .image-comparison-key button{
@@ -2286,14 +2287,6 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 @supports (position-area:left){
   .image-thumbnail:popover-open{position-area:left;position-try-fallbacks:flip-inline;margin-inline:10px}
 }
-.image-comparison-row th::before,.image-comparison-row th::after{
-  content:"";position:absolute;inset-inline-start:calc(var(--detail-subgroup-indent) + 4px);inset-block-start:0;height:100%;border-inline-start:1px solid var(--line-control,#ccd9e6)
-}
-.image-comparison-row:last-child th::before{height:50%}
-.image-comparison-row th::after{top:50%;height:0;width:5px;border-top:1px solid var(--line-control,#ccd9e6)}
-.image-history-parent th::after{display:none}
-.image-history-parent:not(:has(~tr:not(.image-history-child))) th::before{height:50%}
-.image-history-child:not(:has(~tr:not(.image-history-child))) th::before{display:none}
 .image-comparison-key .image-history-toggle{
   position:relative;flex:none;inline-size:var(--detail-subgroup-indent);
   margin-inline-start:calc(-1 * var(--detail-subgroup-indent))
@@ -2302,18 +2295,16 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .image-history-toggle::before{
   content:"";position:absolute;inset-inline-start:1px;
   width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
-  transform:rotate(-45deg);box-shadow:0 0 0 2px var(--forward-row,var(--panel));background:var(--forward-row,var(--panel))
+  transform:rotate(-45deg)
 }
 .image-history-toggle[aria-expanded=true]::before{transform:translateY(-1px) rotate(45deg)}
 .image-history-child .image-comparison-key{padding-inline-start:10px}
-.image-history-child th::after{
-  inset-inline-start:calc(2 * var(--detail-subgroup-indent) + 1px);inset-block-start:0;
-  height:50%;width:6px;border-top:0;border-bottom:1px solid var(--line-control,#ccd9e6)
-}
-.image-history-child:not(.image-history-end) .image-comparison-key::before{
+.image-history-child th::after,.image-history-child:not(.image-history-end) th::before{
   content:"";position:absolute;inset-inline-start:calc(2 * var(--detail-subgroup-indent) + 1px);
-  top:50%;bottom:0;border-inline-start:1px solid var(--line-control,#ccd9e6)
+  height:50%;border-inline-start:1px solid var(--line-control,#ccd9e6)
 }
+.image-history-child th::after{top:0;width:6px;border-bottom:1px solid var(--line-control,#ccd9e6)}
+.image-history-child th::before{bottom:0}
 .forwarding-table tbody tr:hover{--forward-row:var(--forward-surface);background:var(--forward-row)}
 @container forwarding (365px <= width < 520px){
   .forwarding-table thead th:last-child{width:34.5%}
