@@ -797,16 +797,20 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-metric[data-kind=input]{--shimmer-delay:.09s}
 .request-metric[data-kind=output]{--shimmer-delay:.18s}
 /* Retire the placeholder after its fade so its fill cannot flash behind the total. */
-.request-metric:is([aria-busy],[inert])::before{
-  content:"";position:absolute;right:0;top:6px;width:36px;height:6px;border-radius:4px;
+.request-metric:is([aria-busy],[inert])::before,.packet-tokens[aria-busy]::before{
+  content:"";width:36px;height:6px;border-radius:4px;
   background-color:color-mix(in srgb,var(--muted) 17%,transparent);pointer-events:none
 }
+.request-metric:is([aria-busy],[inert])::before{position:absolute;right:0;top:6px}
+.packet-tokens[aria-busy]::before{display:block;margin-inline:auto;--shimmer-delay:-.3s}
 .request-metric[inert]::before{opacity:0}
 @container style(--ui-motion:full){
-  .request-metric:is([aria-busy],[inert])::before{
+  .request-metric:is([aria-busy],[inert])::before,.packet-tokens[aria-busy]::before{
     background-image:linear-gradient(100deg,transparent 34%,color-mix(in srgb,var(--accent) 25%,transparent) 50%,transparent 66%);
     background-size:300% 100%;animation:metric-shimmer 1.65s ease-in-out var(--shimmer-delay,0s) infinite
   }
+  .packet-tokens[aria-busy]{color:transparent}
+  .packet-tokens:not([aria-busy]){transition:color .16s ease-out}
   .request-metric[inert]::before{transition:opacity .18s ease-out}
 }
 @keyframes metric-shimmer{0%{background-position:0% 0}72%,100%{background-position:100% 0}}

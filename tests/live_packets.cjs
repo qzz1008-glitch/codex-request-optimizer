@@ -125,6 +125,26 @@ async function checkRequestColumns(page) {
   await page.setViewportSize(viewport);
 }
 async function checkPacketProgress(page) {
+  const tokenStates=await page.evaluate(()=>{
+    const cell=document.createElement('td'),packet={id:'usage-test',method:'POST',path:'/responses',state:'complete',status:200};
+    const read=changes=>{
+      renderListTokens({...packet,...changes},cell);
+      return cell.ariaBusy==='true'?'waiting':cell.textContent;
+    };
+    const results={tool:read({state:'captured',request_kind:'tool_search'}),
+      compacting:read({state:'streaming',is_compaction:true}),compacted:read({is_compaction:true}),
+      protected:read({usage_override_applied:true,reported_usage:{input_tokens:500000}}),lookup:read({})};
+    for(const state of ['loading','pending','unavailable']){
+      cacheListTokens(packet,{state});
+      results[state]=read({});
+    }
+    cacheListTokens({...packet,state:'streaming'},{state:'unavailable'});
+    results.streaming=read({state:'streaming'});
+    listTokenCache.delete(packet.id);
+    return results;
+  });
+  assert.deepEqual(tokenStates,{tool:'—',compacting:'waiting',compacted:'—',protected:'—',
+    lookup:'waiting',loading:'waiting',pending:'waiting',unavailable:'—',streaming:'waiting'});
   const row=page.locator('#packet-rows .selected'),details=page.locator('#headers-content');
   const overflow=details.locator('[data-mechanism="overflow"]');
   const rounds=overflow.locator('.protection-details .fact-row');
@@ -140,6 +160,7 @@ async function checkPacketProgress(page) {
       state.detail?.request_stage===p.request_stage&&state.detail?.overflow_round===p.overflow_round,packet);
   };
   const baseline=await height();
+  const listTokens=row.locator('.packet-tokens');
   const duration=details.locator('.request-duration .request-metric'),elapsed=()=>duration.textContent();
   const durationBar=details.locator('.request-duration-bar');
   const checkLoading=async()=>{
@@ -158,6 +179,12 @@ async function checkPacketProgress(page) {
     live_timing:{started_at_ms,stage_started_ms:0}};
   await refresh(p);
   await checkLoading();
+  assert.ok(await listTokens.evaluate(cell=>{
+    const bar=getComputedStyle(cell,'::before');
+    return cell.ariaBusy==='true'&&cell.ariaLabel===cell.dataset.hint&&!cell.textContent&&
+      bar.animationName==='metric-shimmer'&&bar.width==='36px'&&bar.height==='6px';
+  }),'Awaiting input tokens should use a single, centered shimmer in the list');
+  assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
   await duration.hover();
@@ -211,6 +238,8 @@ async function checkPacketProgress(page) {
   assert.equal(await height(),baseline);
   await refresh({...p,state:'relay_error',status:413,relay_error:'overflow_compaction_limit',
     overflow_round_durations_ms:[6750,228200],overflow_round_started_ms:null});
+  assert.equal(await listTokens.textContent(),'—');
+  assert.equal(await listTokens.getAttribute('aria-busy'),null);
   assert.match(await details.textContent(),/未发送 · 压缩超时/);
   assert.equal(await overflow.locator('.protection-status').textContent(),'✓');
   assert.deepEqual(await rounds.locator('.overflow-round-after').allTextContents(),[' → 738.5 KB',' → 超时']);
@@ -230,6 +259,7 @@ async function checkPacketProgress(page) {
   await refresh(Object.assign(p,{request_stage:'sent',sent_ms:11000}));
   await checkLoading();
   assert.match(await row.getAttribute('class'),/request-waiting/);
+  assert.equal(await listTokens.getAttribute('aria-busy'),'true','Overflow processing can still receive real usage');
   assert.match(await details.textContent(),/已发送 · 等待响应/);
   assert.doesNotMatch((await rounds.allTextContents()).join(''),/✓/);
   assert.deepEqual(await times.allTextContents(),['6.8 秒','875 ms']);
@@ -240,6 +270,10 @@ async function checkPacketProgress(page) {
   await refresh({...p,state:'streaming',status:200,headers_ms:13000,upstream_usage:{input_tokens:200},
     live_timing:{started_at_ms:Date.now()-22000,stage_started_ms:13000}});
   await checkLoading();
+  assert.equal(await listTokens.textContent(),'200','Display real usage as soon as it arrives');
+  assert.equal(await listTokens.getAttribute('aria-busy'),null);
+  assert.equal(await listTokens.getAttribute('aria-label'),null);
+  assert.equal(await height(),baseline);
   const receiving=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null,'No live duration updates while receiving');
   await page.evaluate(()=>{showTab('overview');showTab('headers');});

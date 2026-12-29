@@ -1753,8 +1753,14 @@ function listTokens(p) {
 function renderListTokens(p,cell=listTokenCells.get(p.id)) {
   if(!cell)return;
   const data=listTokens(p), value=sortInputTokens(data), available=value!==null;
-  setText(cell,available?nf.format(value):"—");
-  const hint=available?"":!data || ["loading","pending"].includes(data.state)?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
+  // A native lookup can be unavailable while the upstream response is still in flight.
+  const waiting=!available && (p.status??0)<400 && (!data || ["loading","pending"].includes(data.state) ||
+    (requestPending(p) && (p.is_compaction || hasModelTokenUsage(p))));
+  const hint=available?"":waiting?t("等待输入 Token 记录"):t("暂无对应的输入 Token 记录");
+  const busy=waiting?"true":null,label=waiting?hint:null;
+  if(cell.ariaBusy!==busy)cell.ariaBusy=busy;
+  if(cell.ariaLabel!==label)cell.ariaLabel=label;
+  setText(cell,available?nf.format(value):waiting?"":"—");
   if(cell.dataset.hint!==hint)cell.dataset.hint=hint;
 }
 function tokenDataLifetime(data) {
