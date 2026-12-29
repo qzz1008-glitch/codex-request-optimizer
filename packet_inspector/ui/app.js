@@ -1981,9 +1981,9 @@ function renderList() {
     visibleTokenRows.delete(id);listTokenCells.delete(id);
   }
   reconcileContent(root,rows);
-  // The list already contains the final timing. Stop the selected clock in
-  // this same paint, even while selection or a full detail read is pending.
-  if(state.detail&&$("request-duration-value")?.dataset.runningRequest===state.detail.id) {
+  // Show the final totals as soon as the list has them, even while the
+  // full detail read is pending.
+  if(state.detail&&$("request-duration-value")?.dataset.pendingRequest===state.detail.id) {
     const finished=finishedRequestSummary(state.detail);
     if(finished)renderHeaders(state.detail,finished);
   }
@@ -3577,7 +3577,7 @@ async function openSettings() {
 }
 function packetDetailVersion(p) {
   return JSON.stringify([p.state,p.status,p.relay_error,transferVersion(p),p.overflow_round_sizes,p.overflow_round_durations_ms,
-    p.overflow_round_started_ms,p.transport_compression_ms,p.overflow_compaction_ms,p.live_timing?.stage_started_ms,
+    p.overflow_round_started_ms,p.transport_compression_ms,p.overflow_compaction_ms,
     p.send_started_ms,p.retry_started_ms,p.sent_ms,p.headers_ms,p.duration_ms,
     p.outbound_wire_bytes,p.outbound_content_encoding,
     p.relay_content_encoding,p.relay_zstd_level,p.transport_content_encoding,p.transport_zstd_level,
@@ -3644,14 +3644,31 @@ const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits
 const packetResultHoldMs=300;
 function trackPacketResult(m,metrics) {
   if(!m.id||m.id!==state.selected)return;
-  if(liveRequestStart(m)!==null){packetResult=null;return;}
+  if(requestPending(m)){packetResult={id:m.id,pending:true};return;}
+  const previous=packetResult?.id===m.id?packetResult:null;
+  // Unfold only the transition from waiting to finished. Opening history or
+  // refreshing the same result should never play an artificial loading cycle.
+  let reveal=previous?.reveal;
+  if(previous?.pending&&motionEnabled()&&metrics[0]?.getClientRects().length){
+    reveal=Promise.allSettled(Array.from(metrics,button=>button.animate(
+      {clipPath:["inset(0 0 0 100%)","inset(0)"],opacity:[.25,1]},
+      {id:"request-metric-unfold",duration:280,easing:"cubic-bezier(.22,.7,.28,1)"}
+    ).finished));
+  }
+  // Reconciliation can remove transient attributes during the animation.
+  if(reveal)for(const button of metrics)button.inert=true;
   // Only the visible totals matter. A later breakdown or a hover animation
   // must not restart the hold. Failed requests can have no usage at all.
   const signature=Array.from(metrics,metric=>metric.textContent).join("\n");
-  if(packetResult?.id===m.id&&packetResult.signature===signature)return;
-  const result=packetResult={id:m.id,signature,ready:false};
-  requestAnimationFrame(()=>{
+  if(previous?.signature===signature)return;
+  const result=packetResult={id:m.id,signature,reveal,ready:false};
+  requestAnimationFrame(async()=>{
+    if(result.reveal)await result.reveal;
     if(result!==packetResult)return;
+    if(result.reveal){
+      result.reveal=null;
+      requestMetrics.unlock();
+    }
     setTimeout(()=>{
       if(result!==packetResult)return;
       result.ready=true;
@@ -3664,20 +3681,17 @@ function durationText(ms) {
   if(ms>0&&ms<.1)return "<0.1 ms";
   return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":durationSecondsFormat.format(ms/1000)+" "+t("秒");
 }
-function liveRequestStart(m) {
-  if(m.duration_ms!=null||!["captured","streaming"].includes(m.state))return null;
-  const start=m.live_timing?.started_at_ms??m.created*1000;
-  return Number.isFinite(start)&&start>0?start:null;
+function requestPending(m) {
+  return m.state==="captured"||m.state==="streaming";
 }
 function finishedRequestSummary(m) {
-  if(liveRequestStart(m)===null)return null;
+  if(!requestPending(m))return null;
   const row=state.packets?.find(packet=>packet.id===m.id);
-  return row&&!["captured","streaming"].includes(row.state)?row:null;
+  return row&&!requestPending(row)?row:null;
 }
-const liveDurationPhases={preparing:"prepare",compressing:"compress",compacting:"compact",sending:"send",sent:"wait"};
-function requestDurationParts(m,total=m.duration_ms) {
-  const running=m.duration_ms==null,headers=m.headers_ms??total,parts=[];
-  if(!Number.isFinite(total)||total<=0||!Number.isFinite(headers)||headers<0||headers>total)return parts;
+function requestDurationParts(m) {
+  const total=m.duration_ms,headers=m.headers_ms??total,parts=[];
+  if(requestPending(m)||!Number.isFinite(total)||total<=0||!Number.isFinite(headers)||headers<0||headers>total)return parts;
   let cursor=0;
   const valid=end=>Number.isFinite(end)&&end>=cursor&&end<=headers;
   const part=(phase,label,ms)=>{
@@ -3688,16 +3702,14 @@ function requestDurationParts(m,total=m.duration_ms) {
     cursor=end;
   };
   const sending=valid(m.send_started_ms);
-  const preparing=(running||m.state==="relay_error")&&m.headers_ms==null&&
+  const preparing=m.state==="relay_error"&&m.headers_ms==null&&
     ["preparing","compressing","compacting"].includes(m.request_stage);
   const before=sending?m.send_started_ms:headers;
   // Both measurements are durations within preparation, not additional time.
   // Overflow already includes every round, including any summary requests.
   const measured=ms=>Number.isFinite(ms)&&ms>0&&ms<=before?ms:0;
-  const stageStart=m.live_timing?.stage_started_ms;
-  const current=running&&preparing&&valid(stageStart)?before-stageStart:null;
-  const compression=measured(current!==null&&m.request_stage==="compressing"?current:m.transport_compression_ms);
-  const compaction=measured(current!==null&&m.request_stage==="compacting"?current:m.overflow_compaction_ms);
+  const compression=measured(m.transport_compression_ms);
+  const compaction=measured(m.overflow_compaction_ms);
   const combined=compression+compaction<=before?compression+compaction:0;
   if(sending||preparing)part("prepare","请求准备",before-combined);
   if(combined){
@@ -3710,33 +3722,36 @@ function requestDurationParts(m,total=m.duration_ms) {
     if(valid(m.sent_ms)){
       through("send","连接与发送",m.sent_ms);
       through("wait","等待响应",headers);
-    } else if(running&&m.request_stage==="sending"&&m.headers_ms==null)through("send","连接与发送",headers);
-    else through("wait","发送与等待",headers);
+    } else through("wait","发送与等待",headers);
   } else {
     // Older captures have no upload boundary. Only split out measured work.
     cursor=preparing?before:combined;
     through("wait","响应前",headers);
   }
   through("receive","接收响应",total);
-  return running||parts.length>1?parts:[];
+  return parts.length>1?parts:[];
 }
-function updateRequestDuration(value,m,start) {
-  const running=start!==null;
-  // The millisecond wall clock can lag a sub-ms phase boundary. Never draw
-  // the measured portion past the end of the live bar.
-  const total=running?Math.max(Date.now()-start,m.live_timing?.stage_started_ms??0,
-    m.headers_ms??m.sent_ms??m.retry_started_ms??m.send_started_ms??0):m.duration_ms;
-  const parts=requestDurationParts(m,total);
-  const active=m.state==="streaming"?"receive":liveDurationPhases[m.request_stage];
-  updateRequestMetric(value,t("耗时"),parts,total,durationText,running?active:null);
-}
-function requestMetricRow(facts,label,kind,id) {
+function requestMetricRow(facts,label,kind,m,total,parts,format) {
   const row=fact(facts,label),value=row.lastChild;
-  const button=el("button","request-metric"),tip=el("div","request-breakdown-hint");
-  const duration=kind==="duration",bar=el("div",duration?"request-duration-bar":"token-subset");
+  const button=el("button","request-metric"),duration=kind==="duration";
   value.classList.add(duration?"request-duration":"request-token-value");
+  if(duration)value.id="request-duration-value";
   button.type="button";
-  button.dataset.renderKey=kind+":"+id;
+  button.dataset.renderKey=kind+":"+m.id;
+  value.append(button);
+  if(requestPending(m)){
+    if(duration)value.dataset.pendingRequest=m.id;
+    button.disabled=true;
+    button.setAttribute("aria-busy","true");
+    button.setAttribute("aria-label",label+" · "+t("处理中"));
+    button.append(el("span","loading-spinner"));
+    return row;
+  }
+  const text=Number.isFinite(total)&&total>=0?format(total):"—";
+  button.textContent=text;
+  button.disabled=parts.length===0;
+  const labels=[label+" · "+text];
+  const tip=el("div","request-breakdown-hint"),bar=el("div",duration?"request-duration-bar":"token-subset");
   tip.id="request-breakdown-"+kind;
   tip.setAttribute("popover","manual");
   tip.setAttribute("role","tooltip");
@@ -3745,46 +3760,22 @@ function requestMetricRow(facts,label,kind,id) {
   bar.dataset.kind=kind;
   bar.setAttribute("aria-hidden","true");
   tip.append(bar);
-  value.append(button,tip);
-  return row;
-}
-function updateRequestMetric(valueNode,label,parts,total,format,active=null) {
-  const [button,tip]=valueNode.children,bar=tip.children[0];
-  const text=Number.isFinite(total)&&total>=0?format(total):"—";
-  setText(button,text);
-  button.disabled=parts.length===0;
-  const labels=[label+" · "+text];
-  for(const [index,{phase,label,value}] of parts.entries()){
-    let segment=bar.children[index],row=tip.children[index+1];
-    if(!segment){
-      segment=el("span");bar.append(segment);
-      row=el("div","request-breakdown-part");
-      row.append(el("i"),el("span"),el("span"),el("span"));
-      tip.append(row);
-    }
+  value.append(tip);
+  for(const {phase,label,value} of parts){
     const percent=value/total*100,rounded=Math.round(percent*10)/10,amount=format(value);
     const share=percent>0&&percent<.1?"<0.1%":percent<100&&percent>99.9?">99.9%":nf.format(rounded)+"%";
-    const [dot,name,count,ratio]=row.children;
-    if(segment.dataset.phase!==phase)segment.dataset.phase=dot.dataset.phase=phase;
-    setText(name,label);setText(count,amount);setText(ratio,share);
+    const segment=el("span"),dot=el("i"),part=el("div","request-breakdown-part");
+    segment.dataset.phase=dot.dataset.phase=phase;
     // Zero counts belong in the tooltip but must not use any bar width.
-    if(segment.hidden!==(value===0))segment.hidden=value===0;
-    segment.classList.toggle("running",phase===active);
-    // Live widths only need to move when their displayed share changes.
-    const weight=String(active&&percent>0?Math.max(.1,rounded):percent);
-    if(segment.style.flexGrow!==weight)segment.style.flexGrow=weight;
+    segment.hidden=value===0;
+    segment.style.flexGrow=String(percent);
+    bar.append(segment);
+    part.append(dot,el("span","",label),el("span","",amount),el("span","",share));
+    tip.append(part);
     labels.push(label+" · "+amount+" · "+share);
   }
-  while(bar.children.length>parts.length){
-    bar.lastChild.remove();tip.lastChild.remove();
-  }
   button.setAttribute("aria-label",labels.join("\n"));
-}
-function renderRequestDuration(facts,m) {
-  const start=liveRequestStart(m),value=requestMetricRow(facts,t("耗时"),"duration",m.id).lastChild;
-  value.id="request-duration-value";
-  if(start!==null)value.dataset.runningRequest=m.id;
-  updateRequestDuration(value,m,start);
+  return row;
 }
 function renderRequestTokens(facts,m) {
   // Cache hits describe the actual upstream input, never the pre-compaction
@@ -3798,17 +3789,15 @@ function renderRequestTokens(facts,m) {
   }
   const valid=value=>Number.isSafeInteger(value)&&value>=0;
   function addRow(kind,label,total,partLabel,part,otherLabel) {
-    const row=requestMetricRow(facts,label,kind,m.id);
     // A total can be known without its breakdown. Do not infer a 0% share.
     const parts=valid(total)&&total>0&&valid(part)&&part<=total?[
       {phase:kind==="input"?"cached":"reasoning",label:partLabel,value:part},
       {phase:kind==="input"?"uncached":"remainder",label:otherLabel,value:total-part}
     ]:[];
-    updateRequestMetric(row.lastChild,label,parts,valid(total)?total:null,nf.format);
-    return row;
+    return requestMetricRow(facts,label,kind,m,valid(total)?total:null,parts,nf.format);
   }
   const input=addRow("input",t("输入 Token"),usage?.input_tokens,t("缓存命中"),usage?.input_tokens_details?.cached_tokens,t("未命中"));
-  input.children[0].dataset.hint=t("上游实际输入 Token");
+  if(!requestPending(m))input.children[0].dataset.hint=t("上游实际输入 Token");
   addRow("output",t("输出 Token"),usage?.output_tokens,t("推理"),usage?.output_tokens_details?.reasoning_tokens,t("非推理输出"));
 }
 function specialRequestKind(m,session) {
@@ -3839,7 +3828,7 @@ function requestBasicsPanel(m) {
   if(timedOut&&code!==null)resultRow.lastChild.dataset.hint="HTTP "+code;
   if(relayFailed||code>=400||ended==="failed")resultRow.lastChild.classList.add("danger");
   else if(ended==="completed"||!Object.hasOwn(endings,ended)&&m.state==="complete")resultRow.lastChild.classList.add("request-result-success");
-  renderRequestDuration(facts,m);
+  requestMetricRow(facts,t("耗时"),"duration",m,m.duration_ms,requestDurationParts(m),durationText);
   renderRequestTokens(facts,m);
   const errorReason=m.network_error?.message||(timedOut?null:m.relay_error);
   if(typeof errorReason==="string"&&errorReason)fact(facts,t("错误原因"),t(errorReason)).classList.add("request-error-detail");
@@ -4145,20 +4134,11 @@ function refreshRequestClocks() {
     requestMetrics.close();
     return;
   }
-  const clock=$("overflow-round-clock"),value=$("request-duration-value"),m=state.detail;
-  const start=m&&value&&value.dataset.runningRequest===m.id?liveRequestStart(m):null;
-  if(!clock&&start===null)return;
-  let delay=1000;
-  if(clock) {
-    const elapsed=Math.max(0,Date.now()-Number(clock.dataset.startedMs));
-    setText(clock,Math.floor(elapsed/1000)+" "+t("秒"));
-    delay=1000-elapsed%1000;
-  }
-  if(start!==null) {
-    updateRequestDuration(value,m,start);
-    delay=Math.min(delay,100);
-  }
-  requestClockTimer=setTimeout(refreshRequestClocks,delay);
+  const clock=$("overflow-round-clock");
+  if(!clock)return;
+  const elapsed=Math.max(0,Date.now()-Number(clock.dataset.startedMs));
+  setText(clock,Math.floor(elapsed/1000)+" "+t("秒"));
+  requestClockTimer=setTimeout(refreshRequestClocks,1000-elapsed%1000);
 }
 function renderOverflowRounds(details,m) {
   details.classList.add("overflow-rounds");
@@ -5934,9 +5914,9 @@ function renderImagePaths(paths,{remote=false,packetId}={}) {
   return images;
 }
 function renderHeaders(m,finished=finishedRequestSummary(m)) {
-  // A delayed detail snapshot must not restart a completed clock. Keep this
+  // A delayed detail snapshot must not restore the loading state. Keep this
   // overlay local to the view so detail-only fields still refresh normally.
-  if(finished)m={...m,...finished,live_timing:null};
+  if(finished)m={...m,...finished};
   const root=document.createDocumentFragment();
   root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
   const container=$("headers-content");
@@ -6129,7 +6109,7 @@ const requestInfoTabs=$("request-info-tabs");
 const requestDetailPane=requestInfoTabs.closest(".detail");
 const requestMetrics=bindRequestMetrics($("headers-content"));
 function bindRequestMetrics(root) {
-  const selector="button.request-metric:enabled",viewport=root.closest(".detail-content");
+  const selector="button.request-metric:enabled:not([inert])",viewport=root.closest(".detail-content");
   let anchor,tip,timer,pinned=false;
   const resize=new ResizeObserver(place);
   function close() {
@@ -6142,7 +6122,7 @@ function bindRequestMetrics(root) {
   }
   function place() {
     if(!anchor)return;
-    if(!anchor.isConnected||anchor.disabled)return close();
+    if(!anchor.isConnected||anchor.disabled||anchor.inert)return close();
     // Detail refreshes reconcile attributes. Restore the open state only for
     // the same keyed button, never for a new request at the same coordinates.
     anchor.setAttribute("aria-expanded","true");
@@ -6168,24 +6148,34 @@ function bindRequestMetrics(root) {
     clearTimeout(timer);
     if(anchor===button){pinned=pin;return;}
     close();
-    if(!button.isConnected||button.disabled||!button.getClientRects().length)return;
+    if(!button.isConnected||button.disabled||button.inert||!button.getClientRects().length)return;
     anchor=button;tip=button.nextElementSibling;pinned=pin;
     if(tip.showPopover)tip.showPopover({source:button});
     place();
     if(!anchor)return;
     resize.observe(tip);resize.observe(anchor);
   }
+  function hover(button) {
+    clearTimeout(timer);
+    if(anchor!==button)timer=setTimeout(()=>show(button),anchor?30:95);
+  }
+  function unlock() {
+    // Refreshes may have reconciled or replaced the rows while unfolding.
+    for(const button of root.querySelectorAll(".request-metric[inert]"))button.inert=false;
+    // A stationary pointer can stay on the wrapper without a new pointerover.
+    if(pinned||!document.hasFocus()||!matchMedia("(any-hover: hover)").matches)return;
+    const button=root.querySelector(":is(.request-duration,.request-token-value):hover > "+selector);
+    if(button)hover(button);
+  }
   // Delegate to the stable container so live replacements need no listeners.
   root.addEventListener("pointerover",event=>{
     if(pinned||event.pointerType==="touch"||event.buttons)return;
     if(tip?.contains(event.target)){clearTimeout(timer);return;}
     const button=event.target.closest(selector);
-    if(!button)return;
-    clearTimeout(timer);
-    if(anchor!==button)timer=setTimeout(()=>show(button),anchor?30:95);
+    if(button)hover(button);
   });
   root.addEventListener("pointerout",event=>{
-    if(pinned||(!event.target.closest(selector)&&!tip?.contains(event.target)))return;
+    if(pinned||(!event.target.closest(".request-duration,.request-token-value")&&!tip?.contains(event.target)))return;
     const next=event.relatedTarget;
     if(next&&(anchor?.contains(next)||tip?.contains(next)))return;
     clearTimeout(timer);
@@ -6209,7 +6199,7 @@ function bindRequestMetrics(root) {
   viewport.addEventListener("scroll",place,{passive:true});
   window.addEventListener("resize",place);
   window.addEventListener("blur",close);
-  return {place,close};
+  return {place,close,unlock};
 }
 // Listen for reader actions, not focus or scroll events caused by rendering a response.
 for(const type of ["pointerdown","click","wheel","keydown","input"])
@@ -7374,10 +7364,8 @@ async function poll(urgent=false) {
       return;
     }
     const revision=state.status.storage.revision;
-    // A live timer should not include the time needed to resolve unrelated
-    // session titles and filters. The normal revision check below covers changes
-    // to the selection while these reads are in flight.
-    if(workspaceView==="records"&&state.detail&&liveRequestStart(state.detail)!==null&&
+    // Show a finished request without waiting for unrelated session names and filters.
+    if(workspaceView==="records"&&state.detail&&requestPending(state.detail)&&
        followsLatestPackets()&&state.listRevision!==revision)void loadPackets({background:true}).catch(fail);
     const filters=state.filterRevision!==revision?refreshFilters():null;
     if(workspaceView==="trends")void tokenTrendView.refresh().catch(fail);

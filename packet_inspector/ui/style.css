@@ -780,6 +780,10 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   font-variant-numeric:tabular-nums;text-align:end;white-space:nowrap;cursor:pointer;opacity:1
 }
 .request-overview-facts .request-metric:disabled{cursor:default}
+.request-metric>.loading-spinner{
+  width:13px;height:13px;margin-inline-start:auto;animation-delay:0s;
+  mask-image:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1.5px))
+}
 .request-metric:enabled::before{
   content:"";position:absolute;inset:-2px 0 -2px -4px;z-index:-1;border-radius:5px;box-shadow:6px 0 transparent
 }
@@ -822,16 +826,9 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   .request-metric:enabled::after{transition:opacity .15s,transform .15s}
   .request-breakdown-hint{animation:metric-in .14s ease-out}
   :is(.request-duration-bar,.token-subset){animation:metric-reveal .23s cubic-bezier(.2,.7,.3,1)}
-  .request-duration-bar>.running{position:relative;overflow:hidden}
-  .request-duration-bar>.running::after{
-    content:"";position:absolute;inset:0;
-    background:linear-gradient(105deg,transparent 10%,light-dark(#00000038,#ffffff70),transparent 90%);
-    animation:duration-sweep 1.7s steps(34) infinite
-  }
 }
 @keyframes metric-in{from{opacity:0;translate:4px 0}}
 @keyframes metric-reveal{from{clip-path:inset(0 100% 0 0 round 5px)}to{clip-path:inset(0 round 5px)}}
-@keyframes duration-sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 /* Preparation, cache misses and non-reasoning output share the light theme's
    brightest fill. The same phase colors apply to the bars and their legends. */
 .request-breakdown-hint [data-phase]{background:light-dark(#94a1af,var(--phase-gray-dark,#40546d))}

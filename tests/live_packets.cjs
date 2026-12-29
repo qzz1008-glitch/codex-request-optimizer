@@ -142,28 +142,36 @@ async function checkPacketProgress(page) {
   const baseline=await height();
   const duration=details.locator('.request-duration .request-metric'),elapsed=()=>duration.textContent();
   const durationBar=details.locator('.request-duration-bar');
-  const activePhase=()=>durationBar.locator('.running').getAttribute('data-phase');
+  const checkLoading=async()=>{
+    const buttons=details.locator('.request-metric[aria-busy="true"]:disabled');
+    assert.deepEqual(await buttons.allTextContents(),['','','']);
+    assert.ok(await buttons.evaluateAll(nodes=>nodes.every(button=>{
+      const spinner=button.firstChild;
+      return spinner.matches('.loading-spinner')&&spinner.offsetHeight>0&&
+        spinner.getAnimations().some(animation=>animation.animationName==='update-spin');
+    })));
+    assert.equal(await details.locator('.request-breakdown-hint').count(),0);
+  };
   const breakdown=details.locator('.request-breakdown-hint:visible');
   const started_at_ms=Date.now()-13500;
   const p={...original,state:'captured',status:null,upstream_usage:null,outbound_wire_bytes:null,request_stage:'preparing',
     live_timing:{started_at_ms,stage_started_ms:0}};
   await refresh(p);
-  assert.equal(await activePhase(),'prepare');
-  assert.equal(await durationBar.locator('span').count(),1);
-  const firstDuration=await elapsed();
-  assert.match(firstDuration,/^1\d\.\d 秒$/,'Elapsed time starts with the request, not selection or capture');
-  await page.waitForFunction(previous=>$('request-duration-value').firstChild.textContent!==previous,firstDuration);
+  await checkLoading();
+  assert.equal(await page.evaluate(()=>requestClockTimer),null);
+  await duration.hover();
+  await page.waitForTimeout(160);
   assert.equal(await breakdown.count(),0);
-  assert.deepEqual(await details.locator('.request-token-value .request-metric:disabled').allTextContents(),['—','—']);
+  await page.mouse.move(1,1);
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
-  assert.equal(await activePhase(),'compress');
+  await checkLoading();
   assert.match(await details.textContent(),/传输压缩中/);
   const purple=await color();
   await refresh(Object.assign(p,{request_stage:'compacting',overflow_original_wire_bytes:953650,overflow_budget_bytes:100000,
     live_timing:{started_at_ms,stage_started_ms:2000},transport_compression_ms:1000,
     overflow_round:1,overflow_input_items:381,overflow_covered_items:0,overflow_current_wire_bytes:953650,
     overflow_round_sizes:[953650,null],overflow_round_started_ms:Date.now()-5100,overflow_round_durations_ms:[]}));
-  assert.equal(await activePhase(),'compact');
+  await checkLoading();
   assert.match(await row.getAttribute('class'),/request-compressing/);
   assert.equal(await color(),purple);
   assert.match(await details.textContent(),/未发送 · 压缩中/);
@@ -213,12 +221,12 @@ async function checkPacketProgress(page) {
   await refresh(Object.assign(p,{request_stage:'sending',overflow_compaction_calls:2,relay_wire_bytes:90000,outbound_wire_bytes:90000,
     send_started_ms:10000,overflow_compaction_ms:8000,
     overflow_round_sizes:[953650,738453,90000],overflow_round_durations_ms:[6750,875],overflow_round_started_ms:null}));
-  assert.equal(await activePhase(),'send');
+  await checkLoading();
   assert.match(await details.textContent(),/发送中/);
   assert.doesNotMatch(await details.textContent(),/已发送/);
   const preparing=await color();
   await refresh(Object.assign(p,{request_stage:'sent',sent_ms:11000}));
-  assert.equal(await activePhase(),'wait');
+  await checkLoading();
   assert.match(await row.getAttribute('class'),/request-waiting/);
   assert.match(await details.textContent(),/已发送 · 等待响应/);
   assert.doesNotMatch((await rounds.allTextContents()).join(''),/✓/);
@@ -227,32 +235,13 @@ async function checkPacketProgress(page) {
   assert.doesNotMatch(await details.textContent(),/未发送/);
   assert.equal(new Set([purple,preparing,await color()]).size,3);
   assert.equal(await height(),baseline);
-  await refresh({...p,state:'streaming',status:200,headers_ms:13000,
+  await refresh({...p,state:'streaming',status:200,headers_ms:13000,upstream_usage:{input_tokens:200},
     live_timing:{started_at_ms:Date.now()-22000,stage_started_ms:13000}});
-  assert.equal(await activePhase(),'receive');
-  assert.equal(await durationBar.evaluate(bar=>Array.from(bar.children).some(segment=>
-    getComputedStyle(segment).transitionDuration!=='0s'&&/flex-grow|all/.test(getComputedStyle(segment).transitionProperty)
-  )),false,'Clock updates must not animate the layout between ticks');
+  await checkLoading();
+  assert.equal(await page.evaluate(()=>requestClockTimer),null,'No live duration updates while receiving');
+  await page.evaluate(()=>{showTab('overview');showTab('headers');});
+  await checkLoading();
   await duration.hover();
-  await breakdown.waitFor({state:'visible'});
-  const live=await durationBar.evaluate(bar=>{
-    data.durationBar=bar;
-    return {time:$('request-duration-value').firstChild.textContent,grow:Number(bar.lastChild.style.flexGrow),
-      hint:document.querySelector('.request-breakdown-hint').textContent};
-  });
-  await page.waitForFunction(previous=>{
-    const bar=data.durationBar,hint=document.querySelector('.request-breakdown-hint');
-    return $('request-duration-value').firstChild.textContent!==previous.time&&Number(bar.lastChild.style.flexGrow)>previous.grow&&
-      hint?.getClientRects().length&&hint.textContent!==previous.hint;
-  },live);
-  assert.ok(await durationBar.evaluate(bar=>bar===data.durationBar),'Clock ticks reuse the visible bar');
-  await page.mouse.move(1,1);
-  await page.evaluate(()=>showTab('overview'));
-  assert.equal(await page.evaluate(()=>requestClockTimer),null);
-  await page.evaluate(()=>showTab('headers'));
-  assert.equal(await activePhase(),'receive');
-  assert.equal(await page.evaluate(()=>requestClockTimer!==null),true);
-  assert.equal(await details.locator('.token-subset:empty').count(),2);
   await details.locator('.request-token-value .request-metric').evaluateAll(buttons=>{data.pendingMetrics=buttons;});
   const completed={...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
     transport_compression_ms:1000,overflow_compaction_ms:8000,
@@ -277,7 +266,7 @@ async function checkPacketProgress(page) {
     const stopped=await page.evaluate(()=>{
       const snapshot=()=>({
         green:!!document.querySelector('#packet-rows .selected.request-complete'),
-        elapsed:$('request-duration-value').firstChild.textContent,running:!!document.querySelector('.request-duration-bar .running'),
+        elapsed:$('request-duration-value').firstChild.textContent,running:!!document.querySelector('.request-metric[aria-busy]'),
         timer:requestClockTimer!==null
       });
       const first=snapshot();
@@ -291,10 +280,14 @@ async function checkPacketProgress(page) {
     await page.evaluate(()=>data.restoreReads());
   }
   await page.waitForFunction(()=>data.wake&&state.detail?.state==='complete'&&!state.listController);
+  await page.waitForFunction(()=>!document.querySelector('.request-metric[inert]'));
   assert.equal(await elapsed(),'20.0 秒');
   assert.deepEqual(await details.locator('.request-token-value .request-metric').allTextContents(),['9,456','460']);
   assert.ok(await page.evaluate(()=>data.pendingMetrics.every(button=>button.isConnected&&!button.disabled)));
-  assert.equal(await breakdown.count(),0);
+  await breakdown.waitFor({state:'visible',timeout:2000});
+  assert.equal(await breakdown.getAttribute('id'),'request-breakdown-duration','A stationary pointer opens details once the totals have unfolded');
+  await page.mouse.move(1,1);
+  await breakdown.waitFor({state:'hidden'});
   const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
   for(const [kind,parts] of [
     ['input',['缓存命中','7,092','75%','未命中','2,364','25%']],
@@ -318,7 +311,7 @@ async function checkPacketProgress(page) {
     await breakdown.waitFor({state:'hidden'});
   }
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
-  assert.equal(await durationBar.locator('.running').count(),0);
+  assert.equal(await details.locator('.request-metric .loading-spinner').count(),0);
   const viewport=page.viewportSize();
   await page.setViewportSize({width:1200,height:720});
   const aligned=await details.locator('.request-metric').evaluateAll(buttons=>buttons.every(button=>{
@@ -524,8 +517,15 @@ async function checkPacketFollowing(page) {
       input_tokens:6500,input_tokens_details:{cached_tokens:3000},
       output_tokens:200,output_tokens_details:{reasoning_tokens:120}}});
     await live();
-    const values=Array.from($('headers-content').querySelectorAll('.request-metric'),b=>b.textContent);
+    const metrics=Array.from($('headers-content').querySelectorAll('.request-metric'));
+    const values=metrics.map(b=>b.textContent);
     if(values.join('|')!=='500 ms|6,500|200')throw Error('Show the three final totals before switching: '+values);
+    const animations=metrics.map(b=>b.getAnimations().find(a=>a.id==='request-metric-unfold'));
+    if(animations.some(a=>!a)||metrics.some(b=>!b.inert))throw Error('Unfold all totals together before enabling details');
+    renderHeaders(state.detail);
+    if(metrics.some((b,i)=>!b.inert||!b.getAnimations().includes(animations[i])))throw Error('Refreshing must keep the original unfold and interaction lock');
+    await Promise.all(animations.map(a=>a.finished));
+    await until(()=>metrics.every(b=>!b.inert),'Details must unlock after unfolding');
     const settled=performance.now();
     selected(source.id,'The completed request must stay visible through the final totals');
     add();await live();
@@ -539,6 +539,7 @@ async function checkPacketFollowing(page) {
     Object.assign(failed,{state:'relay_error',duration_ms:80});
     add();await live();
     selected(failed.id,'A terminal error must also be visible before the next selection');
+    if(document.querySelector('.request-metric[inert],.request-metric .loading-spinner'))throw Error('Reduced motion must reveal failures immediately');
     await followed('A failed request with no usage must finish the hold with motion disabled');
     delete document.documentElement.dataset.clientAnimations;
     for(const [sort,direction,kind] of [['created','desc','generation'],['decoded_bytes','desc',''],

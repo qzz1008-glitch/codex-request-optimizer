@@ -211,8 +211,9 @@ for(const pending of [
   {request_kind:'image_edit',path:'/images/edits'}
 ]){
   context.renderHeaders({...modelCall,...pending,state:'captured'});
-  assert.equal(tokenPart('input').children.length,0);
-  assert.equal(tokenPart('output').children.length,0);
+  assert.equal(descendants(rendered).filter(n=>n.className==='loading-spinner').length,3);
+  assert.equal(tokenPart('input'),undefined);
+  assert.equal(tokenPart('output'),undefined);
 }
 context.renderHeaders({...modelCall,upstream_usage:{input_tokens:0,input_tokens_details:{cached_tokens:0},output_tokens:0}});
 assert.equal(metricDescription('input'),'输入 Token · 0');
@@ -313,24 +314,22 @@ assert.equal(oldBar.children.length,0);
 assert.equal(metricDescription('duration'),'耗时 · 1.3 秒');
 assert.equal(metric('duration').disabled,true);
 const phases=packet=>Array.from(context.requestDurationParts(packet),p=>[p.phase,p.value]);
-const active={state:'captured',created:123,live_timing:{started_at_ms:122000,stage_started_ms:50}};
-const liveParts=(stage,extra={})=>Array.from(context.requestDurationParts({...active,request_stage:stage,...extra},500),
-  p=>[p.phase,p.value]);
-assert.equal(context.liveRequestStart(active),122000);
-assert.equal(context.liveRequestStart({state:'streaming',created:123}),123000);
+for(const state of ['captured','streaming']){
+  const active={...modelCall,state,headers_ms:230,send_started_ms:80,upstream_usage:usage};
+  assert.equal(context.requestPending(active),true);
+  assert.deepEqual(phases(active),[]);
+  context.renderHeaders(active);
+  const metrics=descendants(rendered).filter(el=>el.className==='request-metric');
+  assert.equal(metrics.length,3);
+  for(const button of metrics){
+    assert.equal(button.children[0].className,'loading-spinner');
+    assert.equal(button.attributes['aria-busy'],'true');
+    assert.equal(button.disabled,true);
+    assert.equal(button.textContent,'');
+  }
+}
 for(const state of ['interrupted','client_disconnected','complete','relay_error'])
-  assert.equal(context.liveRequestStart({...active,state}),null);
-assert.equal(context.liveRequestStart({...active,duration_ms:200}),null);
-assert.equal(context.liveRequestStart({state:'captured'}),null);
-assert.deepEqual(liveParts('preparing'),[['prepare',500]]);
-assert.deepEqual(liveParts('compressing'),[['prepare',50],['compress',450]]);
-assert.deepEqual(liveParts('compacting',{transport_compression_ms:10,overflow_round_durations_ms:[200,50]}),
-  [['prepare',40],['compress',10],['compact',450]]);
-assert.deepEqual(liveParts('sending',{send_started_ms:80,retry_started_ms:300,sent_ms:null}),
-  [['prepare',80],['retry',220],['send',200]]);
-assert.deepEqual(liveParts('sent',{send_started_ms:80,sent_ms:200}),[['prepare',80],['send',120],['wait',300]]);
-assert.deepEqual(liveParts('sent',{state:'streaming',send_started_ms:80,sent_ms:200,headers_ms:230}),
-  [['prepare',80],['send',120],['wait',30],['receive',270]]);
+  assert.equal(context.requestPending({state}),false);
 const timed={duration_ms:2000,headers_ms:800,send_started_ms:100,retry_started_ms:300,sent_ms:500};
 assert.deepEqual(phases(timed),[['prepare',100],['retry',200],['send',200],['wait',300],['receive',1200]]);
 const compressed={...timed,transport_compression_ms:10,overflow_compaction_ms:60,overflow_round_durations_ms:[20,30]};
