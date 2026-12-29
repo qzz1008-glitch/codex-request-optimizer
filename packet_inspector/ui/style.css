@@ -201,8 +201,15 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
 .packet-table tbody tr.request-interrupted{--row-bg:var(--surface-raised,#f0f1f4);--row-hover:var(--surface-active,#e4e6ec)}
 .packet-table .packet-tokens{font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
 
+.packet-table tbody tr.selected{
+  background:color-mix(in srgb,var(--row-bg),var(--row-hover) 75%);
+  outline:1px solid color-mix(in srgb,var(--accent) 65%,transparent);
+  outline-offset:-2px;
+  border-radius:7px
+}
 .packet-table tbody tr:hover{background:var(--row-hover)}
-.packet-table tbody tr.selected{outline:1px solid var(--accent);outline-offset:-1px}
+.packet-table tr.selected .packet-clock{color:light-dark(#214dad,#c0d8ff);font-weight:600}
+@media(forced-colors:active){.packet-table tbody tr.selected{outline-color:Highlight}}
 [data-mechanism="predictive"]{--protection-color:var(--protection-predictive,#7063b8)}
 [data-mechanism="overflow"]{--protection-color:var(--protection-overflow,#c58a32)}
 [data-mechanism="retry"]{--protection-color:var(--protection-retry,#167f8e)}
