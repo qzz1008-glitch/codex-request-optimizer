@@ -44,7 +44,7 @@ from .transport import DEFAULT_ZSTD_LEVEL, prepare_request_info, validate_zstd_l
 from .zstd_prefix import PrefixCache
 from .request_types import is_json_image_request
 from .image_upload import optimize_image_request
-from .request_context import request_image_paths, trend_packet_metadata
+from .request_context import request_image_paths, request_input_title, trend_packet_metadata
 from .installation import manage_installation
 from .managed_runtime import retry_windows_replace
 from .startup import configure_startup, startup_supported
@@ -1545,6 +1545,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if action == "diff":
                 self._json(200, self.server.store.compare(packet_id))
+                return
+            if not action and one("view") == "title":
+                _, view = self.server.store.get(packet_id, content=True, include_input_items=False)
+                self._json(200, {"preview": request_input_title((view or {}).get("body"), limit=180)})
                 return
             light = action == "token-window" or (not action and one("view") in ("detail", "trend"))
             meta, content = self.server.store.get(packet_id, content=bool(action) and action != "token-window",

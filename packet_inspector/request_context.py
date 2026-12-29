@@ -78,7 +78,7 @@ def last_user_text(body):
     return None
 
 
-def input_title(text):
+def input_title(text, *, limit=INPUT_TITLE_LENGTH):
     if not isinstance(text, str):
         return None
     text = text.lstrip()
@@ -90,7 +90,7 @@ def input_title(text):
     if not text or text.startswith((INDEX_TASK_PREFIX, NEXT_MESSAGE_PREFIX, TITLE_REQUEST_PREFIX)):
         return None
     title = " ".join(text.split())
-    return title if len(title) <= INPUT_TITLE_LENGTH else title[:INPUT_TITLE_LENGTH].rstrip() + "…"
+    return title if len(title) <= limit else title[:limit].rstrip() + "…"
 
 
 def input_title_from_labels(items):
@@ -103,15 +103,15 @@ def input_title_from_labels(items):
     return None
 
 
-def request_input_title(body):
+def request_input_title(body, *, limit=INPUT_TITLE_LENGTH):
     """Take a short title from the first meaningful, already redacted user message."""
     inputs = body.get("input") if isinstance(body, dict) else None
     if isinstance(inputs, str):
-        return input_title(inputs)
+        return input_title(inputs, limit=limit)
     if isinstance(inputs, list):
         for item in inputs:
             if isinstance(item, dict) and item.get("role") == "user":
-                title = input_title(_message_text(item))
+                title = input_title(_message_text(item), limit=limit)
                 if title:
                     return title
     return None

@@ -266,6 +266,28 @@ class RuntimeSettingsTests(unittest.TestCase):
                 self.assertIsNone(cleared["context"]["context_tokens"])
                 self.assertEqual(cleared["context"]["default_context_tokens"], saved["default_context_tokens"])
 
+    def test_sidebar_title_preview_only_expands_the_original_redacted_input(self):
+        thread = "71a13b6e-808f-4fef-be5f-eaada70948fa"
+        text = "示例" * 26 + " sk-0123456789abcdefghijklm " + "测试" * 100
+        for index, message in enumerate((text, "Follow-up")):
+            meta, view = inspect_request(encode({"input": [
+                {"role": "user", "content": "<environment_context>skip</environment_context>"},
+                {"role": "user", "content": message}
+            ]}), {"x-codex-thread-id": thread}, "/responses")
+            packet = self.server.store.add({**meta, "method": "POST", "path": "/responses"}, view,
+                                           created=100 + index)
+            if not index:
+                first = packet
+        sidebar = self.api("/api/session-summaries?view=sidebar")[1]
+        row = next(s for s in sidebar["sessions"] if s["thread_id"] == thread)
+        self.assertEqual(row["title"], text[:48] + "…")
+        self.assertEqual(row["title_packet_id"], first)
+        status, result = self.api(f"/api/packets/{first}?view=title")
+        self.assertEqual(status, 200)
+        redacted = text.replace("sk-0123456789abcdefghijklm", "[credential redacted]")
+        self.assertEqual(result, {"preview": redacted[:180] + "…"})
+        self.assertEqual(self.server.store.get(first)[0]["title"], row["title"])
+
     def test_trend_projection_keeps_real_usage_and_markers_without_response_payloads(self):
         now = time.time()
         meta = {"thread_id": "trend-api-fixture", "method": "POST", "path": "/responses",

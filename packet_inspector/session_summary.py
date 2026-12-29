@@ -54,7 +54,8 @@ def _add_capture_labels(database, records):
                 thread = record["thread_id"]
                 if not record.get("session_kind") and _has_conversation(db, thread):
                     record["has_conversation"] = True
-                candidates = db.execute(f"""SELECT json_extract(s.meta,'$.title'),json_extract(s.meta,'$.title_source'),
+                candidates = db.execute(f"""SELECT s.id,json_extract(s.meta,'$.title'),json_extract(s.meta,'$.title_source'),
+                    json_extract(s.meta,'$.details_evicted'),
                     CASE WHEN json_extract(s.meta,'$.title') IS NULL AND json_type(p.meta,'$.input_items')='array'
                          THEN (SELECT json_group_array(json(value)) FROM (
                                SELECT item.value FROM json_each(p.meta,'$.input_items') AS item
@@ -68,11 +69,14 @@ def _add_capture_labels(database, records):
                       AND (json_extract(s.meta,'$.title') IS NOT NULL
                            OR coalesce(json_extract(s.meta,'$.details_evicted'),0)=0)
                     ORDER BY s.created,s.id""", (thread, *AUTOMATED_REQUEST_KINDS))
-                for title, source, labels in candidates:
+                for packet_id, title, source, evicted, labels in candidates:
                     if not title and labels:
                         title = input_title_from_labels(json.loads(labels))
                     if isinstance(title, str) and title.strip():
                         record.update(title=title, title_source="manual" if source == "manual" else "input")
+                        # Only the hover preview needs more than the saved excerpt.
+                        if source != "manual" and not evicted and title.endswith("…"):
+                            record["title_packet_id"] = packet_id
                         break
     except sqlite3.Error:
         # Legacy or temporarily unavailable details still allow the native name or ID.

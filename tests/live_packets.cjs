@@ -1466,13 +1466,45 @@ async function checkSidebarTitles(page){
   assert.deepEqual(await title.boundingBox(),before,'Showing the copy button does not move or resize the title');
   const copy=await row.locator('[data-session-copy="title"]').boundingBox();
   assert.ok(Math.abs(copy.x-before.x-before.width)<1,'Reserve just the copy button hit area');
-  assert.equal(await popup.evaluate(n=>n.firstChild.textContent),full);
-  assert.equal(await popup.locator('.session-title-summary').textContent(),'test-model · 输入 Token 12,345 · 请求大小 345.7 KB');
+  assert.equal(await popup.textContent(),full,'The title hover shows only the name, without model or usage');
   await page.keyboard.press('Escape');
   const narrow=page.locator('#session-list [data-session="thread:narrow"] .session-title');
   assert.equal(await narrow.textContent(),'i'.repeat(40));
   await narrow.hover();await page.waitForTimeout(360);
   assert.equal(await popup.isVisible(),false,'Fitting names do not need a tooltip');
+  const preview='首条消息'.repeat(18)+'，后面的内容仅供悬停预览。';
+  const excerpt=preview.slice(0,48)+'…';
+  await page.evaluate(({preview,excerpt})=>{
+    const read=api;
+    data.previewReads=0;
+    api=async(path,...rest)=>{
+      if(path!=='/api/packets/first?view=title')return read(path,...rest);
+      data.previewReads++;
+      if(data.previewReads===2)await new Promise(resolve=>{data.finishTitlePreview=resolve;});
+      if(data.previewReads===3)throw Error('Details pruned');
+      return {preview};
+    };
+    data.restoreTitleReads=()=>{api=read;};
+    Object.assign(sessionSummaries[0],{title:excerpt,title_source:'input',title_packet_id:'first',has_conversation:true});
+    renderSessions();
+  },{preview,excerpt});
+  assert.equal(await title.textContent(),excerpt);
+  assert.equal(await page.evaluate(()=>data.previewReads),0);
+  await title.hover();await popup.waitFor();
+  assert.equal(await popup.textContent(),preview);
+  const bounds=await popup.boundingBox();
+  assert.ok(bounds.width>440&&bounds.x+bounds.width<=1192,'Only the tooltip can grow wider, inside the window');
+  assert.equal(await title.textContent(),excerpt,'The hover preview must not replace the list title');
+  assert.deepEqual(await title.boundingBox(),before);
+  await page.keyboard.press('Escape');
+  await narrow.hover();await title.hover();
+  await page.waitForFunction(()=>!!data.finishTitlePreview);
+  await narrow.hover();await page.evaluate(()=>data.finishTitlePreview());
+  assert.equal(await popup.isVisible(),false,'A late response must not reopen a title after moving away');
+  await title.hover();await popup.waitFor();
+  assert.equal(await popup.textContent(),excerpt,'An evicted detail falls back to the same short title');
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>data.restoreTitleReads());
 }
 async function openPage(browser,initialSession=null){
   const page=await browser.newPage({viewport:{width:1280,height:760}}),errors=[];
