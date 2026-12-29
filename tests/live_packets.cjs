@@ -524,7 +524,7 @@ async function checkPacketFollowing(page) {
     add();await live();
     selected(source.id,'Another arrival during the hold must not skip the completed result');
     await followed('A burst should go directly to the newest request without another poll');
-    if(performance.now()-settled<185)throw Error('Keep the finished bars for 200 ms after the animation');
+    if(performance.now()-settled<285)throw Error('Keep the finished bars for 300 ms after the animation');
     document.documentElement.dataset.clientAnimations='false';
     const failed=data.rows[0];
     Object.assign(failed,{state:'captured',status:null,upstream_usage:{}});

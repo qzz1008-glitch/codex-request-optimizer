@@ -3642,7 +3642,7 @@ function renderProtectionPanelState() {
 }
 const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
 const revealedRequestBars=new WeakSet();
-const packetResultHoldMs=200;
+const packetResultHoldMs=300;
 function trackPacketResult(m,bars) {
   if(!m.id||m.id!==state.selected)return;
   if(liveRequestStart(m)!==null){packetResult=null;return;}
