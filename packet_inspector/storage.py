@@ -51,7 +51,8 @@ def summary_values(row):
 
 
 class Store:
-    def __init__(self, directory: Path, max_bytes=DEFAULT_STORAGE_BYTES, capture_owner="relay", timeout=10):
+    def __init__(self, directory: Path, max_bytes=DEFAULT_STORAGE_BYTES, capture_owner="relay", timeout=10,
+                 *, reuse_writer=False):
         directory.mkdir(parents=True, exist_ok=True)
         self.directory = directory
         self.path = directory / "packets.sqlite"
@@ -60,6 +61,8 @@ class Store:
         self.capture_owner = capture_owner
         self.timeout = timeout
         self.lock = threading.RLock()
+        self._reuse_writer = reuse_writer
+        self._writer = None
         self._writes = threading.Condition()
         self._write_sequence = 0
         self._revision_waits_enabled = True
@@ -143,19 +146,40 @@ class Store:
                   f"ON packet_summaries(created,id) WHERE {LEGACY_USAGE}")
 
     @contextmanager
-    def connect(self):
-        c = sqlite3.connect(self.path, timeout=self.timeout)
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA foreign_keys=ON")
+    def connect(self, *, writer=False):
+        # Only add/update borrow the relay's writer, always under self.lock.
+        # Readers and maintenance retain their own short-lived transactions.
+        shared = writer and self._reuse_writer
+        c = self._writer if shared else None
+        if c is None:
+            c = sqlite3.connect(self.path, timeout=self.timeout, check_same_thread=not shared)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA foreign_keys=ON")
+            if shared:
+                self._writer = c
+        before = c.total_changes
         try:
             yield c
             c.commit()
-            if c.total_changes:
+            if c.total_changes != before:
                 with self._writes:
                     self._write_sequence += 1
                     self._writes.notify_all()
-        finally:
+        except BaseException:
+            if shared:
+                self._writer = None
+            # Close also rolls back any failed or incomplete transaction.
             c.close()
+            raise
+        if not shared:
+            c.close()
+
+    def close(self):
+        with self.lock:
+            self._reuse_writer = False
+            if self._writer is not None:
+                self._writer.close()
+                self._writer = None
 
     def enable_revision_waits(self, enabled):
         """Release UI requests during a handover, leaving in-flight writes alone."""
@@ -209,7 +233,7 @@ class Store:
                 except (ValueError, TypeError, KeyError):
                     meta["request_token_estimate"] = unavailable("estimation_failed")
         snapshot = packet_chunks.prepare(meta, content)
-        with self.lock, self.connect() as c:
+        with self.lock, self.connect(writer=True) as c:
             c.execute("INSERT INTO packets VALUES(?,?,?,?,?,?,?)",
                       (packet_id, created, meta.get("thread_id", ""), meta.get("status"),
                        meta.get("sha256", ""), snapshot.meta, snapshot.content))
@@ -312,7 +336,7 @@ class Store:
             except (KeyError, ValueError, TypeError, OSError, sqlite3.Error, zlib.error):
                 # A missing or unreadable copy must not prevent the relay status update.
                 pass
-        with self.lock, self.connect() as c:
+        with self.lock, self.connect(writer=True) as c:
             # Both the relay and the existing exit can update this record.
             # Lock before reading so neither writer overwrites the other's fields.
             c.execute("BEGIN IMMEDIATE")

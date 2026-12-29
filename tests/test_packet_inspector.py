@@ -108,6 +108,17 @@ class ZstdLevelTests(unittest.TestCase):
 
 
 class AnalyzerTests(unittest.TestCase):
+    def test_plain_and_escaped_keys_preserve_byte_spans_and_redaction(self):
+        from packet_inspector.analyzer import clean_text
+
+        raw = '{"名称/~": {"\\u0061\\"b": 123}}'.encode()
+        index = JsonBytes(raw)
+        start, end = index.spans['/名称~1~0/a"b']
+        self.assertEqual(raw[start:end], b"123")
+        for key in ("Sk-", "ſK-", "bEArEr\t"):
+            self.assertEqual(clean_text(key + "a" * 24), "[credential redacted]")
+        self.assertIn("omitted", clean_text("DATA:iMAGE/png;base64,AAA"))
+
     def test_tool_search_is_not_a_generation_or_compaction_request(self):
         for path in ("/alpha/search", "/v1/alpha/search/?source=test"):
             with self.subTest(path=path):
@@ -510,6 +521,32 @@ class ConfigTests(unittest.TestCase):
 
 
 class StorageTests(unittest.TestCase):
+    def test_relay_writer_serializes_threads_and_recovers_after_rollback(self):
+        store = Store(self.path, reuse_writer=True)
+        self.addCleanup(store.close)
+        packet = store.add({"method": "POST"})
+        handle = store._writer
+        with ThreadPoolExecutor(4) as pool:
+            jobs = [pool.submit(store.update, packet, **{f"field{i}": i}) for i in range(8)]
+            self.assertTrue(all(job.result() for job in jobs))
+        self.assertIs(store._writer, handle)
+        self.assertFalse(handle.in_transaction)
+        revision = store._write_sequence
+        self.assertFalse(store.update("missing", status=404))
+        self.assertEqual(store._write_sequence, revision)
+        with self.assertRaisesRegex(RuntimeError, "abort"), store.lock, store.connect(writer=True) as db:
+            db.execute("DELETE FROM packets WHERE id=?", (packet,))
+            raise RuntimeError("abort")
+        meta = store.get(packet)[0]
+        self.assertEqual([meta[f"field{i}"] for i in range(8)], list(range(8)))
+        self.assertTrue(store.update(packet, status=200))
+        self.assertIsNot(store._writer, handle)
+        replacement = store._writer
+        store.close()
+        for db in (handle, replacement):
+            with self.assertRaises(sqlite3.ProgrammingError):
+                db.execute("SELECT 1")
+
     def test_legacy_recommendations_recover_purpose_without_changing_recorded_requests(self):
         store = Store(self.path)
         body = {"model": "m", "input": [{"type": "custom_tool_call_output", "output": "repository details"}],
@@ -978,6 +1015,51 @@ class RelayTests(unittest.TestCase):
             if m["state"] not in {"captured","streaming"}:return m,body
             time.sleep(.005)
         self.fail("relay did not finish")
+
+    def test_large_request_captures_during_compression_without_changing_payload(self):
+        from packet_inspector.transport import prepare_request_info
+
+        raw = encode({"input": "A" * (200 * 1024), "metadata": {"access_token": "hidden-value"}})
+        inspecting, compressing = threading.Event(), threading.Event()
+        overlapped = []
+
+        def inspect(*args, **kwargs):
+            inspecting.set()
+            overlapped.append(compressing.wait(3))
+            return inspect_request(*args, **kwargs)
+
+        def prepare(*args, on_compress, **kwargs):
+            def start():
+                overlapped.append(inspecting.wait(3))
+                on_compress()
+                compressing.set()
+            return prepare_request_info(*args, on_compress=start, **kwargs)
+
+        with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,
+                        zstd_level=16, image_compression_enabled=False, capture_enabled=True), \
+             patch("packet_inspector.server.inspect_request", side_effect=inspect), \
+             patch("packet_inspector.server.prepare_request_info", side_effect=prepare):
+            self.assertEqual(self.relay(raw)[0], 200)
+        self.assertEqual(overlapped, [True, True])
+        upstream = self.up.requests[-1]["body"]
+        self.assertEqual(zstandard.ZstdDecompressor().decompress(upstream), raw)
+        meta, view = self.latest()
+        self.assertNotIn(b"hidden-value", encode(view))
+        self.assertEqual(meta["state"], "complete")
+        self.assertEqual(meta["transport_wire_bytes"], len(upstream))
+        self.assertGreater(meta["transport_compression_ms"], 0)
+        self.assertLessEqual(meta["transport_compression_ms"], meta["send_started_ms"])
+
+    def test_busy_capture_workers_do_not_queue_a_large_request(self):
+        raw = encode({"input": "A" * (200 * 1024)})
+        with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,
+                        image_compression_enabled=False, capture_enabled=True), \
+             self.server.capture_slots, self.server.capture_slots, \
+             patch.object(self.server.capture_workers, "submit") as submit:
+            self.assertEqual(self.relay(raw)[0], 200)
+            submit.assert_not_called()
+        self.assertEqual(self.latest()[0]["wire_bytes"], len(raw))
+        self.assertEqual(zstandard.ZstdDecompressor().decompress(self.up.requests[-1]["body"]), raw)
 
     def test_plaintext_bytes_and_auth_forward_without_auth_storage(self):
         raw=b' { "input": [{"role":"user","content":[{"type":"input_image","image_url":"https://invalid.example/a.png"}]}], "metadata":{"access_token":"body-secret-do-not-store"} } '

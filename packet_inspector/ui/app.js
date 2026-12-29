@@ -3856,7 +3856,8 @@ function forwardingHeader() {
     const cell=el("th");
     cell.scope="col";
     if(label==="字段"||label==="变化百分比")cell.setAttribute("aria-label",t(label));
-    else cell.textContent=t(label);
+    else cell.append(el("span","forwarding-heading-full",t(label)),
+      el("span","forwarding-heading-short",label==="原始请求"?t("处理前"):t("处理后")));
     row.append(cell);
   }
   head.append(row);
@@ -3877,20 +3878,24 @@ function forwardingPercent(before,after) {
   if(after>0&&after<before&&percentage>=99.95)return ">99.9%";
   return percentage<0.1?"<0.1%":percentage.toFixed(1)+"%";
 }
-function forwardingSize(size,formatSize,{format="",width,height,lossless}={}) {
+function forwardingSize(size,formatSize,{format="",shortFormat,width,height,lossless}={}) {
   const cell=el("td","forwarding-size"),value=el("span","forwarding-measure");
   const resolution=[width,height].every(n=>Number.isSafeInteger(n)&&n>0)?width+"×"+height:"";
+  const hint=[format];
   if(format) {
-    const method=el("span","forwarding-method",format);
+    const note=el("span","forwarding-note"),method=el("span","forwarding-method",format);
     if(format==="WebP"&&typeof lossless==="boolean") {
       const mode=el("span","forwarding-image-mode",lossless?t("无损"):t("有损"));
       mode.dataset.mode=lossless?"lossless":"lossy";
       method.append(" ",mode);
+      hint.push(mode.textContent);
     }
-    value.append(method);
+    note.append(method);
+    if(shortFormat)note.append(el("span","forwarding-method-short",shortFormat));
+    value.append(note);
   }
   value.append(el("span","forwarding-value",size==null?resolution||"—":formatSize(size)));
-  cell.dataset.hint=[size!=null&&formatSize(size,true),resolution].filter(Boolean).join(" · ");
+  cell.dataset.hint=[...hint,size!=null&&formatSize(size,true),resolution].filter(Boolean).join(" · ");
   cell.append(value);
   return cell;
 }
@@ -3901,8 +3906,8 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,id
   if(image) {
     const group=el("span","image-comparison-key"),name=el("span","image-comparison-label",label);
     if(identifier)name.classList.add("image-identifier");
-    group.append(name);
-    if(button)group.append(button);
+    if(button)button.append(name);
+    group.append(button||name);
     key.append(group);
   }
   const cell=el("td","forwarding-delta");
@@ -3920,6 +3925,7 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,id
   const input=forwardingSize(before,formatSize,{format:imageFileFormat(image?.original_format),
     width:image?.original_width,height:image?.original_height});
   const output=forwardingSize(after,pathOnly?()=>"0 KB":formatSize,{format:method||imageFileFormat(image?.format),
+    shortFormat:pathOnly&&method?t("路径"):null,
     width:image?.width,height:image?.height,lossless:image?.lossless});
   row.append(key,input,cell,output);
   return row;
@@ -3927,16 +3933,11 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,id
 function imageRowButton(item,items,name=item.name) {
   const view=!!item.path,button=el("button",view?"image-view-button":"image-compare-button");
   button.type="button";
-  button.dataset.hint=t(view?"查看图片":"对比视图");
-  button.setAttribute("aria-label",name+" · "+button.dataset.hint);
+  button.dataset.renderKey=JSON.stringify([item.packet.id,item.path||item.index,item.image?.comparison_id]);
+  button.setAttribute("aria-label",name+" · "+t(view?"查看图片":"对比视图"));
   button.setAttribute("aria-haspopup","dialog");
   button.setAttribute("aria-controls","image-preview-dialog");
-  const icon=document.createElementNS("http://www.w3.org/2000/svg","svg"),shape=document.createElementNS(icon.namespaceURI,"path");
-  icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");icon.setAttribute("focusable","false");
-  shape.setAttribute("d",view
-    ?"M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 17l5-5 4 4 3-3 6 6M16 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0"
-    :"M12 2v20M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M3 16l4-4 2 2m6-2 2-2 4 5");
-  icon.append(shape);button.append(icon);
+  button.onpointerenter=event=>previewImageThumbnail(event,item);
   button.onclick=()=>openImagePreview(item.packet.id,item.path,item,items);
   return button;
 }
@@ -3957,14 +3958,13 @@ function appendImageFamily(body,family) {
   if(family.length===1)return;
   const key=family[0].dataset.renderKey,history=family.slice(0,-1).reverse();
   const expanded=imageHistoryExpansion.open.has(key);
-  body.classList.add("has-image-history");
   latest.classList.add("image-history-parent");
   const label=latest.querySelector(".image-comparison-label");
   const toggle=el("button","image-history-toggle");
   toggle.type="button";
   toggle.setAttribute("aria-label",label.textContent+" · "+t("历史图片")+" ("+history.length+")");
   toggle.setAttribute("aria-expanded",String(expanded));
-  label.replaceWith(toggle);toggle.append(label);
+  latest.querySelector(".image-comparison-key").prepend(toggle);
   for(const row of history) {
     row.classList.add("image-history-child");
     row.id="image-history-"+row.dataset.renderKey;
@@ -5477,6 +5477,74 @@ async function imageComparisonReference(packet,image,signal) {
   }
   return null;
 }
+function imagePreviewUrl(packetId,params) {
+  return "/api/packets/"+packetId+"/image-preview?"+new URLSearchParams(params);
+}
+let closeImageThumbnail;
+function previewImageThumbnail(event,{packet,path,index,image}) {
+  if(event.pointerType==="touch"||!/^[a-f0-9]{32}$/.test(packet.id))return;
+  closeImageThumbnail?.();
+  closeImageThumbnail=hide;
+  const button=event.currentTarget,controller=new AbortController(),{signal}=controller;
+  const preview=el("img","image-thumbnail");
+  preview.alt=t("快速预览");
+  preview.setAttribute("role","tooltip");
+  if("popover" in HTMLElement.prototype)preview.setAttribute("popover","hint");
+  let leaveTimer;
+  const timer=setTimeout(()=>{
+    if(path)preview.src=imagePreviewUrl(packet.id,{path});
+    else if(image.comparison_id)preview.src=imagePreviewUrl(packet.id,{index,side:"before"});
+    else recover();
+  },200);
+  // The details pane can replace the hovered row without a pointerleave event.
+  const observer=new MutationObserver(()=>{if(!button.isConnected||!button.getClientRects().length)hide();});
+  observer.observe($("headers-content"),{childList:true,subtree:true});
+  function hide() {
+    if(signal.aborted)return;
+    closeImageThumbnail=null;
+    clearTimeout(timer);
+    clearTimeout(leaveTimer);
+    controller.abort();
+    observer.disconnect();
+    preview.onload=preview.onerror=null;
+    preview.removeAttribute("src");
+    preview.remove();
+  }
+  async function recover() {
+    preview.onerror=hide;
+    const match=await imageComparisonReference(packet,image,signal).catch(()=>null);
+    if(signal.aborted)return;
+    if(!match)return hide();
+    preview.src=imagePreviewUrl(match.id,{index:match.index,side:"before"});
+  }
+  preview.onerror=path?hide:recover;
+  preview.onload=()=>{
+    if(signal.aborted||!button.matches(":hover")||!button.getClientRects().length)return hide();
+    document.body.append(preview);
+    const cell=button.closest("th");
+    if(preview.showPopover) {
+      preview.showPopover({source:cell});
+      preview.ontoggle=e=>{if(e.newState==="closed")hide();};
+      if(CSS.supports("position-area: left"))return;
+    }
+    const anchor=cell.getBoundingClientRect(),gap=10;
+    const left=anchor.left-preview.offsetWidth-gap;
+    preview.style.left=(left>=gap?left:anchor.right+gap)+"px";
+    preview.style.top=Math.max(gap,Math.min(anchor.top+(anchor.height-preview.offsetHeight)/2,
+      innerHeight-preview.offsetHeight-gap))+"px";
+  };
+  button.addEventListener("pointerleave",()=>{
+    if(!preview.isConnected)return hide();
+    leaveTimer=setTimeout(hide,150);
+  },{signal});
+  preview.onpointerenter=()=>clearTimeout(leaveTimer);
+  preview.onpointerleave=hide;
+  button.addEventListener("click",hide,{signal});
+  window.addEventListener("scroll",hide,{capture:true,signal});
+  window.addEventListener("resize",hide,{signal});
+  window.addEventListener("blur",hide,{signal});
+  window.addEventListener("keydown",e=>{if(e.key==="Escape")hide();},{signal});
+}
 function bindImagePreview(dialog) {
   const title=$("image-preview-title"),note=$("image-preview-note"),reference=$("image-preview-reference");
   const nav=$("image-compare-nav"),previous=$("image-compare-prev"),next=$("image-compare-next"),counter=$("image-compare-position");
@@ -5689,8 +5757,7 @@ function bindImagePreview(dialog) {
     first.stage.setAttribute("aria-label",comparison?t("处理前"):t("图片预览区"));
     if(!dialog.open)dialog.showModal();
     if(!comparison) {
-      const base="/api/packets/"+packetId+"/image-preview?";
-      load(first,filename,base+new URLSearchParams({path}),t("无法预览图片，请检查文件是否仍可访问。"));
+      load(first,filename,imagePreviewUrl(packetId,{path}),t("无法预览图片，请检查文件是否仍可访问。"));
       return;
     }
     const {packet,image}=comparison;
@@ -5726,8 +5793,8 @@ function bindImagePreview(dialog) {
         captions(image,isReference);
       }
       for(const [i,pane] of panes.entries()) {
-        const query=new URLSearchParams({index,side:i?"after":"before"});
-        load(pane,pane.stage.getAttribute("aria-label"),"/api/packets/"+id+"/image-preview?"+query,
+        const url=imagePreviewUrl(id,{index,side:i?"after":"before"});
+        load(pane,pane.stage.getAttribute("aria-label"),url,
           t("对比图片已过期或暂时无法加载。"),isReference?unavailable:recover,preview=>measure(preview,i));
       }
     }

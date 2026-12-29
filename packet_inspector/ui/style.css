@@ -444,9 +444,9 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .image-path-directory-row{display:flex;align-items:flex-start;gap:6px;min-width:0;margin-bottom:4px}
 .image-path-directory{display:block;flex:1;min-width:0;color:var(--muted);font:11px/1.6 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
-.image-path-action,.image-comparison-key button{display:inline-flex;align-items:center;justify-content:center;flex:none;inline-size:24px;block-size:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);box-shadow:none;line-height:1}
-.image-path-action svg,.image-comparison-key button svg{display:block;width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.image-path-action:hover:not(:disabled),.image-comparison-key button:hover{background:var(--soft);color:var(--accent)}
+.image-path-action{display:inline-flex;align-items:center;justify-content:center;flex:none;inline-size:24px;block-size:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);box-shadow:none;line-height:1}
+.image-path-action svg{display:block;width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.image-path-action:hover:not(:disabled){background:var(--soft);color:var(--accent)}
 .image-path-list{list-style:none;margin:0;padding:0;min-width:0}
 .view-toggle{
   --tab-width:36px;--tab-gap:2px;
@@ -2249,12 +2249,14 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   line-height:18px;font-variant-numeric:tabular-nums
 }
 .forwarding-table :is(th,td){
-  padding-inline:8px;border:0;vertical-align:middle;font-weight:400;color:var(--ink);text-align:end
+  padding-inline:8px;border:0;vertical-align:middle;font-weight:400;color:var(--ink);text-align:end;white-space:nowrap
 }
 .forwarding-table tbody th{text-align:start;padding-inline:var(--detail-subgroup-indent) 3px}
 .forwarding-table thead th{font-weight:500}
+/* Reserve the same first column for standalone, grouped and expanded image rows. */
 .forwarding-table thead th:first-child{width:max(22cqi,94px)}
 .forwarding-table:lang(en) thead th:first-child{width:max(22cqi,116px)}
+.forwarding-heading-short{display:none}
 .forwarding-table tr>:nth-child(2){
   color:var(--forward-blue);background:color-mix(in srgb,var(--accent) 8%,var(--forward-row,var(--panel)))
 }
@@ -2270,9 +2272,15 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   box-shadow:inset 0 -1px 0 color-mix(in srgb,var(--line) 84%,var(--muted))
 }
 .forwarding-measure{
-  display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-end;column-gap:4px;white-space:nowrap
+  display:flex;align-items:baseline;justify-content:flex-end;column-gap:4px
 }
-.forwarding-method{font-size:10.5px;line-height:15px;margin-inline-end:auto;color:var(--forward-muted)}
+.forwarding-note{
+  flex:1;min-width:0;container:format / inline-size;text-align:start;
+  font-size:10.5px;line-height:15px;color:var(--forward-muted)
+}
+.forwarding-method{display:block;overflow:hidden;text-overflow:ellipsis}
+.forwarding-method-short{display:none}
+.forwarding-value{flex:none}
 .forwarding-image-mode{font-weight:500}
 .forwarding-image-mode::before{content:"· ";color:var(--forward-muted)}
 .forwarding-image-mode[data-mode="lossless"]{color:var(--forward-green)}
@@ -2280,33 +2288,42 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-table .image-comparison-row th{
   position:relative;padding-block:1px;padding-inline-start:calc(2 * var(--detail-subgroup-indent));font-size:11px
 }
-.image-comparison-key{display:flex;align-items:center}
+.image-comparison-key{display:flex;align-items:center;min-block-size:24px}
+.image-comparison-key button{
+  display:inline-flex;align-items:center;justify-content:flex-start;min-width:0;height:24px;
+  padding:0;border:0;border-radius:3px;background:transparent;box-shadow:none;font:inherit;color:inherit
+}
+.image-comparison-key button:hover{color:var(--accent)}
+.image-comparison-key button[aria-haspopup]:hover{text-decoration:underline;text-underline-offset:2px;cursor:zoom-in}
 .image-comparison-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.image-comparison-label.image-identifier{font-family:Consolas,"Cascadia Mono",monospace;min-inline-size:min(7ch,100% - 24px)}
+.image-comparison-label.image-identifier{font-family:Consolas,"Cascadia Mono",monospace}
+.image-thumbnail{
+  position:fixed;inset:auto;margin:0;z-index:1000;object-fit:contain;max-width:min(240px,42vw);max-height:min(180px,42vh);
+  background:var(--panel);padding:4px;border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px #0002
+}
+@supports (position-area:left){
+  .image-thumbnail:popover-open{position-area:left;position-try-fallbacks:flip-inline;margin-inline:10px}
+}
 .image-comparison-row th::before,.image-comparison-row th::after{
-  content:"";position:absolute;inset-inline-start:var(--detail-subgroup-indent);inset-block-start:0;height:100%;border-inline-start:1px solid var(--line-control,#ccd9e6)
+  content:"";position:absolute;inset-inline-start:calc(var(--detail-subgroup-indent) + 4px);inset-block-start:0;height:100%;border-inline-start:1px solid var(--line-control,#ccd9e6)
 }
 .image-comparison-row:last-child th::before{height:50%}
-.image-comparison-row th::after{top:50%;height:0;width:7px;border-top:1px solid var(--line-control,#ccd9e6)}
-.has-image-history .image-comparison-key{
-  display:grid;grid-template-columns:minmax(0,1fr) 24px;max-inline-size:80px
-}
-.has-image-history .image-comparison-row th{padding-inline-end:0}
+.image-comparison-row th::after{top:50%;height:0;width:5px;border-top:1px solid var(--line-control,#ccd9e6)}
 .image-history-parent th::after{display:none}
 .image-history-parent:not(:has(~tr:not(.image-history-child))) th::before{height:50%}
 .image-history-child:not(:has(~tr:not(.image-history-child))) th::before{display:none}
 .image-comparison-key .image-history-toggle{
-  position:relative;justify-content:flex-start;inline-size:auto;min-inline-size:0;
-  margin-inline-start:calc(-2 * var(--detail-subgroup-indent));padding-inline-start:calc(2 * var(--detail-subgroup-indent));
-  font:inherit;line-height:inherit;color:inherit
+  position:relative;flex:none;inline-size:var(--detail-subgroup-indent);
+  margin-inline-start:calc(-1 * var(--detail-subgroup-indent))
 }
+.image-history-toggle::after{content:"";position:absolute;inset:0 0 0 calc(-1 * var(--detail-subgroup-indent))}
 .image-history-toggle::before{
-  content:"";position:absolute;inset-inline-start:calc(var(--detail-subgroup-indent) - 3px);
+  content:"";position:absolute;inset-inline-start:1px;
   width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
   transform:rotate(-45deg);box-shadow:0 0 0 2px var(--forward-row,var(--panel));background:var(--forward-row,var(--panel))
 }
 .image-history-toggle[aria-expanded=true]::before{transform:translateY(-1px) rotate(45deg)}
-.image-history-child .image-comparison-label{margin-inline-start:10px}
+.image-history-child .image-comparison-key{padding-inline-start:10px}
 .image-history-child th::after{
   inset-inline-start:calc(2 * var(--detail-subgroup-indent) + 1px);inset-block-start:0;
   height:50%;width:6px;border-top:0;border-bottom:1px solid var(--line-control,#ccd9e6)
@@ -2315,12 +2332,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   content:"";position:absolute;inset-inline-start:calc(2 * var(--detail-subgroup-indent) + 1px);
   top:50%;bottom:0;border-inline-start:1px solid var(--line-control,#ccd9e6)
 }
-@container forwarding (width < 475px){
-  .has-image-history .image-comparison-row{--detail-subgroup-indent:8px}
-}
 .forwarding-table tbody tr:hover{--forward-row:var(--forward-surface);background:var(--forward-row)}
-.image-comparison-key button{color:var(--accent)}
-.image-comparison-key button svg{width:1.25em;height:1.25em;pointer-events:none}
 @container forwarding (365px <= width < 520px){
   .forwarding-table thead th:last-child{width:34.5%}
 }
@@ -2329,28 +2341,43 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 @container forwarding (width < 425px){
   .forwarding-table :is(th,td){padding-inline:4px}
+  .forwarding-table:lang(en) .forwarding-heading-full{display:none}
+  .forwarding-table:lang(en) .forwarding-heading-short{display:inline}
 }
 @container forwarding (width < 400px){
   .forwarding-table{font-size:11px}
-  .forwarding-method{font-size:10px}
+  .forwarding-note{font-size:10px}
+}
+@container forwarding (315px <= width < 365px){
+  .forwarding-table thead th:last-child{width:30%}
 }
 @container forwarding (width < 365px){
   .forwarding-table :is(th,td){padding-inline:2px}
-}
-@container forwarding (width < 390px){
-  .forwarding-table:lang(en) thead th:first-child{width:94px}
-  :is(.forwarding-total,.forwarding-transport) .forwarding-method{margin-inline-end:0}
-}
-@container forwarding (width < 330px){
   .forwarding-table thead th:nth-child(3){width:48px}
   .forwarding-table .forwarding-delta{font-size:10px}
+  .forwarding-measure{column-gap:2px}
+}
+@container forwarding (width < 330px){
   .forwarding-table .forwarding-size{padding-inline:1px}
-  .image-comparison-row .forwarding-measure{flex-direction:column;align-items:flex-end}
-  .forwarding-method{margin-inline-end:0}
 }
 @container forwarding (width < 290px){
-  .forwarding-method:lang(en):has(.forwarding-image-mode){font-size:9px;letter-spacing:-.25px}
-  .forwarding-image-mode:lang(en)::before{content:none}
+  .forwarding-value{font-size:10px;letter-spacing:-.2px}
+}
+/* Only the space left after the size is available for format and compression details. */
+@container format (width < 78px){
+  .forwarding-image-mode:lang(en),:is(.forwarding-total,.forwarding-transport) .forwarding-method:lang(en){display:none}
+  .forwarding-method:lang(en):has(+.forwarding-method-short){display:none}
+  .forwarding-method-short:lang(en){display:inline}
+}
+@container format (width < 55px){
+  .forwarding-image-mode,:is(.forwarding-total,.forwarding-transport) .forwarding-method{display:none}
+}
+@container format (width < 42px){
+  .forwarding-method:has(+.forwarding-method-short){display:none}
+  .forwarding-method-short{display:inline}
+}
+@container format (width < 26px){
+  .forwarding-method{display:none}
 }
 
 .json-focused{background:var(--soft);box-shadow:inset 3px 0 var(--accent);border-radius:3px}
