@@ -2288,6 +2288,36 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .image-comparison-row:last-child th::before{height:50%}
 .image-comparison-row th::after{top:50%;height:0;width:7px;border-top:1px solid var(--line-control,#ccd9e6)}
+.has-image-history .image-comparison-key{
+  display:grid;grid-template-columns:minmax(0,1fr) 24px;max-inline-size:80px
+}
+.has-image-history .image-comparison-row th{padding-inline-end:0}
+.image-history-parent th::after{display:none}
+.image-history-parent:not(:has(~tr:not(.image-history-child))) th::before{height:50%}
+.image-history-child:not(:has(~tr:not(.image-history-child))) th::before{display:none}
+.image-comparison-key .image-history-toggle{
+  position:relative;justify-content:flex-start;inline-size:auto;min-inline-size:0;
+  margin-inline-start:calc(-2 * var(--detail-subgroup-indent));padding-inline-start:calc(2 * var(--detail-subgroup-indent));
+  font:inherit;line-height:inherit;color:inherit
+}
+.image-history-toggle::before{
+  content:"";position:absolute;inset-inline-start:calc(var(--detail-subgroup-indent) - 3px);
+  width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+  transform:rotate(-45deg);box-shadow:0 0 0 2px var(--forward-row,var(--panel));background:var(--forward-row,var(--panel))
+}
+.image-history-toggle[aria-expanded=true]::before{transform:translateY(-1px) rotate(45deg)}
+.image-history-child .image-comparison-label{margin-inline-start:10px}
+.image-history-child th::after{
+  inset-inline-start:calc(2 * var(--detail-subgroup-indent) + 1px);inset-block-start:0;
+  height:50%;width:6px;border-top:0;border-bottom:1px solid var(--line-control,#ccd9e6)
+}
+.image-history-child:not(.image-history-end) .image-comparison-key::before{
+  content:"";position:absolute;inset-inline-start:calc(2 * var(--detail-subgroup-indent) + 1px);
+  top:50%;bottom:0;border-inline-start:1px solid var(--line-control,#ccd9e6)
+}
+@container forwarding (width < 475px){
+  .has-image-history .image-comparison-row{--detail-subgroup-indent:8px}
+}
 .forwarding-table tbody tr:hover{--forward-row:var(--forward-surface);background:var(--forward-row)}
 .image-comparison-key button{color:var(--accent)}
 .image-comparison-key button svg{width:1.25em;height:1.25em;pointer-events:none}

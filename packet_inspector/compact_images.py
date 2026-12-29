@@ -108,8 +108,8 @@ class Attachment:
         return {"type": "input_text", "text": f"[历史图片 {self.path}]"}
 
     def path_details(self, path_index):
-        details = {key: self.info[key] for key in ("field", "original_format", "original_width",
-                                                   "original_height", "comparison_source") if key in self.info}
+        details = {key: self.info[key] for key in ("field", "original_format", "original_width", "original_height",
+                                                   "comparison_source", "read_from_slot") if key in self.info}
         return {**details, "slot": self.slot, "path_index": path_index, "original_bytes": self.size,
                 "bytes": len(self.replacement()["text"].encode("utf-8"))}
 
@@ -120,13 +120,14 @@ def _readbacks(items, photos):
     for photo in photos:
         if photo.path:
             paths.setdefault(photo.path, photo)
-        elif photo.field == "output":
+        # An earlier read can itself be a path after another compaction.
+        if photo.field == "output":
             outputs.setdefault(photo.index, []).append(photo)
     if not outputs or not paths:
         return
     # Use the same source identity as the comparison viewer. Native tool
     # results may have a different MIME label for the same image.
-    by_digest = {photo.fingerprint or comparison_fingerprint(photo.uri): path for path, photo in paths.items()}
+    by_digest = {photo.fingerprint or comparison_fingerprint(photo.uri): photo for photo in paths.values()}
     for index, item in enumerate(items):
         if not isinstance(item, dict):
             continue
@@ -146,16 +147,18 @@ def _readbacks(items, photos):
         view = call.get("name") == "view_image" or (
             call.get("name") == "exec" and re.search(r"\btools\.view_image\s*\(", args))
         for photo in outputs[index]:
-            path = by_digest.get(comparison_fingerprint(photo.uri))
+            source = by_digest.get(photo.fingerprint or comparison_fingerprint(photo.uri))
+            if source and source.index >= start:
+                source = None
             evidence = "view_image" if view else "tool_output"
-            if not path and view and len(outputs[index]) == 1:
+            if not source and view and len(outputs[index]) == 1:
                 # Codex may resize/re-encode the result. Only attribute a single
                 # returned image to an unambiguous reference to the saved path.
                 mentioned = [p for p in paths if p in args or json.dumps(p, ensure_ascii=False)[1:-1] in args]
                 if len(mentioned) == 1:
-                    path, evidence = mentioned[0], "view_image_path"
-            if path and paths[path].index < start:
-                yield cid, path, evidence, photo.info["field"]
+                    source, evidence = paths[mentioned[0]], "view_image_path"
+            if source and source.index < start:
+                yield cid, source, evidence, photo
 
 
 class CompactImages:
@@ -326,11 +329,17 @@ class CompactImages:
             self.state = state
 
     def record_readbacks(self):
-        if not self.capture or self.native or not self.key or not self.target or not self.retained or self.failed:
+        if not self.capture or not self.key or not self.target or not self.retained or self.failed:
             return
+        # Presentation follows the occurrences in this packet, including replayed
+        # tool results. Only a new live read contributes to diagnostics.
+        matches = []
+        for cid, source, evidence, photo in _readbacks(self.items, self.photos):
+            photo.info["read_from_slot"] = source.slot
+            if not self.native and not photo.path:
+                matches.append((cid, source.path, evidence, photo.info["field"]))
         # Replayed history includes the previous tool outputs on every turn.
         # Claim each call/file pair once in the existing account/session scope.
-        matches = list(_readbacks(self.items, self.photos))
         if not matches:
             return
         # A tool result already present in 1.0.2 is history, even when this

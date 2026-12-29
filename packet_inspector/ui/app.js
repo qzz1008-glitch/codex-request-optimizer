@@ -3927,14 +3927,72 @@ function imageComparisonIdentifier(image,index) {
   if(location)return "@"+location[1]+(location[2]?"."+location[2]:"");
   return image.mask?null:"@"+index;
 }
+const imageHistoryExpansion={packet:null,open:new Set()};
+function appendImageFamily(body,family) {
+  const latest=family.at(-1);
+  body.append(latest);
+  if(family.length===1)return;
+  const key=family[0].dataset.renderKey,history=family.slice(0,-1).reverse();
+  const expanded=imageHistoryExpansion.open.has(key);
+  body.classList.add("has-image-history");
+  latest.classList.add("image-history-parent");
+  const label=latest.querySelector(".image-comparison-label");
+  const toggle=el("button","image-history-toggle");
+  toggle.type="button";
+  toggle.setAttribute("aria-label",label.textContent+" · "+t("历史图片")+" ("+history.length+")");
+  toggle.setAttribute("aria-expanded",String(expanded));
+  label.replaceWith(toggle);toggle.append(label);
+  for(const row of history) {
+    row.classList.add("image-history-child");
+    row.id="image-history-"+row.dataset.renderKey;
+    row.hidden=!expanded;
+    body.append(row);
+  }
+  history.at(-1).classList.add("image-history-end");
+  toggle.setAttribute("aria-controls",history.map(row=>row.id).join(" "));
+  toggle.onclick=event=>{
+    // A detail refresh can reuse the live controls and replace their handlers.
+    const button=event.currentTarget,open=button.getAttribute("aria-expanded")!=="true";
+    button.setAttribute("aria-expanded",String(open));
+    if(open)imageHistoryExpansion.open.add(key);
+    else imageHistoryExpansion.open.delete(key);
+    let child=button.closest("tr").nextElementSibling;
+    while(child?.classList.contains("image-history-child")) {
+      child.hidden=!open;
+      child=child.nextElementSibling;
+    }
+  };
+}
 function imageComparisonRows(table,packet) {
+  if(imageHistoryExpansion.packet!==packet.id) {
+    imageHistoryExpansion.packet=packet.id;
+    imageHistoryExpansion.open.clear();
+  }
   const inline=packet.image_upload_optimized&&Array.isArray(packet.image_upload_images)?packet.image_upload_images:[];
   // Each path retains its original slot. The comparison API indexes only inline images.
   const paths=new Map();
   for(const image of packet.image_history_images||[])paths.set(image.slot,image);
   const originals=Array.isArray(packet.image_paths)?packet.image_paths.map(path=>({packet,path})):[];
-  const rows=[],items=[],valid=value=>Number.isSafeInteger(value)&&value>0;
+  const families=new Set(),bySlot=new Map(),byPath=new Map();
+  const items=[],valid=value=>Number.isSafeInteger(value)&&value>0;
   let before=0,after=0,complete=true,nextInline=0;
+  // Earlier captures only have a readback event on the first observed request.
+  const reads=new Map();
+  for(const r of packet.image_history_readbacks||[]) {
+    if(!r.field||!r.file)continue;
+    const matches=originals.filter(({path})=>typeof path==="string"&&path.split(/[\\/]/).pop()===r.file);
+    if(matches.length===1)reads.set(r.field,matches[0].path);
+  }
+  function add(row,image) {
+    const path=originals[image.path_index]?.path;
+    const family=bySlot.get(image.read_from_slot)||byPath.get(reads.get(image.field))||byPath.get(path)||[];
+    if(Number.isInteger(image.slot))bySlot.set(image.slot,family);
+    if(path)byPath.set(path,family);
+    family.push(row);
+    // Keep each group at its latest position. Preview indices stay in wire order.
+    families.delete(family);
+    families.add(family);
+  }
   function pathRow(image,slot) {
     const name=image.comparison_source||image.field?imageComparisonIdentifier(image,slot):"—";
     const original=originals[image.path_index];
@@ -3954,7 +4012,7 @@ function imageComparisonRows(table,packet) {
       const image={...packet.image_path_sources?.[pathIndex],path_index:pathIndex};
       if(valid(image.original_bytes))before+=image.original_bytes;
       else complete=false;
-      rows.push(pathRow(image,slot));
+      add(pathRow(image,slot),image);
     }
     if(valid(packet.image_history_original_bytes)) {
       before=packet.image_history_original_bytes;
@@ -3966,7 +4024,7 @@ function imageComparisonRows(table,packet) {
       const image=paths.get(slot);
       if(valid(image.original_bytes))before+=image.original_bytes;
       else complete=false;
-      rows.push(pathRow(image,slot));
+      add(pathRow(image,slot),image);
       continue;
     }
     const index=nextInline++,image=inline[index];
@@ -3981,14 +4039,15 @@ function imageComparisonRows(table,packet) {
     const row=forwardingRow(name,sizes?image.original_bytes:null,sizes?image.bytes:null,
       {image,identifier,button:imageRowButton(item,items)});
     row.dataset.renderKey="image:"+index;
-    rows.push(row);
+    add(row,image);
   }
-  if(!rows.length)return;
+  if(!families.size)return;
   const group=el("tbody","forwarding-images");
   const summary=forwardingRow(t("图片转换"),complete?before:null,complete||!inline.length?after:null,
     {hasPaths:paths.size>0||valid(packet.image_history_count)});
   if(packet.image_history_unavailable)summary.firstChild.dataset.hint=t("保存失败，保留图片");
-  group.append(summary,...rows);
+  group.append(summary);
+  for(const family of families)appendImageFamily(group,family);
   table.append(group);
 }
 function requestForwardingPanel(m) {

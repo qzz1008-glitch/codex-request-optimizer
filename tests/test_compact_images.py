@@ -201,6 +201,8 @@ class CompactImageTests(unittest.TestCase):
         self.windows = ImageWindows(self.store)
         _, replay, _ = self.run_turn(items + [turn(2)])
         self.assertNotIn("image_history_readbacks", replay)
+        self.assertNotIn("read_from_slot", replay["image_upload_images"][0])  # identical user upload
+        self.assertEqual(replay["image_upload_images"][1]["read_from_slot"], 0)
         _, other, _ = self.run_turn(items, session="elsewhere")
         self.assertIn("image_history_readbacks", other)
         items.extend([{"type": "custom_tool_call", "call_id": "b", "name": "exec", "input": "show()"},
@@ -210,6 +212,7 @@ class CompactImageTests(unittest.TestCase):
         _, compact, _ = self.run_turn(items + [checkpoint_item("second")])
         self.assertEqual(compact["image_direct_count"], 0)
         self.assertNotIn("image_history_readbacks", compact)
+        self.assertEqual([r.get("read_from_slot") for r in compact["image_history_images"]], [None, None, 0, 0])
 
     def test_path_match_for_resized_image_and_no_false_positives(self):
         items = [turn(3), checkpoint_item()]
@@ -222,8 +225,27 @@ class CompactImageTests(unittest.TestCase):
                      [call, {**reply, "output": "failed"}], [call, {**reply, "output": [photo(4), photo(5)]}]):
             _, meta, _ = self.run_turn(items + tail)
             self.assertNotIn("image_history_readbacks", meta)
+            self.assertFalse(any("read_from_slot" in i for i in meta["image_upload_images"]))
         _, meta, _ = self.run_turn(items + [call, reply])
         self.assertEqual(meta["image_history_readbacks"][0]["evidence"], "view_image_path")
+
+    def test_resized_read_chain_keeps_slot_links_on_replay_and_compact(self):
+        items = [turn(1), turn(2), checkpoint_item()]
+        for n in (3, 4):
+            _, history, _ = self.run_turn(items)
+            source = history["image_paths"][-1]
+            items.extend([{"type": "function_call", "name": "view_image", "call_id": str(n),
+                           "arguments": json.dumps({"path": source})},
+                          {"type": "function_call_output", "call_id": str(n), "output": [photo(n)]}])
+            for first in (True, False):
+                sent, meta, _ = self.run_turn(items)
+                self.assertEqual(meta["image_upload_images"][0]["read_from_slot"], n - 2)
+                self.assertEqual("image_history_readbacks" in meta, first)
+                self.assertNotIn("read_from_slot", json.dumps(sent))
+            items.append(checkpoint_item("compact-" + str(n)))
+        _, final, _ = self.run_turn(items)
+        self.assertEqual([p.get("read_from_slot") for p in final["image_history_images"]], [None, None, 1, 2])
+        self.assertNotIn("image_history_readbacks", final)
 
     def test_historical_tool_image_and_repeated_new_image_do_not_share_fate(self):
         old = {"type": "function_call_output", "call_id": "first", "output": [photo(1)]}
@@ -471,11 +493,14 @@ class CompactImageRelayTests(unittest.TestCase):
                          [p["field"] for p in packet["image_upload_images"][1:]])
         self.assertEqual([p["comparison_source"] for p in reversed(packet["image_history_images"])],
                          [p["comparison_source"] for p in packet["image_upload_images"][1:]])
+        self.assertEqual([p.get("read_from_slot") for p in packet["image_upload_images"]], [None, 1, 0])
         self.assertTrue(all("comparison_id" not in p for p in packet["image_history_images"]))
         self.assertEqual(packet["image_direct_count"], 3)
         self.assertTrue(all(p["type"] == "input_image" for p in self.up.requests[-1][2]["input"][-1]["output"]))
         self.assertEqual(self.post(items + [turn(4)])[0], 200)
-        self.assertNotIn("image_history_readbacks", self.server.store.list(limit=1)[0])
+        replay = self.server.store.list(limit=1)[0]
+        self.assertNotIn("image_history_readbacks", replay)
+        self.assertEqual([p.get("read_from_slot") for p in replay["image_upload_images"]], [None, 1, 0, None])
         self.assertEqual(self.server.capture_errors, 0)
 
     def test_failed_compact_does_not_convert_old_images(self):

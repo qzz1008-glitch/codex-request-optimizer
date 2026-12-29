@@ -552,6 +552,73 @@ async function run(){
       await close();
     }
   }
+  // A resized read can have its own source ID and later become a path itself.
+  await page.evaluate(()=>{
+    const source=key=>key.repeat(32);
+    const moved=(slot,path_index,key,read_from_slot)=>({slot,path_index,read_from_slot,original_bytes:30000,
+      original_format:'PNG',comparison_source:source(key)});
+    const inline={original_format:'PNG',original_bytes:10000,format:'WEBP',bytes:3000,lossless:true,comparison_id:'pair'};
+    window.familyPacket={id:'b'.repeat(32),image_upload_optimized:true,image_history_count:2,
+      image_paths:['/images/a.png','/images/b.png'],image_history_images:[moved(0,0,'a'),moved(2,1,'b',0)],
+      image_upload_images:[{...inline,comparison_source:source('d')},{...inline,comparison_source:source('c'),read_from_slot:2}]};
+    window.paintFamily=(width,lang,overrides={})=>{
+      uiI18n.setLanguage(lang,{persist:false});
+      const panel=requestForwardingPanel({...familyPacket,...overrides});
+      panel.style.width=width+'px';
+      reconcileContent($('headers-content'),panel);
+    };
+    paintFamily(340,'zh');
+  });
+  const toggle=page.locator('.image-history-toggle');
+  const visibleIDs=()=>page.locator('.image-comparison-row:visible .image-comparison-label').allTextContents();
+  assert.deepEqual(await visibleIDs(),['#DDDDDD','#CCCCCC']);
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  assert.deepEqual(await page.locator('.forwarding-images tr:first-child .forwarding-value').allTextContents(),
+    ['80.0 KB','6.0 KB']);
+  await toggle.press('Enter');
+  assert.deepEqual(await visibleIDs(),['#DDDDDD','#CCCCCC','#BBBBBB','#AAAAAA']);
+  for(const [width,lang] of [[325,'zh'],[390,'en'],[560,'zh']]) {
+    await page.evaluate(([w,l])=>paintFamily(w,l),[width,lang]);
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    assert(await pathRows.evaluateAll(rows=>{
+      const icons=rows.map(r=>r.querySelector('.image-view-button,.image-compare-button').getBoundingClientRect());
+      return rows.every((r,i)=>{
+        const label=r.querySelector('.image-comparison-label');
+        return !r.hidden&&label.scrollWidth<=label.clientWidth+1&&label.getBoundingClientRect().right<=icons[i].left+1&&
+          Math.abs(icons[i].left-icons[0].left)<1&&icons[i].right<=r.cells[0].getBoundingClientRect().right+1;
+      });
+    }),'Family controls and IDs fit at '+width+'px');
+  }
+  await views.first().click();await images.first().waitFor();
+  assert.equal(new URLSearchParams(requests.at(-1)).get('path'),'/images/b.png');
+  await close();
+  await buttons.last().click();await images.nth(1).waitFor();
+  assert.equal(new URLSearchParams(requests.at(-1)).get('index'),'1');
+  await close();
+  await toggle.press('Space');
+  assert.deepEqual(await visibleIDs(),['#DDDDDD','#CCCCCC']);
+  await toggle.click();
+  await page.evaluate(()=>paintFamily(380,'en',{id:'c'.repeat(32)}));
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  assert.match(await toggle.getAttribute('aria-label'),/Image history/);
+  await page.evaluate(()=>paintFamily(380,'zh',{image_upload_images:[],image_paths:['/first/same.png','/second/same.png'],
+    image_history_images:familyPacket.image_history_images.map((p,slot)=>({...p,slot,read_from_slot:undefined}))}));
+  assert.equal(await toggle.count(),0,'Different folders must not merge files with the same name');
+  // A legacy read is only attributable if both its output field and saved file are known.
+  await page.evaluate(()=>{
+    const field='/input/6/output/0/image_url';
+    paintFamily(380,'zh',{id:'d'.repeat(32),image_history_images:undefined,image_paths:['C:\\images\\a.png','C:\\images\\b.png'],
+      image_upload_images:[{...familyPacket.image_upload_images[0],field}],
+      image_history_readbacks:[{field,file:'a.png',evidence:'view_image_path'}]});
+  });
+  assert.deepEqual(await visibleIDs(),['—','#DDDDDD']);
+  await toggle.click();
+  assert.equal(await page.locator('.image-history-child td:last-child').getAttribute('data-hint'),'C:\\images\\a.png');
+  await page.evaluate(()=>paintFamily(380,'zh',{id:'e'.repeat(32),image_upload_images:[],image_paths:['/images/one.png'],
+    image_history_images:familyPacket.image_history_images.map((p,slot)=>({...p,slot,path_index:0,read_from_slot:undefined}))}));
+  assert.deepEqual(await visibleIDs(),['#BBBBBB']);
+  await toggle.click();
+  assert.deepEqual(await visibleIDs(),['#BBBBBB','#AAAAAA']);
   await page.evaluate(()=>openImagePreview('a'.repeat(32),'legacy.png'));
   await images.first().waitFor();
   assert(await reference.isHidden());
