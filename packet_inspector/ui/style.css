@@ -790,9 +790,10 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-overview-facts .fact-row:has(#request-status-value,.request-token-value){align-items:center}
 #request-status-value{display:flex;align-items:center;justify-content:flex-end}
 .request-status{
-  font-weight:600;
+  --status-loading-space:28px;position:relative;font-weight:600;
   color:light-dark(hsl(from var(--phase) h s min(l,33)),hsl(from var(--phase) h s max(l,70)))
 }
+[data-pending-request]>.request-status{padding-right:var(--status-loading-space)}
 .request-status.request-complete{color:var(--green)}
 .request-status.request-failed{color:var(--danger)}
 .request-status.request-interrupted{color:var(--muted)}
@@ -826,18 +827,19 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   mask-image:linear-gradient(to left,transparent var(--metric-width),#000 var(--unfold-travel))
 }
 .packet-tokens{position:relative}
-/* Square tiles keep each dot centered on the same pixel grid in both axes. */
-.packet-tokens::before{
+/* The list and status share one three-dot sweep. */
+.packet-tokens::before,.request-status::before{
   content:"";display:none;position:absolute;top:calc(50% - 4px);width:24px;height:8px;pointer-events:none;
   mask:radial-gradient(circle,#000 2px,transparent 3px) center/8px 100% repeat-x;
   background-color:color-mix(in srgb,var(--muted) 46%,transparent)
 }
 .packet-tokens::before{left:calc(50% - 12px)}
-.packet-tokens[aria-busy]::before{display:block}
+.request-status::before{right:0}
+.packet-tokens[aria-busy]::before,[data-pending-request]>.request-status::before{display:block}
 @container style(--ui-motion:full){
   .request-status{transition:color .12s ease}
   .request-duration .request-metric[inert]::before{animation:duration-separator-in .17s .12s backwards}
-  .packet-tokens::before{
+  .packet-tokens::before,.request-status::before{
     /* One moving highlight spans adjacent dots without wrapping onto the first. */
     color:transparent;
     background-image:linear-gradient(90deg,transparent 32%,currentColor 50%,transparent 68%);

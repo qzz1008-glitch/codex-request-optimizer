@@ -175,7 +175,12 @@ async function checkPacketProgress(page) {
     await checkStatus();
     assert.equal(await details.locator('.request-metric,.request-result-fields,.request-breakdown-hint').count(),0);
     assert.doesNotMatch(await status.textContent(),/HTTP|[.·…]/);
-    assert.equal(await details.evaluate(root=>root.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer')),false);
+    assert.ok(await status.evaluate(label=>{
+      const dots=getComputedStyle(label,'::before'),text=document.createRange();
+      text.selectNodeContents(label);
+      const gap=label.getBoundingClientRect().right-parseFloat(dots.width)-text.getBoundingClientRect().right;
+      return dots.display==='block'&&dots.animationName==='metric-shimmer'&&gap>=3&&gap<=5;
+    }),'The loading dots follow the status text with a small gap and no separator');
   };
   const breakdown=details.locator('.request-breakdown-hint:visible');
   const started_at_ms=Date.now()-13500;
@@ -188,8 +193,8 @@ async function checkPacketProgress(page) {
     return cell.ariaBusy==='true'&&cell.ariaLabel==='等待输入 Token 记录'&&cell.dataset.hint===''&&!cell.textContent&&
       dots.animationName==='metric-shimmer'&&Math.abs(parseFloat(dots.left)*2+parseFloat(dots.width)-cell.clientWidth)<=1;
   }),'Awaiting input tokens should use centered dots in the list');
-  const placeholders=page.locator('#packet-rows .selected .packet-tokens[aria-busy], #headers-content .request-metric[aria-busy]');
-  assert.equal(await placeholders.count(),1);
+  const placeholders=page.locator('#packet-rows .selected .packet-tokens[aria-busy], #headers-content [data-pending-request]>.request-status');
+  assert.equal(await placeholders.count(),2);
   assert.ok(await placeholders.evaluateAll(nodes=>nodes.every(node=>{
     const sweep=node.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer');
     const style=getComputedStyle(node,'::before');
@@ -218,7 +223,7 @@ async function checkPacketProgress(page) {
         return alpha()===0;
       });
     }finally{sweep.currentTime=originalTime;}
-  })),'Only the list sweeps across adjacent dots and goes dark between passes');
+  })),'Both sets of dots sweep continuously and go dark between passes');
   assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
@@ -233,6 +238,11 @@ async function checkPacketProgress(page) {
   // Details can be opened long after the row started waiting for tokens.
   await page.evaluate(()=>{$('headers-content').replaceChildren();renderHeaders(state.detail);});
   await checkLoading();
+  await page.waitForFunction(()=>{
+    const dots=document.querySelectorAll('#packet-rows .selected .packet-tokens, #headers-content .request-status');
+    const start=node=>node.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer')?.startTime;
+    return dots.length===2&&start(dots[0])===0&&start(dots[1])===0;
+  });
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
   await checkLoading();
   assert.match(await details.textContent(),/传输压缩中/);
@@ -364,6 +374,7 @@ async function checkPacketProgress(page) {
   assert.equal(await elapsed(),'20.0 秒');
   await checkStatus();
   assert.equal(await status.textContent(),'完成');
+  assert.equal(await status.evaluate(n=>getComputedStyle(n,'::before').display),'none');
   assert.doesNotMatch(await details.textContent(),/HTTP 200/);
   assert.ok(await duration.evaluate(b=>b.closest('.fact-row').querySelector('.request-status')!==null));
   assert.equal(await status.evaluate(n=>n.closest('section').offsetHeight)-pendingHeight,
@@ -651,7 +662,7 @@ async function checkPacketFollowing(page) {
       if(target===token){
         if(!fade||fade.effect.getTiming().delay!==0||fade.effect.getTiming().duration>=duration)
           throw Error('List dots must fade immediately and clear before the number finishes opening');
-      }else if(fade)throw Error('The detail pane should have no loading dots to fade');
+      }else if(fade)throw Error('There should be no individual loading dots on duration or token totals');
       // A percentage of each string's own width would make shorter totals
       // reveal ahead of the same digit positions on the other rows.
       const style=getComputedStyle(target);

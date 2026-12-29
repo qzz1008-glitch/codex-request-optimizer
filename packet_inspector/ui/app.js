@@ -3721,7 +3721,7 @@ const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits
 const packetResultHoldMs=300;
 function trackPacketResult(m,metrics) {
   if(!m.id||m.id!==state.selected)return;
-  if(requestPending(m)){packetResult={id:m.id,unfold:true};return;}
+  if(requestPending(m)){packetResult={id:m.id,unfold:true,pending:true};return;}
   const previous=packetResult?.id===m.id?packetResult:null;
   // Only incoming results unfold. Reading history and refreshing an existing
   // total should not replay the animation.
@@ -3739,9 +3739,12 @@ function trackPacketResult(m,metrics) {
       if(fields)animations.push(fields.animate([
         {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
       ],transition));
-      if(timing&&status)animations.push(status.animate([
-        {transform:"translateX("+timing.offsetWidth+"px)"},{transform:"translateX(0)"}
-      ],transition));
+      if(status&&(timing||previous?.pending)){
+        // Start at the old text edge, where the loading dots used to begin.
+        const width=(timing?.offsetWidth??0)+"px";
+        const from=previous.pending?"calc("+width+" - var(--status-loading-space))":width;
+        animations.push(status.animate([{transform:"translateX("+from+")"},{transform:"translateX(0)"}],transition));
+      }
       reveal=Promise.allSettled(animations.map(animation=>animation?.finished));
     }
   }
@@ -6203,7 +6206,7 @@ $("session-search").addEventListener("input",renderSessions);
 $("packet-list").addEventListener("scroll",loadMorePackets,{passive:true});
 const requestInfoTabs=$("request-info-tabs");
 const requestDetailPane=requestInfoTabs.closest(".detail");
-// Pending list rows can mount in different frames. Share one animation clock.
+// The pending list row and its status can mount in different frames. Share one animation clock.
 document.addEventListener("animationstart",event=>{
   if(event.animationName!=="metric-shimmer")return;
   const sweep=event.target.getAnimations({subtree:true}).find(a=>a.animationName==="metric-shimmer");
