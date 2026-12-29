@@ -684,6 +684,7 @@ async function run(){
     }),'A wide hexadecimal ID fits in an indented row: '+lang+' '+width+'px');
   }
   const thumbnail=page.locator('img.image-thumbnail');
+  await page.emulateMedia({reducedMotion:'no-preference'});
   // Leave space to the left, as in the desktop layout, so a viewport-based flip would fit.
   await page.setViewportSize({width:1120,height:730});
   await page.evaluate(()=>{
@@ -721,8 +722,10 @@ async function run(){
   assert.equal(requests.at(-1),'index=1&side=before&thumbnail=1');
   assert(await thumbnail.evaluate(img=>{
     const style=getComputedStyle(img);
-    return style.borderWidth==='1px'&&style.padding==='4px'&&style.borderRadius==='8px'&&style.boxShadow!=='none';
-  }),'The hover preview keeps its padded frame, rounded corners and shadow');
+    return style.borderWidth==='0px'&&style.padding==='0px'&&style.borderRadius==='4px'&&
+      style.boxShadow.includes('1px 3px')&&style.boxShadow.includes('5px 16px')&&
+      style.animationName==='hint-in'&&style.animationDuration==='0.1s';
+  }),'The borderless preview fades in with two soft shadows');
   assert(await previewInDetail(),'The preview begins 4px before the blue column and clears the image IDs');
   const initialWidth=(await thumbnail.boundingBox()).width;
   assert(await wheelOver(buttons.last(),100),'The visible preview consumes wheel events over its ID');
@@ -749,12 +752,15 @@ async function run(){
   await thumbnail.waitFor({state:'detached'});
   assert(!await wheelOver(buttons.last(),100),'Wheel scrolling is restored after dismissal');
   await page.mouse.move(0,0);
+  await page.emulateMedia({reducedMotion:'reduce'});
   await page.evaluate(()=>paintFamily(325,'zh'));
   await buttons.last().hover();
   await thumbnail.waitFor();
   assert.equal(requests.length,beforeHover+1,'Reopening a thumbnail does not request the image again');
   assert.equal((await thumbnail.boundingBox()).width,initialWidth,'A cached thumbnail starts at its default size');
   assert(await previewInDetail(),'A reused preview still follows the current pane size');
+  assert.equal(await thumbnail.evaluate(img=>getComputedStyle(img).animationName),'none','Reduced motion skips the fade');
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await views.first().hover();
   await thumbnail.waitFor();
   assert.equal(await views.first().evaluate(node=>getComputedStyle(node).cursor),'default');

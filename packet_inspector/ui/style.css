@@ -597,8 +597,8 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .hover-hint[data-side=below]::after{top:-5px;transform:translateX(-50%) rotate(225deg)}
 @media (prefers-reduced-motion:no-preference){
   .hover-hint,.session-title-tooltip,.pending-settings-hint{animation:hint-in .12s ease-out}
-  @keyframes hint-in{from{opacity:0}to{opacity:1}}
 }
+@keyframes hint-in{from{opacity:0}to{opacity:1}}
 .trend-tooltip{display:flex;align-items:baseline;gap:9px;padding:5px 10px;color:var(--muted)}
 .trend-tooltip strong{font-size:13px;font-weight:600;color:var(--ink)}
 #trend-size-tooltip{display:grid;grid-template-columns:auto auto;row-gap:0}
@@ -2412,8 +2412,10 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .image-comparison-key button:active>.image-comparison-label{color:var(--ink-primary)}
 .image-thumbnail{
   position:fixed;inset:auto;margin:0;z-index:1000;object-fit:contain;transform-origin:top left;
-  background:var(--panel);padding:4px;border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px #0002
+  background:var(--panel);padding:0;border:0;border-radius:4px;
+  box-shadow:0 1px 3px #0f203532,0 5px 16px #162c491f
 }
+@container style(--ui-motion:full){.image-thumbnail{animation:hint-in .1s ease-out}}
 .image-comparison-key .image-history-toggle{
   position:relative;flex:none;inline-size:var(--detail-subgroup-indent);
   margin-inline-start:calc(-1 * var(--detail-subgroup-indent))
