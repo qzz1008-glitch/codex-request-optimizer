@@ -626,9 +626,24 @@ async function run(){
   assert(Math.abs(openArrow.x-closedArrow.x)<.1&&Math.abs(openArrow.y-closedArrow.y)<.1&&
     Math.abs(openArrow.width-closedArrow.height)<.1&&Math.abs(openArrow.height-closedArrow.width)<.1,
     'Rotating the history arrow keeps its center fixed relative to the image ID');
-  for(const lang of ['zh','en'])for(const width of [258,290,325,365,390,425,436,475,560]) {
+  for(const lang of ['zh','en'])for(const width of [258,289,290,325,365,390,400,425,436,475,560]) {
     await page.evaluate(([w,l])=>paintFamily(w,l),[width,lang]);
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    assert(await pathRows.evaluateAll(rows=>{
+      // A zero-height inline block measures the text baseline, even when line boxes are centered.
+      const metrics=node=>{
+        const style=getComputedStyle(node),marker=document.createElement('span');
+        marker.style.cssText='display:inline-block;width:0;height:0;vertical-align:baseline;overflow:hidden';
+        node.append(marker);
+        const baseline=marker.getBoundingClientRect().top;
+        marker.remove();
+        return [style.fontFamily,style.fontSize,baseline].join('|');
+      };
+      return rows.every(row=>{
+        const values=row.querySelectorAll('.image-comparison-label,.forwarding-value,.forwarding-percent');
+        return values.length===4&&new Set(Array.from(values,metrics)).size===1;
+      });
+    }),'Image ID, sizes and percentage share font metrics and baseline: '+lang+' '+width+'px');
     assert(await pathRows.evaluateAll(rows=>{
       const summary=rows[0].parentElement.querySelector('.forwarding-aggregate th');
       const start=summary.getBoundingClientRect().left,indent=parseFloat(getComputedStyle(summary).paddingLeft);

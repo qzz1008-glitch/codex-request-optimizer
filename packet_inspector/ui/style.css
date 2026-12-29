@@ -2284,9 +2284,9 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-image-mode::before{content:"· ";color:var(--forward-muted)}
 .forwarding-image-mode[data-mode="lossless"]{color:var(--forward-green)}
 .forwarding-image-mode[data-mode="lossy"]{color:var(--warn)}
-.forwarding-table .image-comparison-row>*{padding-block:0}
+.forwarding-table .image-comparison-row>:is(th,td){padding-block:0;font-size:inherit}
 .forwarding-table .image-comparison-row th{
-  position:relative;padding-inline-start:calc(2 * var(--detail-subgroup-indent));font-size:11px
+  position:relative;padding-inline-start:calc(2 * var(--detail-subgroup-indent))
 }
 .image-comparison-key{display:flex;align-items:center;min-block-size:20px}
 .image-comparison-key button{
@@ -2295,7 +2295,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .image-comparison-key button:hover{color:var(--accent)}
 .image-comparison-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.image-comparison-label.image-identifier{font-family:Consolas,"Cascadia Mono",monospace}
+.image-comparison-label.image-identifier{letter-spacing:-.02em}
 .image-comparison-key button>.image-comparison-label{
   color:var(--accent);text-underline-offset:2px;
   text-decoration:underline dotted color-mix(in srgb,currentColor 45%,transparent) 1px
@@ -2355,7 +2355,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   .forwarding-table .forwarding-size{padding-inline:1px}
 }
 @container forwarding (width < 290px){
-  .forwarding-value{font-size:10px;letter-spacing:-.2px}
+  .forwarding-value,.image-comparison-row{font-size:10px;letter-spacing:-.2px}
 }
 /* Only the space left after the size is available for format and compression details. */
 @container format (width < 78px){
