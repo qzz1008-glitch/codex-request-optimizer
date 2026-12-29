@@ -3272,7 +3272,7 @@ function receiveUpdateStatus(result) {
   if($("updates-notes-dialog")?.open){
     const notesKey=u=>JSON.stringify([u?.current_version,u?.latest_version,u?.release_notes,u?.release_notes_complete]);
     if(notesKey(previous)!==notesKey(result)){
-      const active=$("updates-notes-navigation").querySelector("[aria-current]");
+      const active=$("updates-notes-versions").querySelector("[aria-current]");
       renderUpdateNotes(active?.dataset.version||result.current_version);
     }
   }
@@ -3403,7 +3403,7 @@ function mergedUpdateNotes() {
 }
 function renderUpdateNotes(version) {
   const dialog=$("updates-notes-dialog"),content=$("updates-notes-content");
-  const navigation=$("updates-notes-navigation");
+  const navigation=$("updates-notes-versions");
   const notes=mergedUpdateNotes();
   const initialIndex=notes.findIndex(note=>note.version===version);
   // A background check can prepend releases while someone is reading the history.

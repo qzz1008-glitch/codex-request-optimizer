@@ -1915,8 +1915,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #settings-dialog .settings-icon-button[aria-busy=true] svg{display:none}
 #settings-dialog #updates-notes-open{flex:none;padding:0 2px;border:0;white-space:nowrap}
 #settings-dialog #updates-notes-open:lang(en){margin-inline-start:3px}
-#settings-dialog :is(#updates-versions,#updates-notes-open):enabled:hover,
-#updates-notes-archive:hover{text-decoration:underline;text-underline-offset:3px}
+#settings-dialog :is(#updates-versions,#updates-notes-open):enabled:hover{text-decoration:underline;text-underline-offset:3px}
 #updates-notes-dialog{
   inline-size:min(640px,calc(100vw - 32px));max-block-size:min(600px,calc(100dvh - 40px));
   padding:20px 24px;overflow:hidden;font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif
@@ -1930,26 +1929,34 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round
 }
 #updates-notes-title{margin:0;font-size:17px;flex:none}
-#updates-notes-archive{margin-inline-start:auto;color:var(--accent);font-size:12px;text-decoration:none;text-align:end}
-#updates-notes-layout{display:grid;grid-template-columns:minmax(0,1fr);min-block-size:0}
-#updates-notes-layout:has(#updates-notes-navigation:not([hidden])){
-  grid-template-columns:var(--notes-nav-width,7rem) minmax(0,1fr);gap:16px
+#updates-notes-layout{
+  display:grid;min-block-size:0;grid-template-columns:var(--notes-nav-width,7rem) minmax(0,1fr);gap:16px
 }
 #updates-notes-layout:has(.update-new-badge){--notes-nav-width:8.5rem}
 #updates-notes-navigation{
-  display:flex;flex-direction:column;gap:3px;min-block-size:0;overflow:auto;overscroll-behavior:contain;
-  border-inline-end:1px solid var(--line);padding-inline-end:10px;scroll-target-group:auto
+  display:flex;flex-direction:column;gap:3px;min-block-size:0;min-inline-size:0;
+  border-inline-end:1px solid var(--line);padding-inline-end:10px
+}
+#updates-notes-versions{
+  display:flex;flex-direction:inherit;gap:inherit;min-block-size:0;min-inline-size:0;
+  overflow:auto;overscroll-behavior:contain;scroll-target-group:auto
 }
 #updates-notes-navigation a{
   position:relative;display:flex;align-items:center;gap:6px;flex:none;min-block-size:32px;
-  padding-block:4px;padding-inline:10px 8px;border-radius:6px;
-  color:var(--ink);font-weight:600;text-decoration:none;overflow-wrap:anywhere
+  padding-block:4px;padding-inline:10px 8px;border-radius:6px;font-weight:600;text-decoration:none
+}
+#updates-notes-versions a{color:var(--ink);overflow-wrap:anywhere}
+#updates-notes-archive{color:var(--accent);background:var(--bg);white-space:nowrap}
+#updates-notes-archive:hover{background:var(--soft)}
+#updates-notes-archive svg{
+  flex:none;inline-size:1em;block-size:1em;margin-inline-start:auto;
+  fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round
 }
 #updates-notes-navigation .update-new-badge{
   flex:none;margin-inline-start:auto;padding-inline:5px;border-radius:5px;font-size:10px;line-height:16px;
   font-weight:600;color:var(--accent);background:color-mix(in srgb,var(--accent) 11%,transparent)
 }
-#updates-notes-navigation a:hover{background:var(--bg)}
+#updates-notes-versions a:hover{background:var(--bg)}
 #updates-notes-navigation a[aria-current=location]{background:var(--soft);color:var(--accent)}
 #updates-notes-navigation a[aria-current=location]::before{
   content:"";position:absolute;inset-inline-start:0;block-size:16px;border-inline-start:3px solid currentColor;border-radius:3px
@@ -1971,7 +1978,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #updates-notes-content ul{padding-inline-start:22px}
 #updates-notes-content li+li{margin-block-start:3px}
 @media(max-width:480px){
-  #updates-notes-layout:has(#updates-notes-navigation:not([hidden])){
+  #updates-notes-layout{
     grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:12px
   }
   #updates-notes-navigation{

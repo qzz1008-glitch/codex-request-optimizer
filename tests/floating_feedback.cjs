@@ -451,7 +451,7 @@ async function run(){
   await installedLink.press('Enter');
   assert(await notesDialog.getByText(language==='zh'?'已安装版本':'Installed version').isVisible());
   const bundled=['v1.0.0','v0.9.9','v0.9.8','v0.9.7','v0.9.6'];
-  assert.deepEqual(await notesDialog.locator('nav a').allTextContents(),bundled);
+  assert.deepEqual(await notesDialog.locator('nav a[data-version]').allTextContents(),bundled);
   assert.equal(await notesDialog.locator('.update-new-badge').count(),0);
   assert.equal((await notesDialog.boundingBox()).height,600);
   assert(await archive.isVisible());
@@ -461,9 +461,22 @@ async function run(){
    assert.equal(await notesDialog.locator('td code').textContent(),'WebP');
    assert.equal(await notesDialog.locator('td strong').textContent(),'50 KB');
   }
-  assert.equal(await archive.textContent(),language==='zh'?'在 GitHub 查看更早版本':'Older releases on GitHub');
+  assert.equal(await archive.innerText(),language==='zh'?'更多':'More');
+  assert.equal(await archive.getAttribute('aria-label'),language==='zh'?'更多版本（GitHub）':'More releases on GitHub');
+  assert.equal(await archive.getAttribute('data-hint'),language==='zh'?'在 GitHub 查看更早版本':'Older releases on GitHub');
   assert.equal(await archive.getAttribute('href'),'https://github.com/qzz1008-glitch/codex-request-optimizer/releases');
   assert.equal(await archive.getAttribute('target'),'_blank');
+  assert.equal(await notesDialog.locator('.dialog-heading a').count(),0);
+  const versions=notesDialog.locator('#updates-notes-versions');
+  const lastBox=await versions.locator('a').last().boundingBox(),moreBox=await archive.boundingBox();
+  assert(moreBox.y>=lastBox.y+lastBox.height&&moreBox.x===lastBox.x&&moreBox.width===lastBox.width,
+    'More follows the last version and aligns with the version links');
+  assert(await archive.evaluate(link=>{
+   let external=false;
+   link.addEventListener('click',event=>{external=!event.defaultPrevented;event.preventDefault();},{once:true});
+   link.click();
+   return external&&!link.hasAttribute('aria-current');
+  }),'In-page version navigation leaves the GitHub link alone');
   assert.deepEqual(await page.evaluate(()=>updateRequests),['status'],'Opening bundled notes sends no requests');
   await page.keyboard.press('Escape');
   await page.context().setOffline(false);
@@ -545,6 +558,9 @@ async function run(){
    await scroller.press('End');
    await page.waitForFunction(()=>document.getElementById('updates-notes-content').scrollTop>0);
    await page.waitForFunction(()=>document.querySelector('#updates-notes-navigation [aria-current]').textContent==='v0.9.6');
+   const more=await archive.boundingBox(),strip=await versions.boundingBox();
+   assert(more.x>=strip.x+strip.width&&more.x+more.width<=mobileNav.x+mobileNav.width+1,
+     'More remains visible beside the horizontally scrolling versions');
    const box=await notesDialog.boundingBox();
    assert(box.x>=0&&box.x+box.width<=360&&box.y>=0&&box.y+box.height<=520);
    await page.keyboard.press('Escape');
@@ -582,6 +598,18 @@ async function run(){
    assert(Math.abs(selectedBox.y-(await scroller.boundingBox()).y-2)<=1);
    await page.keyboard.press('Escape');cases++;
   }
+  await page.evaluate(()=>{
+   updateStatus={state:'available',current_version:'1.0.0',latest_version:'1.0.25',release_notes:
+    Array.from({length:25},(_,i)=>({version:'1.0.'+(i+1),zh:'更新',en:'Update'}))};
+   renderUpdates({animate:false});
+  });
+  await installedLink.click();
+  assert(await versions.evaluate(node=>node.scrollTop>0),'The selected release scrolls into view in a long list');
+  const pinned=await archive.boundingBox(),longNav=await navigation.boundingBox();
+  assert(pinned.y+pinned.height<=longNav.y+longNav.height+1,'More fits inside the version column');
+  await versions.evaluate(node=>{node.scrollTop=0;});
+  assert.deepEqual(await archive.boundingBox(),pinned,'Scrolling the version list keeps More visible');
+  await page.keyboard.press('Escape');cases++;
   await page.evaluate(async()=>{
    closeSettings();updateStatus=null;updateRequests.length=0;
    cachedUpdate={state:'available',current_version:'1.0.0',latest_version:'1.0.10'};
