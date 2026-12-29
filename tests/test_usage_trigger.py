@@ -19,6 +19,7 @@ from packet_inspector.server import InspectorServer
 from packet_inspector.token_window import TokenWindows
 from packet_inspector.transport import prepare_request
 from packet_inspector.usage_trigger import REPORTED_INPUT_TOKENS, TRIGGER_BYTES, UploadPrediction, UsageStream, request_prediction
+from tests.relay_fixture import wait_for_idle
 
 USAGE = {"input_tokens": 123456, "output_tokens": 73, "total_tokens": 123529,
          "input_tokens_details": {"cached_tokens": 120000}, "future_usage": 17}
@@ -355,6 +356,12 @@ class UsageRelayTests(unittest.TestCase):
                        {"Content-Type": "application/json", "session_id": "usage-test", **(headers or {})})
         return client, client.getresponse()
 
+    def recorded_packet(self):
+        # A Content-Length response may be fully read before the capture worker
+        # has published the row and its final usage. Synchronize only the DB assertions.
+        wait_for_idle(self.server)
+        return self.server.store.list(limit=1)[0]
+
     def api(self, value=None):
         client = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=15)
         try:
@@ -427,7 +434,7 @@ class UsageRelayTests(unittest.TestCase):
                     tail.assert_not_called()
                     compressor.assert_called_once_with(level=level)
                 self.assertEqual(self.up.requests[-1][0], raw)
-                meta = self.server.store.list(limit=1)[0]
+                meta = self.recorded_packet()
                 self.assertEqual(meta["transport_zstd_level"], level)
                 if not predicted:
                     self.assertIsNone(meta.get("usage_override_request_bytes"))
@@ -451,7 +458,7 @@ class UsageRelayTests(unittest.TestCase):
                         data = json.loads(reply.read()[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]
                     finally:
                         client.close()
-                    packet = self.server.store.list(limit=1)[0]
+                    packet = self.recorded_packet()
                     self.assertLess(packet["transport_wire_bytes"], 90_000)
                     self.assertEqual(packet["transport_zstd_level"], level)
                     growth = len(zstandard.ZstdCompressor(level=level).compress(encode(self.up.output_items[0]))) + 1
@@ -476,7 +483,7 @@ class UsageRelayTests(unittest.TestCase):
             response = json.loads(reply.read()[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]
         finally:
             client.close()
-        packet = self.server.store.list(limit=1)[0]
+        packet = self.recorded_packet()
         self.assertLess(packet["transport_wire_bytes"], 5_000)
         self.assertEqual(packet["transport_zstd_level"], 16)
         growth = 1 + len(zstandard.ZstdCompressor(level=16).compress(encode(item)))
@@ -498,7 +505,7 @@ class UsageRelayTests(unittest.TestCase):
             reply.read()
         finally:
             client.close()
-        packet = self.server.store.list(limit=1)[0]
+        packet = self.recorded_packet()
         self.assertIsNone(packet["transport_zstd_level"])
         self.assertEqual(packet["predicted_wire_bytes"], len(body) + 1 + len(compressor.compress(encode(item))))
 
@@ -513,7 +520,7 @@ class UsageRelayTests(unittest.TestCase):
             finally:
                 client.close()
             compressor.assert_not_called()
-        packet = self.server.store.list(limit=1)[0]
+        packet = self.recorded_packet()
         self.assertIsNone(packet["transport_zstd_level"])
         self.assertEqual(packet["transport_wire_bytes"], len(raw))
         self.assertEqual(packet["predicted_wire_bytes"], len(raw) + 1 + len(encode(self.up.output_items[0])))
@@ -534,7 +541,7 @@ class UsageRelayTests(unittest.TestCase):
                     response = json.loads(reply.read()[len(DELTA):].split(b"data: ", 1)[1].strip())["response"]
                 finally:
                     client.close()
-            packet = self.server.store.list(limit=1)[0]
+            packet = self.recorded_packet()
             self.assertEqual(packet["transport_wire_bytes"] >= 970_000, signal)
             self.assertNotIn("predicted_following_wire_bytes", packet)
             if signal:
@@ -556,7 +563,7 @@ class UsageRelayTests(unittest.TestCase):
                     response.read()
                 finally:
                     client.close()
-                packet = store.list(limit=1)[0]
+                packet = self.recorded_packet()
                 self.assertNotIn("details_evicted", packet)
                 self.assertIsNotNone(store.get(packet["id"], True)[1])
                 self.assertNotIn("estimate_body", packet)
@@ -586,7 +593,7 @@ class UsageRelayTests(unittest.TestCase):
                 self.assertEqual(value["response"]["usage"]["input_tokens"], REPORTED_INPUT_TOKENS)
             finally:
                 client.close()
-            packet = self.server.store.list(limit=1)[0]
+            packet = self.recorded_packet()
             self.assertGreater(packet["overflow_original_wire_bytes"], 700000)
             final = packet["overflow_final_wire_bytes"]
             self.assertLessEqual(final, 700000)
@@ -612,7 +619,7 @@ class UsageRelayTests(unittest.TestCase):
                 value = json.loads(response.read()[len(DELTA):].split(b"data: ", 1)[1].strip())
             finally:
                 client.close()
-            packet = self.server.store.list(limit=1)[0]
+            packet = self.recorded_packet()
             self.assertGreater(packet["overflow_original_wire_bytes"], 100_000)
             self.assertLessEqual(packet["overflow_final_wire_bytes"], 100_000)
             self.assertEqual(packet["overflow_cache_hit"], native)
@@ -642,7 +649,7 @@ class UsageRelayTests(unittest.TestCase):
             value = json.loads(response.read()[len(DELTA):].split(b"data: ", 1)[1].strip())
         finally:
             client.close()
-        packet = self.server.store.list(limit=1)[0]
+        packet = self.recorded_packet()
         self.assertEqual(packet["overflow_compaction_calls"], 1)
         self.assertLessEqual(packet["overflow_final_wire_bytes"], 100_000)
         self.assertNotIn("usage_override_request_bytes", packet)
@@ -692,7 +699,7 @@ class UsageRelayTests(unittest.TestCase):
         finally:
             self.up.release.set(); client.close()
         self.assertEqual(self.up.requests[0], (body, "identity"))
-        packet = self.server.store.list(limit=1)[0]
+        packet = self.recorded_packet()
         self.assertGreaterEqual(packet["usage_override_request_bytes"], TRIGGER_BYTES)
         self.assertEqual(len(self.up.requests), 1)
         self.assertEqual(packet["upstream_usage"], USAGE)
@@ -725,7 +732,7 @@ class UsageRelayTests(unittest.TestCase):
         finally:
             self.up.release.set()
             client.close()
-        packet = self.server.store.list(limit=1)[0]
+        packet = self.recorded_packet()
         self.assertEqual(packet["upstream_usage"], USAGE)
         self.assertFalse(packet.get("usage_override_applied", False))
         self.assertNotIn("reported_usage", packet)

@@ -186,6 +186,32 @@ def capacity_retry_limit(settings):
     return settings["capacity_retry_max_retries"] if settings["capacity_retry_enabled"] else None
 
 
+class _PendingCapture:
+    """Coalesce updates until the initial row exists. Never hold a lock over I/O."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pending = {}
+
+    def defer(self, fields):
+        with self.lock:
+            if self.pending is None:
+                return False
+            self.pending.update(fields)
+            return True
+
+    def publish(self, persist):
+        # Only this worker writes until it hands off to the relay. Updates
+        # arriving during a write are flushed next, including the final state.
+        while True:
+            with self.lock:
+                fields = self.pending
+                self.pending = {} if fields else None
+            if not fields:
+                return
+            persist(fields)
+
+
 class InspectorServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -362,7 +388,7 @@ class InspectorServer(ThreadingHTTPServer):
             return ""
 
     def start_capture(self, work):
-        """Overlap capture with zstd without queuing requests or retaining bodies."""
+        """Overlap capture with compression and upload without a backlog of bodies."""
         if not self.capture_slots.acquire(blocking=False):
             return None
         try:
@@ -1757,9 +1783,8 @@ class Handler(BaseHTTPRequestHandler):
         # Windows monotonic() can tick every 15.6 ms. Use the high-resolution
         # counter for all displayed phase offsets, including sub-ms encodes.
         timing_start = time.perf_counter()
-        # Anchor the live display to the same start. The storage timestamp is
-        # assigned later, after the request body has been inspected.
-        started_at_ms = round(time.time() * 1000)
+        started_at = time.time()
+        started_at_ms = round(started_at * 1000)
 
         def elapsed_ms():
             return round((time.perf_counter() - timing_start) * 1000, 3)
@@ -1785,18 +1810,36 @@ class Handler(BaseHTTPRequestHandler):
                             if self.server.settings["image_lossy_compression_enabled"] else None)
         packet_id = None
         capture_meta = {}
-        content = None
+        estimate_body = None
         parsed = RequestJson.for_body(body, self.headers)
         overlap = (capture_enabled and writes_responses and compression == "zstd"
                    and not shared_client and len(body) >= 128 * 1024)
-        stage_lock = threading.Lock()
-        pending_stage = {}
+        pending = None
+        job = None
 
-        def capture():
-            nonlocal packet_id, capture_meta, content
+        def persist(fields):
+            nonlocal estimate_body
             try:
-                meta, content = inspect_request(body, dict(self.headers.items()), suffix, parsed=parsed)
-                capture_meta = meta
+                if "send_started_ms" in fields:
+                    fields["estimate_body"], estimate_body = estimate_body, None
+                retained = self.server.store.update(packet_id, **fields)
+                if "image_upload_images" in fields:
+                    comparisons.persist(fields["image_upload_images"] if retained else ())
+            except Exception:
+                self.server.capture_errors += 1
+
+        def update(**fields):
+            if not packet_id:
+                return
+            if "request_stage" in fields and "live_timing" not in fields:
+                fields["live_timing"] = {"started_at_ms": started_at_ms, "stage_started_ms": elapsed_ms()}
+            if pending is None or not pending.defer(fields):
+                persist(fields)
+
+        def capture(request_json):
+            nonlocal packet_id, capture_meta, estimate_body
+            try:
+                meta, content = inspect_request(body, dict(self.headers.items()), suffix, parsed=request_json)
                 meta.update(method=self.command, path=safe_path(suffix), source="live", request_stage="preparing",
                             live_timing={"started_at_ms": started_at_ms, "stage_started_ms": 0},
                             capture_point="app_exit_before_downstream")
@@ -1806,32 +1849,40 @@ class Handler(BaseHTTPRequestHandler):
                     meta["wsl_connection_key"] = wsl_origin
                 elif local_origin:
                     meta["local_connection"] = True
-                # Usually compression has already started. Publish its start
-                # time in the initial row instead of writing a stale stage.
-                with stage_lock:
-                    meta.update(pending_stage)
-                    pending_stage.clear()
-                stored = self.server.store.add(meta, content)
-                with stage_lock:
-                    packet_id = stored
-                    if pending_stage:  # Compression started during the insert.
-                        update(**pending_stage)
+                if pending is None:
+                    capture_meta = meta
+                    packet_id = self.server.store.add(meta, content)
+                else:
+                    self.server.store.add(meta, content, packet_id=packet_id, created=started_at)
+                estimate_body = content.get("body") if content else None
             except Exception:
                 self.server.capture_errors += 1
+                return  # No row. Leave any deferred fields local to this request.
+            if pending is not None:
+                pending.publish(persist)
 
-        def update(**fields):
-            if packet_id:
-                try:
-                    if "request_stage" in fields and "live_timing" not in fields:
-                        fields["live_timing"] = {"started_at_ms": started_at_ms, "stage_started_ms": elapsed_ms()}
-                    retained = self.server.store.update(packet_id, **fields)
-                    if "image_upload_images" in fields:
-                        comparisons.persist(fields["image_upload_images"] if retained else ())
-                except Exception:
-                    self.server.capture_errors += 1
+        def start_capture():
+            nonlocal packet_id, pending, job, capture_meta
+            if not overlap or pending is not None:
+                return
+            pending = _PendingCapture()
+            packet_id = secrets.token_hex(16)
+            try:
+                # Resolve routing from the immutable tree. Leave the byte index
+                # to the worker unless image rewriting or overflow needs it.
+                value = parsed.value
+                capture_meta = {"thread_id": thread_identity(self.headers, value),
+                                "decoded_bytes": len(parsed.decoded)}
+            except Exception:
+                capture(parsed)  # Preserve normal capture errors for unreadable input.
+                return
+            # Bind the object now. The relay drops its reference before streaming.
+            job = self.server.start_capture(lambda request_json=parsed: capture(request_json))
+            if job is None:
+                capture(parsed)
 
         if capture_enabled and not overlap:
-            capture()
+            capture(parsed)
         comparisons = self.server.image_comparisons.capture() if packet_id or overlap else None
         connection_tokens = {s.strip().lower() for s in self.headers.get("Connection", "").split(",")}
         headers = {k: v for k, v in self.headers.items()
@@ -1862,6 +1913,9 @@ class Handler(BaseHTTPRequestHandler):
         prepared_fields = {}
 
         def encode_transport(encoder, *args):
+            # Local image rewriting and redaction both do substantial Python work.
+            # Finish image rewriting first, then overlap capture with native compression.
+            start_capture()
             compression_started = None
 
             def incremental(decoded, level, original_size):
@@ -1881,13 +1935,7 @@ class Handler(BaseHTTPRequestHandler):
 
             def mark_compressing():
                 nonlocal compression_started
-                with stage_lock:
-                    if overlap and not packet_id:
-                        pending_stage.update(request_stage="compressing",
-                                             live_timing={"started_at_ms": started_at_ms,
-                                                          "stage_started_ms": elapsed_ms()})
-                    else:
-                        update(request_stage="compressing")
+                update(request_stage="compressing")
                 # Measure the encoding attempt, excluding the status write and any
                 # decoding or image work performed before the encoder is invoked.
                 compression_started = time.perf_counter()
@@ -1914,6 +1962,8 @@ class Handler(BaseHTTPRequestHandler):
                 fields["overflow_compaction_ms"] = overflow_progress.elapsed_ms()
             update(state="relay_error", relay_error=code, status=status,
                    duration_ms=elapsed_ms(), **{**prepared_fields, **transport_timing, **fields})
+            if job is not None:
+                job.result()
 
         image_history = None
 
@@ -1924,6 +1974,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     def image_target():
                         if ssh_origin:
+                            start_capture()  # Keep the request visible during an SSH upload.
                             return self.server.remote_relays.image_target(ssh_origin)
                         return self.server.image_cache
 
@@ -1948,24 +1999,11 @@ class Handler(BaseHTTPRequestHandler):
             return rewritten, encoded
 
         try:
-            job = None
-            if overlap:
-                # Finish lazy shared parsing on one thread. Image routing and
-                # capture can then read the same immutable tree and byte spans.
-                try:
-                    parsed.value
-                    parsed.index
-                except Exception:
-                    pass  # The capture path preserves its normal decoding error.
-                else:
-                    job = self.server.start_capture(capture)
-                if job is None:
-                    capture()
             try:
                 rewritten, encoded = prepare_transport()
-            finally:
-                if job is not None:
-                    job.result()
+            except Exception:
+                start_capture()  # Image preparation may fail before reaching the encoder.
+                raise
             outbound_body, outbound_encoding, applied_zstd_level = encoded
 
             source_body = body
@@ -2066,9 +2104,7 @@ class Handler(BaseHTTPRequestHandler):
         if writes_responses:
             # Native retry advice and actual HTTP retries are recorded by their own handlers.
             prepared_fields.update(capacity_retry_count=0, bad_request_retry_count=0)
-        update(request_stage="sending", send_started_ms=elapsed_ms(),
-               estimate_body=content.get("body") if content else None, **prepared_fields)
-        del content
+        update(request_stage="sending", send_started_ms=elapsed_ms(), **prepared_fields)
         retry_settings = self.server.settings
         capacity_retry = (retry_settings["capacity_retry_enabled"] and self.command == "POST"
                           and urlsplit(suffix).path.rstrip("/").endswith("/responses"))
@@ -2242,6 +2278,8 @@ class Handler(BaseHTTPRequestHandler):
             update(state=relay_state, response_bytes=received,
                    duration_ms=elapsed_ms(), **fields)
             self.close_connection = True
+            if job is not None:
+                job.result()  # Only after the last response bytes have been flushed.
 
     do_GET = _handle
     do_POST = _handle

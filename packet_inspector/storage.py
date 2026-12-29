@@ -209,9 +209,10 @@ class Store:
             with self._writes:
                 self._writes.wait_for(lambda: not self._revision_waits_enabled or self._write_sequence != sequence, remaining)
 
-    def add(self, meta, content=None):
-        packet_id = uuid.uuid4().hex
-        created = time.time()
+    def add(self, meta, content=None, *, packet_id=None, created=None):
+        # A background capture reserves its identity and order before forwarding.
+        packet_id = packet_id or uuid.uuid4().hex
+        created = time.time() if created is None else created
         meta = {**meta, "id": packet_id, "created": created,
                 "time": datetime.fromtimestamp(created, timezone.utc).isoformat(),
                 "state": "captured", "source": meta.get("source", "live"),

@@ -436,6 +436,43 @@ class CompactImageTests(unittest.TestCase):
             self.assertNotIn("image_limit", self.windows.load(plan.key)[0])
             self.windows = ImageWindows(self.store)
 
+    def test_verified_local_images_do_not_repeat_decoding_or_lose_comparison_details(self):
+        items = [turn(1), turn(1), turn(2), checkpoint_item()]
+        expected, meta, _ = self.run_turn(items)
+        with patch("packet_inspector.compact_images.image_payload", side_effect=AssertionError("decoded again")), \
+             patch("packet_inspector.compact_images.comparison_fingerprint", side_effect=AssertionError("rehashed")):
+            replay, again, _ = self.run_turn(items)
+        self.assertEqual(expected, replay)
+        self.assertEqual(again["image_history_images"], meta["image_history_images"])
+        self.assertEqual(len(self.cache.history), 2)
+        path = Path(meta["image_paths"][0])
+        path.unlink()
+        from packet_inspector.image_upload import image_payload
+        with patch("packet_inspector.compact_images.image_payload", wraps=image_payload) as decode:
+            restored, _, _ = self.run_turn(items)
+        self.assertEqual(restored, expected)
+        self.assertEqual(decode.call_count, 1)
+        self.assertEqual(path.read_bytes(), original(items[0]))
+
+    def test_cached_image_cannot_hide_changed_file_or_cross_directories(self):
+        items = [turn(1), checkpoint_item()]
+        _, meta, _ = self.run_turn(items)
+        path = Path(meta["image_paths"][0])
+        damaged = bytes(path.stat().st_size)
+        path.write_bytes(damaged)
+        changed = time.time() - 5
+        os.utime(path, (changed, changed))
+        replay, again, _ = self.run_turn(items)
+        self.assertTrue(again["image_history_unavailable"])
+        self.assertNotIn("image_paths", again)
+        self.assertEqual(replay[0]["content"][1]["type"], "input_image")
+        self.assertEqual(path.read_bytes(), damaged)
+        self.target = ImageCache(self.cache.directory.parent, str(self.cache.directory.parent / "other"))
+        _, moved, _ = self.run_turn(items)
+        new_path = Path(moved["image_paths"][0])
+        self.assertEqual(new_path.parent, self.target.directory)
+        self.assertEqual(new_path.read_bytes(), original(items[0]))
+
     def test_active_files_refresh_then_expire_and_recreate_on_demand(self):
         items = [turn(1), turn(2), checkpoint_item()]
         _, meta, _ = self.run_turn(items, budget=100000)

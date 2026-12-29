@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import json
 import re
+import threading
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .request_context import is_native_context_item, request_image_paths, request_session_context, temporary_request_kind
@@ -230,6 +231,8 @@ class RequestJson:
     def __init__(self, raw, encoding):
         self.raw = raw
         self.encoding = encoding
+        self._index = None
+        self._index_lock = threading.Lock()
 
     @classmethod
     def for_body(cls, raw, headers, previous=None):
@@ -247,9 +250,14 @@ class RequestJson:
     def value(self):
         return json.loads(self.decoded)
 
-    @cached_property
+    @property
     def index(self):
-        return JsonBytes(self.decoded)
+        # Ordinary uploads only need spans in the capture worker. Overflow or
+        # image rewriting can also request them. Build once per body on either thread.
+        with self._index_lock:
+            if self._index is None:
+                self._index = JsonBytes(self.decoded)
+            return self._index
 
 
 def item_kind(item):

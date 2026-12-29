@@ -1,4 +1,5 @@
 """Retain compacted user attachments and expire unused image files."""
+from dataclasses import dataclass
 import os
 import re
 from pathlib import Path
@@ -7,7 +8,7 @@ import threading
 import time
 
 from .image_names import (MAX_IMAGE_DIRECTORY_BYTES, SHORT_IMAGE_NAME, SHORT_IMAGE_STEM,
-                          check_image_path_length, registered_image_names, retain_image_file)
+                          check_image_path_length, registered_image_names, retain_image_file, verified_image_file)
 from .locking import file_lock
 
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
@@ -50,6 +51,16 @@ class ImagePreparationError(Exception):
         super().__init__(message)
 
 
+@dataclass(frozen=True)
+class RetainedImage:
+    name: str
+    size: int
+    format: str
+    width: int
+    height: int
+    fingerprint: bytes
+
+
 class ImageCache:
     def __init__(self, directory, attachment_dir=""):
         self.directory = resolve_image_directory(directory, attachment_dir)
@@ -57,13 +68,26 @@ class ImageCache:
         self.lock_path = Path(directory) / "image-attachments.lock"
         self.lock = threading.RLock()
         self.verified = {}
+        self.history = {}
         self.next_cleanup = 0.0
         self.last_cleanup = {"state": "not_run", "expired": 0, "reclaimed_bytes": 0}
 
-    def retain(self, files):
+    def recall(self, digests):
+        """Only local files can be checked here. Never cache a request or image bytes."""
+        with self.lock, file_lock(self.lock_path):
+            return {key: image for key in set(digests)
+                    if (image := self.history.get(key)) is not None
+                    and verified_image_file(self.directory, image.name, image.size, self.verified)}
+
+    def retain(self, files, *, history=None):
         with self.lock, file_lock(self.lock_path):
             for name, data in files.items():
                 retain_image_file(self.directory, name, data, self.verified)
+            if history:
+                for key, image in history.items():
+                    if len(self.history) >= 512 and key not in self.history:
+                        del self.history[next(iter(self.history))]
+                    self.history[key] = image
 
     def _prune(self, *, stop=None):
         """Caller holds the storage locks; only owned files in the two cache roots qualify."""

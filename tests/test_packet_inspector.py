@@ -1050,6 +1050,95 @@ class RelayTests(unittest.TestCase):
         self.assertGreater(meta["transport_compression_ms"], 0)
         self.assertLessEqual(meta["transport_compression_ms"], meta["send_started_ms"])
 
+    def test_slow_capture_does_not_block_response_or_reorder_concurrent_packets(self):
+        from packet_inspector.retry_diagnostics import RetryJournal
+
+        journal = RetryJournal(self.server.log_dir)
+        blocked, release = threading.Event(), threading.Event()
+        store = self.server.store
+        insert = store.add
+        raw = encode({"input": "A" * (200 * 1024), "metadata": {"access_token": "private-token"}})
+
+        def delayed(meta, content, **kwargs):
+            if meta["thread_id"] == "slow-insert":
+                blocked.set()
+                if not release.wait(HTTP_TIMEOUT):
+                    raise TimeoutError("insert never released")
+            return insert(meta, content, **kwargs)
+
+        with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,
+                        image_compression_enabled=False, capture_enabled=True), \
+             patch.object(self.server, "retry_journal", journal), \
+             patch.object(store, "add", side_effect=delayed), ThreadPoolExecutor(1) as pool:
+            try:
+                first = pool.submit(self.relay, raw, "/reject/responses", {"session_id": "slow-insert"}, wait=False)
+                self.assertTrue(blocked.wait(5))
+                # The client receives the actual upstream status and body while SQLite is blocked.
+                self.assertEqual(first.result(timeout=5), (403, b'{"ok":true}'))
+                self.assertEqual(self.relay(raw, headers={"session_id": "later-request"}, wait=False)[0], 200)
+            finally:
+                release.set()
+                wait_for_idle(self.server)
+        latest, older = store.list(limit=2)
+        self.assertEqual([latest["thread_id"], older["thread_id"]], ["later-request", "slow-insert"])
+        meta, view = store.get(older["id"], True)
+        self.assertNotIn(b"private-token", encode(view))
+        self.assertEqual((meta["state"], meta["status"], meta["response_bytes"]), ("complete", 403, 11))
+        self.assertNotIn("live_timing", meta)
+        timings = [meta[name] for name in ("send_started_ms", "sent_ms", "headers_ms", "duration_ms")]
+        self.assertEqual(timings, sorted(timings))
+        trace = journal.get(meta["id"])
+        self.assertEqual((trace["session_id"], trace["http_status"]), ("slow-insert", 403))
+
+    def test_text_upload_does_not_wait_for_the_capture_byte_index(self):
+        blocked, release = threading.Event(), threading.Event()
+        raw = encode({"input": [{"role": "user", "content": "D" * (200 * 1024)}],
+                      "metadata": {"thread_id": "from-request-body"}})
+
+        def delayed_index(data):
+            blocked.set()
+            if not release.wait(HTTP_TIMEOUT):
+                raise TimeoutError("index never released")
+            return JsonBytes(data)
+
+        with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,
+                        capture_enabled=True, packet_size_protection_enabled=True), \
+             patch("packet_inspector.analyzer.JsonBytes", side_effect=delayed_index) as index, \
+             ThreadPoolExecutor(1) as pool:
+            try:
+                reply = pool.submit(self.relay, raw, headers={"session_id": ""}, wait=False)
+                self.assertTrue(blocked.wait(5))
+                self.assertEqual(reply.result(timeout=5), (200, b'{"ok":true}'))
+            finally:
+                release.set()
+                wait_for_idle(self.server)
+            index.assert_called_once()
+        meta, view = self.latest()
+        self.assertEqual((meta["thread_id"], meta["state"]), ("from-request-body", "complete"))
+        self.assertEqual(view["body"], json.loads(raw))
+
+    def test_failed_background_capture_does_not_change_the_forwarded_request(self):
+        raw = encode({"input": "B" * (200 * 1024)})
+        with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,
+                        capture_enabled=True), patch.object(self.server, "capture_errors", 0), \
+             patch.object(self.server.store, "add", side_effect=sqlite3.OperationalError("disk full")):
+            self.assertEqual(self.relay(raw), (200, b'{"ok":true}'))
+            self.assertEqual(self.server.capture_errors, 1)
+        self.assertEqual(zstandard.ZstdDecompressor().decompress(self.up.requests[-1]["body"]), raw)
+
+    def test_large_request_failing_before_compression_still_has_a_capture(self):
+        raw = encode({"input": "C" * (200 * 1024)})
+        count = len(self.up.requests)
+        with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,
+                        image_compression_enabled=True, capture_enabled=True), \
+             patch.object(self.server.direct_images, "rewrite", side_effect=OSError("unavailable")):
+            self.assertEqual(self.relay(raw)[0], 503)
+        self.assertEqual(len(self.up.requests), count)
+        meta, view = self.latest()
+        self.assertEqual((meta["state"], meta["relay_error"]), ("relay_error", "image_preparation_failed"))
+        self.assertEqual(meta["wire_bytes"], len(raw))
+        self.assertIn("input", view["body"])
+
     def test_busy_capture_workers_do_not_queue_a_large_request(self):
         raw = encode({"input": "A" * (200 * 1024)})
         with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,

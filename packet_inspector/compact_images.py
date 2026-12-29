@@ -14,7 +14,7 @@ import time
 
 from .analyzer import classify_request, encode, thread_identity
 from .compression_policy import is_main_request
-from .image_cache import ATTACHMENT_TTL, MAX_IMAGE_BYTES
+from .image_cache import ATTACHMENT_TTL, MAX_IMAGE_BYTES, ImageCache, RetainedImage
 from .image_names import compact_image_name
 from .image_preview import comparison_fingerprint
 from .image_upload import checked_format, image_payload
@@ -103,6 +103,7 @@ class Attachment:
     path: str = ""
     size: int = 0
     fingerprint: bytes = b""
+    uri_digest: bytes = b""
 
     def replacement(self):
         return {"type": "input_text", "text": f"[历史图片 {self.path}]"}
@@ -198,7 +199,8 @@ class CompactImages:
             if field == "output" and item.get("type") not in ("function_call_output", "custom_tool_call_output"):
                 continue
             uri = item[field][position]["image_url"]
-            digest = field + fingerprints[info["field"]].hex()
+            uri_digest = fingerprints[info["field"]]
+            digest = field + uri_digest.hex()
             counts[digest] += 1
             key = f"{digest}:{counts[digest]}"
             # A fresh view_image result can be byte-identical to an earlier
@@ -208,7 +210,7 @@ class CompactImages:
                 counts[digest] += 1
                 aliases[key] = f"{digest}:{counts[digest]}"
                 key = aliases[key]
-            self.photos.append(Attachment(key, index, position, field, info, uri, slot))
+            self.photos.append(Attachment(key, index, position, field, info, uri, slot, uri_digest=uri_digest))
         if not self.photos:
             return
         boundary = next((i for i in range(len(items) - 1, -1, -1) if isinstance(items[i], dict)
@@ -364,8 +366,19 @@ class CompactImages:
             target = self.target()
             if not target or not target.directory:
                 raise ValueError("图片目录不可用")
-            files, paths = {}, []
+            local = isinstance(target, ImageCache)
+            known = target.recall(p.uri_digest for p in photos) if local else {}
+            directory = PurePosixPath(target.directory) if isinstance(target.directory, str) else target.directory
+            files, paths, new = {}, [], {}
             for photo in photos:
+                cached = known.get(photo.uri_digest) or new.get(photo.uri_digest)
+                if cached:
+                    photo.size = cached.size
+                    photo.fingerprint = cached.fingerprint
+                    photo.info.update(original_format=cached.format, original_width=cached.width,
+                                      original_height=cached.height)
+                    paths.append(str(directory / cached.name))
+                    continue
                 data = image_payload(photo.uri, allow_generic=True)
                 fmt = photo.info.get("original_format")
                 if not fmt:
@@ -377,9 +390,15 @@ class CompactImages:
                 name = compact_image_name(data, suffix)
                 files[name] = data
                 photo.size = len(data)
-                directory = target.directory
-                paths.append(str((PurePosixPath(directory) if isinstance(directory, str) else directory) / name))
-            target.retain(files)
+                paths.append(str(directory / name))
+                if local:
+                    photo.fingerprint = comparison_fingerprint(photo.uri)
+                    new[photo.uri_digest] = RetainedImage(name, photo.size, fmt, photo.info["original_width"],
+                                                         photo.info["original_height"], photo.fingerprint)
+            if local and files:
+                target.retain(files, history=new)
+            elif files:
+                target.retain(files)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
             self.failed = True
             return False
@@ -396,7 +415,7 @@ class CompactImages:
             field = photo.info["field"]
             if comparisons is not None:
                 # Keep the same display ID as WebP, without persisting a fake comparison pair.
-                photo.fingerprint = comparison_fingerprint(photo.uri)
+                photo.fingerprint = photo.fingerprint or comparison_fingerprint(photo.uri)
                 photo.info["comparison_source"] = comparisons.source_id(photo.fingerprint)
             replacements.pop(field)
             replacements[field.rsplit("/", 1)[0]] = photo.replacement()

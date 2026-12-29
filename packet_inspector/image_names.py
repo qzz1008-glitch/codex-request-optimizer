@@ -35,17 +35,43 @@ def compact_image_name(data, suffix):
     return compact_image_stem(data) + "." + suffix
 
 
+def _check_directory(directory):
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or getattr(directory, "is_junction", lambda: False)():
+        raise ValueError("图片缓存目录不能是链接。")
+    if os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+        raise ValueError("图片目录需由当前账号所有，且仅该账号可访问。")
+
+
+def _file_signature(path, size):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size != size or info.st_nlink != 1:
+        raise ValueError("旧图缓存文件无效。")
+    if os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+        raise ValueError("旧图缓存文件权限异常。")
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size), info.st_mtime
+
+
+def verified_image_file(directory, name, size, verified):
+    """Fast path only while the file is unchanged and does not need a retention touch."""
+    path = directory / name
+    if path not in verified:
+        return False
+    try:
+        _check_directory(directory)
+        signature, modified = _file_signature(path, size)
+    except FileNotFoundError:
+        return False
+    return verified[path] == signature and time.time() - modified < 3600
+
+
 def retain_image_file(directory, name, data, verified=None):
     """Publish an immutable file only after the complete write. Never overwrite a user file."""
     if compact_image_name(data, name.rsplit(".", 1)[-1]) != name:
         raise ValueError("旧图校验未通过。")
     directory = Path(directory)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    info = directory.lstat()
-    if not stat.S_ISDIR(info.st_mode) or getattr(directory, "is_junction", lambda: False)():
-        raise ValueError("图片缓存目录不能是链接。")
-    if os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
-        raise ValueError("图片目录需由当前账号所有，且仅该账号可访问。")
+    _check_directory(directory)
     path = directory / name
     created = False
     if not path.exists():
@@ -62,15 +88,10 @@ def retain_image_file(directory, name, data, verified=None):
                 pass
         finally:
             temporary.unlink(missing_ok=True)
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_size != len(data) or info.st_nlink != 1:
-        raise ValueError("旧图缓存文件无效。")
-    if os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
-        raise ValueError("旧图缓存文件权限异常。")
-    signature = (info.st_ino, info.st_mtime_ns, info.st_size)
+    signature, modified = _file_signature(path, len(data))
     if not created and (verified is None or verified.get(path) != signature) and path.read_bytes() != data:
         raise ValueError("旧图缓存内容已变化。")
-    if time.time() - info.st_mtime >= 3600:
+    if time.time() - modified >= 3600:
         if os.utime in os.supports_follow_symlinks:
             os.utime(path, None, follow_symlinks=False)
         else:
