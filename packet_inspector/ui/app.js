@@ -5576,7 +5576,7 @@ function bindImagePreview(dialog) {
   function setNavigation(items,current) {
     gallery=items?.length>1?items:null;
     position=gallery?gallery.indexOf(current):-1;
-    nav.hidden=!gallery;
+    nav.hidden=counter.hidden=!gallery;
     if(!gallery)return;
     counter.textContent=(position+1)+" / "+gallery.length;
     const focused=document.activeElement;
