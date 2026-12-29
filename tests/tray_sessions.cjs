@@ -7,7 +7,7 @@ const executablePath=process.env.CRO_TEST_BROWSER||(fs.existsSync(edge)?edge:chr
 if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser unavailable'}));process.exit(0);}
 
 (async()=>{
-  const browser=await chromium.launch({executablePath,headless:true});
+  const browser=await chromium.launch({executablePath,headless:true,ignoreDefaultArgs:['--hide-scrollbars']});
   try {
     const page=await browser.newPage({viewport:{width:240,height:560},reducedMotion:'no-preference'});
     page.setDefaultTimeout(4000);
@@ -65,6 +65,8 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     await section.waitFor();
     assert.deepEqual(await rows.evaluateAll(nodes=>nodes.map(n=>[n.dataset.session,n.dataset.active])),
       [['a','request'],['b','tool'],['c','recent']]);
+    const list=page.locator('#tray-session-list');
+    const rowWidth=await list.evaluate(n=>n.clientWidth);
     const first=rows.first(),ring=first.locator('.session-token'),bar=first.locator('.session-size');
     assert.equal(await ring.locator('circle').count(),2);
     assert.equal(await ring.evaluate(n=>n.style.getPropertyValue('--session-fill')),'25');
@@ -113,15 +115,21 @@ if(!fs.existsSync(executablePath)){console.log(JSON.stringify({skipped:'Browser 
     assert.equal(await section.locator('h2').innerText(),'Active sessions');
     assert.match(await first.locator('button').getAttribute('aria-label'),/In progress/);
     assert.equal(await rows.locator('.session-size').count(),0);
-    assert.ok(await page.locator('#tray-session-list').evaluate(list=>list.clientHeight===5*list.firstChild.offsetHeight&&
-      list.scrollHeight>list.clientHeight&&list.scrollWidth===list.clientWidth&&document.body.scrollWidth<=240));
+    assert.ok(await list.evaluate(n=>n.clientHeight===5*n.firstChild.offsetHeight&&
+      n.scrollHeight>n.clientHeight&&n.scrollWidth===n.clientWidth&&document.body.scrollWidth<=240));
+    assert.equal(await list.evaluate(n=>n.clientWidth),rowWidth,'The scrollbar must not shift session meters');
+    assert.deepEqual(await list.evaluate(n=>{
+      const thumb=getComputedStyle(n,'::-webkit-scrollbar-thumb');
+      return [getComputedStyle(n,'::-webkit-scrollbar').width,thumb.borderLeftWidth,thumb.backgroundClip,
+        thumb.borderRadius,getComputedStyle(n,'::-webkit-scrollbar-button').display];
+    }),['10px','3px','padding-box','999px','none']);
     await page.evaluate(()=>{
       document.querySelector('#tray-session-list').scrollTop=52;
       payload.version='9.1';
       payload.sessions.at(-1).title='Renamed';
     });
     await page.waitForFunction(()=>document.querySelector('.session-row:last-child .tray-session-name')?.textContent==='Renamed');
-    assert.equal(await page.locator('#tray-session-list').evaluate(n=>n.scrollTop),52);
+    assert.equal(await list.evaluate(n=>n.scrollTop),52);
     await rows.last().locator('button').click();
     assert.equal(await page.evaluate(()=>actions.at(-1)),'new5');
     const requests=await page.evaluate(()=>{trayPanel.setVisible(false);return paths.length;});
