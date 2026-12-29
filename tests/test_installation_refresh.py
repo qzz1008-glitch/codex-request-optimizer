@@ -12,8 +12,7 @@ from packet_inspector.installation import manage_installation
 
 
 class InstallationRefreshTests(unittest.TestCase):
-    @unittest.skipUnless(os.name == "nt", "Windows startup action")
-    def test_login_task_migrates_to_the_current_version_without_stopping_any_process(self):
+    def _run_startup_check(self, check):
         source = Path(__file__).resolve().parents[1] / "packet_inspector" / "windows_install.ps1"
         script = r'''
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -25,19 +24,11 @@ $launcher=Join-Path $data 'bin\versions\current\CodexPacketInspector.exe'
 New-Item -ItemType Directory -Path (Split-Path $launcher) -Force|Out-Null
 [IO.File]::WriteAllText($canonical,'entry remains running')
 [IO.File]::WriteAllText($launcher,'current version')
-$global:testTask=[pscustomobject]@{State='Ready';Actions=@([pscustomobject]@{Execute=$launcher})}
-function Get-ScheduledTask { $global:testTask }
-function New-ScheduledTaskAction { param($Execute,$Argument,$WorkingDirectory) [pscustomobject]@{Execute=$Execute;Arguments=$Argument;WorkingDirectory=$WorkingDirectory} }
-function New-ScheduledTaskTrigger { 'test-trigger' }
-function New-ScheduledTaskPrincipal { 'test-principal' }
-function New-ScheduledTaskSettingsSet { 'test-settings' }
-function Register-ScheduledTask { param($Action) $global:testAction=$Action }
 function Stop-Process { throw 'must not stop a process' }
 function Stop-ScheduledTask { throw 'must not stop the login task' }
 $source=[IO.File]::ReadAllText($env:TEST_INSTALL_SOURCE).Replace("[Environment]::GetFolderPath('Programs')",'$env:TEST_INSTALL_ROOT')
-$status=& ([scriptblock]::Create($source)) -Action EnableStartup -Executable $canonical -LauncherExecutable $launcher -RouterLaunch -DataDirectory $data -ConfigPath (Join-Path $env:USERPROFILE 'config.toml')
-@{action=$global:testAction;status=($status|ConvertFrom-Json);canonical=[IO.File]::ReadAllText($canonical)}|ConvertTo-Json -Depth 4 -Compress
-'''
+$argsForInstall=@{Executable=$canonical;LauncherExecutable=$launcher;RouterLaunch=$true;DataDirectory=$data;ConfigPath=(Join-Path $env:USERPROFILE 'config.toml')}
+''' + check
         with tempfile.TemporaryDirectory() as folder:
             program = Path(folder) / "startup-check.ps1"
             program.write_text(script, encoding="utf8")
@@ -46,11 +37,67 @@ $status=& ([scriptblock]::Create($source)) -Action EnableStartup -Executable $ca
                                     capture_output=True, text=True, encoding="utf8", errors="replace", timeout=20,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.assertEqual(result.returncode, 0, result.stderr)
-        actual = json.loads(result.stdout)
+        return json.loads(result.stdout)
+
+    @unittest.skipUnless(os.name == "nt", "Windows startup action")
+    def test_login_task_migrates_to_the_current_version_without_stopping_any_process(self):
+        actual = self._run_startup_check(r'''
+$global:testTask=[pscustomobject]@{State='Ready';Actions=@([pscustomobject]@{Execute=$launcher})}
+function Get-ScheduledTask { $global:testTask }
+function New-ScheduledTaskAction { param($Execute,$Argument,$WorkingDirectory) [pscustomobject]@{Execute=$Execute;Arguments=$Argument;WorkingDirectory=$WorkingDirectory} }
+function New-ScheduledTaskTrigger { 'test-trigger' }
+function New-ScheduledTaskPrincipal { 'test-principal' }
+function New-ScheduledTaskSettingsSet { param([int]$Priority=7) [pscustomobject]@{Priority=$Priority} }
+function Register-ScheduledTask { param($Action,$Settings) $global:testAction=$Action; $global:testPriority=$Settings.Priority }
+$status=& ([scriptblock]::Create($source)) -Action EnableStartup @argsForInstall
+@{action=$global:testAction;priority=$global:testPriority;status=($status|ConvertFrom-Json);canonical=[IO.File]::ReadAllText($canonical)}|ConvertTo-Json -Depth 4 -Compress
+''')
+        self.assertEqual(actual["priority"], 5)
         self.assertIn("versions\\current\\CodexPacketInspector.exe", actual["action"]["Execute"])
         self.assertTrue(actual["action"]["Arguments"].startswith("--router --background --tray "))
         self.assertTrue(actual["status"]["login_start"])
         self.assertEqual(actual["canonical"], "entry remains running")
+
+    @unittest.skipUnless(os.name == "nt", "Windows running entry")
+    def test_live_priority_refresh_targets_only_the_managed_router(self):
+        actual = self._run_startup_check(r'''
+function Get-ScheduledTask { $null }
+function Get-Process {
+    param($Id)
+    if ($Id -ne 101 -or $kind -eq 'exited') { throw 'process not found' }
+    $fixture
+}
+function Get-CimInstance {
+    param($ClassName,$Filter)
+    if ($ClassName -ne 'Win32_Process' -or $Filter -ne 'ProcessId=101') { throw 'unexpected query' }
+    [pscustomobject]@{CommandLine=$fixtureCommand}
+}
+$null=. ([scriptblock]::Create($source)) -Action Status @argsForInstall
+$old=Join-Path $data 'bin\versions\old\CodexPacketInspector.exe'
+$results=@{}
+foreach ($kind in 'old','canonical','custom','profile','port','worker','foreign','stale','exited') {
+    $path=switch ($kind) { 'canonical' {$canonical} 'foreign' {Join-Path $data 'other.exe'} default {$old} }
+    $fixture=[pscustomobject]@{Id=101;Path=$path;PriorityClass='BelowNormal'}
+    $fixtureCommand='"'+$path+'" --router --background --tray --data-dir "'+$data+'"'
+    $record=@{pid=101;port=47844;router_version='1';executable=$path}
+    switch ($kind) {
+        'custom' {$fixture.PriorityClass='AboveNormal'}
+        'profile' {$fixtureCommand=$fixtureCommand.Replace($data+'"',$data+'-other"')}
+        'port' {$record.port=47845}
+        'worker' {$fixtureCommand=$fixtureCommand.Replace('--router','--worker')}
+        'stale' {$record.executable=$launcher}
+    }
+    [IO.File]::WriteAllText((Join-Path $data 'runtime.json'),($record|ConvertTo-Json -Compress))
+    Update-OptimizerEntryPriority
+    $results[$kind]=[string]$fixture.PriorityClass
+}
+$results|ConvertTo-Json -Compress
+''')
+        self.assertEqual(actual, {
+            "old": "Normal", "canonical": "Normal", "custom": "AboveNormal",
+            "profile": "BelowNormal", "port": "BelowNormal", "worker": "BelowNormal",
+            "foreign": "BelowNormal", "stale": "BelowNormal", "exited": "BelowNormal",
+        })
 
     def test_each_worker_refresh_preserves_the_existing_login_startup_state(self):
         from packet_inspector.server import InspectorServer
