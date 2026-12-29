@@ -2288,9 +2288,9 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-table .image-comparison-row th{
   position:relative;padding-inline-start:calc(2 * var(--detail-subgroup-indent));font-size:11px
 }
-.image-comparison-key{display:flex;align-items:center;min-block-size:24px}
+.image-comparison-key{display:flex;align-items:center;min-block-size:20px}
 .image-comparison-key button{
-  display:inline-flex;align-items:center;justify-content:flex-start;min-width:0;height:24px;
+  display:inline-flex;align-items:center;justify-content:flex-start;min-width:0;align-self:stretch;
   padding:0;border:0;border-radius:3px;background:transparent;box-shadow:none;font:inherit;color:inherit;cursor:default
 }
 .image-comparison-key button:hover{color:var(--accent)}

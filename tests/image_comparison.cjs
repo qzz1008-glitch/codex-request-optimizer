@@ -163,7 +163,7 @@ async function run(){
     assert.equal(layout.factsGap,0);
     assert.equal(layout.referenceHeight,26);
     assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
-    assert(layout.imageHeights.every(h=>h===24),'Compact image rows: '+lang+' '+width+' '+layout.imageHeights);
+    assert(layout.imageHeights.every(h=>h===20),'Compact image rows: '+lang+' '+width+' '+layout.imageHeights);
     assert.deepEqual(layout.formats,['PNG','WebP']);
     assert.deepEqual(layout.modes,lang==='en'?['Lossy','Lossless',null,'Lossless']:['有损','无损',null,'无损']);
     assert.equal(layout.modeColors.length,3,'Only label output formats with a known compression mode');
@@ -204,7 +204,7 @@ async function run(){
       const hit=button.getBoundingClientRect();
       const name=label.getBoundingClientRect(),delta=row.querySelector('.forwarding-percent').getBoundingClientRect();
       const column=row.cells[2].getBoundingClientRect();
-      return hit.width>=24&&hit.height>=24&&hit.left<=name.left&&hit.right>=name.right&&
+      return hit.width>=24&&hit.height===row.offsetHeight&&hit.left<=name.left&&hit.right>=name.right&&
         hit.right<=row.cells[0].getBoundingClientRect().right&&Math.abs(hit.top+hit.height/2-name.top-name.height/2)<=1&&
         Math.abs(delta.left+delta.width/2-column.left-column.width/2)<=1;
     }));
@@ -636,7 +636,7 @@ async function run(){
         const child=r.classList.contains('image-history-child');
         const offset=indent*2+(child?10:0);
         const branch=getComputedStyle(r.cells[0],'::after'),tail=getComputedStyle(r.cells[0],'::before');
-        return !r.hidden&&r.offsetHeight===24&&hit.height===24&&
+        return !r.hidden&&r.offsetHeight===20&&hit.height===r.offsetHeight&&
           (branch.content!=='none')===child&&(!child||parseFloat(branch.left)>=indent*2)&&
           (tail.content!=='none')===(child&&!r.classList.contains('image-history-end'))&&
           (!toggle||(toggle.getBoundingClientRect().left>=start+indent&&toggle.getBoundingClientRect().right<=hit.left))&&
