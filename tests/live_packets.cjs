@@ -88,7 +88,7 @@ async function checkRequestColumns(page) {
           }
           $('tab-overview').hidden=true;$('tab-headers').hidden=false;
           renderHeaders(packet);
-          const bar=$('headers-content').querySelector('.request-duration-bar'),time=document.createRange();
+          const bar=$('headers-content').querySelector('.request-duration-bar');
           const compress=bar.querySelector('[data-phase="compress"]');
           if(rect(compress).width<3||compress.dataset.share!=='<0.1%')throw Error('Tiny measured phases must remain visible');
           const edges=$('headers-content').querySelectorAll('.token-subset[data-kind="input"]>span:last-child,.token-subset[data-kind="output"]>span:first-child');
@@ -98,9 +98,8 @@ async function checkRequestColumns(page) {
             if(rect(segment).left!==rect(segment.previousElementSibling).right||getComputedStyle(segment).boxShadow!=='none')
               throw Error('Adjacent segments must meet without a gap or separator');
           }
-          time.selectNodeContents(bar.parentElement.firstChild);
-          if(rect(bar).width>100.5||rect(time).left-rect(bar).right<5.5||Math.abs(rect(time).right-rect(bar.parentElement).right)>.5)
-            throw Error('Duration bar or time is out of alignment');
+          if(Math.abs(rect(bar).width-100)>.5||bar.parentElement.textContent||Math.abs(rect(bar).right-rect(bar.closest('.fact-row')).right)>.5)
+            throw Error('Duration bar must end at the right edge without a text column');
           const anchors=[...$('headers-content').querySelectorAll(
             '.request-duration-bar,.forwarding-table thead th,.overflow-round-after,.overflow-round-time'
           )].map(node=>rect(node).left);
@@ -137,7 +136,7 @@ async function checkPacketProgress(page) {
       state.detail?.request_stage===p.request_stage&&state.detail?.overflow_round===p.overflow_round,packet);
   };
   const baseline=await height();
-  const durationBar=details.locator('.request-duration-bar'),elapsed=details.locator('#request-duration-value');
+  const durationBar=details.locator('.request-duration-bar'),elapsed=()=>durationBar.getAttribute('data-summary');
   const activePhase=()=>durationBar.locator('.running').getAttribute('data-phase');
   const breakdown=page.locator('.hover-hint .request-breakdown-hint');
   const started_at_ms=Date.now()-13500;
@@ -146,9 +145,12 @@ async function checkPacketProgress(page) {
   await refresh(p);
   assert.equal(await activePhase(),'prepare');
   assert.equal(await durationBar.locator('span').count(),1);
-  const firstDuration=await elapsed.textContent();
-  assert.match(firstDuration,/^1\d\.\d 秒$/,'Elapsed time starts with the request, not selection or capture');
-  await page.waitForFunction(previous=>$('request-duration-value').textContent!==previous,firstDuration);
+  const firstDuration=await elapsed();
+  assert.match(firstDuration,/^耗时 · 1\d\.\d 秒$/,'Elapsed time starts with the request, not selection or capture');
+  await page.waitForFunction(previous=>$('request-duration-value').firstChild.dataset.summary!==previous,firstDuration);
+  assert.deepEqual(await details.locator('.request-duration-bar,.token-subset').evaluateAll(bars=>bars.map(bar=>[
+    bar.parentElement.textContent,bar.offsetWidth,getComputedStyle(bar.parentElement,'::before').height
+  ])),Array(3).fill(['',100,'7px']));
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
   assert.equal(await activePhase(),'compress');
   assert.match(await details.textContent(),/传输压缩中/);
@@ -201,7 +203,8 @@ async function checkPacketProgress(page) {
   assert.deepEqual(await rounds.locator('.overflow-round-after').allTextContents(),[' → 738.5 KB',' → 超时']);
   assert.deepEqual(await times.allTextContents(),['6.8 秒','228.2 秒']);
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
-  assert.equal(await elapsed.textContent(),'—','A failed request without a measured duration must stop the clock');
+  assert.equal(await elapsed(),'耗时 · —','A failed request without a measured duration must stop the clock');
+  assert.equal(await durationBar.locator('span').count(),0);
   await refresh(Object.assign(p,{request_stage:'sending',overflow_compaction_calls:2,relay_wire_bytes:90000,outbound_wire_bytes:90000,
     send_started_ms:10000,overflow_compaction_ms:8000,
     overflow_round_sizes:[953650,738453,90000],overflow_round_durations_ms:[6750,875],overflow_round_started_ms:null}));
@@ -229,12 +232,12 @@ async function checkPacketProgress(page) {
   await breakdown.waitFor({state:'visible'});
   const live=await durationBar.evaluate(bar=>{
     data.durationBar=bar;
-    return {time:bar.parentElement.textContent,grow:Number(bar.lastChild.style.flexGrow),
+    return {time:bar.dataset.summary,grow:Number(bar.lastChild.style.flexGrow),
       hint:document.querySelector('.request-breakdown-hint').textContent};
   });
   await page.waitForFunction(previous=>{
     const bar=data.durationBar,hint=document.querySelector('.request-breakdown-hint');
-    return bar.parentElement.textContent!==previous.time&&Number(bar.lastChild.style.flexGrow)>previous.grow&&
+    return bar.dataset.summary!==previous.time&&Number(bar.lastChild.style.flexGrow)>previous.grow&&
       hint?.getClientRects().length&&hint.textContent!==previous.hint;
   },live);
   assert.ok(await durationBar.evaluate(bar=>bar===data.durationBar),'Clock ticks reuse the visible bar');
@@ -244,7 +247,16 @@ async function checkPacketProgress(page) {
   await page.evaluate(()=>showTab('headers'));
   assert.equal(await activePhase(),'receive');
   assert.equal(await page.evaluate(()=>requestClockTimer!==null),true);
-  assert.equal(await details.locator('.token-subset').count(),0);
+  assert.equal(await details.locator('.token-subset:empty').count(),2);
+  await details.locator('.token-subset').evaluateAll(bars=>{
+    data.pendingBars=bars;
+    data.reveals=[];
+    for(const bar of bars)bar.animate=function(frames,options){
+      const animation=Element.prototype.animate.call(this,frames,options);
+      if(animation.id==='request-bar-reveal')data.reveals.push([bar.dataset.kind,frames.clipPath]);
+      return animation;
+    };
+  });
   const completed={...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
     transport_compression_ms:1000,overflow_compaction_ms:8000,
     send_started_ms:10000,sent_ms:11000,headers_ms:13000,duration_ms:20000,
@@ -268,7 +280,7 @@ async function checkPacketProgress(page) {
     const stopped=await page.evaluate(()=>{
       const snapshot=()=>({
         green:!!document.querySelector('#packet-rows .selected.request-complete'),
-        elapsed:$('request-duration-value').textContent,running:!!document.querySelector('.request-duration-bar .running'),
+        elapsed:$('request-duration-value').firstChild.dataset.summary,running:!!document.querySelector('.request-duration-bar .running'),
         timer:requestClockTimer!==null
       });
       const first=snapshot();
@@ -277,13 +289,16 @@ async function checkPacketProgress(page) {
       refreshRequestClocks();
       return [first,snapshot()];
     });
-    for(const snapshot of stopped)assert.deepEqual(snapshot,{green:true,elapsed:'20.0 秒',running:false,timer:false});
+    for(const snapshot of stopped)assert.deepEqual(snapshot,{green:true,elapsed:'耗时 · 20.0 秒',running:false,timer:false});
   } finally {
     await page.evaluate(()=>data.restoreReads());
   }
   await page.waitForFunction(()=>data.wake&&state.detail?.state==='complete'&&!state.listController);
-  assert.equal(await elapsed.textContent(),'20.0 秒');
-  assert.deepEqual(await details.locator('.request-token-value').allTextContents(),['9,456','460']);
+  assert.equal(await elapsed(),'耗时 · 20.0 秒');
+  assert.deepEqual(await details.locator('.request-token-value').allTextContents(),['','']);
+  assert.ok(await page.evaluate(()=>data.pendingBars.every(bar=>bar.isConnected&&bar.children.length===2)));
+  await page.waitForFunction(()=>data.reveals.length>=2,null,{timeout:3000});
+  assert.deepEqual(await page.evaluate(()=>data.reveals),['input','output'].map(kind=>[kind,['inset(0 100% 0 0)','inset(0)']]));
   const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
   for(const [kind,parts] of [
     ['input',['缓存命中','7,092','75%','未命中','2,364','25%']],
@@ -292,6 +307,7 @@ async function checkPacketProgress(page) {
     const bar=details.locator(`.token-subset[data-kind="${kind}"]`);
     await bar.hover();
     await breakdown.waitFor({state:'visible'});
+    assert.equal(await breakdown.locator('strong').textContent(),kind==='input'?'输入 Token · 9,456':'输出 Token · 460');
     assert.deepEqual(await breakdown.locator('span').allTextContents(),parts);
     assert.deepEqual(await breakdown.locator('i').evaluateAll(colors),await bar.locator('span').evaluateAll(colors));
     await page.mouse.move(1,1);
@@ -317,12 +333,13 @@ async function checkPacketProgress(page) {
       segments:[...bar.children].map(part=>Math.round(part.getBoundingClientRect().width/width*100)),
       colors:new Set([...bar.children].map(part=>getComputedStyle(part).backgroundColor)).size};
   });
-  assert.deepEqual(timing,{label:'耗时',text:'20.0 秒',fit:true,segments:[5,5,40,5,10,35],colors:6});
+  assert.deepEqual(timing,{label:'耗时',text:'',fit:true,segments:[5,5,40,5,10,35],colors:6});
   const hintCursors=await details.locator('.request-duration-bar > span,.protection-status').evaluateAll(
     nodes=>[...new Set(nodes.map(node=>getComputedStyle(node).cursor))]);
   assert.deepEqual(hintCursors,['default'],'Time and protection hints keep the standard arrow');
   await durationBar.hover();
   await breakdown.waitFor({state:'visible'});
+  assert.equal(await breakdown.locator('strong').textContent(),'耗时 · 20.0 秒');
   assert.deepEqual(await breakdown.locator('span').allTextContents(),
     ['请求准备','1.0 秒','5%','传输压缩','1.0 秒','5%','超限压缩','8.0 秒','40%',
       '连接与发送','1.0 秒','5%','等待响应','2.0 秒','10%','接收响应','7.0 秒','35%']);

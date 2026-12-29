@@ -3651,6 +3651,20 @@ function renderProtectionPanelState() {
   }
 }
 const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
+const revealedRequestBars=new WeakSet();
+function revealRequestBar(bar) {
+  // Reconciliation keeps a bar for the lifetime of its request. A CSS
+  // entrance animation would replay whenever the tab becomes visible again.
+  if(!bar.children.length){
+    revealedRequestBars.delete(bar);
+    return;
+  }
+  if(revealedRequestBars.has(bar))return;
+  revealedRequestBars.add(bar);
+  if(motionEnabled()&&bar.animate)bar.animate(
+    {clipPath:["inset(0 100% 0 0)","inset(0)"]},
+    {id:"request-bar-reveal",duration:360,easing:"cubic-bezier(.22,.7,.28,1)"});
+}
 function durationText(ms) {
   if(!Number.isFinite(ms)||ms<0)return "—";
   if(ms>0&&ms<.1)return "<0.1 ms";
@@ -3718,24 +3732,13 @@ function updateRequestDuration(value,m,start) {
   // the measured portion past the end of the live bar.
   const total=running?Math.max(Date.now()-start,m.live_timing?.stage_started_ms??0,
     m.headers_ms??m.sent_ms??m.retry_started_ms??m.send_started_ms??0):m.duration_ms;
-  if(running) {
-    const text=durationText(total);
-    if(value.firstChild.data!==text)value.firstChild.data=text;
-  }
   const parts=requestDurationParts(m,total);
-  if(!parts.length)return;
-  let bar=value.children[0];
-  if(!bar) {
-    bar=el("span","request-duration-bar");
-    bar.dataset.renderKey="duration:"+m.id;
-    value.classList.add("request-duration");
-    value.append(bar);
-  }
   const active=m.state==="streaming"?"receive":liveDurationPhases[m.request_stage];
-  updateRequestBar(bar,parts,total,durationText,running?active:null);
+  updateRequestBar(value.children[0],t("耗时"),parts,total,durationText,running?active:null);
 }
-function updateRequestBar(bar,parts,total,format,active=null) {
-  const labels=[];
+function updateRequestBar(bar,label,parts,total,format,active=null) {
+  const summary=label+" · "+(Number.isFinite(total)&&total>=0?format(total):"—");
+  const labels=[summary];
   for(const [index,{phase,label,value}] of parts.entries()){
     let segment=bar.children[index];
     if(!segment){segment=el("span");bar.append(segment);}
@@ -3754,19 +3757,25 @@ function updateRequestBar(bar,parts,total,format,active=null) {
   }
   const hint=labels.join("\n");
   if(bar.dataset.hint!==hint){
+    bar.dataset.summary=summary;
     bar.dataset.hint=hint;
     bar.setAttribute("role","img");
     bar.setAttribute("aria-label",hint);
   }
 }
 function renderRequestDuration(facts,m) {
-  const start=liveRequestStart(m),value=fact(facts,t("耗时"),durationText(m.duration_ms)).lastChild;
+  const start=liveRequestStart(m),value=fact(facts,t("耗时")).lastChild;
   value.id="request-duration-value";
+  value.classList.add("request-duration");
+  const bar=el("span","request-duration-bar");
+  bar.dataset.renderKey="duration:"+m.id;
+  value.append(bar);
   if(start!==null)value.dataset.runningRequest=m.id;
   updateRequestDuration(value,m,start);
 }
 function requestBreakdownHint(bar) {
   const element=el("div","request-breakdown-hint");
+  element.append(el("strong","",bar.dataset.summary));
   for(const {dataset:{phase,label,amount,share}} of bar.children){
     const dot=el("i");dot.dataset.phase=phase;
     element.append(dot,el("span","",label),el("span","",amount),el("span","",share));
@@ -3777,21 +3786,24 @@ function renderRequestTokens(facts,m) {
   // Cache hits describe the actual upstream input, never the pre-compaction
   // estimate or the value reported to trigger predictive protection.
   const usage=m.upstream_usage,compacted=overflowApplied(m);
-  if(!usage&&!compacted&&!hasModelTokenUsage(m))return;
+  const imageRequest=m.request_kind==="image_generation"||m.request_kind==="image_edit";
+  if(!usage&&!compacted&&!m.is_compaction&&!imageRequest&&!hasModelTokenUsage(m))return;
   if(compacted) {
     const estimate=requestTokenUsage(m);
     fact(facts,t("输入 Token（估算）"),sortInputTokens(estimate)!==null?"≈ "+nf.format(estimate.input_tokens):"—").dataset.hint=t("超限摘要前估算值");
   }
   const valid=value=>Number.isSafeInteger(value)&&value>=0;
   function addRow(kind,label,total,partLabel,part,otherLabel) {
-    const row=fact(facts,label,valid(total)?nf.format(total):"—");
-    if(!valid(total)||!total||!valid(part)||part>total)return row;
+    const row=fact(facts,label);
     const bar=el("span","token-subset");
+    bar.dataset.renderKey=kind+":"+m.id;
     bar.dataset.kind=kind;
-    updateRequestBar(bar,[
+    // Reserve the same track while waiting. Missing details are not a 0% share.
+    const parts=valid(total)&&total>0&&valid(part)&&part<=total?[
       {phase:kind==="input"?"cached":"reasoning",label:partLabel,value:part},
       {phase:kind==="input"?"uncached":"remainder",label:otherLabel,value:total-part}
-    ],total,nf.format);
+    ]:[];
+    updateRequestBar(bar,label,parts,valid(total)?total:null,nf.format);
     row.lastChild.classList.add("request-token-value");
     row.lastChild.append(bar);
     return row;
@@ -4138,6 +4150,7 @@ function refreshRequestClocks() {
   }
   if(start!==null) {
     updateRequestDuration(value,m,start);
+    revealRequestBar(value.children[0]);
     delay=Math.min(delay,100);
   }
   requestClockTimer=setTimeout(refreshRequestClocks,delay);
@@ -5880,7 +5893,9 @@ function renderHeaders(m,finished=finishedRequestSummary(m)) {
   if(finished)m={...m,...finished,live_timing:null};
   const root=document.createDocumentFragment();
   root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
-  reconcileContent($("headers-content"),root);renderProtectionPanelState();
+  const container=$("headers-content");
+  reconcileContent(container,root);renderProtectionPanelState();
+  for(const bar of container.querySelectorAll(".request-duration-bar,.token-subset"))revealRequestBar(bar);
   refreshRequestClocks();
 }
 async function setInterfaceLanguage(language,{persist=true}={}) {
