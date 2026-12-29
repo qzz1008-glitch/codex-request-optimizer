@@ -158,6 +158,7 @@ async function checkPacketProgress(page) {
     live_timing:{started_at_ms,stage_started_ms:0}};
   await refresh(p);
   await checkLoading();
+  const preparing=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
   await duration.hover();
   await page.waitForTimeout(160);
@@ -224,7 +225,8 @@ async function checkPacketProgress(page) {
   await checkLoading();
   assert.match(await details.textContent(),/发送中/);
   assert.doesNotMatch(await details.textContent(),/已发送/);
-  const preparing=await color();
+  assert.match(await row.getAttribute('class'),/request-sending/);
+  const sending=await color();
   await refresh(Object.assign(p,{request_stage:'sent',sent_ms:11000}));
   await checkLoading();
   assert.match(await row.getAttribute('class'),/request-waiting/);
@@ -233,11 +235,12 @@ async function checkPacketProgress(page) {
   assert.deepEqual(await times.allTextContents(),['6.8 秒','875 ms']);
   assert.match(await rounds.last().textContent(),/738.5 KB → 90.0 KB/);
   assert.doesNotMatch(await details.textContent(),/未发送/);
-  assert.equal(new Set([purple,preparing,await color()]).size,3);
+  const waiting=await color();
   assert.equal(await height(),baseline);
   await refresh({...p,state:'streaming',status:200,headers_ms:13000,upstream_usage:{input_tokens:200},
     live_timing:{started_at_ms:Date.now()-22000,stage_started_ms:13000}});
   await checkLoading();
+  const receiving=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null,'No live duration updates while receiving');
   await page.evaluate(()=>{showTab('overview');showTab('headers');});
   await checkLoading();
@@ -282,6 +285,8 @@ async function checkPacketProgress(page) {
   await page.waitForFunction(()=>data.wake&&state.detail?.state==='complete'&&!state.listController);
   await page.waitForFunction(()=>!document.querySelector('.request-metric[inert]'));
   assert.equal(await elapsed(),'20.0 秒');
+  assert.equal(new Set([preparing,purple,sending,waiting,receiving,await color()]).size,6,
+    'Prepare, compress, send, wait, receive and complete must be visually distinct');
   assert.deepEqual(await details.locator('.request-token-value .request-metric').allTextContents(),['9,456','460']);
   assert.ok(await page.evaluate(()=>data.pendingMetrics.every(button=>button.isConnected&&!button.disabled)));
   await breakdown.waitFor({state:'visible',timeout:2000});

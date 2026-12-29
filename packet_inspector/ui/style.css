@@ -167,13 +167,16 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
 .packet-table .sort-arrow{position:static;flex:0 0 auto;margin-left:3px;font-size:11px;line-height:1}
 .packet-table .sort-arrow:empty{display:none}
 .packet-table td{height:32px;padding:5px 4px;vertical-align:middle;border-bottom:1px solid var(--line-subtle,#e9edf3);line-height:20px;text-align:center;white-space:nowrap;overflow-wrap:normal;overflow:hidden;text-overflow:ellipsis}
+/* Live rows take their hue from the matching duration segment and legend. */
+:root{
+  --phase-prepare:light-dark(#94a1af,#40546d);
+  --phase-compress:light-dark(#7542b9,#c1a2f6);
+  --phase-send:light-dark(#425573,#768cab);
+  --phase-wait:light-dark(#c6810e,#ffbf53);
+  --phase-receive:light-dark(#1256be,#4387eb)
+}
 :root:is(:has(> head > meta[name="color-scheme"][content="dark"]),[data-system-dark]) .packet-table tbody{
-  --surface-warning:#463319;
-  --surface-warning-hover:#553c20;
-  --surface-info:#1c3860;
-  --surface-info-hover:#20476d;
-  --surface-success:#163b2e;
-  --surface-success-hover:#1b4a39;
+  --phase-hover:14%;
   --surface-error:#4e2535;
   --surface-error-hover:#603143;
   --surface-raised:#34343e;
@@ -184,10 +187,16 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
   --packet-marker-width:4px;
 }
 .packet-table tbody tr{--row-bg:var(--panel);--row-hover:var(--surface-hover,#f4f7fc);cursor:pointer;background:var(--row-bg);transition:background-color .12s ease}
-.packet-table tbody tr.request-compressing{--row-bg:var(--surface-purple,#f3edff);--row-hover:var(--surface-purple-active,#e9ddff)}
-.packet-table tbody tr.request-waiting{--row-bg:var(--surface-warning,#fff9e9);--row-hover:var(--surface-warning-hover,#fff1cd)}
-.packet-table tbody tr.request-streaming{--row-bg:var(--surface-info,#edf5ff);--row-hover:var(--surface-info-hover,#dfedff)}
-.packet-table tbody tr.request-complete{--row-bg:var(--surface-success,#f0f8f2);--row-hover:var(--surface-success-hover,#e2f1e6)}
+.packet-table tbody tr:is(.request-preparing,.request-compressing,.request-sending,.request-waiting,.request-streaming){
+  --row-bg:light-dark(hsl(from var(--phase) h var(--tint-light)),hsl(from var(--phase) h var(--tint-dark)));
+  --row-hover:color-mix(in srgb,var(--row-bg),var(--phase) var(--phase-hover,8%))
+}
+.packet-table tbody tr.request-preparing{--phase:var(--phase-prepare);--tint-light:18% 97%;--tint-dark:18% 18%}
+.packet-table tbody tr.request-compressing{--phase:var(--phase-compress);--tint-light:100% 96%;--tint-dark:33% 21%}
+.packet-table tbody tr.request-sending{--phase:var(--phase-send);--tint-light:27% 92%;--tint-dark:21% 23%}
+.packet-table tbody tr.request-waiting{--phase:var(--phase-wait);--tint-light:100% 95%;--tint-dark:47% 19%}
+.packet-table tbody tr.request-streaming{--phase:var(--phase-receive);--tint-light:100% 91%;--tint-dark:63% 28%}
+.packet-table tbody tr.request-complete{--row-bg:light-dark(#eaf8eb,#183925);--row-hover:light-dark(#d9f1dc,#20492f)}
 .packet-table tbody tr.request-failed{--row-bg:var(--surface-error,#fff0ef);--row-hover:var(--surface-error-hover,#ffe0dd)}
 .packet-table tbody tr.request-interrupted{--row-bg:var(--surface-raised,#f0f1f4);--row-hover:var(--surface-active,#e4e6ec)}
 .packet-table .packet-tokens{font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
@@ -202,6 +211,7 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
 .packet-protection-marker{display:block;flex:1;min-height:0;background:var(--protection-color)}
 .packet-table .packet-open{display:inline-flex;flex-direction:row;flex-wrap:nowrap;align-items:center;justify-content:center;gap:6px;border:0;border-radius:3px;padding:0;background:none;font:inherit;line-height:20px;color:inherit;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
 .packet-date{color:var(--muted);font-size:11px}
+.request-streaming .packet-date{color:light-dark(#4c5d78,#becfe6)}
 .packet-clock{color:var(--ink-secondary,#35445b);font-weight:500}
 .packet-table .packet-size{font-variant-numeric:tabular-nums;white-space:nowrap}
 .packet-table .badge{max-width:100%;padding:2px 6px;border-radius:5px;line-height:16px;font-variant-numeric:tabular-nums;font-weight:500;white-space:normal}
@@ -843,15 +853,15 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 @keyframes metric-reveal{from{clip-path:inset(0 100% 0 0 round 5px)}to{clip-path:inset(0 round 5px)}}
 /* Preparation, cache misses and non-reasoning output share the light theme's
    brightest fill. The same phase colors apply to the bars and their legends. */
-.request-breakdown-hint [data-phase]{background:light-dark(#94a1af,var(--phase-gray-dark,#40546d))}
-.request-breakdown-hint [data-phase="compress"]{background:light-dark(#7542b9,#c1a2f6)}
+.request-breakdown-hint [data-phase]{background:var(--phase-prepare)}
+.request-breakdown-hint [data-phase="compress"]{background:var(--phase-compress)}
 .request-breakdown-hint [data-phase="compact"]{background:light-dark(#341871,#7952c9)}
 .request-breakdown-hint [data-phase="retry"]{background:light-dark(#089fa2,#6adecf)}
-.request-breakdown-hint [data-phase="send"]{background:light-dark(#425573,#768cab)}
-.request-breakdown-hint [data-phase="wait"]{background:light-dark(#c6810e,#ffbf53)}
-.request-breakdown-hint [data-phase="receive"]{background:light-dark(#215aab,#4c87e8)}
+.request-breakdown-hint [data-phase="send"]{background:var(--phase-send)}
+.request-breakdown-hint [data-phase="wait"]{background:var(--phase-wait)}
+.request-breakdown-hint [data-phase="receive"]{background:var(--phase-receive)}
 .request-breakdown-hint [data-phase="cached"]{background:light-dark(#074f36,#95e0b9)}
-.request-breakdown-hint [data-phase="uncached"]{--phase-gray-dark:#4d5968}
+.request-breakdown-hint [data-phase="uncached"]{background:light-dark(#94a1af,#4d5968)}
 .request-breakdown-hint [data-phase="reasoning"]{background:light-dark(#4d3095,var(--accent-purple,#bd9dee))}
 .detail-content .request-error-detail>dd{text-align:start;white-space:pre-wrap;color:var(--danger)}
 .detail-content>.tab-panel:focus-visible{outline:2px solid var(--accent);outline-offset:3px}

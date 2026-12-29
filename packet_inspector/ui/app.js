@@ -1674,7 +1674,7 @@ function packetStatus(p) {
   if(p.state==="streaming")return "streaming";
   if(p.state==="complete")return "complete";
   if(p.state==="captured"&&["compressing","compacting"].includes(p.request_stage))return "compressing";
-  if(p.state==="captured"&&["preparing","sending"].includes(p.request_stage))return "preparing";
+  if(p.state==="captured"&&["preparing","sending"].includes(p.request_stage))return p.request_stage;
   return "waiting";
 }
 function autoRetryCount(p) {
