@@ -805,12 +805,9 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   mask-image:linear-gradient(90deg,#000 40%,transparent 60%)
 }
 .request-metric,.packet-tokens{
-  --shimmer-cycle:1.9s;--shimmer-delay:0s;
   --unfold-time:.46s;--unfold-ease:cubic-bezier(.32,.08,.42,1);
-  --unfold:var(--unfold-time) var(--unfold-ease) var(--shimmer-delay)
+  --unfold:var(--unfold-time) var(--unfold-ease)
 }
-.request-metric[data-kind=input],.packet-tokens{--shimmer-delay:.09s}
-.request-metric[data-kind=output]{--shimmer-delay:.18s}
 .packet-tokens{position:relative}
 /* Square tiles keep each dot centered on the same pixel grid in both axes. */
 .request-metric:is([aria-busy],[inert])::before,.packet-tokens::before{
@@ -823,30 +820,29 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-metric[aria-busy]::before,.packet-tokens[aria-busy]::before{display:block}
 @container style(--ui-motion:full){
   .request-metric:is([aria-busy],[inert])::before,.packet-tokens::before{
-    /* Light just one tile at a time. Keep the muted dots visible between pulses. */
+    /* One moving highlight spans adjacent dots without wrapping onto the first. */
     color:transparent;
-    background-image:linear-gradient(currentColor,currentColor);
-    background-size:8px 100%;background-repeat:no-repeat;
-    animation:metric-shimmer var(--shimmer-cycle) ease-in-out calc(var(--shimmer-delay) - var(--shimmer-cycle)) infinite
+    background-image:linear-gradient(90deg,transparent 32%,currentColor 50%,transparent 68%);
+    background-size:200% 100%;background-repeat:no-repeat;
+    animation:metric-shimmer 1.9s linear infinite
   }
   .request-metric[inert]::before,.packet-tokens:not([aria-busy])::before{
-    opacity:0;transition:opacity .16s ease-out var(--shimmer-delay),display .16s var(--shimmer-delay) allow-discrete
+    opacity:0;transition:opacity .16s ease-out,display .16s allow-discrete
   }
   .packet-tokens[aria-busy]>.packet-token-value{mask-position:100% 0;opacity:0}
   /* Keep the mask through the wipe, then release it on settled rows. */
   .packet-tokens:not([aria-busy])>.packet-token-value{
-    transition:mask-position var(--unfold),opacity .23s var(--unfold-ease) var(--shimmer-delay),
-      mask-image 0s calc(var(--unfold-time) + var(--shimmer-delay)) allow-discrete
+    transition:mask-position var(--unfold),opacity .23s var(--unfold-ease),
+      mask-image 0s var(--unfold-time) allow-discrete
   }
   .request-metric[inert]>.request-metric-value{animation:request-metric-unfold var(--unfold) backwards}
 }
-/* Each 500 ms pulse peaks halfway through. Move only while transparent.
-   In the 1900 ms loop the three pulses start at 0, 550 and 1100 ms. */
+/* Cross one dot every 550 ms, at full intensity from the first center to
+   the third. Reset invisibly during the final 250 ms of the 1900 ms loop. */
 @keyframes metric-shimmer{
-  0%,26.3158%,100%{color:transparent;background-position:0% 0}
-  28.9474%,55.2632%{color:transparent;background-position:50% 0}
-  57.8947%,84.2105%{color:transparent;background-position:100% 0}
-  13.1579%,42.1053%,71.0526%{color:color-mix(in srgb,var(--accent) 82%,var(--muted))}
+  0%,100%{background-position:100% 0;color:transparent}
+  14.4737%,72.3684%{color:color-mix(in srgb,var(--accent) 82%,var(--muted))}
+  86.8421%{background-position:0% 0;color:transparent}
 }
 @keyframes request-metric-unfold{
   from{mask-position:100% 0;opacity:0;translate:0 4px}

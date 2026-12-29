@@ -168,8 +168,8 @@ async function checkPacketProgress(page) {
     assert.deepEqual(await buttons.allTextContents(),['','','']);
     assert.ok(await buttons.evaluateAll(nodes=>{
       const dots=nodes.map(button=>getComputedStyle(button,'::before'));
-      return dots.every(s=>s.animationName==='metric-shimmer')&&new Set(dots.map(s=>s.animationDelay)).size===3;
-    }),'The three pending metrics share a staggered shimmer');
+      return dots.every(s=>s.animationName==='metric-shimmer'&&s.animationDelay==='0s');
+    }),'All three pending metrics should start together');
     assert.equal(await details.locator('.request-breakdown-hint').count(),0);
   };
   const breakdown=details.locator('.request-breakdown-hint:visible');
@@ -187,22 +187,33 @@ async function checkPacketProgress(page) {
   assert.equal(await placeholders.count(),4);
   assert.ok(await placeholders.evaluateAll(nodes=>nodes.every(node=>{
     const sweep=node.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer');
-    const frames=sweep.effect.getKeyframes();
     const style=getComputedStyle(node,'::before');
     const pitch=parseFloat(style.maskSize);
     if(!style.maskImage.startsWith('radial-gradient(')||style.maskRepeat!=='repeat-x'||
        pitch!==8||parseFloat(style.height)!==pitch||parseFloat(style.width)!==3*pitch)return false;
-    if(parseFloat(style.backgroundSize)!==pitch||style.backgroundRepeat!=='no-repeat'||
-       style.animationTimingFunction!=='ease-in-out'||sweep.effect.getTiming().duration!==1900)return false;
-    // The light must be invisible whenever it changes tiles, including the wrap.
-    const at=ms=>frames.find(f=>Math.abs(f.computedOffset*1900-ms)<1);
-    const clear='rgba(0, 0, 0, 0)';
-    const peak=at(250)?.color;
-    return peak&&peak!==clear&&at(1900)?.color===clear&&[0,550,1100].every((start,i)=>{
-      const unlit=f=>f?.color===clear&&parseFloat(f.backgroundPositionX)===i*50;
-      return unlit(at(start))&&at(start+250)?.color===peak&&unlit(at(start+500));
-    });
-  })),'In both columns only one dot should pulse at a time, with matching 250 ms fades');
+    if(style.backgroundSize!=='200% 100%'||style.backgroundRepeat!=='no-repeat'||
+       style.animationTimingFunction!=='linear'||sweep.effect.getTiming().duration!==1900)return false;
+    // Sample all three centers and both handoffs, then the invisible return.
+    const originalTime=sweep.currentTime;
+    try{
+      // Compare the rendered alpha, independent of CSS color space and rounding.
+      const ctx=new OffscreenCanvas(1,1).getContext('2d',{willReadFrequently:true});
+      const alpha=()=>{
+        ctx.clearRect(0,0,1,1);
+        ctx.fillStyle=style.color;
+        ctx.fillRect(0,0,1,1);
+        return ctx.getImageData(0,0,1,1).data[3];
+      };
+      return [275,550,825,1100,1375].every((ms,i)=>{
+        sweep.currentTime=ms;
+        const x=3*pitch*(1-parseFloat(style.backgroundPositionX)/100);
+        return Math.abs(x-(i+1)*pitch/2)<.01&&alpha()===255;
+      })&&[0,1650,1775,1899].every(ms=>{
+        sweep.currentTime=ms;
+        return alpha()===0;
+      });
+    }finally{sweep.currentTime=originalTime;}
+  })),'Both columns should sweep across adjacent dots continuously and go dark only between passes');
   assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
@@ -221,7 +232,7 @@ async function checkPacketProgress(page) {
     const sweeps=nodes.map(n=>n.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer'));
     if(sweeps.length!==4||sweeps.some(a=>a?.startTime==null))return false;
     const offsets=sweeps.map(a=>a.startTime+a.effect.getTiming().delay);
-    return offsets.every((time,i)=>Math.abs(time-offsets[1]-[90,0,90,180][i])<1);
+    return offsets.every(time=>Math.abs(time-offsets[0])<1);
   },null,{timeout:2000});
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
   await checkLoading();
@@ -610,7 +621,7 @@ async function checkPacketFollowing(page) {
     if(animations.some(a=>!a)||metrics.some(b=>!b.inert))throw Error('Unfold all totals before enabling details');
     const token=$('packet-rows').querySelector('tr.selected .packet-token-value');
     const reveals=[token.getAnimations(),...animations.map(a=>[a])];
-    for(const [i,group] of reveals.entries()){
+    for(const group of reveals){
       if(!group.length)throw Error('Unfold the list count when its dots disappear');
       const target=group[0].effect.target,range=document.createRange();
       range.selectNodeContents(target);
@@ -621,8 +632,8 @@ async function checkPacketFollowing(page) {
       if(!fade)throw Error('Each set of dots should fade out when the total arrives');
       const wipe=group.find(a=>a.animationName==='request-metric-unfold'||a.transitionProperty?.includes('mask-position'));
       const {delay,duration}=wipe.effect.getTiming();
-      if(delay!==[90,0,90,180][i]||fade.effect.getTiming().delay!==delay)
-        throw Error('Each fade should start with its own number, with both input totals in sync');
+      if(delay!==0||fade.effect.getTiming().delay!==0)
+        throw Error('All four indicators should fade and reveal their numbers without staggering');
       if(fade.effect.getTiming().duration>=duration)throw Error('Dots must clear before the number finishes opening');
       const seek=fraction=>{
         for(const animation of group){animation.pause();animation.currentTime=delay+duration*fraction;}

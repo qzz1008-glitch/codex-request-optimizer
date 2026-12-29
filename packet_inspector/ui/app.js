@@ -3692,7 +3692,7 @@ function trackPacketResult(m,metrics) {
   // total should not replay the animation.
   let reveal=previous?.reveal;
   // Restore the interaction lock before style resolution so a live refresh
-  // keeps the original sweep. Wait for the last row, including its CSS delay.
+  // keeps the original sweep. Wait for all visible totals to finish together.
   if(reveal||(previous?.unfold&&motionEnabled())){
     for(const button of metrics)button.inert=true;
     if(!reveal){
@@ -6152,7 +6152,7 @@ $("packet-list").addEventListener("scroll",loadMorePackets,{passive:true});
 const requestInfoTabs=$("request-info-tabs");
 const requestDetailPane=requestInfoTabs.closest(".detail");
 // The selected row and its details can mount in different frames. Join the
-// same document clock on the first frame, keeping each metric's CSS offset.
+// same document clock on the first frame so all four indicators stay in sync.
 document.addEventListener("animationstart",event=>{
   if(event.animationName!=="metric-shimmer")return;
   const sweep=event.target.getAnimations({subtree:true}).find(a=>a.animationName==="metric-shimmer");
