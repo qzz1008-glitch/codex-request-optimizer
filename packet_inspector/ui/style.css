@@ -799,8 +799,10 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .request-overview-facts .request-metric:disabled{cursor:default}
 .request-metric-value{display:inline-block;vertical-align:top;pointer-events:none}
-.request-metric[inert]>.request-metric-value{
-  mask-image:linear-gradient(90deg,transparent 40%,#000 60%);mask-size:250% 100%;mask-position:100% 0%
+.packet-token-value{display:block;width:fit-content;margin-inline:auto}
+.packet-token-value,.request-metric-value{mask-size:250% 100%}
+.request-metric[inert]>.request-metric-value,.packet-tokens[aria-busy]>.packet-token-value{
+  mask-image:linear-gradient(90deg,#000 40%,transparent 60%)
 }
 .request-metric[data-kind=input]{--shimmer-delay:.09s}
 .request-metric[data-kind=output]{--shimmer-delay:.18s}
@@ -817,8 +819,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
     background-image:linear-gradient(100deg,transparent 34%,color-mix(in srgb,var(--accent) 25%,transparent) 50%,transparent 66%);
     background-size:300% 100%;animation:metric-shimmer 1.65s ease-in-out var(--shimmer-delay,0s) infinite
   }
-  .packet-tokens[aria-busy]{color:transparent}
-  .packet-tokens:not([aria-busy]){transition:color .16s ease-out}
+  .packet-tokens[aria-busy]>.packet-token-value{mask-position:100% 0;opacity:0}
+  /* Keep the mask through the wipe, then release it on settled rows. */
+  .packet-tokens:not([aria-busy])>.packet-token-value{
+    transition:mask-position .32s ease-in-out,opacity .16s ease-out,mask-image 0s .32s allow-discrete
+  }
   .request-metric[inert]::before{transition:opacity .18s ease-out}
 }
 /* The gradient is wider than its track, so right-align it to start the highlight on the left. */

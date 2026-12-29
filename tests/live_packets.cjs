@@ -589,23 +589,32 @@ async function checkPacketFollowing(page) {
     if(values.join('|')!=='500 ms|6,500|200')throw Error('Show the three final totals before switching: '+values);
     const animations=metrics.map(b=>b.firstElementChild.getAnimations().find(a=>a.id==='request-metric-unfold'));
     if(animations.some(a=>!a)||metrics.some(b=>!b.inert))throw Error('Unfold all totals together before enabling details');
-    for(const animation of animations){
-      const target=animation.effect.target,range=document.createRange();
+    const token=$('packet-rows').querySelector('tr.selected .packet-token-value');
+    const reveals=[token.getAnimations(),...animations.map(a=>[a])];
+    for(const group of reveals){
+      if(!group.length)throw Error('Unfold the list count when its loading bar disappears');
+      const target=group[0].effect.target,range=document.createRange();
       range.selectNodeContents(target);
       if(Math.abs(target.getBoundingClientRect().width-range.getBoundingClientRect().width)>1)
         throw Error('The reveal must use the text width even for short totals');
-      animation.pause();
-      animation.currentTime=animation.effect.getTiming().duration*.35;
+      const duration=Math.max(...group.map(a=>a.effect.getComputedTiming().endTime));
+      for(const animation of group){animation.pause();animation.currentTime=duration*.35;}
       const style=getComputedStyle(target);
-      if(style.maskImage==='none'||parseFloat(style.maskPositionX)>=60||+style.opacity<=0||+style.opacity>=.85)
+      const early=parseFloat(style.maskPosition);
+      if(style.maskImage==='none'||+style.opacity<=0||+style.opacity>=1)
         throw Error('The numbers must still be unfolding partway through the animation');
+      for(const animation of group)animation.currentTime=duration*.65;
+      const late=parseFloat(style.maskPosition);
+      if(!(parseFloat(style.maskSize)>100&&early>50&&late<50))
+        throw Error('The mask must reveal the first digits before the last');
     }
     renderHeaders(state.detail);
     if(metrics.some((b,i)=>!b.inert||!b.firstElementChild.getAnimations().includes(animations[i])))throw Error('Refreshing must keep the original unfold and interaction lock');
-    for(const animation of animations)animation.play();
+    for(const animation of reveals.flat())animation.play();
     await Promise.all(animations.map(a=>a.finished));
     await until(()=>metrics.every(b=>!b.inert),'Details must unlock after unfolding');
     const settled=performance.now();
+    if(getComputedStyle(token).maskImage!=='none')throw Error('Finished list numbers should not keep a mask');
     if(metrics.some(b=>getComputedStyle(b,'::before').content!=='none'))
       throw Error('The placeholder must disappear without a background flash when the totals unlock');
     selected(source.id,'The completed request must stay visible through the final totals');

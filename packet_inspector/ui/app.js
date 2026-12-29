@@ -1789,7 +1789,7 @@ function renderListTokens(p,cell=listTokenCells.get(p.id)) {
   const busy=waiting?"true":null,label=waiting?t("等待输入 Token 记录"):null;
   if(cell.ariaBusy!==busy)cell.ariaBusy=busy;
   if(cell.ariaLabel!==label)cell.ariaLabel=label;
-  setText(cell,available?nf.format(value):waiting?"":"—");
+  setText(cell.firstElementChild||cell,available?nf.format(value):waiting?"":"—");
   if(cell.dataset.hint!==hint)cell.dataset.hint=hint;
 }
 function tokenDataLifetime(data) {
@@ -2002,7 +2002,9 @@ function renderList({countsOnly=false}={}) {
     }
     const compressed=el("td","packet-compressed"),markers=renderProtectionMarkers(flags);
     compressed.dataset.hint=after.dataset.hint;compressed.append(after);if(markers)compressed.append(markers);row.append(compressed);
-    const tokens=el("td","packet-tokens");renderListTokens(p,tokens);row.append(tokens);
+    const tokens=el("td","packet-tokens");
+    tokens.append(el("span","packet-token-value"));
+    renderListTokens(p,tokens);row.append(tokens);
     bindSelectableRow(row,current=>selectPacket(current.dataset.packetId));rows.push(row);
     if(!current)added.push(row);
     else if(visibleTokenRows.has(p.id))refreshVisible=true;
@@ -3693,7 +3695,7 @@ function trackPacketResult(m,metrics) {
     // Reveal the glyphs across their own width. The larger click target would
     // otherwise spend most of the wipe uncovering empty space on the left.
     reveal=Promise.allSettled(Array.from(metrics,button=>button.firstElementChild.animate(
-      {maskPosition:["0% 0%","100% 0%"],opacity:[0,.86,1],translate:["0 4px","0 1px","0 0"]},
+      {maskPosition:["100% 0%","0% 0%"],opacity:[0,.86,1],translate:["0 4px","0 1px","0 0"]},
       {id:"request-metric-unfold",duration:460,easing:"cubic-bezier(.32,.08,.42,1)",fill:"backwards"}
     ).finished));
   }
