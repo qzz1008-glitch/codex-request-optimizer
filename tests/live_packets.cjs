@@ -167,10 +167,9 @@ async function checkPacketProgress(page) {
     const buttons=details.locator('.request-metric[aria-busy="true"]:disabled');
     assert.deepEqual(await buttons.allTextContents(),['','','']);
     assert.ok(await buttons.evaluateAll(nodes=>{
-      const bars=nodes.map(button=>getComputedStyle(button,'::before'));
-      return bars.every(bar=>bar.animationName==='metric-shimmer'&&bar.width==='36px'&&parseFloat(bar.width)>parseFloat(bar.height))&&
-        new Set(bars.map(bar=>bar.animationDelay)).size===3;
-    }),'The three equal-width placeholders share a staggered shimmer');
+      const dots=nodes.map(button=>getComputedStyle(button,'::before'));
+      return dots.every(s=>s.animationName==='metric-shimmer')&&new Set(dots.map(s=>s.animationDelay)).size===3;
+    }),'The three pending metrics share a staggered shimmer');
     assert.equal(await details.locator('.request-breakdown-hint').count(),0);
   };
   const breakdown=details.locator('.request-breakdown-hint:visible');
@@ -180,19 +179,22 @@ async function checkPacketProgress(page) {
   await refresh(p);
   await checkLoading();
   assert.ok(await listTokens.evaluate(cell=>{
-    const bar=getComputedStyle(cell,'::before');
+    const dots=getComputedStyle(cell,'::before');
     return cell.ariaBusy==='true'&&cell.ariaLabel==='等待输入 Token 记录'&&cell.dataset.hint===''&&!cell.textContent&&
-      bar.animationName==='metric-shimmer'&&bar.width==='36px'&&bar.height==='6px';
-  }),'Awaiting input tokens should use a single, centered shimmer in the list');
+      dots.animationName==='metric-shimmer'&&Math.abs(parseFloat(dots.left)*2+parseFloat(dots.width)-cell.clientWidth)<=1;
+  }),'Awaiting input tokens should use centered dots in the list');
   const placeholders=page.locator('#packet-rows .selected .packet-tokens[aria-busy], #headers-content .request-metric[aria-busy]');
   assert.equal(await placeholders.count(),4);
   assert.ok(await placeholders.evaluateAll(nodes=>nodes.every(node=>{
     const sweep=node.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer');
     const frames=sweep.effect.getKeyframes();
-    const width=parseFloat(getComputedStyle(node,'::before').backgroundSize);
+    const style=getComputedStyle(node,'::before');
+    if(!style.maskImage.startsWith('radial-gradient(')||style.maskRepeat!=='repeat-x'||
+       parseFloat(style.width)!==3*parseFloat(style.maskSize))return false;
+    const width=parseFloat(style.backgroundSize);
     const left=frame=>(100-width)*parseFloat(frame.backgroundPositionX)/100;
-    return left(frames[0])<left(frames.at(-1));
-  })),'The list and all three detail highlights must travel left to right');
+    return frames.every(f=>!f.transform&&!f.translate&&!f.maskPosition)&&left(frames[0])<left(frames.at(-1));
+  })),'Only the light should move left to right across three stationary dots in both columns');
   assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
@@ -207,8 +209,8 @@ async function checkPacketProgress(page) {
   // Details can be opened long after the row started waiting for tokens.
   await page.evaluate(()=>{$('headers-content').replaceChildren();renderHeaders(state.detail);});
   await page.waitForFunction(()=>{
-    const bars=[document.querySelector('#packet-rows .selected .packet-tokens'),...document.querySelectorAll('#headers-content .request-metric')];
-    const sweeps=bars.map(b=>b.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer'));
+    const nodes=[document.querySelector('#packet-rows .selected .packet-tokens'),...document.querySelectorAll('#headers-content .request-metric')];
+    const sweeps=nodes.map(n=>n.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer'));
     if(sweeps.length!==4||sweeps.some(a=>a?.startTime==null))return false;
     const offsets=sweeps.map(a=>a.startTime+a.effect.getTiming().delay);
     return offsets.every((time,i)=>Math.abs(time-offsets[1]-[90,0,90,180][i])<1);
@@ -601,33 +603,36 @@ async function checkPacketFollowing(page) {
     const token=$('packet-rows').querySelector('tr.selected .packet-token-value');
     const reveals=[token.getAnimations(),...animations.map(a=>[a])];
     for(const [i,group] of reveals.entries()){
-      if(!group.length)throw Error('Unfold the list count when its loading bar disappears');
+      if(!group.length)throw Error('Unfold the list count when its dots disappear');
       const target=group[0].effect.target,range=document.createRange();
       range.selectNodeContents(target);
       if(Math.abs(target.getBoundingClientRect().width-range.getBoundingClientRect().width)>1)
         throw Error('The reveal must use the text width even for short totals');
-      const bar=target.parentElement.getAnimations({subtree:true}).find(a=>a.animationName==='metric-final-sweep');
-      if(!bar)throw Error('Each loading bar should finish with its own sweep');
-      const {delay,duration}=bar.effect.getTiming();
-      if(delay!==[90,0,90,180][i])throw Error('Both input totals must follow the duration and precede the output');
+      const fade=target.parentElement.getAnimations({subtree:true}).find(a=>
+        a.effect.pseudoElement==='::before'&&a.transitionProperty==='opacity');
+      if(!fade)throw Error('Each set of dots should fade out when the total arrives');
+      const wipe=group.find(a=>a.animationName==='request-metric-unfold'||a.transitionProperty?.includes('mask-position'));
+      const {delay,duration}=wipe.effect.getTiming();
+      if(delay!==[90,0,90,180][i]||fade.effect.getTiming().delay!==delay)
+        throw Error('Each fade should start with its own number, with both input totals in sync');
+      if(fade.effect.getTiming().duration>=duration)throw Error('Dots must clear before the number finishes opening');
       const seek=fraction=>{
-        for(const animation of [bar,...group]){animation.pause();animation.currentTime=delay+duration*fraction;}
-        const highlight=parseFloat(getComputedStyle(target.parentElement,'::before').backgroundPositionX);
-        const digits=parseFloat(getComputedStyle(target).maskPosition);
-        if(Math.abs(highlight-digits)>1)throw Error('The digits should open with their own highlight');
-        return digits;
+        for(const animation of group){animation.pause();animation.currentTime=delay+duration*fraction;}
+        return parseFloat(getComputedStyle(target).maskPosition);
       };
       const early=seek(.35);
       const style=getComputedStyle(target);
       if(style.maskImage==='none'||+style.opacity<=0||+style.opacity>=1)
         throw Error('The numbers must still be unfolding partway through the animation');
       const late=seek(.65);
-      bar.play();
       if(!(parseFloat(style.maskSize)>100&&early>50&&late<50))
         throw Error('The mask must reveal the first digits before the last');
     }
     renderHeaders(state.detail);
     if(metrics.some((b,i)=>!b.inert||!b.firstElementChild.getAnimations().includes(animations[i])))throw Error('Refreshing must keep the original unfold and interaction lock');
+    // Only the digits were scrubbed. Let the actual dot transitions finish on the document clock.
+    await until(()=>[token.parentElement,...metrics].every(n=>!n.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer')),
+      'Finished totals must not keep a shimmer running');
     for(const animation of reveals.flat())animation.play();
     await Promise.all(animations.map(a=>a.finished));
     await until(()=>metrics.every(b=>!b.inert),'Details must unlock after unfolding');
