@@ -805,7 +805,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   mask-image:linear-gradient(90deg,#000 40%,transparent 60%)
 }
 .request-metric,.packet-tokens{
-  --shimmer-cycle:1.24s;--shimmer-delay:0s;
+  --shimmer-cycle:1.44s;--shimmer-delay:0s;
   --unfold-time:.46s;--unfold-ease:cubic-bezier(.32,.08,.42,1);
   --unfold:var(--unfold-time) var(--unfold-ease) var(--shimmer-delay)
 }
