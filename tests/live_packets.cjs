@@ -420,50 +420,47 @@ async function checkPacketMotion(page) {
       'A short list must still slide when there is no scroll range');
     await slide().finished;
     for(let n=33;n<=68;n++)data.add(n,'s24');
+    data.rows[0].state='streaming';
     await loadPackets();
     await selectPacket(state.packets[0].id);
     check(!slide(),'Initial page loads must not slide');
     const first=body.firstElementChild,origin=top(first),headerTop=top(header);
-    const table=body.parentElement,head=table.tHead,outline=getComputedStyle(first).outline;
-    const checkPin=()=>{
-      const frame=getComputedStyle(head,'::after'),target=body.firstElementChild.getBoundingClientRect();
-      check(table.dataset.pinnedPacket===body.firstElementChild.dataset.packetId,'The pin must track the newest request');
-      check(frame.outlineStyle==='solid'&&frame.outline===outline&&frame.pointerEvents==='none','The fixed outline must match the original and allow clicks');
-      check(getComputedStyle(body.querySelector('tr.selected')).outlineStyle==='none','Moving rows must not carry another outline');
-      const box=head.getBoundingClientRect();
-      check(Math.abs(box.top+parseFloat(frame.top)-origin)<1&&Math.abs(box.left+parseFloat(frame.left)-target.left)<1&&
-        Math.abs(parseFloat(frame.width)-target.width)<1&&Math.abs(parseFloat(frame.height)-target.height)<1,
-        'The fixed outline must match the first row below the header');
+    const head=body.parentElement.tHead;
+    const checkOutline=()=>{
+      check(body.querySelector('tr.selected')===first&&getComputedStyle(first).outlineStyle==='solid',
+        'The outline must move with the selected request while it streams');
+      check(getComputedStyle(head,'::after').outlineStyle==='none','The header must not draw a fixed outline');
     };
     first.querySelector('button').focus({preventScroll:true});
     data.add(69,'s24');data.add(70,'s24');await live();
     const batch=slide();
     check(batch&&body.children[2]===first&&Math.abs(top(first)-origin)<1,'A batch must start at the old visual position');
     check(top(body.firstElementChild)<origin&&top(header)===headerTop,'New packets must enter under the fixed header');
-    checkPin();
+    checkOutline();
     check(list.scrollTop>0&&!body.getAnimations().length,'Long lists must scroll without a table-sized animation layer');
     while(top(first)<=origin&&slide())await new Promise(requestAnimationFrame);
     const midway=top(first);
     check(midway>origin&&top(body.firstElementChild)<origin,'Existing rows must move down');
-    checkPin();
+    checkOutline();
     const rect=header.getBoundingClientRect();
     check(header.contains(document.elementFromPoint(rect.left+rect.width/2,rect.bottom-4)),'Sliding rows must not cover header controls');
     data.rows[0].status=429;await live();
     check(slide()===batch,'A status-only update must not restart scrolling');
     data.add(71,'s24');await live();
     check(slide()!==batch&&Math.abs(top(first)-midway)<1,'A second arrival must continue from the current offset');
-    checkPin();
+    checkOutline();
     await slide().finished;
     await Promise.resolve();
-    check(!table.hasAttribute('data-pinned-packet')&&getComputedStyle(body.firstElementChild).outline===outline,'The first row must reclaim the outline');
+    checkOutline();
     check(Math.abs(top(body.firstElementChild)-origin)<1&&list.scrollTop===0,'Newest packet must settle below the header');
     check(document.activeElement===first.querySelector('button'),'Live arrivals must preserve focus');
     list.scrollTop=240;
     const anchor=body.children[10],position=top(anchor);
     data.add(72,'s24');await live();await new Promise(requestAnimationFrame);
-    check(!table.hasAttribute('data-pinned-packet'),'Reading history must not pin the first row');
+    checkOutline();
     check(!slide()&&Math.abs(top(anchor)-position)<1,'Reading history must not scroll to the new packet');
-    check(top(header)===headerTop,'The header must stay fixed when reading history without a pin');
+    check(top(header)===headerTop,'The header must stay fixed when reading history');
+    data.rows.find(row=>row.id===first.dataset.packetId).state='complete';
     list.scrollTop=0;
     document.documentElement.dataset.clientAnimations='false';
     data.add(73,'s24');await live();
@@ -486,6 +483,17 @@ async function checkPacketFollowing(page) {
       const rows=$('packet-rows').querySelectorAll('tr.selected');
       if(state.selected!==id||state.detail?.id!==id||rows.length!==1||rows[0].dataset.packetId!==id)throw Error(reason);
     };
+    const until=async(test,reason)=>{
+      const start=performance.now();
+      while(!test()){
+        if(performance.now()-start>3000)throw Error(reason);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const followed=async reason=>{
+      await until(()=>state.selected===data.rows[0].id,reason);
+      selected(data.rows[0].id,reason);
+    };
     const pickFirst=async()=>{
       const id=state.packets[0].id;
       await selectPacket(id);
@@ -495,10 +503,37 @@ async function checkPacketFollowing(page) {
     await selectPacket(historical);
     add();await live();
     selected(historical,'Reading a historical request must stop following');
-    if($('packet-rows').parentElement.hasAttribute('data-pinned-packet'))throw Error('A historical selection must move with its row');
-    await pickFirst();
+    const source=data.rows[0];
+    Object.assign(source,{state:'streaming',headers_ms:35,upstream_usage:{}});
+    await live();await pickFirst();
     add();add();await live();
-    selected(data.rows[0].id,'A burst should go directly to the newest request');
+    await packetScroll?.finished;
+    selected(source.id,'New arrivals must wait for the streaming request');
+    Object.assign(source,{state:'complete',duration_ms:500,upstream_usage:{
+      input_tokens:6500,input_tokens_details:{cached_tokens:3000},
+      output_tokens:200,output_tokens_details:{reasoning_tokens:120}}});
+    await live();
+    const bars=Array.from($('headers-content').querySelectorAll('.request-duration-bar,.token-subset'));
+    if(bars.length!==3||bars.some(bar=>!bar.childElementCount))throw Error('All three results must appear before switching');
+    const animations=bars.flatMap(bar=>bar.getAnimations({subtree:true})).filter(
+      move=>move.id==='request-bar-reveal'||move.transitionProperty==='flex-grow');
+    if(!animations.some(move=>move.id==='request-bar-reveal'))throw Error('Expected the token bars to slide in');
+    await Promise.all(animations.map(move=>move.finished));
+    const settled=performance.now();
+    selected(source.id,'The completed request must stay visible through the last animation');
+    add();await live();
+    selected(source.id,'Another arrival during the hold must not skip the completed result');
+    await followed('A burst should go directly to the newest request without another poll');
+    if(performance.now()-settled<185)throw Error('Keep the finished bars for 200 ms after the animation');
+    document.documentElement.dataset.clientAnimations='false';
+    const failed=data.rows[0];
+    Object.assign(failed,{state:'captured',status:null,upstream_usage:{}});
+    await live();
+    Object.assign(failed,{state:'relay_error',duration_ms:80});
+    add();await live();
+    selected(failed.id,'A terminal error must also be visible before the next selection');
+    await followed('A failed request with no usage must finish the hold with motion disabled');
+    delete document.documentElement.dataset.clientAnimations;
     for(const [sort,direction,kind] of [['created','desc','generation'],['decoded_bytes','desc',''],
       ['compressed_bytes','desc',''],['input_tokens','desc',''],['created','asc','']]){
       state.sort=sort;state.direction=direction;state.filters.kind=kind;
@@ -508,12 +543,11 @@ async function checkPacketFollowing(page) {
       add();await live();
       if(state.packets.at(direction==='desc'?0:-1).id!==data.rows[0].id)throw Error('Expected arrival under '+sort);
       selected(previous.id,'Do not follow under '+[sort,direction,kind].join(' '));
-      if($('packet-rows').parentElement.hasAttribute('data-pinned-packet'))throw Error('Only the default view may pin the first row');
     }
     state.direction='desc';await loadPackets();
     await pickFirst();
     add();await live();
-    selected(data.rows[0].id,'Returning to default order and selecting the newest request resumes following');
+    await followed('Returning to default order and selecting the newest request resumes following');
     const old=state.packets[2].id,read=api;
     let release;
     api=async(path,...args)=>{
@@ -522,70 +556,75 @@ async function checkPacketFollowing(page) {
     };
     try{
       const click=selectPacket(old);
-      if($('packet-rows').parentElement.hasAttribute('data-pinned-packet'))throw Error('A click must immediately release the fixed outline');
       add();await live();
       release();await click;
       selected(old,'A newer packet cannot override a pending manual selection');
     }finally{api=read;}
-    await pickFirst();
+    const beforeDelay=await pickFirst();
     add();
     const latest=data.rows[0].id,body=$('packet-rows');
-    let resume,started;
-    const pending=new Promise(resolve=>started=resolve);
+    let resume;
     api=async(path,...args)=>{
-      if(path==='/api/packets/'+latest+'?view=detail'){started();await new Promise(resolve=>resume=resolve);}
+      if(path==='/api/packets/'+latest+'?view=detail')await new Promise(resolve=>resume=resolve);
       return read(path,...args);
     };
     try{
       const update=live();
-      await Promise.race([pending,update]);
-      await packetScroll.finished;await Promise.resolve();
-      if(body.parentElement.dataset.pinnedPacket!==latest||state.selected===latest)throw Error('The outline must stay fixed until delayed details arrive');
+      await until(()=>resume,'Expected an automatic detail read');
+      await packetScroll?.finished;
+      selected(beforeDelay,'Keep the actual selected row outlined until delayed details arrive');
+      if(body.firstElementChild.matches('.selected'))throw Error('The first row must not be selected ahead of its details');
       resume();await update;
-      selected(latest,'Delayed selection must land on the newest request');
-      if(body.parentElement.hasAttribute('data-pinned-packet'))throw Error('The outline must return to the selected row once ready');
+      await followed('Delayed selection must land on the newest request');
     }finally{api=read;}
 
     const list=$('packet-list'),panel=$('tab-headers');
-    const checkReading=(id,top)=>{
+    const checkReading=async(id,top)=>{
       selected(id,'Interacting with request details must keep the current selection');
       if(body.firstElementChild.dataset.packetId!==data.rows[0].id)throw Error('Paused following must still fetch arrivals');
-      if(body.parentElement.hasAttribute('data-pinned-packet')||packetScroll)
-        throw Error('Reading details must not slide or pin the newest request');
-      if(Math.abs(body.querySelector('tr.selected').getBoundingClientRect().top-top)>1)throw Error('The selected row moved during reading');
+      if(!packetScroll)throw Error('Reading details must still slide in new rows');
+      await packetScroll.finished;
+      if(list.scrollTop!==0||body.querySelector('tr.selected').getBoundingClientRect().top<=top+1)
+        throw Error('While reading details, the selected row must move down and expose the newest request');
+      selected(id,'Scrolling the middle pane must not change the open details');
     };
     const origin=body.firstElementChild.getBoundingClientRect().top;
     $('request-tab-overview').click();
     data.rows[0].status=429;
     add();add();await live();
-    checkReading(latest,origin);
+    await checkReading(latest,origin);
     if(state.detail.status!==429||state.tab!=='overview')throw Error('Keep the open tab and refresh the selected request');
+    const moved=body.querySelector('tr.selected').getBoundingClientRect().top;
     add();await live();
-    checkReading(latest,origin);
+    await checkReading(latest,moved);
     $('request-tab-headers').click();
+    const duringHold=await pickFirst();
+    add();await live();
+    panel.dispatchEvent(new PointerEvent('pointerdown'));
+    await checkReading(duringHold,origin);
+    await until(()=>packetResult?.ready,'The result hold should end even when reading');
+    selected(duringHold,'Right-pane interaction during the hold must cancel the queued switch');
     for(const event of [new WheelEvent('wheel',{deltaY:80}),new KeyboardEvent('keydown',{key:'PageDown'}),new InputEvent('input')]){
       list.scrollTop=0;
       const first=await pickFirst();
       panel.dispatchEvent(event);
       add();await live();
-      checkReading(first,origin);
+      await checkReading(first,origin);
     }
     list.scrollTop=0;
     const current=await pickFirst();
+    await until(()=>packetResult?.ready,'Wait until the selected result has been shown');
     data.rows[0].status=503;
     add();
     api=async(path,...args)=>{
       if(path==='/api/packets/'+data.rows[0].id+'?view=detail'){
         await Promise.resolve();
-        if(!body.parentElement.dataset.pinnedPacket)throw Error('Expected an in-flight automatic selection');
         panel.dispatchEvent(new PointerEvent('pointerdown'));
       }
       return read(path,...args);
     };
     try{await live();}finally{api=read;}
-    await new Promise(requestAnimationFrame);
-    await new Promise(requestAnimationFrame);
-    checkReading(current,origin);
+    await checkReading(current,origin);
     if(state.detail.status!==503)throw Error('An interrupted automatic selection must not lose a status change');
     list.scrollTop=0;
     await pickFirst();
@@ -594,12 +633,12 @@ async function checkPacketFollowing(page) {
     panel.dispatchEvent(new PointerEvent('pointerover'));
     panel.dispatchEvent(new Event('scroll'));
     add();await live();
-    selected(data.rows[0].id,'Reselecting the latest row resumes following, unaffected by hover or rendered content scrolling');
+    await followed('Reselecting the latest row resumes following, unaffected by hover or rendered content scrolling');
     panel.dispatchEvent(new WheelEvent('wheel'));
     await selectSession('thread:s1');
     await selectSession('thread:s24');
     add();await live();
-    selected(data.rows[0].id,'Reading a request must not disable following across sessions');
+    await followed('Reading a request must not disable following across sessions');
   });
 }
 async function checkSessionMotion(page) {

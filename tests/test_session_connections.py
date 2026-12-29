@@ -17,9 +17,11 @@ class SessionConnectionContracts(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed for browser contracts")
     def test_packet_notifications_refresh_views_without_the_status_timer(self):
+        # This suite plays real list slides, bar animations and post-result holds.
+        # Each interaction still has its own short deadline in the browser.
         result = subprocess.run([shutil.which("node"), "tests/live_packets.cjs"],
                                 cwd=Path(__file__).resolve().parents[1], capture_output=True,
-                                text=True, encoding="utf8", timeout=30)
+                                text=True, encoding="utf8", timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = json.loads(result.stdout)
         if "skipped" in summary:

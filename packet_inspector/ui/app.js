@@ -1512,6 +1512,7 @@ async function selectSession(value,targetId=null,{reveal=false}={}) {
   if(value===state.filters.thread&&!targetId&&!reveal)return;
   packetScroll?.cancel();
   packetFollowPaused=false;
+  packetFollowFrom=null;packetResult=null;
   cancelTokenRead();tokenWindow=null;
   state.filters.thread=value;
   state.listController?.abort();state.listRequest++;
@@ -1993,44 +1994,31 @@ function renderList() {
   if(refreshVisible)loadListTokens();
 }
 const packetPageSize=100;
-let packetFollowPaused=false,packetScroll=null;
+let packetFollowPaused=false,packetScroll=null,packetFollowFrom=null,packetResult=null;
 function pausePacketFollow(event) {
   if(!state.selected||packetFollowPaused)return;
   if(event.type==="keydown"&&["Shift","Control","Alt","Meta"].includes(event.key))return;
   packetFollowPaused=true;
-  // A new row may already be sliding in while the reader still sees the old detail.
-  const body=$("packet-rows"),pinned=body.parentElement.dataset.pinnedPacket;
-  if(!pinned||pinned===state.selected)return;
-  clearPacketPin();
-  if(packetScroll) {
-    const top=body.getBoundingClientRect().top;
-    packetScroll.cancel();
-    $("packet-list").scrollTop+=body.getBoundingClientRect().top-top;
-  }
+  packetFollowFrom=null;
 }
 function followsLatestPackets() {
   return !state.older||(!state.canLoadPrevious&&(packetScroll!==null||$("packet-list").scrollTop<1));
 }
-function shouldFollowNewPacket(next) {
-  const latest=state.packets[0];
-  if(packetFollowPaused||!latest||!next||state.canLoadPrevious||state.selected!==latest.id||next.id===latest.id)return false;
-  if(state.filters.kind||state.filters.status||state.sort!=="created"||state.direction!=="desc")return false;
+function canFollowPackets() {
+  return !packetFollowPaused&&!state.canLoadPrevious&&!state.filters.kind&&!state.filters.status&&
+    state.sort==="created"&&state.direction==="desc"&&state.manualPacketRequest!==state.detailRequest;
+}
+function newerPacket(next,latest) {
   // Use the same tie-break as the list. Losing the first row to retention isn't an arrival.
-  return next.created>latest.created||next.created===latest.created&&next.id.localeCompare(latest.id)>0;
+  return next&&latest&&next.id!==latest.id&&
+    (next.created>latest.created||next.created===latest.created&&next.id.localeCompare(latest.id)>0);
 }
-function clearPacketPin() {
-  const table=$("packet-rows").parentElement;
-  delete table.dataset.pinnedPacket;
-  table.style.removeProperty("--pinned-packet-height");
-}
-function pinLatestPacket(id,slide,selection) {
-  // Keep the outline fixed until both scrolling and detail loading finish.
-  const body=$("packet-rows"),table=body.parentElement;
-  table.style.setProperty("--pinned-packet-height",body.firstElementChild.getBoundingClientRect().height+"px");
-  table.dataset.pinnedPacket=id;
-  Promise.allSettled([slide?.finished,selection]).then(()=>{
-    if(table.dataset.pinnedPacket===id)clearPacketPin();
-  });
+async function followLatestPacket() {
+  if(!packetFollowFrom||packetFollowFrom!==state.selected||state.listController||!canFollowPackets()||
+     workspaceView!=="records"||document.hidden||!packetResult?.ready||packetResult.id!==state.selected)return;
+  // Resolve the target now. More requests may have arrived while the old result was on screen.
+  const latest=state.packets[0];
+  if(newerPacket(latest,state.detail))await selectPacket(latest.id,false,{expectedListRequest:state.listRequest,follow:true});
 }
 function loadMorePackets() {
   if(state.listController || document.hidden)return;
@@ -2076,7 +2064,8 @@ function preparePacketScroll(list,packets,live) {
   }
   if(first?.dataset.packetId===packets[0].id)return;
   // Capture the running slide before cancelling it, so bursts continue from the visible position.
-  const reading=packetFollowPaused||(!active&&list.scrollTop>=1),top=first?.getBoundingClientRect().top;
+  // Reading the right pane only pauses selection. Anchor rows solely when browsing list history.
+  const reading=!active&&list.scrollTop>=1,top=first?.getBoundingClientRect().top;
   active?.cancel();
   if(active&&!reading)list.scrollTop=0;
   if(!reading&&(document.hidden||!motionEnabled()||!body.animate))return;
@@ -2094,7 +2083,6 @@ function preparePacketScroll(list,packets,live) {
     packetScroll=slide;
     const clear=()=>{if(packetScroll===slide)packetScroll=null;};
     slide.finished.then(clear,clear);
-    return slide;
   };
 }
 async function loadPackets({page="first",background=false,targetId=null}={}) {
@@ -2109,7 +2097,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
   const controller=new AbortController();state.listController=controller;
   const requestId=++state.listRequest;
   const list=$("packet-list");
-  if(!append && !background){clearPacketPin();list.scrollTop=0;}
+  if(!append && !background){packetFollowFrom=null;list.scrollTop=0;}
   list.setAttribute("aria-busy","true");
   renderListEmpty();
   renderListLoading(append||state.sort==="input_tokens");
@@ -2142,7 +2130,9 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
       state.listRevision=null;loaded=true;return;
     }
     const live=background&&!append&&!targetId;
-    const follow=live&&shouldFollowNewPacket(values[0]);
+    const latest=state.packets[0];
+    if(live&&canFollowPackets()&&state.selected===latest?.id&&newerPacket(values[0],latest))
+      packetFollowFrom=state.selected;
     const playScroll=preparePacketScroll(list,values,live);
     if(!append)state.listRevision=revision;
     const anchor=previous?$("packet-rows").firstElementChild:null;
@@ -2156,7 +2146,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
       else{state.packets=values;state.canLoadPrevious=q.has("after");state.older=state.canLoadPrevious;}
     }
     renderList();
-    const slide=playScroll?.();
+    playScroll?.();
     if(anchor) {
       const shift=$("packet-rows").children[values.length].getBoundingClientRect().top-anchorTop;
       list.scrollTop+=shift;
@@ -2165,15 +2155,11 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     if(targetId&&!values.some(packet=>packet.id===targetId))throw Error(t("记录或字段不存在"));
     // A click takes precedence even while its detail response is still in flight.
     if(state.manualPacketRequest===state.detailRequest)return;
-    if((!state.selected||follow)&&state.packets.length) {
+    if(!state.selected&&state.packets.length) {
       const id=targetId||state.packets[0].id;
-      const selection=selectPacket(id,false,{expectedListRequest:requestId,reveal:!!targetId,follow});
-      if(follow&&(slide||list.scrollTop<1))pinLatestPacket(id,slide,selection);
-      await selection;
-      // If reading interrupted the switch, this same batch may have completed the old request.
-      if(!follow||!packetFollowPaused||requestId!==state.listRequest||state.manualPacketRequest===state.detailRequest)return;
-    }
-    if(state.selected) {
+      await selectPacket(id,false,{expectedListRequest:requestId,reveal:!!targetId});
+    }else if(state.selected) {
+      // The same update can finish the selected request and insert its successor.
       const current=state.packets.find(p=>p.id===state.selected);
       if(!current||packetDetailVersion(current)!==state.detailVersion)await selectPacket(state.selected,true);
     }
@@ -2183,7 +2169,10 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
       state.listController=null;
       list.setAttribute("aria-busy","false");$("list-loading").hidden=true;refreshTokenSort();renderTokenSortLoading();
       renderListEmpty();
-      if(loaded)requestAnimationFrame(loadMorePackets);
+      if(loaded){
+        requestAnimationFrame(loadMorePackets);
+        await followLatestPacket();
+      }
     }
   }
 }
@@ -3605,8 +3594,9 @@ function transferVersion(p) {
 }
 async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=false,follow=false}={}) {
   const requestId=++state.detailRequest;
-  const superseded=()=>requestId!==state.detailRequest||(follow&&packetFollowPaused);
-  if(!refresh&&expectedListRequest===null){clearPacketPin();state.manualPacketRequest=requestId;}
+  const superseded=()=>requestId!==state.detailRequest||
+    (follow&&(packetFollowFrom!==state.selected||packetFollowPaused||document.hidden||workspaceView!=="records"));
+  if(!refresh&&expectedListRequest===null){packetFollowFrom=null;state.manualPacketRequest=requestId;}
   let m;
   try {m=await api("/api/packets/"+id+"?view=detail");}
   catch(error) {
@@ -3621,7 +3611,7 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
     if(state.manualPacketRequest===requestId)state.manualPacketRequest=null;
   }
   if(superseded() || (refresh && state.selected!==id) || (expectedListRequest!==null && expectedListRequest!==state.listRequest)) return;
-  if(!refresh)packetFollowPaused=false;
+  if(!refresh){packetFollowPaused=false;packetFollowFrom=null;}
   const changed=state.selected!==id, previousDetail=state.detail, detailsChanged=!!m.details_evicted!==!!previousDetail?.details_evicted;
   state.selected=id;state.detail=m;state.detailVersion=packetDetailVersion(m);
   if(changed||detailsChanged) {
@@ -3652,6 +3642,28 @@ function renderProtectionPanelState() {
 }
 const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
 const revealedRequestBars=new WeakSet();
+const packetResultHoldMs=200;
+function trackPacketResult(m,bars) {
+  if(!m.id||m.id!==state.selected)return;
+  if(liveRequestStart(m)!==null){packetResult=null;return;}
+  // Start the hold when the final bars settle, even if the next request hasn't arrived yet.
+  // An ended request can legitimately have empty tracks, e.g. on failure or tool search.
+  const signature=Array.from(bars,bar=>bar.dataset.hint).join("\n");
+  if(packetResult?.id===m.id&&packetResult.signature===signature)return;
+  const result=packetResult={id:m.id,signature,ready:false};
+  requestAnimationFrame(async()=>{
+    if(result!==packetResult)return;
+    const moves=Array.from(bars).flatMap(bar=>bar.getAnimations({subtree:true})).filter(
+      animation=>animation.id==="request-bar-reveal"||animation.transitionProperty==="flex-grow");
+    if(moves.length)await Promise.allSettled(moves.map(animation=>animation.finished));
+    if(result!==packetResult)return;
+    setTimeout(()=>{
+      if(result!==packetResult)return;
+      result.ready=true;
+      followLatestPacket().catch(fail);
+    },packetResultHoldMs);
+  });
+}
 function revealRequestBar(bar) {
   // Reconciliation keeps a bar for the lifetime of its request. A CSS
   // entrance animation would replay whenever the tab becomes visible again.
@@ -5917,7 +5929,9 @@ function renderHeaders(m,finished=finishedRequestSummary(m)) {
   root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
   const container=$("headers-content");
   reconcileContent(container,root);renderProtectionPanelState();
-  for(const bar of container.querySelectorAll(".request-duration-bar,.token-subset"))revealRequestBar(bar);
+  const bars=container.querySelectorAll(".request-duration-bar,.token-subset");
+  for(const bar of bars)revealRequestBar(bar);
+  trackPacketResult(m,bars);
   refreshRequestClocks();
 }
 async function setInterfaceLanguage(language,{persist=true}={}) {
@@ -7209,7 +7223,7 @@ function setWorkspaceView(view,packet=null,{preserveSharing=false}={}) {
   globalThis.InspectorSharing?.setActive(sharing);
   refreshRequestClocks();
   if(wasSharing&&!sharing&&state.status)void poll(true);
-  if(workspaceView!=="records"){cancelTokenRead();state.listController?.abort();}
+  if(workspaceView!=="records"){packetFollowFrom=null;cancelTokenRead();state.listController?.abort();}
   else if(packet)openTrendRecord(packet);
   else if(state.status&&!state.traySession){loadPackets({background:true}).catch(fail);loadTokenWindow();loadListTokens();}
 }
@@ -7290,7 +7304,7 @@ document.addEventListener("visibilitychange",()=>{
   refreshRequestClocks();
   if(document.hidden){stopPacketWatch();tokenTrendView.cancelPending();return;}
   void poll(true);
-  if(workspaceView==="records")loadMorePackets();
+  if(workspaceView==="records"){loadMorePackets();followLatestPacket().catch(fail);}
 });
 globalThis.InspectorConnectionControls=InspectorConnections.create({request:(...args)=>api(...args),onDevicesChange:syncServerStates});
 async function initializePage() {

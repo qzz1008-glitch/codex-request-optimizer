@@ -193,11 +193,7 @@ button.primary:where(:enabled):active{background:var(--fill-primary-pressed);box
 .packet-table .packet-tokens{font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
 
 .packet-table tbody tr:hover{background:var(--row-hover)}
-.packet-table:not([data-pinned-packet]) tbody tr.selected,
-.packet-table[data-pinned-packet] thead::after{outline:1px solid var(--accent);outline-offset:-1px}
-.packet-table[data-pinned-packet] thead::after{
-  content:"";position:absolute;inset-inline:0;top:100%;height:var(--pinned-packet-height);pointer-events:none
-}
+.packet-table tbody tr.selected{outline:1px solid var(--accent);outline-offset:-1px}
 [data-mechanism="predictive"]{--protection-color:var(--protection-predictive,#7063b8)}
 [data-mechanism="overflow"]{--protection-color:var(--protection-overflow,#c58a32)}
 [data-mechanism="retry"]{--protection-color:var(--protection-retry,#167f8e)}
