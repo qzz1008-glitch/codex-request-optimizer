@@ -805,21 +805,21 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   mask-image:linear-gradient(90deg,#000 40%,transparent 60%)
 }
 .request-metric,.packet-tokens{
-  --shimmer-cycle:1.44s;--shimmer-delay:0s;
+  --shimmer-cycle:1.9s;--shimmer-delay:0s;
   --unfold-time:.46s;--unfold-ease:cubic-bezier(.32,.08,.42,1);
   --unfold:var(--unfold-time) var(--unfold-ease) var(--shimmer-delay)
 }
 .request-metric[data-kind=input],.packet-tokens{--shimmer-delay:.09s}
 .request-metric[data-kind=output]{--shimmer-delay:.18s}
 .packet-tokens{position:relative}
-/* One fixed mask for three dots. Only the light behind them travels. */
+/* Square tiles keep each dot centered on the same pixel grid in both axes. */
 .request-metric:is([aria-busy],[inert])::before,.packet-tokens::before{
-  content:"";display:none;position:absolute;top:calc(50% - 2px);width:21px;height:4px;pointer-events:none;
-  mask:radial-gradient(circle,#000 1.35px,transparent 2px) center/7px 100% repeat-x;
+  content:"";display:none;position:absolute;top:calc(50% - 4px);width:24px;height:8px;pointer-events:none;
+  mask:radial-gradient(circle,#000 2px,transparent 3px) center/8px 100% repeat-x;
   background-color:color-mix(in srgb,var(--muted) 46%,transparent)
 }
-.request-metric::before{right:-1px}
-.packet-tokens::before{left:calc(50% - 10.5px)}
+.request-metric::before{right:0}
+.packet-tokens::before{left:calc(50% - 12px)}
 .request-metric[aria-busy]::before,.packet-tokens[aria-busy]::before{display:block}
 @container style(--ui-motion:full){
   .request-metric:is([aria-busy],[inert])::before,.packet-tokens::before{
@@ -840,7 +840,14 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   }
   .request-metric[inert]>.request-metric-value{animation:request-metric-unfold var(--unfold) backwards}
 }
-@keyframes metric-shimmer{from{background-position:100% 0}to{background-position:0% 0}}
+/* The gradient starts on the middle dot. Ease back from the third to the
+   first over 800 ms, keeping the other two steps at 550 ms each. */
+@keyframes metric-shimmer{
+  from{background-position:100% 0}
+  28.9474%{background-position:66.6667% 0}
+  71.0526%{background-position:33.3333% 0}
+  to{background-position:0% 0}
+}
 @keyframes request-metric-unfold{
   from{mask-position:100% 0;opacity:0;translate:0 4px}
   50%{opacity:.86;translate:0 1px}

@@ -189,15 +189,20 @@ async function checkPacketProgress(page) {
     const sweep=node.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer');
     const frames=sweep.effect.getKeyframes();
     const style=getComputedStyle(node,'::before');
+    const pitch=parseFloat(style.maskSize);
     if(!style.maskImage.startsWith('radial-gradient(')||style.maskRepeat!=='repeat-x'||
-       parseFloat(style.width)!==3*parseFloat(style.maskSize))return false;
+       pitch!==8||parseFloat(style.height)!==pitch||parseFloat(style.width)!==3*pitch)return false;
     const width=parseFloat(style.backgroundSize);
     const left=frame=>(100-width)*parseFloat(frame.backgroundPositionX)/100;
-    // Travel one whole strip per repeat so the third-to-first interval is also one dot pitch.
-    const travel=left(frames.at(-1))-left(frames[0]);
+    // The highlight starts over the center dot, then visits right, left and center.
+    const duration=sweep.effect.getTiming().duration;
+    const steps=[550,800,550];
+    const rhythm=frames.length===4&&steps.every((ms,i)=>
+      Math.abs((frames[i+1].computedOffset-frames[i].computedOffset)*duration-ms)<1&&
+      Math.abs(left(frames[i+1])-left(frames[i])-100/3)<.01);
     return frames.every(f=>!f.transform&&!f.translate&&!f.maskPosition)&&style.animationTimingFunction==='linear'&&
-      style.backgroundImage.startsWith('repeating-linear-gradient(')&&travel===100;
-  })),'The light should loop at an even pace across three stationary dots in both columns');
+      style.backgroundImage.startsWith('repeating-linear-gradient(')&&rhythm;
+  })),'Both columns should use square dot tiles and a slower return from the third dot to the first');
   assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
