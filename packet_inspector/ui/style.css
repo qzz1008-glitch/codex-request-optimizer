@@ -1685,13 +1685,30 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #image-preview-dialog .dialog-heading{
   align-items:center;gap:12px;padding:8px 12px 8px 16px;border-block-end:1px solid var(--line)
 }
-#image-preview-dialog .dialog-heading:has(#image-compare-nav:not([hidden])){
+#image-preview-dialog .dialog-heading:has(#image-compare-position:not([hidden])){
   display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)
 }
 #image-preview-dialog .dialog-heading form{justify-self:end}
-#image-compare-nav{display:flex;align-items:center;gap:2px}
-#image-compare-nav button{display:grid;place-items:center}
-#image-compare-nav svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#image-preview-stage,#image-preview-note{anchor-name:--image-area}
+#image-compare-nav{
+  position:absolute;inset-inline:4px;top:50%;top:anchor(--image-area center,50%);translate:0 -50%;
+  display:flex;justify-content:space-between;pointer-events:none
+}
+#image-compare-nav button{
+  display:grid;place-items:center;inline-size:40px;block-size:48px;padding:0;
+  background:transparent;border:0;color:var(--ink);touch-action:manipulation
+}
+#image-compare-nav button:enabled{pointer-events:auto}
+#image-compare-nav svg{
+  width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
+  filter:drop-shadow(0 0 1px var(--panel)) drop-shadow(0 0 2px var(--panel))
+}
+@media (hover:hover){
+  #image-compare-nav{opacity:0}
+  #image-preview-panes:has(.image-preview-stage:hover)~#image-compare-nav,
+  #image-preview-note:hover+#image-compare-nav,
+  #image-compare-nav:is(:hover,:has(:focus-visible)){opacity:1}
+}
 #image-compare-position{
   min-inline-size:5ch;text-align:center;white-space:nowrap;font-size:12px;
   font-variant-numeric:tabular-nums;color:var(--ink-secondary,var(--muted))
@@ -2271,9 +2288,9 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-table .image-comparison-row th{
   position:relative;padding-inline-start:calc(2 * var(--detail-subgroup-indent));font-size:11px
 }
-.image-comparison-key{display:flex;align-items:center;min-block-size:24px}
+.image-comparison-key{display:flex;align-items:center;min-block-size:20px}
 .image-comparison-key button{
-  display:inline-flex;align-items:center;justify-content:flex-start;min-width:0;height:24px;
+  display:inline-flex;align-items:center;justify-content:flex-start;min-width:0;align-self:stretch;
   padding:0;border:0;border-radius:3px;background:transparent;box-shadow:none;font:inherit;color:inherit;cursor:default
 }
 .image-comparison-key button:hover{color:var(--accent)}

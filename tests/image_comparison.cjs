@@ -163,7 +163,7 @@ async function run(){
     assert.equal(layout.factsGap,0);
     assert.equal(layout.referenceHeight,26);
     assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
-    assert(layout.imageHeights.every(h=>h===24),'Compact image rows: '+lang+' '+width+' '+layout.imageHeights);
+    assert(layout.imageHeights.every(h=>h===20),'Compact image rows: '+lang+' '+width+' '+layout.imageHeights);
     assert.deepEqual(layout.formats,['PNG','WebP']);
     assert.deepEqual(layout.modes,lang==='en'?['Lossy','Lossless',null,'Lossless']:['有损','无损',null,'无损']);
     assert.equal(layout.modeColors.length,3,'Only label output formats with a known compression mode');
@@ -204,7 +204,7 @@ async function run(){
       const hit=button.getBoundingClientRect();
       const name=label.getBoundingClientRect(),delta=row.querySelector('.forwarding-percent').getBoundingClientRect();
       const column=row.cells[2].getBoundingClientRect();
-      return hit.width>=24&&hit.height>=24&&hit.left<=name.left&&hit.right>=name.right&&
+      return hit.width>=24&&hit.height===row.offsetHeight&&hit.left<=name.left&&hit.right>=name.right&&
         hit.right<=row.cells[0].getBoundingClientRect().right&&Math.abs(hit.top+hit.height/2-name.top-name.height/2)<=1&&
         Math.abs(delta.left+delta.width/2-column.left-column.width/2)<=1;
     }));
@@ -250,7 +250,22 @@ async function run(){
   assert.equal(await page.locator('.forwarding-parts,.forwarding-info,.forwarding-formula').count(),0);
   const buttons=page.locator('.image-compare-button'),modal=page.locator('dialog'),images=modal.locator('img:visible');
   const nav=modal.locator('#image-compare-nav'),previous=nav.locator('#image-compare-prev'),next=nav.locator('#image-compare-next');
-  const position=nav.locator('#image-compare-position'),title=modal.locator('#image-preview-title');
+  const position=modal.locator('#image-compare-position'),title=modal.locator('#image-preview-title');
+  const assertSideArrows=async()=>{
+    const layout=await nav.evaluate(node=>{
+      const dialog=node.closest('dialog'),bounds=dialog.getBoundingClientRect();
+      const area=dialog.querySelector('#image-preview-note:not([hidden])')||dialog.querySelector('#image-preview-stage');
+      const {top,height}=area.getBoundingClientRect();
+      return Array.from(node.querySelectorAll('button'),(button,i)=>{
+        const box=button.getBoundingClientRect();
+        return {inset:i?bounds.right-box.right:box.left-bounds.left,offset:box.top+box.height/2-top-height/2,
+          size:Math.min(box.width,box.height),background:getComputedStyle(button).backgroundColor};
+      });
+    });
+    assert(layout.length===2&&layout.every(b=>b.inset>=0&&b.inset<12&&Math.abs(b.offset)<1&&b.size>=24&&
+      b.background==='rgba(0, 0, 0, 0)'),'Transparent arrows flank the preview: '+JSON.stringify(layout));
+  };
+  const navOpacity=()=>nav.evaluate(node=>getComputedStyle(node).opacity);
   const close=async()=>{await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});};
   const captions=modal.locator('figcaption');
   const values=()=>captions.evaluateAll(nodes=>nodes.map(node=>Array.from(node.querySelectorAll('dd'),dd=>dd.textContent)));
@@ -261,7 +276,7 @@ async function run(){
     return counts.length===2&&Array.from(counts).every(dd=>dd.textContent!=='—');
   });
   await buttons.first().press('Enter');
-  assert(await nav.isVisible());
+  assert(await position.isVisible());
   assert.equal(await position.textContent(),'1 / 4');
   assert(await previous.isDisabled()&&await next.isEnabled());
   assert.equal(await next.getAttribute('aria-label'),'下一张');
@@ -285,6 +300,16 @@ async function run(){
   const [a,b]=await Promise.all([images.first().boundingBox(),images.last().boundingBox()]);
   assert(a.width>400&&a.x+a.width<b.x&&a.y===b.y&&a.width===b.width&&a.height===b.height);
   const stage=modal.locator('.image-preview-stage').last();
+  await assertSideArrows();
+  await page.mouse.move(0,0);
+  assert.equal(await navOpacity(),'0');
+  await stage.hover();
+  assert.equal(await navOpacity(),'1');
+  await next.hover();
+  assert.equal(await navOpacity(),'1');
+  await assertSideArrows();
+  await title.hover();
+  assert.equal(await navOpacity(),'0');
   await stage.press('+');
   await stage.press('ArrowRight');
   const transforms=()=>images.evaluateAll(nodes=>nodes.map(img=>img.style.transform));
@@ -299,6 +324,7 @@ async function run(){
   assert.equal(await title.textContent(),'@28.2 · 对比视图');
   assert.deepEqual(await values(),[['PNG','603 B','1076 × 1012','3'],['WebP','305 B','1076 × 1012','3']]);
   await next.focus();
+  assert.equal(await navOpacity(),'1','Keyboard focus reveals navigation');
   await stage.evaluate(node=>{
     const {left,top,width,height}=node.getBoundingClientRect();
     node.dispatchEvent(new WheelEvent('wheel',{deltaY:-140,clientX:left+width/2,clientY:top+height/2}));
@@ -328,6 +354,7 @@ async function run(){
   await modal.locator('#image-preview-note').waitFor();
   assert.equal(await position.textContent(),'3 / 4');
   assert.equal(await modal.locator('#image-preview-note').textContent(),'对比图片已过期或暂时无法加载。');
+  await assertSideArrows();
   assert((await modal.boundingBox()).height<200);
   assert.equal(await modal.locator('[data-field="quality"] dd[data-change]').textContent(),'66');
   await next.click();
@@ -360,6 +387,7 @@ async function run(){
   await preview();
   await images.nth(1).waitFor();
   assert(await nav.isHidden());
+  assert(await position.isHidden());
   assert.equal(await page.evaluate(()=>window.scans),0,'Reopening the same pair uses cached counts');
   assert.deepEqual(await values(),[['PNG','551.4 KB','1076 × 1012','3'],['webP · 0级','22.2 KB','1076 × 1012','2']]);
   assert.deepEqual(await changes(),{format:'changed',size:'smaller',colors:'changed'});
@@ -493,6 +521,7 @@ async function run(){
   await images.first().waitFor();
   assert.equal(await images.count(),1);
   assert.equal(await title.textContent(),'图 & 2.png');
+  await assertSideArrows();
   assert.equal(await position.textContent(),'2 / 2');
   assert.equal(new URLSearchParams(requests.at(-1)).get('path'),'/pictures/图 & 2.png');
   await previous.click();
@@ -503,11 +532,12 @@ async function run(){
   await buttons.first().click();
   assert.equal(await previous.getAttribute('aria-label'),'Previous image');
   assert.equal(await position.textContent(),'1 / 2');
-  assert(await nav.evaluate(node=>{
+  await assertSideArrows();
+  assert(await position.evaluate(node=>{
     const box=node.getBoundingClientRect(),heading=node.parentElement;
     const title=heading.querySelector('h2').getBoundingClientRect(),close=heading.querySelector('form button').getBoundingClientRect();
     return title.right<box.left&&box.right<close.left&&heading.scrollWidth<=heading.clientWidth;
-  }),'The title, image controls and close button fit on one line');
+  }),'The title, image counter and close button fit on one line');
   await next.click();
   await page.waitForFunction(()=>window.slowLookup);
   assert.equal(await position.textContent(),'2 / 2');
@@ -606,7 +636,7 @@ async function run(){
         const child=r.classList.contains('image-history-child');
         const offset=indent*2+(child?10:0);
         const branch=getComputedStyle(r.cells[0],'::after'),tail=getComputedStyle(r.cells[0],'::before');
-        return !r.hidden&&r.offsetHeight===24&&hit.height===24&&
+        return !r.hidden&&r.offsetHeight===20&&hit.height===r.offsetHeight&&
           (branch.content!=='none')===child&&(!child||parseFloat(branch.left)>=indent*2)&&
           (tail.content!=='none')===(child&&!r.classList.contains('image-history-end'))&&
           (!toggle||(toggle.getBoundingClientRect().left>=start+indent&&toggle.getBoundingClientRect().right<=hit.left))&&
