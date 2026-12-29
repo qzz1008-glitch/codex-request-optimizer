@@ -1,8 +1,9 @@
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from packet_inspector import memory_diagnostics as memory
 
@@ -28,6 +29,33 @@ class MemoryDiagnosticsTests(unittest.TestCase):
         self.assertEqual(latest["delta_seconds"], 300)
         self.assertEqual(latest["processes"][0]["delta_mib"], 10)
         self.assertEqual(len(self.journal.recent), 11)
+
+    def test_cpu_conversion_failure_preserves_memory_and_growth_events(self):
+        api, process = Mock(), Mock()
+        process.GetProcessMemoryInfo.return_value = {"PagefileUsage": 281 * memory.MIB,
+                                                    "WorkingSetSize": 224 * memory.MIB}
+        process.GetProcessTimes.side_effect = ModuleNotFoundError("win32timezone")
+        with patch.dict(sys.modules, {"win32api": api, "win32process": process}):
+            row = memory._process(12, "main_renderer")
+        api.OpenProcess.return_value.Close.assert_called_once()
+        self.assertIsNone(row["cpu_seconds"])
+        self.assertEqual((row["private_mib"], row["working_set_mib"]), (281, 224))
+        self.journal.record(sample(0, 200), 0)
+        current = sample(30, 281)
+        current["processes"] = [row]
+        self.journal.record(current, 30)
+        self.assertEqual(row["delta_mib"], 81)
+        event = json.loads(next(self.path.glob("event-*.json")).read_text())
+        self.assertEqual(event["growing_pids"], [12])
+
+    def test_missing_counters_do_not_report_zero_or_reset_the_baseline(self):
+        self.journal.record(sample(0, 300), 0)
+        with patch.object(memory, "_process", side_effect=OSError("exited")):
+            self.journal.record(memory.snapshot(self.root, {}), 30)
+        self.assertIsNone(json.loads((self.path / "latest.json").read_text())["private_mib"])
+        current = sample(60, 315)
+        self.journal.record(current, 60)
+        self.assertEqual(current["processes"][0]["delta_mib"], 15)
 
     def test_growth_in_one_process_keeps_before_and_after_even_if_total_is_flat(self):
         for i in range(18):
@@ -98,7 +126,6 @@ class MemoryDiagnosticsTests(unittest.TestCase):
         self.assertCountEqual([p["role"] for p in row["processes"]], ["browser", "desktop", "main_tray_renderer"])
 
     def test_sampling_errors_do_not_stop_monitor_or_delay_shutdown(self):
-        from unittest.mock import Mock
         closed = Mock()
         closed.wait.side_effect = [False, False, False, True]
         closed.is_set.return_value = False

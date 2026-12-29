@@ -53,11 +53,17 @@ def _process(pid, role):
     handle = win32api.OpenProcess(0x1000 | 0x0010, False, pid)
     try:
         memory = win32process.GetProcessMemoryInfo(handle)
-        times = win32process.GetProcessTimes(handle)
+        # CPU time is optional. A failure converting the process timestamps must
+        # not discard the memory counters that were already read successfully.
+        try:
+            times = win32process.GetProcessTimes(handle)
+            cpu_seconds = round((times["KernelTime"] + times["UserTime"]) / 10**7, 2)
+        except Exception:
+            cpu_seconds = None
         return {"pid": pid, "role": role,
                 "private_mib": round(memory["PagefileUsage"] / MIB, 1),
                 "working_set_mib": round(memory["WorkingSetSize"] / MIB, 1),
-                "cpu_seconds": round((times["KernelTime"] + times["UserTime"]) / 10**7, 2)}
+                "cpu_seconds": cpu_seconds}
     finally:
         handle.Close()
 
@@ -191,7 +197,7 @@ def snapshot(root, windows):
             # A process can exit between enumeration and sampling.
             continue
     return {"time": datetime.now().astimezone().isoformat(timespec="seconds"), "version": VERSION,
-            "private_mib": round(sum(p["private_mib"] for p in processes), 1),
+            "private_mib": round(sum(p["private_mib"] for p in processes), 1) if processes else None,
             "processes": processes, "windows": views}
 
 
@@ -212,6 +218,11 @@ class MemoryJournal:
     def record(self, sample, now):
         from .router import atomic_json
 
+        total = sample["private_mib"]
+        if total is None:
+            # Keep the last valid baseline and avoid treating missing data as a drop to zero.
+            atomic_json(self.directory / "latest.json", sample)
+            return
         while self.recent and now - self.recent[0][0] > WINDOW + 1:
             self.recent.popleft()
         start, before = self.recent[0] if self.recent else (now, sample)
@@ -220,14 +231,16 @@ class MemoryJournal:
         growing = []
         for proc in sample["processes"]:
             old = baseline.get(proc["pid"])
-            if not old or old["role"] != proc["role"] or old["cpu_seconds"] > proc["cpu_seconds"]:
+            if not old or old["role"] != proc["role"]:
+                continue
+            if (old.get("cpu_seconds") is not None and proc.get("cpu_seconds") is not None
+                    and old["cpu_seconds"] > proc["cpu_seconds"]):
                 continue
             delta = round(proc["private_mib"] - old["private_mib"], 1)
             proc["delta_mib"] = delta
             if delta >= GROWTH_MIB:
                 growing.append(proc["pid"])
 
-        total = sample["private_mib"]
         if total < HIGH_MIB - HIGH_STEP_MIB:
             self.high_water = 0
         high = total >= max(HIGH_MIB, self.high_water + HIGH_STEP_MIB)

@@ -25,6 +25,8 @@ ROOT=Path(__file__).resolve().parents[1]
 DEV_DIAGNOSTICS = {"packet_inspector.memory_diagnostics", "packet_inspector.retry_diagnostics",
                    "packet_inspector.developer_diagnostics", "packet_inspector.process_identity"}
 MEMORY_PROBE = "packet_inspector/memory_probe.js"
+# GetProcessTimes uses this Python module from inside the win32process extension.
+WINDOWS_PROBE_IMPORTS = ("win32timezone",)
 PUBLIC_FILES = ("CodexPacketInspector.exe", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.txt")
 LINUX_FILES = ("CodexPacketInspector", "README.md", "README.en.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
                "codex-packet-inspector.service")
@@ -134,6 +136,10 @@ def verify_diagnostics(mode, windows, modules, entries):
     expected = diagnostic_modules(mode, windows)
     if DEV_DIAGNOSTICS.intersection(modules) != expected or (MEMORY_PROBE in entries) != (windows and mode == "dev"):
         raise SourceError(f"Unexpected diagnostic modules or resources for {mode} build")
+    if windows and mode == "dev":
+        for name in WINDOWS_PROBE_IMPORTS:
+            if name not in modules:
+                raise SourceError(f"Missing Windows memory diagnostic dependency: {name}")
 
 
 def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
@@ -178,6 +184,7 @@ def compile_executable(snapshot, mode, portable_dev, work, stage, licenses):
         spec.with_name("windows-build.json").write_text(json.dumps({
             "name": name, "source": str(source), "script": str(script), "icon": str(icon),
             "datas": data, "excludes": excludes,
+            "hiddenimports": WINDOWS_PROBE_IMPORTS if mode == "dev" else (),
         }), encoding="utf8")
         command.append(str(spec))
     else:

@@ -34,6 +34,10 @@ class BuildModeTests(unittest.TestCase):
                 verify_diagnostics("release", windows, set(), {MEMORY_PROBE})
             expected = diagnostic_modules("dev", windows)
             assets = {MEMORY_PROBE} if windows else set()
+            if windows:
+                with self.assertRaisesRegex(SourceError, "win32timezone"):
+                    verify_diagnostics("dev", windows, expected, assets)
+                expected = expected | {"win32timezone"}
             verify_diagnostics("dev", windows, expected, assets)
             with self.assertRaises(SourceError):
                 verify_diagnostics("dev", windows, expected - {"packet_inspector.retry_diagnostics"}, assets)
