@@ -804,30 +804,51 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-metric[inert]>.request-metric-value,.packet-tokens[aria-busy]>.packet-token-value{
   mask-image:linear-gradient(90deg,#000 40%,transparent 60%)
 }
-.request-metric[data-kind=input]{--shimmer-delay:.09s}
+.request-metric,.packet-tokens{
+  --shimmer-cycle:1.65s;--shimmer-delay:0s;
+  --unfold-time:.46s;--unfold-ease:cubic-bezier(.32,.08,.42,1);
+  --unfold:var(--unfold-time) var(--unfold-ease) var(--shimmer-delay)
+}
+.request-metric[data-kind=input],.packet-tokens{--shimmer-delay:.09s}
 .request-metric[data-kind=output]{--shimmer-delay:.18s}
-/* Retire the placeholder after its fade so its fill cannot flash behind the total. */
-.request-metric:is([aria-busy],[inert])::before,.packet-tokens[aria-busy]::before{
-  content:"";width:36px;height:6px;border-radius:4px;
+.packet-tokens{position:relative}
+.request-metric:is([aria-busy],[inert])::before,.packet-tokens::before{
+  content:"";display:none;position:absolute;top:calc(50% - 3px);width:36px;height:6px;border-radius:4px;
   background-color:color-mix(in srgb,var(--muted) 17%,transparent);pointer-events:none
 }
-.request-metric:is([aria-busy],[inert])::before{position:absolute;right:0;top:6px}
-.packet-tokens[aria-busy]::before{display:block;margin-inline:auto;--shimmer-delay:-.3s}
-.request-metric[inert]::before{opacity:0}
+.request-metric::before{right:0}
+.packet-tokens::before{left:calc(50% - 18px)}
+.request-metric[aria-busy]::before,.packet-tokens[aria-busy]::before{display:block}
 @container style(--ui-motion:full){
-  .request-metric:is([aria-busy],[inert])::before,.packet-tokens[aria-busy]::before{
+  /* Wipe the bar away on the same pass that uncovers the digits. */
+  .request-metric:is([aria-busy],[inert])::before,.packet-tokens::before{
     background-image:linear-gradient(100deg,transparent 34%,color-mix(in srgb,var(--accent) 25%,transparent) 50%,transparent 66%);
-    background-size:300% 100%;animation:metric-shimmer 1.65s ease-in-out var(--shimmer-delay,0s) infinite
+    background-size:300% 100%;mask-image:linear-gradient(90deg,transparent 40%,#000 60%);mask-size:250% 100%
+  }
+  .request-metric[aria-busy]::before,.packet-tokens[aria-busy]::before{
+    mask-position:100% 0;
+    animation:metric-shimmer var(--shimmer-cycle) ease-in-out calc(var(--shimmer-delay) - var(--shimmer-cycle)) infinite
+  }
+  .request-metric[inert]::before,.packet-tokens:not([aria-busy])::before{
+    animation:metric-final-sweep var(--unfold) backwards;
+    transition:display 0s calc(var(--unfold-time) + var(--shimmer-delay)) allow-discrete
   }
   .packet-tokens[aria-busy]>.packet-token-value{mask-position:100% 0;opacity:0}
   /* Keep the mask through the wipe, then release it on settled rows. */
   .packet-tokens:not([aria-busy])>.packet-token-value{
-    transition:mask-position .32s ease-in-out,opacity .16s ease-out,mask-image 0s .32s allow-discrete
+    transition:mask-position var(--unfold),opacity .23s var(--unfold-ease) var(--shimmer-delay),
+      mask-image 0s calc(var(--unfold-time) + var(--shimmer-delay)) allow-discrete
   }
-  .request-metric[inert]::before{transition:opacity .18s ease-out}
+  .request-metric[inert]>.request-metric-value{animation:request-metric-unfold var(--unfold) backwards}
 }
 /* The gradient is wider than its track, so right-align it to start the highlight on the left. */
 @keyframes metric-shimmer{0%{background-position:100% 0}72%,100%{background-position:0% 0}}
+@keyframes metric-final-sweep{from{background-position:100% 0;mask-position:100% 0}to{background-position:0% 0;mask-position:0% 0}}
+@keyframes request-metric-unfold{
+  from{mask-position:100% 0;opacity:0;translate:0 4px}
+  50%{opacity:.86;translate:0 1px}
+  to{mask-position:0% 0;opacity:1;translate:0 0}
+}
 .request-metric:enabled:not([inert])::after{
   content:"";position:absolute;left:3px;top:50%;width:5px;height:5px;border-left:1.5px solid;border-bottom:1.5px solid;
   opacity:0;transform:translate(3px,-50%) rotate(45deg)

@@ -204,6 +204,15 @@ async function checkPacketProgress(page) {
   assert.equal(await page.locator('.hover-hint:visible').count(),0);
   assert.equal(await breakdown.count(),0);
   await page.mouse.move(1,1);
+  // Details can be opened long after the row started waiting for tokens.
+  await page.evaluate(()=>{$('headers-content').replaceChildren();renderHeaders(state.detail);});
+  await page.waitForFunction(()=>{
+    const bars=[document.querySelector('#packet-rows .selected .packet-tokens'),...document.querySelectorAll('#headers-content .request-metric')];
+    const sweeps=bars.map(b=>b.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer'));
+    if(sweeps.length!==4||sweeps.some(a=>a?.startTime==null))return false;
+    const offsets=sweeps.map(a=>a.startTime+a.effect.getTiming().delay);
+    return offsets.every((time,i)=>Math.abs(time-offsets[1]-[90,0,90,180][i])<1);
+  },null,{timeout:2000});
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
   await checkLoading();
   assert.match(await details.textContent(),/传输压缩中/);
@@ -587,24 +596,33 @@ async function checkPacketFollowing(page) {
     const metrics=Array.from($('headers-content').querySelectorAll('.request-metric'));
     const values=metrics.map(b=>b.textContent);
     if(values.join('|')!=='500 ms|6,500|200')throw Error('Show the three final totals before switching: '+values);
-    const animations=metrics.map(b=>b.firstElementChild.getAnimations().find(a=>a.id==='request-metric-unfold'));
-    if(animations.some(a=>!a)||metrics.some(b=>!b.inert))throw Error('Unfold all totals together before enabling details');
+    const animations=metrics.map(b=>b.firstElementChild.getAnimations().find(a=>a.animationName==='request-metric-unfold'));
+    if(animations.some(a=>!a)||metrics.some(b=>!b.inert))throw Error('Unfold all totals before enabling details');
     const token=$('packet-rows').querySelector('tr.selected .packet-token-value');
     const reveals=[token.getAnimations(),...animations.map(a=>[a])];
-    for(const group of reveals){
+    for(const [i,group] of reveals.entries()){
       if(!group.length)throw Error('Unfold the list count when its loading bar disappears');
       const target=group[0].effect.target,range=document.createRange();
       range.selectNodeContents(target);
       if(Math.abs(target.getBoundingClientRect().width-range.getBoundingClientRect().width)>1)
         throw Error('The reveal must use the text width even for short totals');
-      const duration=Math.max(...group.map(a=>a.effect.getComputedTiming().endTime));
-      for(const animation of group){animation.pause();animation.currentTime=duration*.35;}
+      const bar=target.parentElement.getAnimations({subtree:true}).find(a=>a.animationName==='metric-final-sweep');
+      if(!bar)throw Error('Each loading bar should finish with its own sweep');
+      const {delay,duration}=bar.effect.getTiming();
+      if(delay!==[90,0,90,180][i])throw Error('Both input totals must follow the duration and precede the output');
+      const seek=fraction=>{
+        for(const animation of [bar,...group]){animation.pause();animation.currentTime=delay+duration*fraction;}
+        const highlight=parseFloat(getComputedStyle(target.parentElement,'::before').backgroundPositionX);
+        const digits=parseFloat(getComputedStyle(target).maskPosition);
+        if(Math.abs(highlight-digits)>1)throw Error('The digits should open with their own highlight');
+        return digits;
+      };
+      const early=seek(.35);
       const style=getComputedStyle(target);
-      const early=parseFloat(style.maskPosition);
       if(style.maskImage==='none'||+style.opacity<=0||+style.opacity>=1)
         throw Error('The numbers must still be unfolding partway through the animation');
-      for(const animation of group)animation.currentTime=duration*.65;
-      const late=parseFloat(style.maskPosition);
+      const late=seek(.65);
+      bar.play();
       if(!(parseFloat(style.maskSize)>100&&early>50&&late<50))
         throw Error('The mask must reveal the first digits before the last');
     }

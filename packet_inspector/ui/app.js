@@ -3691,16 +3691,16 @@ function trackPacketResult(m,metrics) {
   // Only incoming results unfold. Reading history and refreshing an existing
   // total should not replay the animation.
   let reveal=previous?.reveal;
-  if(previous?.unfold&&motionEnabled()&&metrics[0]?.getClientRects().length){
-    // Reveal the glyphs across their own width. The larger click target would
-    // otherwise spend most of the wipe uncovering empty space on the left.
-    reveal=Promise.allSettled(Array.from(metrics,button=>button.firstElementChild.animate(
-      {maskPosition:["100% 0%","0% 0%"],opacity:[0,.86,1],translate:["0 4px","0 1px","0 0"]},
-      {id:"request-metric-unfold",duration:460,easing:"cubic-bezier(.32,.08,.42,1)",fill:"backwards"}
-    ).finished));
+  // Restore the interaction lock before style resolution so a live refresh
+  // keeps the original sweep. Wait for the last row, including its CSS delay.
+  if(reveal||(previous?.unfold&&motionEnabled())){
+    for(const button of metrics)button.inert=true;
+    if(!reveal){
+      const animations=Array.from(metrics,button=>button.firstElementChild.getAnimations()
+        .find(animation=>animation.animationName==="request-metric-unfold"));
+      reveal=Promise.allSettled(animations.map(animation=>animation?.finished));
+    }
   }
-  // Reconciliation can remove transient attributes during the animation.
-  if(reveal)for(const button of metrics)button.inert=true;
   // Only the visible totals matter. A later breakdown or a hover animation
   // must not restart the hold. Failed requests can have no usage at all.
   const signature=Array.from(metrics,metric=>metric.textContent).join("\n");
@@ -6151,6 +6151,13 @@ $("session-search").addEventListener("input",renderSessions);
 $("packet-list").addEventListener("scroll",loadMorePackets,{passive:true});
 const requestInfoTabs=$("request-info-tabs");
 const requestDetailPane=requestInfoTabs.closest(".detail");
+// The selected row and its details can mount in different frames. Join the
+// same document clock on the first frame, keeping each metric's CSS offset.
+document.addEventListener("animationstart",event=>{
+  if(event.animationName!=="metric-shimmer")return;
+  const sweep=event.target.getAnimations({subtree:true}).find(a=>a.animationName==="metric-shimmer");
+  if(sweep)sweep.startTime=0;
+});
 const requestMetrics=bindRequestMetrics($("headers-content"));
 function bindRequestMetrics(root) {
   const selector="button.request-metric:enabled:not([inert])",viewport=root.closest(".detail-content");
