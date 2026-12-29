@@ -7,10 +7,11 @@ const dictionaryStart = translations.indexOf('const english = {');
 const dictionaryEnd = translations.indexOf('\n  };', dictionaryStart) + 5;
 const dictionary = vm.runInNewContext(translations.slice(dictionaryStart, dictionaryEnd) + '\nenglish;');
 let english = false;
-const context = {t:key=>english?(dictionary[key]||key):key};
+const context = {t:key=>english?(dictionary[key]||key):key,tokenSortCache:null,listTokenCache:new Map()};
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('const nf = '),source.indexOf('let workspaceView=')),context);
-vm.runInContext(source.slice(source.indexOf('function autoRetryCount('), source.indexOf('function listTokens(')), context);
+vm.runInContext(source.slice(source.indexOf('function tokenVersion('),source.indexOf('function cancelTokenRead(')),context);
+vm.runInContext(source.slice(source.indexOf('function autoRetryCount('), source.indexOf('function renderListTokens(')), context);
 vm.runInContext(fs.readFileSync('packet_inspector/ui/session_ui.js','utf8'),context);
 vm.runInContext('class Trends {\n' + source.slice(source.indexOf('  static events(packet)'), source.indexOf('  static markerShape(')) + '\n}\nthis.events=Trends.events;', context);
 function packet(fields={}, count=0) {
@@ -207,6 +208,19 @@ context.renderHeaders({...modelCall,reported_usage:usage});
 assert.equal(metricDescription('input'),'输入 Token · —');
 assert.equal(metricDescription('output'),'输出 Token · —');
 assert.equal(tokenPart('input').children.length,0);
+const native={...modelCall,id:'native'};
+const history={state:'available',source:'codex_history',input_tokens:1540,output_tokens:26};
+for(const [packet,data,expected] of [
+  [native,history,['1,540','26']],
+  [native,{...history,estimated:true},['—','—']],
+  [{...native,usage_override_applied:true},history,['—','—']],
+  [{...native,overflow_cache_hit:true},history,['—','—']],
+  [{...native,upstream_usage:usage},history,['105,604','413']]
+]){
+  context.listTokenCache.set(packet.id,{version:context.tokenVersion(packet),expires:Infinity,data});
+  context.renderHeaders(packet);
+  assert.deepEqual([basicFacts()['输入 Token'],basicFacts()['输出 Token']],expected);
+}
 for(const pending of [
   {is_compaction:true,path:'/responses/compact'},
   {request_kind:'image_generation',path:'/images/generations'},

@@ -725,8 +725,7 @@ let serviceRestartRequest = null, serviceRestartSaving = false, serviceRestartRe
 let connectSource = null, connectSaving = false, connectChecking = false;
 let firstRunWindow = null, firstRunChecking = false;
 let desktopOpenRevision = null;
-let tokenWindow = null, tokenRequest = 0, tokenLoading = false, tokenTimer = null, tokenController = null, tokenPendingRetries = 0;
-const tokenCache = new Map();
+let tokenTimer=null, tokenController=null, tokenPendingRetries=0;
 const listTokenCache = new Map(), listTokenRequests = new Map(), listTokenCells = new Map(), visibleTokenRows = new Set();
 let tokenSortCache = null, tokenSortTimer = null;
 const listTokenObserver = new IntersectionObserver(entries=>{
@@ -1541,7 +1540,7 @@ async function selectSession(value,targetId=null,{reveal=false}={}) {
   packetScroll?.cancel();
   packetFollowPaused=false;
   packetFollowFrom=null;packetResult=null;
-  cancelTokenRead();tokenWindow=null;
+  cancelTokenRead();
   state.filters.thread=value;
   state.listController?.abort();state.listRequest++;
   state.detailRequest++;
@@ -1597,45 +1596,27 @@ function tokenVersion(packet) { return [packet.state,packet.status,packet.durati
 function cancelTokenRead() {
   clearTimeout(tokenTimer);tokenTimer=null;
   tokenController?.abort();tokenController=null;
-  tokenRequest++;tokenLoading=false;tokenPendingRetries=0;
-}
-function cachedTokenWindow(packet) {
-  const cached=tokenCache.get(packet.id);
-  if(!cached)return null;
-  if(cached.version!==tokenVersion(packet) || cached.expires<Date.now()) {tokenCache.delete(packet.id);return null;}
-  tokenCache.delete(packet.id);tokenCache.set(packet.id,cached);
-  return cached.data;
-}
-function cacheTokenWindow(packet,data) {
-  if(packet?.state!=="complete" || data.state!=="available")return;
-  tokenCache.delete(packet.id);
-  tokenCache.set(packet.id,{version:tokenVersion(packet),expires:Date.now()+300000,data});
-  while(tokenCache.size>256)tokenCache.delete(tokenCache.keys().next().value);
+  tokenPendingRetries=0;
 }
 async function loadTokenWindow() {
-  if(workspaceView!=="records")return;
-  const id=state.selected;
-  if(!id || document.hidden || tokenLoading || (tokenWindow && !["loading","pending"].includes(tokenWindow.state)))return;
+  if(workspaceView!=="records"||document.hidden||!state.detail||tokenController)return;
+  const packet=finishedRequestSummary(state.detail)||state.detail;
+  if(packet.state!=="complete"||packet.id!==state.selected)return;
+  // Only retry an unresolved history lookup. The visible row may already
+  // have the count or be reading it on the same request.
+  const known=listTokens(packet);
+  if(known&&!["loading","pending"].includes(known.state))return;
   clearTimeout(tokenTimer);tokenTimer=null;
-  const request=++tokenRequest;tokenLoading=true;
   const controller=new AbortController();tokenController=controller;
-  const timeout=setTimeout(()=>controller.abort(),6000);
   try {
-    const data=hasModelTokenUsage(state.detail)?await api("/api/packets/"+id+"/token-window",undefined,controller.signal):{state:"unavailable"};
-    if(request!==tokenRequest || state.selected!==id)return;
-    tokenWindow=data;cacheTokenWindow(state.detail,data);cacheListTokens(state.detail,data);
+    const data=await readListTokens(packet,controller.signal);
+    if(tokenController!==controller)return;
+    const delay=data.state==="loading"?50:data.state==="pending"?(++tokenPendingRetries<=30?300:1000):null;
+    if(delay!==null)tokenTimer=setTimeout(loadTokenWindow,delay);
   } catch(error) {
-    if(request!==tokenRequest || state.selected!==id)return;
-    tokenWindow={state:"unavailable"};
+    if(!controller.signal.aborted)cacheListTokens(packet,{state:"unavailable"});
   } finally {
-    clearTimeout(timeout);
-    if(request===tokenRequest) {
-      tokenLoading=false;tokenController=null;
-      if(state.selected===id) {
-        const delay=tokenWindow?.state==="loading"?50:tokenWindow?.state==="pending"?(++tokenPendingRetries<=30?300:1000):null;
-        if(delay!==null)tokenTimer=setTimeout(loadTokenWindow,delay);
-      }
-    }
+    if(tokenController===controller)tokenController=null;
   }
 }
 function panel(title,{headingTag="h3"}={}) {
@@ -1761,6 +1742,9 @@ function overflowSizeRows(p) {
   }
   return rows;
 }
+function requestPending(m) {
+  return m.state==="captured"||m.state==="streaming";
+}
 function requestTokenUsage(p,data=null) {
   const real=p.upstream_usage?.input_tokens;
   if(Number.isSafeInteger(real)&&real>=0)return {state:"available",input_tokens:real};
@@ -1769,22 +1753,22 @@ function requestTokenUsage(p,data=null) {
 }
 function listTokens(p) {
   if(!p.is_compaction&&!hasModelTokenUsage(p))return {state:"unavailable"};
+  // The usage event can precede the end of the stream. Reveal both panes
+  // from the terminal snapshot, including the final duration and counters.
+  if(requestPending(p))return {state:"pending"};
   const direct=requestTokenUsage(p);if(direct)return direct;
+  if(p.method!=="POST"||p.status!==200||p.state!=="complete")return {state:"unavailable"};
   const sorted=tokenSortCache?.entries.get(p.id);
-  if(sorted && sorted.version===tokenVersion(p) && (sorted.expires>Date.now() || p.state==="complete" && sortInputTokens(sorted.data)!==null))return requestTokenUsage(p,sorted.data);
-  const cached=cachedTokenWindow(p);
-  if(cached)return requestTokenUsage(p,cached);
-  const entry=listTokenCache.get(p.id);
-  if(entry && entry.version===tokenVersion(p) && entry.expires>Date.now())return requestTokenUsage(p,entry.data);
-  if(p.method!=="POST" || p.status!==200 || !["streaming","complete"].includes(p.state))return {state:p.state==="captured"?"pending":"unavailable"};
+  const version=tokenVersion(p);
+  for(const entry of [sorted,listTokenCache.get(p.id)]) {
+    if(entry?.version===version&&(entry.expires>Date.now()||sortInputTokens(entry.data)!==null))return entry.data;
+  }
   return null;
 }
 function renderListTokens(p,cell=listTokenCells.get(p.id)) {
   if(!cell)return;
   const data=listTokens(p), value=sortInputTokens(data), available=value!==null;
-  // A native lookup can be unavailable while the upstream response is still in flight.
-  const waiting=!available && (p.status??0)<400 && (!data || ["loading","pending"].includes(data.state) ||
-    (requestPending(p) && (p.is_compaction || hasModelTokenUsage(p))));
+  const waiting=!available && (p.status??0)<400 && (!data || ["loading","pending"].includes(data.state));
   // An explicit empty hint also blocks the parent row's progress tooltip.
   const hint=available||waiting?"":t("暂无对应的输入 Token 记录");
   const busy=waiting?"true":null,label=waiting?t("等待输入 Token 记录"):null;
@@ -1798,11 +1782,16 @@ function tokenDataLifetime(data) {
 }
 function cacheListTokens(p,data) {
   if(!p)return;
+  const current=state.packets.find(packet=>packet.id===p.id);
+  const version=tokenVersion(p);
+  if(current&&tokenVersion(current)!==version)return;
+  const previous=listTokenCache.get(p.id);
+  if(previous?.version===version&&sortInputTokens(previous.data)!==null&&sortInputTokens(data)===null)return;
   listTokenCache.delete(p.id);
   const lifetime=tokenDataLifetime(data);
-  listTokenCache.set(p.id,{version:tokenVersion(p),expires:Date.now()+lifetime,data});
+  listTokenCache.set(p.id,{version,expires:Date.now()+lifetime,data});
   const sorted=tokenSortCache?.entries.get(p.id);
-  if(sorted && sorted.version===tokenVersion(p)) {
+  if(sorted?.version===version) {
     if(sortInputTokens(sorted.data)!==sortInputTokens(data)) {
       tokenSortCache.dirty=true;tokenSortCache.orders.clear();
       if(tokenSortTimer===null)tokenSortTimer=setTimeout(()=>{tokenSortTimer=null;refreshTokenSort();},80);
@@ -1810,8 +1799,9 @@ function cacheListTokens(p,data) {
     sorted.data=data;sorted.expires=Date.now()+lifetime;
   }
   while(listTokenCache.size>4096)listTokenCache.delete(listTokenCache.keys().next().value);
-  const current=state.packets.find(packet=>packet.id===p.id);
   if(current)renderListTokens(current);
+  if(state.detail?.id===p.id&&tokenVersion(finishedRequestSummary(state.detail)||state.detail)===version&&
+     sortInputTokens(data)!==null&&!requestTokenUsage(p))renderHeaders(state.detail);
 }
 function readListTokens(p,signal) {
   signal?.throwIfAborted();
@@ -1823,7 +1813,7 @@ function readListTokens(p,signal) {
     request={version,controller,users:0,settled:false,promise:null};
     const current=request;listTokenRequests.set(p.id,current);
     current.promise=api("/api/packets/"+p.id+"/token-window",undefined,controller.signal)
-      .then(data=>{if(listTokenRequests.get(p.id)===current){cacheTokenWindow(p,data);cacheListTokens(p,data);}return data;})
+      .then(data=>{if(listTokenRequests.get(p.id)===current)cacheListTokens(p,data);return data;})
       .catch(error=>{if(controller.signal.aborted)throw error;const data={state:"unavailable"};if(listTokenRequests.get(p.id)===current)cacheListTokens(p,data);return data;})
       .finally(()=>{current.settled=true;clearTimeout(timeout);if(listTokenRequests.get(p.id)===current)listTokenRequests.delete(p.id);queueMicrotask(loadListTokens);});
   }
@@ -1940,8 +1930,8 @@ async function tokenSortedPackets(query,revision,signal,backward=false) {
     const entries=new Map();
     for(const p of records) {
       const version=tokenVersion(p),data=listTokens(p);
-      const reusable=[previous?.entries.get(p.id),listTokenCache.get(p.id),tokenCache.get(p.id)].find(entry=>entry?.version===version && entry.data===data);
-      const native=hasModelTokenUsage(p) && p.status===200 && ["streaming","complete"].includes(p.state) && requestTokenUsage(p)===null;
+      const reusable=[previous?.entries.get(p.id),listTokenCache.get(p.id)].find(entry=>entry?.version===version && entry.data===data);
+      const native=hasModelTokenUsage(p) && p.status===200 && p.state==="complete" && requestTokenUsage(p)===null;
       entries.set(p.id,{version,data,expires:!native?Infinity:reusable?.expires??(data?Date.now()+tokenDataLifetime(data):0)});
     }
     tokenSortCache?.controller?.abort();
@@ -1976,9 +1966,12 @@ function renderList({countsOnly=false}={}) {
     remaining.delete(p.id);
     const flags=packetProtection(p),type=requestKind(p),status=packetStatus(p),selected=state.selected===p.id;
     const original=originalBytes(p),upload=compressedBytes(p),stage=requestStageLabel(p),details=overflowSizeRows(p);
-    const version=JSON.stringify([uiI18n.language,selected,p.created,p.thread_id,type,status,original,upload,stage,details,
+    const version=JSON.stringify([uiI18n.language,p.created,p.thread_id,type,status,original,upload,stage,details,
       flags,autoRetryCount(p),p.native_retry_advised,tokenVersion(p)]);
-    if(current&&rowVersions.get(current)===version){rows.push(current);continue;}
+    if(current&&rowVersions.get(current)===version){
+      current.classList.toggle("selected",selected);
+      rows.push(current);continue;
+    }
     const row=el("tr",["request-"+status,selected?"selected":""].filter(Boolean).join(" ")), date=new Date(p.created*1000);
     rowVersions.set(current||row,version);
     const time=el("button","packet-open");
@@ -2120,6 +2113,15 @@ function preparePacketScroll(list,packets,live) {
     slide.finished.then(clear,clear);
   };
 }
+// A detail read can finish before an older page or while browsing a page
+// that doesn't follow live updates. Keep only the summary in the list.
+function applyPacketCompletion(rows,detail) {
+  if(!detail||requestPending(detail))return;
+  const index=rows.findIndex(p=>p.id===detail.id&&requestPending(p));
+  if(index<0)return;
+  const {headers,input_items,top_fields,input_groups,response_detail,...summary}=detail;
+  rows[index]=summary;
+}
 async function loadPackets({page="first",background=false,targetId=null}={}) {
   if(workspaceView!=="records")return;
   // The middle pane must always belong to a selected session, including at startup.
@@ -2131,6 +2133,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
   if(state.sort!=="input_tokens")tokenSortCache?.controller?.abort();
   const controller=new AbortController();state.listController=controller;
   const requestId=++state.listRequest;
+  const detailAtStart=state.detail;
   const list=$("packet-list");
   if(!append && !background){packetFollowFrom=null;list.scrollTop=0;}
   list.setAttribute("aria-busy","true");
@@ -2159,6 +2162,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
     const values=await read(q,previous);
     controller.signal.throwIfAborted();
     if(requestId!==state.listRequest)return;
+    if(state.detail!==detailAtStart)applyPacketCompletion(values,state.detail);
     // A concurrent sidebar update can add or regroup a child session. Let
     // loadMorePackets re-read the new membership instead of marking it fresh.
     if(background&&!append&&sessionMembership(group)!==sessionMembership(selectedSessionGroup())) {
@@ -3641,7 +3645,7 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
   catch(error) {
     if(superseded())return;
     if(error.status!==404||!refresh||state.selected!==id)throw error;
-    cancelTokenRead();tokenWindow=null;
+    cancelTokenRead();
     state.selected=null;state.detail=null;state.detailVersion="";state.text=null;
     breakdownComparison=null;expandedBreakdownRows.clear();
     releaseRequestBody();
@@ -3650,9 +3654,13 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
     if(state.manualPacketRequest===requestId)state.manualPacketRequest=null;
   }
   if(superseded() || (refresh && state.selected!==id) || (expectedListRequest!==null && expectedListRequest!==state.listRequest)) return;
+  const version=packetDetailVersion(m);
+  // A heartbeat checking a still-open stream must not repaint its details.
+  if(refresh&&requestPending(m)&&version===state.detailVersion)return;
   if(!refresh){packetFollowPaused=false;packetFollowFrom=null;}
   const changed=state.selected!==id, previousDetail=state.detail, detailsChanged=!!m.details_evicted!==!!previousDetail?.details_evicted;
-  state.selected=id;state.detail=m;state.detailVersion=packetDetailVersion(m);
+  state.selected=id;state.detail=m;state.detailVersion=version;
+  applyPacketCompletion(state.packets,m);
   if(changed||detailsChanged) {
     breakdownComparison=null;
     releaseRequestBody();
@@ -3666,8 +3674,7 @@ async function selectPacket(id,refresh=false,{expectedListRequest=null,reveal=fa
   showTab(state.tab,{loadBody:false});
   $("empty-state").hidden=true; $("packet-detail").hidden=false; renderList();
   if(reveal&&workspaceView==="records")revealPacket(id);
-  if(changed || tokenVersion(m)!==tokenVersion(previousDetail||{})) {cancelTokenRead();tokenWindow=cachedTokenWindow(m);}
-  else if(tokenWindow?.state==="unavailable") tokenWindow=null;
+  if(changed || tokenVersion(m)!==tokenVersion(previousDetail||{}))cancelTokenRead();
   loadTokenWindow();
   renderHeaders(m);
   if(state.tab==="tree"&&(changed||detailsChanged))await loadTree("");
@@ -3725,9 +3732,6 @@ function durationText(ms) {
   if(!Number.isFinite(ms)||ms<0)return "—";
   if(ms>0&&ms<.1)return "<0.1 ms";
   return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":durationSecondsFormat.format(ms/1000)+" "+t("秒");
-}
-function requestPending(m) {
-  return m.state==="captured"||m.state==="streaming";
 }
 function finishedRequestSummary(m) {
   if(!requestPending(m))return null;
@@ -3823,10 +3827,11 @@ function requestMetricRow(facts,label,kind,m,total,parts,format) {
   return row;
 }
 function renderRequestTokens(facts,m) {
-  const usage=m.upstream_usage;
+  const valid=value=>Number.isSafeInteger(value)&&value>=0;
+  const lookup=m.state==="complete"&&!valid(m.upstream_usage?.input_tokens)?listTokens(m):null;
+  const usage=sortInputTokens(lookup)!==null?lookup:m.upstream_usage;
   const imageRequest=m.request_kind==="image_generation"||m.request_kind==="image_edit";
   if(!usage&&!overflowApplied(m)&&!m.is_compaction&&!imageRequest&&!hasModelTokenUsage(m))return;
-  const valid=value=>Number.isSafeInteger(value)&&value>=0;
   function addRow(kind,label,total,partLabel,part,otherLabel) {
     // A total can be known without its breakdown. Do not infer a 0% share.
     const parts=valid(total)&&total>0&&valid(part)&&part<=total?[
@@ -3836,8 +3841,10 @@ function renderRequestTokens(facts,m) {
     return requestMetricRow(facts,label,kind,m,valid(total)?total:null,parts,nf.format);
   }
   const input=addRow("input",t("输入 Token"),usage?.input_tokens,t("缓存命中"),usage?.input_tokens_details?.cached_tokens,t("未命中"));
-  if(!requestPending(m))input.children[0].dataset.hint=t("上游实际输入 Token");
-  addRow("output",t("输出 Token"),usage?.output_tokens,t("推理"),usage?.output_tokens_details?.reasoning_tokens,t("非推理输出"));
+  if(!requestPending(m)&&valid(usage?.input_tokens)&&usage?.source!=="codex_history")
+    input.children[0].dataset.hint=t("上游实际输入 Token");
+  const output=valid(m.upstream_usage?.output_tokens)?m.upstream_usage:usage;
+  addRow("output",t("输出 Token"),output?.output_tokens,t("推理"),output?.output_tokens_details?.reasoning_tokens,t("非推理输出"));
 }
 function specialRequestKind(m,session) {
   return [purposeFromMetadata(m),auxiliarySessionKind(session)].find(kind=>kind&&kind!=="subagent");
@@ -7417,8 +7424,13 @@ async function poll(urgent=false) {
     }
     const revision=state.status.storage.revision;
     // Show a finished request without waiting for unrelated session names and filters.
-    if(workspaceView==="records"&&state.detail&&requestPending(state.detail)&&
-       followsLatestPackets()&&state.listRevision!==revision)void loadPackets({background:true}).catch(fail);
+    if(workspaceView==="records"&&state.detail&&requestPending(state.detail)){
+      if(followsLatestPackets()&&state.listRevision!==revision)void loadPackets({background:true}).catch(fail);
+      else if(!state.listController&&state.manualPacketRequest!==state.detailRequest&&(!urgent||previous!==revision)){
+        // Scrolling into history freezes pagination, not the selected request.
+        await selectPacket(state.selected,true);
+      }
+    }
     const filters=state.filterRevision!==revision?refreshFilters():null;
     if(workspaceView==="trends")void tokenTrendView.refresh().catch(fail);
     await Promise.all([filters,refreshSessionSummaries()]);

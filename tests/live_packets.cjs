@@ -314,9 +314,8 @@ async function checkPacketProgress(page) {
   await refresh({...p,state:'streaming',status:200,headers_ms:13000,upstream_usage:{input_tokens:200},
     live_timing:{started_at_ms:Date.now()-22000,stage_started_ms:13000}});
   await checkLoading();
-  assert.equal(await listTokens.textContent(),'200','Display real usage as soon as it arrives');
-  assert.equal(await listTokens.getAttribute('aria-busy'),null);
-  assert.equal(await listTokens.getAttribute('aria-label'),null);
+  assert.equal(await listTokens.textContent(),'','A usage event alone must not finish the list before the three totals');
+  assert.equal(await listTokens.getAttribute('aria-busy'),'true');
   assert.equal(await height(),baseline);
   const receiving=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null,'No live duration updates while receiving');
@@ -1554,6 +1553,78 @@ async function openPage(browser,initialSession=null){
   });
   return {page,errors,sessionLoading};
 }
+async function checkPacketMetricSync(browser){
+  const {page,errors}=await openPage(browser);
+  await page.waitForFunction(()=>data.wake&&state.detail&&!state.listController);
+  await page.evaluate(async()=>{
+    const [first,live,native]=data.rows;
+    Object.assign(live,{thread_id:first.thread_id,state:'streaming',upstream_usage:{}});
+    Object.assign(native,{thread_id:first.thread_id,upstream_usage:null,duration_ms:170});
+    let lookups=0,release,holdPage;
+    const read=api;
+    api=async(path,...args)=>{
+      if(path.endsWith('/token-window')){
+        lookups++;
+        if(!path.includes(native.id))throw Error('Do not re-read confirmed usage or consult history during a stream');
+        await new Promise(resolve=>{release=resolve;});
+        return {state:'available',source:'codex_history',input_tokens:1700,output_tokens:54};
+      }
+      const response=await read(path,...args);
+      if(holdPage&&path.startsWith('/api/packets?'))await holdPage();
+      return response;
+    };
+    const cell=p=>listTokenCells.get(p.id);
+    const totals=()=>[...$('headers-content').querySelectorAll('.request-metric')].map(b=>b.textContent).join('|');
+    const check=(p,value,expected)=>{
+      if(state.selected!==p.id||cell(p).ariaBusy||cell(p).textContent!==value||totals()!==expected)
+        throw Error('List/detail mismatch: '+cell(p).textContent+' vs '+totals());
+    };
+    await loadPackets();
+    await selectPacket(native.id);
+    await selectPacket(native.id);
+    if(!release||lookups!==1)throw Error('Selection should join the same history lookup');
+    release();
+    await new Promise(requestAnimationFrame);
+    check(native,'1,700','170 ms|1,700|54');
+    if(listTokenCells.get(live.id).ariaBusy!=='true')throw Error('Unrelated stream was changed');
+
+    // Hold a stale list response while the user opens newly finished details.
+    let resume;
+    holdPage=()=>new Promise(resolve=>{resume=resolve;});
+    const pageRead=loadPackets({background:true});
+    await new Promise(requestAnimationFrame);
+    Object.assign(live,{state:'complete',duration_ms:435,upstream_usage:{input_tokens:2310,output_tokens:84}});
+    await selectPacket(live.id);
+    check(live,'2,310','435 ms|2,310|84');
+    holdPage=null;resume();await pageRead;
+    check(live,'2,310','435 ms|2,310|84');
+    let mutations=0;
+    const changes=new MutationObserver(records=>{mutations+=records.length;});
+    for(const p of [native,live])changes.observe(cell(p),{attributeFilter:['aria-busy'],subtree:true,childList:true});
+    cacheListTokens(native,{state:'pending'});
+    cacheListTokens({...native,state:'streaming'},{state:'unavailable'});
+    for(const p of [native,live,native,live,live]){
+      await selectPacket(p.id);
+      if(p===native)check(native,'1,700','170 ms|1,700|54');
+      else check(live,'2,310','435 ms|2,310|84');
+    }
+    if(lookups!==1||mutations||changes.takeRecords().length)throw Error('Reselecting a resolved packet restarted its loading indicator');
+    changes.disconnect();
+
+    // Pagination may be paused while a selected stream finishes.
+    Object.assign(first,{state:'streaming',upstream_usage:{}});
+    await loadPackets();
+    await selectPacket(first.id);
+    state.older=true;state.canLoadPrevious=true;
+    Object.assign(first,{state:'complete',duration_ms:480,upstream_usage:{input_tokens:2100,output_tokens:88}});
+    data.revision++;
+    await poll(true);
+    check(first,'2,100','480 ms|2,100|88');
+    if(!state.older||!state.canLoadPrevious)throw Error('Finishing the selection must not reset pagination');
+  });
+  assert.deepEqual(errors,[]);
+  await page.close();
+}
 async function checkTrayNavigation(browser){
   const {page,errors}=await openPage(browser,'s2');
   const selected=async id=>{
@@ -1677,5 +1748,5 @@ async function run(browser){
   console.log(JSON.stringify({livePackets:'passed'}));
 }
 (async()=>{const browser=await chromium.launch({executablePath,headless:true});
-  try{await checkSessionContextCache(browser);await checkTrayNavigation(browser);await run(browser);}finally{await browser.close();}
+  try{await checkSessionContextCache(browser);await checkTrayNavigation(browser);await checkPacketMetricSync(browser);await run(browser);}finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
