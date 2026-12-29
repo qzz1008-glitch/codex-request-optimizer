@@ -39,6 +39,18 @@ def image_part(size=None):
     return {"type": "input_image", "image_url": "data:image/png;base64," + base64.b64encode(payload).decode()}
 
 
+def animation(fmt="PNG", *, poster=False):
+    buf = BytesIO()
+    frames = [Image.new("RGB", (32, 24), color) for color in ("red", "blue", "green")]
+    try:
+        options = {"default_image": poster} if fmt == "PNG" else {"lossless": True} if fmt == "WEBP" else {}
+        frames[0].save(buf, fmt, save_all=True, append_images=frames[1:], duration=40, loop=0, **options)
+        return buf.getvalue()
+    finally:
+        for frame in frames:
+            frame.close()
+
+
 def request_body():
     return {"model": "test", "input": [
         {"role": "developer", "content": "Keep all original instructions."},
@@ -252,6 +264,35 @@ class DirectImagesTests(unittest.TestCase):
             self.assertTrue(original == repeated)
             self.assertTrue(meta["image_upload_images"][0]["cached"])
             self.assertEqual(encoder.call_count, 1)
+
+    def test_animated_inputs_encode_only_the_default_picture_and_cache_the_choice(self):
+        for fmt, mime, poster in (("PNG", "image/png", False), ("PNG", "image/apng", True),
+                                  ("PNG", "application/octet-stream", True), ("GIF", "image/gif", False),
+                                  ("WEBP", "image/webp", False)):
+            with self.subTest(mime=mime):
+                uri = "data:" + mime + ";base64," + base64.b64encode(animation(fmt, poster=poster)).decode()
+                body = request_body()
+                body["input"][-1]["content"][1]["image_url"] = uri
+                raw, images = encode(body), DirectImages()
+                changed, meta = images.rewrite(raw, {})
+                result = json.loads(changed)["input"][-1]["content"][1]["image_url"]
+                with Image.open(BytesIO(base64.b64decode(result.split(",")[1]))) as still:
+                    self.assertEqual((still.format, still.n_frames, still.size), ("WEBP", 1, (32, 24)))
+                    self.assertEqual(still.getpixel((0, 0)), (255, 0, 0))
+                info = meta["image_upload_images"][0]
+                self.assertEqual(info["animation_frame"], "poster" if poster else "first")
+                self.assertFalse(info["lossless"])
+                again, cached = images.rewrite(raw, {})
+                self.assertEqual(again, changed)
+                self.assertTrue(cached["image_upload_images"][0]["cached"])
+                self.assertEqual(cached["image_upload_images"][0]["animation_frame"], info["animation_frame"])
+
+    def test_animation_still_respects_the_pixel_limit(self):
+        body = request_body()
+        body["input"][-1]["content"][1]["image_url"] = "data:image/png;base64," + base64.b64encode(animation()).decode()
+        with patch("packet_inspector.image_upload.MAX_PIXELS", 100), self.assertRaises(ImagePreparationError) as error:
+            DirectImages().rewrite(encode(body), {})
+        self.assertEqual(error.exception.code, "image_pixel_limit")
 
     def test_generic_tool_mime_and_escaped_uris(self):
         images = DirectImages()
@@ -545,6 +586,31 @@ class ImageRelayTests(unittest.TestCase):
             store.configure_limits(1)
             self.assertEqual(self.relay(body, "/responses")[0], 200)
             self.assertFalse(previews.disk.path.exists())
+
+    def test_animated_png_tool_output_reaches_upstream_and_keeps_the_full_original(self):
+        original = animation()
+        body = tool_image_body(custom=True)
+        output = body["input"][-1]["output"]
+        output[1]["image_url"] = "data:image/png;base64," + base64.b64encode(original).decode()
+        for path in ("/responses", "/responses/compact"):
+            with self.subTest(path=path):
+                self.assertEqual(self.relay(encode(body), path)[0], 200)
+                req = self.up.requests[-1]
+                sent = json.loads(decode_body(req["body"], req["headers"].get("Content-Encoding", "identity")))
+                result = sent["input"][-1]["output"]
+                self.assertEqual(result[0], output[0])
+                self.assertTrue(result[1]["image_url"].startswith("data:image/webp;base64,"))
+                meta, _ = self.latest()
+                normal, animated = meta["image_upload_images"]
+                self.assertNotIn("animation_frame", normal)
+                self.assertEqual(animated["animation_frame"], "first")
+                self.assertEqual(self.server.image_comparisons.read(meta, 1, "before"), original)
+                self.assertEqual(self.server.image_comparisons.read(meta, 1, "after"),
+                                 base64.b64decode(result[1]["image_url"].split(",")[1]))
+        self.assertEqual(self.api("/api/settings", {"image_compression_enabled": False})[0], 200)
+        self.assertEqual(self.relay(encode(body), "/responses")[0], 200)
+        req = self.up.requests[-1]
+        self.assertEqual(decode_body(req["body"], req["headers"].get("Content-Encoding", "identity")), encode(body))
 
     def test_transparent_catalog_and_direct_tool_result_on_all_endpoints(self):
         for path in ("/responses", "/responses/compact"):

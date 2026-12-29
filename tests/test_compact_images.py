@@ -248,6 +248,16 @@ class CompactImageTests(unittest.TestCase):
         self.assertEqual([p.get("read_from_slot") for p in final["image_history_images"]], [None, None, 1, 2])
         self.assertNotIn("image_history_readbacks", final)
 
+    def test_animation_retains_every_frame_when_replaced_with_a_history_path(self):
+        from tests.test_image_isolation import animation
+        data = animation(poster=True)
+        part = {"type": "input_image", "image_url": "data:image/png;base64," + base64.b64encode(data).decode()}
+        old = {"type": "custom_tool_call_output", "call_id": "first", "output": [part]}
+        sent, meta, _ = self.run_turn([old, checkpoint_item()])
+        self.assertEqual(sent[0]["output"][0]["type"], "input_text")
+        self.assertEqual(Path(meta["image_paths"][0]).read_bytes(), data)
+        self.encoder.assert_not_called()
+
     def test_historical_tool_image_and_repeated_new_image_do_not_share_fate(self):
         old = {"type": "function_call_output", "call_id": "first", "output": [photo(1)]}
         new = {**old, "call_id": "second"}

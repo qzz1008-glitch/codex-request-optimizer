@@ -3874,14 +3874,14 @@ function forwardingPercent(before,after) {
   if(after>0&&after<before&&percentage>=99.95)return ">99.9%";
   return percentage<0.1?"<0.1%":percentage.toFixed(1)+"%";
 }
-function forwardingSize(size,formatSize,{format="",shortFormat,width,height,lossless,showHint=true}={}) {
+function forwardingSize(size,formatSize,{format="",shortFormat,width,height,lossless,frame,showHint=true}={}) {
   const cell=el("td","forwarding-size"),value=el("span","forwarding-measure");
   const resolution=[width,height].every(n=>Number.isSafeInteger(n)&&n>0)?width+"×"+height:"";
   const hint=[format];
   if(format) {
     const note=el("span","forwarding-note"),method=el("span","forwarding-method",format);
     if(format==="WebP"&&typeof lossless==="boolean") {
-      const mode=el("span","forwarding-image-mode",lossless?t("无损"):t("有损"));
+      const mode=el("span","forwarding-image-mode",imageFrameLabel(frame)||t(lossless?"无损":"有损"));
       mode.dataset.mode=lossless?"lossless":"lossy";
       method.append(" ",mode);
       hint.push(mode.textContent);
@@ -3918,12 +3918,12 @@ function forwardingRow(label,before,after,{total=false,method="",image,button,id
     change.classList.add(decrease?"bar-delta-decrease":"bar-delta-increase");
   }
   cell.append(change);
-  const input=forwardingSize(before,formatSize,{format:imageFileFormat(image?.original_format),
+  const input=forwardingSize(before,formatSize,{format:imageFileFormat(image?.original_format,image?.animation_frame),
     width:image?.original_width,height:image?.original_height});
   const pathReference=pathOnly&&!!method;
   const output=forwardingSize(after,pathOnly?()=>"0 KB":formatSize,{format:method||imageFileFormat(image?.format),
     shortFormat:pathReference?t("路径"):null,showHint:!pathReference,
-    width:image?.width,height:image?.height,lossless:image?.lossless});
+    width:image?.width,height:image?.height,lossless:image?.lossless,frame:image?.animation_frame});
   row.append(key,input,cell,output);
   return row;
 }
@@ -5364,9 +5364,13 @@ function imagePathGroups(paths) {
   return [...groups.values()];
 }
 const imagePathOpening=new Set();
-function imageFileFormat(value) {
+function imageFileFormat(value,frame) {
   const name=typeof value==="string"?value.trim().toUpperCase():"";
+  if(frame&&name==="PNG")return "APNG";
   return name==="WEBP"?"WebP":name==="JPG"?"JPEG":name;
+}
+function imageFrameLabel(frame) {
+  return frame==="poster"?t("封面"):frame==="first"?t("首帧"):"";
 }
 function imageComparisonFields(image,measured=[]) {
   const valid=n=>Number.isSafeInteger(n)&&n>0;
@@ -5385,9 +5389,11 @@ function imageComparisonFields(image,measured=[]) {
       change:change??(before&&after&&before!==after?"changed":"")});
   }
   const mode=typeof image.lossless==="boolean"?t(image.lossless?"无损压缩":"有损压缩"):"";
-  const before=imageFileFormat(image.original_format),after=imageFileFormat(image.format);
+  const frame=imageFrameLabel(image.animation_frame);
+  const before=imageFileFormat(image.original_format,frame),after=imageFileFormat(image.format);
   const level=after==="WebP"&&Number.isInteger(image.webp_level)?t("{level}级").replace("{level}",image.webp_level):"";
-  add("format",t("格式"),before,level?"webP · "+level:after,before&&after&&before!==after?"changed":"",["",mode]);
+  const output=[level?"webP · "+level:after,frame].filter(Boolean).join(" · ");
+  add("format",t("格式"),before,output,before&&after&&(before!==after||frame)?"changed":"",["",frame||mode]);
   add("size",t("大小"),...sizes.map(n=>n?formatSize(n):""),
     sizeChanged?(sizes[1]<sizes[0]?"smaller":"larger"):"",sizes.map(n=>n?formatSize(n,true):""));
   add("resolution",t("分辨率"),resolution(image.original_width,image.original_height,0),resolution(image.width,image.height,1));

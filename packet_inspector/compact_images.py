@@ -383,7 +383,8 @@ class CompactImages:
                 fmt = photo.info.get("original_format")
                 if not fmt:
                     with Image.open(BytesIO(data)) as source:
-                        fmt = checked_format(source)
+                        # History references must retain the complete original animation.
+                        fmt = checked_format(source, allow_animation=True)
                         photo.info.update(original_format=fmt, original_width=source.width, original_height=source.height)
                         source.verify()
                 suffix = fmt.lower().replace("jpeg", "jpg")

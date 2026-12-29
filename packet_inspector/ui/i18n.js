@@ -950,6 +950,8 @@ const uiI18n = (() => {
     "无损压缩":"Lossless",
     "有损":"Lossy",
     "无损":"Lossless",
+    "首帧":"Frame 1",
+    "封面":"Poster",
     "对图片进行无损压缩。":"for lossless image compression.",
     "通过舍弃部分图像信息来减小图像大小。":"Reduces image size by discarding some image data.",
     "选择 WebP 压缩等级":"Choose WebP compression level",

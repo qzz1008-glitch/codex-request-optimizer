@@ -15,7 +15,7 @@ MAX_PIXELS = 32_000_000
 MIN_LONG_SIDE = 256
 MAX_PASSES = 2
 RESIZE_QUALITY = 90
-INLINE_IMAGE = re.compile(r"data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\r\n]+)", re.I)
+INLINE_IMAGE = re.compile(r"data:image/(png|apng|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\r\n]+)", re.I)
 
 
 class UnsupportedImage(ValueError):
@@ -30,6 +30,7 @@ class InputImage:
     original_bytes: int
     is_mask: bool = False
     original_format: str = ""
+    animation_frame: str = ""
 
 
 def reference(value, path):
@@ -49,7 +50,7 @@ def image_payload(uri, *, allow_generic=False):
         encoded = match[2]
     elif allow_generic and uri[:len(generic)].lower() == generic:
         # Some native tool outputs omit the image MIME type. Validate the
-        # actual format below, subject to the same pixel and animation limits.
+        # actual format and pixel dimensions below.
         encoded = uri[len(generic):]
     else:
         raise UnsupportedImage("unsupported_image_reference")
@@ -59,22 +60,27 @@ def image_payload(uri, *, allow_generic=False):
         raise UnsupportedImage("invalid_image") from None
 
 
-def checked_format(source):
+def checked_format(source, *, allow_animation=False):
     if source.width*source.height > MAX_PIXELS:
         raise UnsupportedImage("image_pixel_limit")
-    if getattr(source, "is_animated", False):
+    if not allow_animation and getattr(source, "is_animated", False):
         raise UnsupportedImage("animated_image")
     if source.format not in {"PNG", "JPEG", "WEBP", "GIF"}:
         raise UnsupportedImage("unsupported_image_format")
     return source.format
 
 
-def read_image(uri, path, *, is_mask=False, allow_generic=False):
+def read_image(uri, path, *, is_mask=False, for_response=False):
     from PIL import Image, ImageOps, UnidentifiedImageError
-    payload = image_payload(uri, allow_generic=allow_generic)
+    payload = image_payload(uri, allow_generic=for_response)
     try:
         with Image.open(BytesIO(payload)) as source:
-            fmt = checked_format(source)
+            fmt = checked_format(source, allow_animation=for_response and not is_mask)
+            # Pillow opens at frame zero, which can be a separate APNG poster.
+            # Decode only that still for Responses, never walk all the frames.
+            frame = ""
+            if for_response and getattr(source, "is_animated", False):
+                frame = "poster" if source.info.get("default_image") else "first"
             image = ImageOps.exif_transpose(source)
             image.load()
             alpha = "A" in image.getbands() or "transparency" in image.info
@@ -86,7 +92,7 @@ def read_image(uri, path, *, is_mask=False, allow_generic=False):
             output_format = "PNG" if alpha or is_mask or fmt in {"PNG", "GIF"} else fmt
             converted = image.convert("RGBA" if alpha or is_mask else "RGB")
             image.close()
-            return InputImage(path, converted, output_format, len(payload), is_mask, fmt)
+            return InputImage(path, converted, output_format, len(payload), is_mask, fmt, frame)
     except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
         if isinstance(exc, UnsupportedImage):
             raise

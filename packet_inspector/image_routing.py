@@ -91,9 +91,12 @@ class DirectImages:
     @staticmethod
     def _compress(uri, target, level):
         try:
-            item = read_image(uri, "", allow_generic=True)
+            item = read_image(uri, "", for_response=True)
         except UnsupportedImage as exc:
-            raise ImagePreparationError(str(exc), "无法安全压缩该图片，请使用静态 PNG、JPEG 或 WebP。") from None
+            reason = str(exc)
+            message = ("图片像素数超出上限，请降低分辨率。" if reason == "image_pixel_limit" else
+                       "无法读取图片，请检查文件是否完整，或使用 PNG、JPEG、WebP 或 GIF。")
+            raise ImagePreparationError(reason, message) from None
         try:
             params = {}
             payload, (width, height), passes = compress(item, target, level=level, details=params)
@@ -102,6 +105,8 @@ class DirectImages:
                     "bytes": len(payload), "format": "WEBP", "webp_level": level, "iterations": passes,
                     "original_format": item.original_format, "lossless": not params and (width, height) == item.image.size,
                     **params}
+            if item.animation_frame:
+                info.update(animation_frame=item.animation_frame, lossless=False)
         finally:
             item.image.close()
         return webp_result(uri, payload, info)

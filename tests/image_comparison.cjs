@@ -84,6 +84,12 @@ async function run(){
   assert.equal(history.legacyView,'— · 查看图片');
   assert.equal(history.legacyTotal,'—');
   assert.equal(history.failed,'保存失败，保留图片');
+  const stills=await page.evaluate(()=>['first','poster'].map(animation_frame=>{
+    const image={original_format:'PNG',format:'WEBP',original_bytes:9000,bytes:1700,lossless:false,animation_frame};
+    const row=forwardingRow('1',9000,1700,{image});
+    return [...row.querySelectorAll('.forwarding-method')].map(node=>node.textContent);
+  }));
+  assert.deepEqual(stills,[['APNG','WebP 首帧'],['APNG','WebP 封面']]);
   await page.evaluate(()=>{
     const image={original_format:'PNG',format:'WEBP',original_width:1076,original_height:1012,
       width:622,height:585,original_bytes:551366,bytes:7254,lossless:false,palette_colors:16,comparison_id:'sample'};
@@ -396,6 +402,9 @@ async function run(){
   assert.deepEqual(await changes(),{format:'changed',size:'smaller',colors:'changed'});
   assert.equal(await modal.locator('[data-field="level"]').count(),0);
   assert.equal(await captions.last().locator('[data-field="size"] dd').getAttribute('data-hint'),'22.2 KB');
+  await close();
+  await preview({animation_frame:'poster'});
+  assert.deepEqual((await values()).map(fields=>fields[0]),['APNG','webP · 0级 · 封面']);
   await close();
   await preview({original_bytes:1250,bytes:720});
   assert.deepEqual((await values()).map(fields=>fields[1]),['1,250 B','720 B']);
