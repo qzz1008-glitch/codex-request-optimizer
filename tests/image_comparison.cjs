@@ -137,7 +137,8 @@ async function run(){
         deltas:changes.map(n=>n.textContent),colors:changes.map(n=>getComputedStyle(n).color),
         firstHint:changes[0].dataset.hint,labels:Array.from(table.tHead.rows[0].cells,c=>c.getAttribute('aria-label')),
         columns:files.map(row=>Array.from(row.cells,c=>Math.round(c.getBoundingClientRect().right))),
-        referenceHeight:referenceRow.height,heights:Array.from(table.querySelectorAll('tbody tr'),row=>row.getBoundingClientRect().height),
+        referenceHeight:referenceRow.height,heights:Array.from(table.querySelectorAll('tbody tr:not(.image-comparison-row)'),row=>row.offsetHeight),
+        imageHeights:files.map(row=>row.offsetHeight),
         titleGap:tableBox.top-section.querySelector('h2').getBoundingClientRect().bottom,
         factsGap:referenceRow.top-tableBox.bottom,
         formats:Array.from(files[0].querySelectorAll('.forwarding-method'),el=>el.firstChild.textContent.trim()),
@@ -162,6 +163,7 @@ async function run(){
     assert.equal(layout.factsGap,0);
     assert.equal(layout.referenceHeight,26);
     assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
+    assert(layout.imageHeights.every(h=>h===24),'Compact image rows: '+lang+' '+width+' '+layout.imageHeights);
     assert.deepEqual(layout.formats,['PNG','WebP']);
     assert.deepEqual(layout.modes,lang==='en'?['Lossy','Lossless',null,'Lossless']:['有损','无损',null,'无损']);
     assert.equal(layout.modeColors.length,3,'Only label output formats with a known compression mode');
@@ -586,9 +588,12 @@ async function run(){
       return rows.every(r=>{
         const label=r.querySelector('.image-comparison-label'),toggle=r.querySelector('.image-history-toggle');
         const hit=label.closest('button').getBoundingClientRect();
-        const offset=indent*2+(r.classList.contains('image-history-child')?10:0);
-        return !r.hidden&&r.offsetHeight===summary.offsetHeight&&
-          parseFloat(getComputedStyle(r.cells[0],'::before').left)>=indent&&
+        const child=r.classList.contains('image-history-child');
+        const offset=indent*2+(child?10:0);
+        const branch=getComputedStyle(r.cells[0],'::after'),tail=getComputedStyle(r.cells[0],'::before');
+        return !r.hidden&&r.offsetHeight===24&&hit.height===24&&
+          (branch.content!=='none')===child&&(!child||parseFloat(branch.left)>=indent*2)&&
+          (tail.content!=='none')===(child&&!r.classList.contains('image-history-end'))&&
           (!toggle||(toggle.getBoundingClientRect().left>=start+indent&&toggle.getBoundingClientRect().right<=hit.left))&&
           Math.abs(label.getBoundingClientRect().left-start-offset)<1&&
           label.scrollWidth<=label.clientWidth+1&&hit.right<=r.cells[0].getBoundingClientRect().right;
