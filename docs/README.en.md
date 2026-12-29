@@ -24,28 +24,21 @@ Capacity retries handle: `Selected model is at capacity. Please try a different 
 
 These previews use the real frontend with fictional sample data.
 
+### 🔎 Request analysis
+
 ![Request analysis: sessions, request records, and size breakdown](images/records.en.webp)
 
-<details>
-<summary>📈 Trend analysis</summary>
+### 📈 Trend analysis
 
 ![Trend analysis: token usage and request size over time](images/trends.en.webp)
 
-</details>
-
-<details>
-<summary>🤝 Quota and network sharing</summary>
+### 🤝 Quota and network sharing
 
 ![Sharing management: independent quota and network credentials](images/sharing.en.webp)
 
-</details>
-
-<details>
-<summary>⚙️ Context, protection, and compression settings</summary>
+### ⚙️ Context, protection, and compression settings
 
 ![Settings: context, request size protection, and transfer compression](images/settings.en.webp)
-
-</details>
 
 ## 🚀 Usage
 
