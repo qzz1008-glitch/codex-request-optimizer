@@ -57,10 +57,6 @@ Codex 的本地请求分析与优化工具，运行于 Windows x64（64 位）�
 
 可在设置中自动检测或手动配置 HTTP/HTTPS 出口代理，并在保存前测试连接。本机、SSH 服务器和共享的详细操作见[使用指南](https://github.com/qzz1008-glitch/codex-request-optimizer/blob/main/docs/usage.md)。
 
-## 🐧 Linux 服务器版（验证中）
-
-Linux 服务器版正在 EulerOS 3.0 x86_64 上验证，支持中转、压缩、大小保护和请求分析，通过 SSH 隧道访问管理界面。本次公开下载仍提供 Windows EXE；Linux 包需在目标系统构建，详见[构建与使用说明](https://github.com/qzz1008-glitch/codex-request-optimizer/blob/main/docs/usage.md#linux-服务器版)。
-
 ## ⚙️ 实现概览
 
 - **接入与转发**：通过 Codex 标准 provider 配置接入本地 Python 中转，处理后的请求继续发往原有上游。接入时备份相关配置，升级后在后台同步已接入的连接。

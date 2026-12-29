@@ -57,10 +57,6 @@ Includes Chinese/English language switching, tray operation, and start on login.
 
 Automatically detect an outbound proxy or configure an HTTP/HTTPS address in Settings, and test connectivity before saving. See the [usage guide](https://github.com/qzz1008-glitch/codex-request-optimizer/blob/main/docs/usage.md) for local, SSH server, and sharing instructions.
 
-## 🐧 Linux server build (under validation)
-
-The Linux server build is under validation on EulerOS 3.0 x86_64. It supports forwarding, compression, size protection, and request analysis, with management access through an SSH tunnel. Public downloads in this release remain Windows EXEs. Build Linux packages on the target system; see the [build and usage instructions](https://github.com/qzz1008-glitch/codex-request-optimizer/blob/main/docs/usage.md#linux-服务器版).
-
 ## ⚙️ Implementation overview
 
 - **Connection and forwarding**: Codex's standard provider configuration routes requests through a local Python relay. Processed requests continue to the original upstream service. The optimizer backs up settings when connecting and syncs active connections in the background after an upgrade.
