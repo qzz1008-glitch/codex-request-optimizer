@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter, deque
 from copy import deepcopy
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import gzip
 import hashlib
 import json
@@ -695,9 +695,33 @@ class OverflowCompactor:
             self._prune(db)
             self.reclaimer.request()
 
+    @contextmanager
+    def _session_lock(self, key, on_wait):
+        """Report contention before waiting for a previous compaction, including during upgrades."""
+        slot = int(key[:8], 16) % len(self.locks)
+        lock = self.locks[slot]
+        path = self.path.parent / "overflow-locks" / f"{slot}.lock"
+        with ExitStack() as held:
+            if lock.acquire(blocking=False):
+                held.callback(lock.release)
+            else:
+                if on_wait is not None:
+                    on_wait()
+                    on_wait = None
+                held.enter_context(lock)
+            if on_wait is not None:
+                try:
+                    held.enter_context(file_lock(path, blocking=False))
+                except BlockingIOError:
+                    on_wait()
+                    held.enter_context(file_lock(path))
+            else:
+                held.enter_context(file_lock(path))
+            yield
+
     def prepare(self, original, original_encoding, body, headers, path, upstream,
                 compression, budget, compact, *, request_scope=None, zstd_level=DEFAULT_ZSTD_LEVEL,
-                progress=None, image_history=None):
+                progress=None, image_history=None, on_wait=None):
         # The relay can supply the uncompressed post-rewrite document directly.
         # Byte callers supply the body in the encoding described by headers.
         parsed = body if isinstance(body, RequestJson) else RequestJson.for_body(body, headers)
@@ -705,10 +729,10 @@ class OverflowCompactor:
         with context as scope:
             return self._prepare(original, original_encoding, parsed, headers, path, upstream,
                                  compression, budget, compact, scope, zstd_level, progress,
-                                 image_history)
+                                 image_history, on_wait)
 
     def _prepare(self, original, original_encoding, parsed, headers, path, upstream,
-                 compression, budget, compact, scope, zstd_level, progress, image_history):
+                 compression, budget, compact, scope, zstd_level, progress, image_history, on_wait):
         """Return wire bytes/encoding/metrics; compact accepts the shared deadline.
 
         The original turn has NOT been sent. No inference retries occur here.
@@ -737,8 +761,7 @@ class OverflowCompactor:
         lower = {k.lower(): v for k, v in headers.items()}
         key = session_key(upstream, path, thread, lower)
         self._protect(key, scope)
-        lock = self.locks[int(key[:8], 16) % len(self.locks)]
-        with lock, file_lock(self.path.parent / "overflow-locks" / (str(int(key[:8], 16) % len(self.locks)) + ".lock")):
+        with self._session_lock(key, on_wait):
             fits_before_lookup = len(original) <= budget
             if fits_before_lookup and not (main and image_history and image_history.reuse_checkpoint):
                 # A native compact request can fail. Only a subsequent short main

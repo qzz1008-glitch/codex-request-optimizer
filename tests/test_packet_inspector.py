@@ -1047,6 +1047,43 @@ class RelayTests(unittest.TestCase):
         self.assertGreater(meta["transport_compression_ms"], 0)
         self.assertLessEqual(meta["transport_compression_ms"], meta["send_started_ms"])
 
+    def test_waiting_for_compaction_publishes_one_row_before_either_lock_is_released(self):
+        from packet_inspector.locking import file_lock
+
+        raw = encode({"input": [{"role": "user", "content": "a" * 140000}]})
+        overflow = self.server.overflow
+        with overflow._connect() as db:
+            db.execute("SELECT 1")
+        guard = overflow.path.parent / "overflow-locks" / "0.lock"
+        captured = threading.Event()
+        insert = self.server.store.add
+
+        def publish(*args, **kwargs):
+            result = insert(*args, **kwargs)
+            captured.set()
+            return result
+
+        with patch.dict(self.server.settings, auto_detect_providers=True, zstd_enabled=True,
+                        image_compression_enabled=False, capture_enabled=True,
+                        packet_size_protection_enabled=True, budget_bytes=100_000), \
+             patch("packet_inspector.overflow.session_key", return_value="0" * 64), \
+             patch.object(self.server.store, "add", side_effect=publish), ThreadPoolExecutor(1) as pool:
+            for kind, lock in (("thread", overflow.locks[0]), ("file", file_lock(guard))):
+                session = "waiting-" + kind
+                captured.clear()
+                before = len(self.up.requests)
+                with self.subTest(kind=kind):
+                    with lock:
+                        reply = pool.submit(self.relay, raw, headers={"session_id": session})
+                        self.assertTrue(captured.wait(5))
+                        self.assertFalse(reply.done())
+                        self.assertEqual(len(self.up.requests), before)
+                        row, = self.server.store.list(thread=session)
+                        self.assertEqual(row["request_stage"], "preparing")
+                    self.assertEqual(reply.result(timeout=5)[0], 200)
+                    final, = self.server.store.list(thread=session)
+                    self.assertEqual((final["id"], final["state"]), (row["id"], "complete"))
+
     def test_slow_capture_does_not_block_response_or_reorder_concurrent_packets(self):
         from packet_inspector.retry_diagnostics import RetryJournal
 

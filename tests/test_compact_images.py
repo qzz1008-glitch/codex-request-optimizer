@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from packet_inspector.analyzer import JsonBytes, RequestJson
+from packet_inspector.analyzer import MAX_JSON_DEPTH, JsonBytes, RequestJson
 from packet_inspector.compact_images import CompactImages, ImageWindows
 from packet_inspector.image_cache import ATTACHMENT_TTL, ImageCache
 from packet_inspector.image_names import compact_image_name
@@ -470,6 +470,20 @@ class CompactImageTests(unittest.TestCase):
             self.assertIn("/input/3/content", doc.index.spans)
             self.assertEqual(doc.value["input"], [*items, tail])
             index.assert_called_once()
+
+    def test_appended_json_depth_limit_matches_a_fresh_index_on_image_span_hits(self):
+        items = [turn(1), checkpoint_item()]
+        self.run_turn(items)
+        # Top-level field starts at depth one. Exercise both arrays and objects.
+        value = 0
+        for i in range(MAX_JSON_DEPTH - 1):
+            value = [value] if i % 2 else {"key": value}
+        with patch("packet_inspector.analyzer.JsonBytes", side_effect=AssertionError("unexpected cache miss")):
+            self.run_turn(items, extension=value)
+            with self.assertRaisesRegex(ValueError, "json_depth_limit"):
+                self.run_turn(items, extension=[value])
+        with self.assertRaisesRegex(ValueError, "json_depth_limit"):
+            self.run_turn(items, session="uncached", extension=[value])
 
     def test_image_span_misses_on_prefix_pointer_or_scope_change_and_is_bounded(self):
         self.direct.MAX_SPAN_SESSIONS = 2

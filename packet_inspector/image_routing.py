@@ -4,7 +4,7 @@ import hashlib
 import threading
 import time
 
-from .analyzer import RequestJson, pointer
+from .analyzer import RequestJson, check_json_depth, pointer
 from .image_cache import ImagePreparationError, MAX_IMAGE_BYTES
 from .image_preview import webp_result
 from .image_upload import UnsupportedImage, read_image, replace_strings
@@ -122,6 +122,8 @@ class DirectImages:
             end, fingerprint, spans = cached
             if (spans.keys() == replacements.keys() and len(raw) >= end
                     and hashlib.sha256(raw[:end]).digest() == fingerprint):
+                # The unseen suffix must obey the same nesting limit as a fresh index.
+                check_json_depth(parsed.value)
                 return spans
 
         index = parsed.index

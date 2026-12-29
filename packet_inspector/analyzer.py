@@ -14,6 +14,7 @@ from .request_context import is_native_context_item, request_image_paths, reques
 from .request_types import image_request_kind
 
 MAX_BODY = 128 * 1024 * 1024
+MAX_JSON_DEPTH = 180
 CLASSIFICATION_VERSION = 4
 SECRET_KEYS = {"authorization", "proxy-authorization", "cookie", "set-cookie",
                "x-api-key", "api-key", "api_key", "apikey", "access_token",
@@ -152,6 +153,18 @@ def resolve(value, path):
     return value
 
 
+def check_json_depth(value, depth=0):
+    """Apply the indexer's nesting limit when reusing only a prefix of its spans."""
+    if depth > MAX_JSON_DEPTH:
+        raise ValueError("json_depth_limit")
+    if isinstance(value, dict):
+        value = value.values()
+    elif not isinstance(value, list):
+        return
+    for child in value:
+        check_json_depth(child, depth + 1)
+
+
 class JsonBytes:
     """Index original value spans, without canonical reserialization estimates.
 
@@ -185,7 +198,7 @@ class JsonBytes:
         raise ValueError("unterminated_json_string")
 
     def _value(self, path, depth):
-        if depth > 180:
+        if depth > MAX_JSON_DEPTH:
             raise ValueError("json_depth_limit")
         self._ws()
         start = self.pos

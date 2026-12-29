@@ -1950,6 +1950,10 @@ class Handler(BaseHTTPRequestHandler):
             if job is not None:
                 job.result()
 
+        def capture_while_waiting():
+            update(request_stage="preparing", **transport_timing)
+            start_capture()
+
         image_history = None
 
         def prepare_transport():
@@ -2045,7 +2049,8 @@ class Handler(BaseHTTPRequestHandler):
                     outbound_body, outbound_encoding, RequestJson(changed, "identity") if rewritten is not None else parsed,
                     headers, suffix, upstream, compression, budget,
                     summarize, request_scope=scope, zstd_level=zstd_level,
-                    progress=overflow_progress, image_history=image_history)
+                    progress=overflow_progress, image_history=image_history,
+                    on_wait=capture_while_waiting if deferred_capture else None)
                 overflow_meta["overflow_budget_bytes"] = budget
                 if overflow_progress:
                     overflow_meta = {**overflow_progress.packet_fields(), **overflow_meta}
