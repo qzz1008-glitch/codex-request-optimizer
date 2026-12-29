@@ -570,10 +570,12 @@ async function run(){
   });
   const toggle=page.locator('.image-history-toggle');
   const arrowBounds=()=>toggle.evaluate(button=>{
-    const icon=button.querySelector('svg[aria-hidden=true] path').getBoundingClientRect();
+    const path=button.querySelector('svg[aria-hidden=true] path'),icon=path.getBoundingClientRect();
+    const {a,b}=path.getScreenCTM();
+    const stroke=parseFloat(getComputedStyle(path).strokeWidth)*Math.hypot(a,b);
     const label=button.parentElement.querySelector('.image-comparison-label').getBoundingClientRect();
     return {x:icon.left+icon.width/2-label.left,y:icon.top+icon.height/2-label.top-label.height/2,
-      width:icon.width,height:icon.height};
+      width:icon.width+stroke,height:icon.height+stroke};
   });
   const visibleIDs=()=>page.locator('.image-comparison-row:visible .image-comparison-label').allTextContents();
   const columns=()=>page.locator('.forwarding-table thead th').evaluateAll(cells=>cells.map(c=>c.getBoundingClientRect().right));
@@ -581,13 +583,16 @@ async function run(){
   assert.deepEqual(await visibleIDs(),['#DDDDDD','#CCCCCC']);
   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
   const closedArrow=await arrowBounds();
-  assert(closedArrow.height>closedArrow.width&&closedArrow.height<=8&&Math.abs(closedArrow.y)<=1);
+  assert(closedArrow.height>closedArrow.width&&closedArrow.height<=6.1&&Math.abs(closedArrow.y+.5)<.1,
+    'Keep the rounded stroke inside the image ID cap height');
   assert.deepEqual(await page.locator('.forwarding-images tr:first-child .forwarding-value').allTextContents(),
     ['80.0 KB','6.0 KB']);
   await toggle.press('Enter');
   assert.deepEqual(await visibleIDs(),['#DDDDDD','#CCCCCC','#BBBBBB','#AAAAAA']);
   assert.deepEqual(await columns(),collapsedColumns);
-  assert.deepEqual(await arrowBounds(),{...closedArrow,width:closedArrow.height,height:closedArrow.width},
+  const openArrow=await arrowBounds();
+  assert(Math.abs(openArrow.x-closedArrow.x)<.1&&Math.abs(openArrow.y-closedArrow.y)<.1&&
+    Math.abs(openArrow.width-closedArrow.height)<.1&&Math.abs(openArrow.height-closedArrow.width)<.1,
     'Rotating the history arrow keeps its center fixed relative to the image ID');
   for(const lang of ['zh','en'])for(const width of [258,290,325,365,390,425,436,475,560]) {
     await page.evaluate(([w,l])=>paintFamily(w,l),[width,lang]);

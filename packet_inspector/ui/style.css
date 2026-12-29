@@ -2293,8 +2293,8 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 }
 .image-history-toggle::after{content:"";position:absolute;inset:0 0 0 calc(-1 * var(--detail-subgroup-indent))}
 .image-history-toggle svg{
-  flex:none;width:10px;height:10px;margin-block-end:1px;pointer-events:none;
-  fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round
+  flex:none;width:8px;height:8px;margin-inline-start:1px;translate:0 -.5px;pointer-events:none;
+  fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round
 }
 .image-history-toggle[aria-expanded=true] svg{transform:rotate(90deg)}
 .image-history-child .image-comparison-key{padding-inline-start:10px}
