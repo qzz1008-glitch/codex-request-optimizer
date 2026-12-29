@@ -59,7 +59,7 @@ async function run(){
     const failed=requestForwardingPanel({image_upload_optimized:true,image_upload_images:[inline],image_history_unavailable:true});
     return {hints:first.lastChild.dataset.hint,total:[...total.querySelectorAll('.forwarding-value')].map(c=>c.textContent),
       view:first.querySelector('button')?.getAttribute('aria-label'),singleTotal:single.querySelector('.forwarding-images tr').innerText,
-      legacyView:legacy.querySelector('.image-view-button')?.getAttribute('data-hint'),
+      legacyView:legacy.querySelector('.image-view-button')?.getAttribute('aria-label'),
       first:first.innerText,second:second.innerText,firstActions:first.querySelectorAll('button').length,
       secondActions:second.querySelectorAll('button').length,onlyPath:single.querySelector('.forwarding-images').innerText,
       noReads:!/(tool1|tool2|回读|同图返回|历史图片)/.test(panel.outerHTML),
@@ -78,7 +78,7 @@ async function run(){
   assert.equal(history.legacy.length,4);
   for(let i=0;i<3;i++)assert.match(history.legacy[i],/^—.*路径引用.*0 KB/s);
   assert.match(history.legacy[3],/#BBBBBB.*WebP/s);
-  assert.equal(history.legacyView,'查看图片');
+  assert.equal(history.legacyView,'— · 查看图片');
   assert.equal(history.legacyTotal,'—');
   assert.equal(history.failed,'保存失败，保留图片');
   await page.evaluate(()=>{
@@ -161,11 +161,7 @@ async function run(){
     assert.equal(layout.titleGap,6);
     assert.equal(layout.factsGap,0);
     assert.equal(layout.referenceHeight,26);
-    assert(layout.heights.every(h=>h>=layout.referenceHeight&&h<=45),lang+' '+width+' '+layout.heights);
-    assert.equal(layout.heights[0],layout.referenceHeight,'The request size stays on one line');
-    if(width>=(lang==='en'?448:365)){
-      assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
-    }
+    assert(layout.heights.every(h=>h===layout.referenceHeight),'Match overview row heights: '+lang+' '+width+' '+layout.heights);
     assert.deepEqual(layout.formats,['PNG','WebP']);
     assert.deepEqual(layout.modes,lang==='en'?['Lossy','Lossless',null,'Lossless']:['有损','无损',null,'无损']);
     assert.equal(layout.modeColors.length,3,'Only label output formats with a known compression mode');
@@ -173,9 +169,10 @@ async function run(){
     assert.equal(layout.modeColors[1],layout.modeColors[2]);
     assert.equal(layout.compressionLabel,lang==='en'?'Body compression':'整包压缩');
     assert.equal(layout.encoding,lang==='en'?'zstd · Level 16':'zstd · 16 级');
-    assert.deepEqual(layout.headings,lang==='en'?['','Original request','','Forwarded request']:['','原始请求','','转发请求']);
+    const englishHeadings=width<425?['','Before','','After']:['','Original request','','Forwarded request'];
+    assert.deepEqual(layout.headings,lang==='en'?englishHeadings:['','原始请求','','转发请求']);
     assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Percentage change',null]:['字段',null,'变化百分比',null]);
-    if(lang==='zh'||width>=425)assert.equal(layout.headerHeight,layout.referenceHeight);
+    assert.equal(layout.headerHeight,layout.referenceHeight);
     assert(layout.changeWidth<=62,'Keep the percentage column compact');
     assert.equal(layout.hasDividers,false);
     assert.equal(layout.dividerCells[0],4,'Separate the request total across all four columns');
@@ -194,24 +191,22 @@ async function run(){
     assert.equal(layout.firstHint,'-544.112 KB');
     const compare=page.locator('.image-compare-button');
     const hint=lang==='en'?'Compare':'对比视图';
-    assert.equal(await compare.locator('svg[aria-hidden="true"] path').count(),4);
-    assert.deepEqual(await compare.allTextContents(),['','','','']);
-    assert.equal(await compare.first().getAttribute('data-hint'),hint);
+    assert.equal(await compare.locator('svg').count(),0);
+    assert.deepEqual(await compare.allTextContents(),layout.names);
     assert.deepEqual(layout.names,['#A3F82C','#A3F82C','#7B21D5','@629.0']);
     assert.equal(layout.labelHasHint,false,'Image IDs and positions should have no hover hint');
     assert.equal(await compare.first().getAttribute('aria-label'),'#A3F82C · '+hint);
     const aligned=await compare.evaluateAll(buttons=>buttons.every(button=>{
-      const row=button.closest('tr'),label=button.previousElementSibling;
-      if(!row.cells[0].contains(button)||!label?.matches('.image-comparison-label'))return false;
-      const hit=button.getBoundingClientRect(),icon=button.querySelector('svg').getBoundingClientRect();
+      const row=button.closest('tr'),label=button.querySelector('.image-comparison-label');
+      if(!row.cells[0].contains(button)||!label)return false;
+      const hit=button.getBoundingClientRect();
       const name=label.getBoundingClientRect(),delta=row.querySelector('.forwarding-percent').getBoundingClientRect();
       const column=row.cells[2].getBoundingClientRect();
-      return hit.width>=24&&hit.height>=24&&icon.height>0&&icon.height<=name.height-2&&
-        hit.left>=name.right-1&&hit.left<=name.right+4&&hit.right<=row.cells[0].getBoundingClientRect().right&&
-        Math.abs(icon.top+icon.height/2-name.top-name.height/2)<=1&&
+      return hit.width>=24&&hit.height>=24&&hit.left<=name.left&&hit.right>=name.right&&
+        hit.right<=row.cells[0].getBoundingClientRect().right&&Math.abs(hit.top+hit.height/2-name.top-name.height/2)<=1&&
         Math.abs(delta.left+delta.width/2-column.left-column.width/2)<=1;
     }));
-    assert(aligned,'Keep Compare beside the image ID and center the percentage: '+lang+' '+width);
+    assert(aligned,'The ID opens Compare and the percentage stays centered: '+lang+' '+width);
   }
   // Switch the live panel from converted images to a plain request, then back.
   for(const lang of ['en','zh'])for(const width of [258,390,448,560]){
@@ -235,7 +230,7 @@ async function run(){
     assert(plain.headerHeight>=26,'Keep the request headers visible even without image details');
     assert.deepEqual(plain.labels,[lang==='en'?'zstd · Level 16':'zstd · 16 级','503.1 KB']);
     assert(plain.fits,'Keep the compression label separate from the final size');
-    if(width>=448)assert.equal(plain.height,26);
+    assert.equal(plain.height,26);
   }
   await page.evaluate(()=>window.render(560,'zh',false,true));
   assert.equal(await page.locator('.forwarding-total .forwarding-method').count(),0);
@@ -483,15 +478,15 @@ async function run(){
   });
   const views=page.locator('.image-view-button');
   assert.equal(await views.count(),2);
-  assert.equal(await views.first().getAttribute('data-hint'),'View image');
+  assert.match(await views.first().getAttribute('aria-label'),/ · View image$/);
   assert(await page.locator('.image-comparison-key button').evaluateAll(nodes=>{
-    const icons=nodes.map(n=>n.querySelector('svg').getBoundingClientRect());
-    return icons.length===4&&icons.every((icon,i)=>{
-      const row=nodes[i].closest('tr').getBoundingClientRect();
-      return icon.height>0&&icon.width===icons[0].width&&Math.abs(icon.left-icons[0].left)<1&&
-        Math.abs(icon.top+icon.height/2-row.top-row.height/2)<1;
+    const first=nodes[0].getBoundingClientRect();
+    return nodes.length===4&&nodes.every(n=>{
+      const row=n.closest('tr').getBoundingClientRect(),hit=n.getBoundingClientRect();
+      return !n.querySelector('svg')&&n.querySelector('.image-comparison-label')&&Math.abs(hit.left-first.left)<1&&
+        Math.abs(hit.top+hit.height/2-row.top-row.height/2)<1;
     });
-  }),'View and Compare icons should line up even beside short legacy IDs');
+  }),'Short legacy IDs line up with current IDs');
   await views.nth(1).click();
   await images.first().waitFor();
   assert.equal(await images.count(),1);
@@ -573,25 +568,58 @@ async function run(){
   });
   const toggle=page.locator('.image-history-toggle');
   const visibleIDs=()=>page.locator('.image-comparison-row:visible .image-comparison-label').allTextContents();
+  const columns=()=>page.locator('.forwarding-table thead th').evaluateAll(cells=>cells.map(c=>c.getBoundingClientRect().right));
+  const collapsedColumns=await columns();
   assert.deepEqual(await visibleIDs(),['#DDDDDD','#CCCCCC']);
   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
   assert.deepEqual(await page.locator('.forwarding-images tr:first-child .forwarding-value').allTextContents(),
     ['80.0 KB','6.0 KB']);
   await toggle.press('Enter');
   assert.deepEqual(await visibleIDs(),['#DDDDDD','#CCCCCC','#BBBBBB','#AAAAAA']);
-  for(const [width,lang] of [[325,'zh'],[390,'en'],[560,'zh']]) {
+  assert.deepEqual(await columns(),collapsedColumns);
+  for(const lang of ['zh','en'])for(const width of [258,290,325,365,390,425,436,475,560]) {
     await page.evaluate(([w,l])=>paintFamily(w,l),[width,lang]);
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
     assert(await pathRows.evaluateAll(rows=>{
-      const icons=rows.map(r=>r.querySelector('.image-view-button,.image-compare-button').getBoundingClientRect());
-      return rows.every((r,i)=>{
-        const label=r.querySelector('.image-comparison-label');
-        return !r.hidden&&label.scrollWidth<=label.clientWidth+1&&label.getBoundingClientRect().right<=icons[i].left+1&&
-          Math.abs(icons[i].left-icons[0].left)<1&&icons[i].right<=r.cells[0].getBoundingClientRect().right+1;
+      const summary=rows[0].parentElement.querySelector('.forwarding-aggregate th');
+      const start=summary.getBoundingClientRect().left,indent=parseFloat(getComputedStyle(summary).paddingLeft);
+      return rows.every(r=>{
+        const label=r.querySelector('.image-comparison-label'),toggle=r.querySelector('.image-history-toggle');
+        const hit=label.closest('button').getBoundingClientRect();
+        const offset=indent*2+(r.classList.contains('image-history-child')?10:0);
+        return !r.hidden&&r.offsetHeight===summary.offsetHeight&&
+          parseFloat(getComputedStyle(r.cells[0],'::before').left)>=indent&&
+          (!toggle||(toggle.getBoundingClientRect().left>=start+indent&&toggle.getBoundingClientRect().right<=hit.left))&&
+          Math.abs(label.getBoundingClientRect().left-start-offset)<1&&
+          label.scrollWidth<=label.clientWidth+1&&hit.right<=r.cells[0].getBoundingClientRect().right;
       });
-    }),'Family controls and IDs fit at '+width+'px');
+    }),'Family controls and IDs stay indented on one line: '+lang+' '+width+'px');
   }
+  const thumbnail=page.locator('img.image-thumbnail');
+  await page.evaluate(()=>paintFamily(325,'zh'));
+  const narrowColumns=await columns(),beforeHover=requests.length;
+  await buttons.last().hover();
+  await thumbnail.waitFor();
+  assert.equal(requests.length,beforeHover+1,'Hover loads one preview only');
+  assert.equal(requests.at(-1),'index=1&side=before');
+  assert(await thumbnail.evaluate(img=>{
+    const box=img.getBoundingClientRect(),label=document.querySelector('.image-history-parent th').getBoundingClientRect();
+    return box.width<=240&&box.height<=180&&box.left>=0&&box.right<=innerWidth&&box.top>=0&&box.bottom<=innerHeight&&
+      (box.left>=label.right||box.right<=label.left);
+  }));
+  assert.deepEqual(await columns(),narrowColumns);
+  await page.evaluate(()=>paintFamily(325,'zh'));
+  assert(await thumbnail.isVisible(),'An unchanged refresh keeps the preview');
+  await thumbnail.hover();
+  assert(await thumbnail.isVisible(),'The pointer can move to the thumbnail');
+  await page.keyboard.press('Escape');
+  await thumbnail.waitFor({state:'detached'});
+  await views.first().hover();
+  await thumbnail.waitFor();
+  assert.equal(new URLSearchParams(requests.at(-1)).get('path'),'/images/b.png');
   await views.first().click();await images.first().waitFor();
+  assert.equal(await thumbnail.count(),0);
+  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
   assert.equal(new URLSearchParams(requests.at(-1)).get('path'),'/images/b.png');
   await close();
   await buttons.last().click();await images.nth(1).waitFor();
@@ -599,7 +627,13 @@ async function run(){
   await close();
   await toggle.press('Space');
   assert.deepEqual(await visibleIDs(),['#DDDDDD','#CCCCCC']);
+  assert.deepEqual(await columns(),narrowColumns);
   await toggle.click();
+  await views.last().hover();await thumbnail.waitFor();
+  await page.evaluate(()=>paintFamily(380,'en',{id:'c'.repeat(32)}));
+  await thumbnail.waitFor({state:'detached'});
+  await page.evaluate(()=>paintFamily(325,'zh',{image_history_images:[],image_history_count:0,image_paths:[]}));
+  assert.deepEqual(await columns(),narrowColumns,'Single images use the same columns as expanded groups');
   await page.evaluate(()=>paintFamily(380,'en',{id:'c'.repeat(32)}));
   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
   assert.match(await toggle.getAttribute('aria-label'),/Image history/);
