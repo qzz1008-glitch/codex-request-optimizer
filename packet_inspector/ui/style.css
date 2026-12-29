@@ -1932,7 +1932,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #updates-notes-layout:has(.update-new-badge){--notes-nav-width:8.5rem}
 #updates-notes-navigation{
   display:flex;flex-direction:column;gap:3px;min-block-size:0;min-inline-size:0;
-  border-inline-end:1px solid var(--line);padding-inline-end:10px
+  border-inline-end:1px solid var(--line)
 }
 #updates-notes-versions{
   display:flex;flex-direction:inherit;gap:inherit;min-block-size:0;min-inline-size:0;
@@ -1959,7 +1959,7 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
   content:"";position:absolute;inset-inline-start:0;block-size:16px;border-inline-start:3px solid currentColor;border-radius:3px
 }
 #updates-notes-navigation a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-#updates-notes-content{min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:2px 6px 2px 2px;line-height:1.6;overflow-wrap:anywhere}
+#updates-notes-content{min-block-size:0;overflow:auto;scrollbar-gutter:stable;overscroll-behavior:contain;padding:2px 6px 2px 2px;line-height:1.6;overflow-wrap:anywhere}
 #updates-notes-content:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px}
 #updates-notes-content .update-release-notes{margin-block:0 16px;padding-block-start:14px}
 #updates-notes-content .update-release-notes:first-child{border:0;padding-block-start:0}
@@ -1974,12 +1974,16 @@ input[type=checkbox][switch]:focus-visible{outline:2px solid var(--accent);outli
 #updates-notes-content p{white-space:pre-line}
 #updates-notes-content ul{padding-inline-start:22px}
 #updates-notes-content li+li{margin-block-start:3px}
+@media(width>480px){
+  #updates-notes-versions{scrollbar-gutter:stable}
+  #updates-notes-archive{margin-inline-end:var(--app-scrollbar-size)}
+}
 @media(max-width:480px){
   #updates-notes-layout{
     grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:12px
   }
   #updates-notes-navigation{
-    flex-direction:row;padding-inline-end:0;padding-block-end:8px;
+    flex-direction:row;padding-block-end:8px;
     border-inline-end:0;border-block-end:1px solid var(--line)
   }
 }

@@ -1,24 +1,23 @@
-/* Common scrollbars for the main window and tray popup. */
+/* Shared by the main window, release notes and tray popup. */
+:root{--app-scrollbar-size:10px}
 :root:has(> head > meta[name="color-scheme"][content="dark"]),
 :root[data-system-dark]{
   --scroll-thumb:#65778d;
   --scroll-thumb-hover:#8296af;
 }
 :is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
-    .sharing-workspace,.sharing-config,.sharing-table-scroll,:where(#tray-session-list))::-webkit-scrollbar{width:10px;height:10px}
-:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
-    .sharing-workspace,.sharing-config,.sharing-table-scroll,:where(#tray-session-list))::-webkit-scrollbar-track{background:transparent}
-:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
-    .sharing-workspace,.sharing-config,.sharing-table-scroll,:where(#tray-session-list))::-webkit-scrollbar-thumb{background:var(--scroll-thumb,#bac4d2);border:3px solid transparent;border-radius:999px;background-clip:padding-box}
-:is(.packet-list,.detail-content,.json-content,.request-event-detail,
-    .sharing-workspace,.sharing-config,.sharing-table-scroll,:where(#tray-session-list))::-webkit-scrollbar-thumb:hover{background-color:var(--scroll-thumb-hover,#8d9db2)}
-:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
-    .sharing-workspace,.sharing-config,.sharing-table-scroll,:where(#tray-session-list))::-webkit-scrollbar-button{display:none;width:0;height:0}
-:is(.packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
-    .sharing-workspace,.sharing-config,.sharing-table-scroll,:where(#tray-session-list))::-webkit-scrollbar-corner{background:transparent}
-@supports not selector(::-webkit-scrollbar){
-  .packet-list,.session-list,.detail-content,.json-content,.request-event-detail,
-  .sharing-workspace,.sharing-config,.sharing-table-scroll,:where(#tray-session-list){scrollbar-width:thin;scrollbar-color:var(--scroll-thumb,#bac4d2) transparent}
+    .sharing-workspace,.sharing-config,.sharing-table-scroll,
+    :where(#tray-session-list,#updates-notes-versions,#updates-notes-content)){
+  &::-webkit-scrollbar{width:var(--app-scrollbar-size);height:var(--app-scrollbar-size)}
+  &::-webkit-scrollbar-track,&::-webkit-scrollbar-corner{background:transparent}
+  &::-webkit-scrollbar-thumb{
+    background:var(--scroll-thumb,#bac4d2);border:3px solid transparent;border-radius:999px;background-clip:padding-box
+  }
+  &:not(.session-list)::-webkit-scrollbar-thumb:hover{background-color:var(--scroll-thumb-hover,#8d9db2)}
+  &::-webkit-scrollbar-button{display:none;width:0;height:0}
+  @supports not selector(::-webkit-scrollbar){
+    scrollbar-width:thin;scrollbar-color:var(--scroll-thumb,#bac4d2) transparent
+  }
 }
 
 /* The fill and its clip change only with a reading. The ambient light is

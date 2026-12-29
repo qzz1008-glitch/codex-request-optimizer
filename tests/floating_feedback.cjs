@@ -15,7 +15,7 @@ let browser,cases=0;
 async function load(tray=false){
  const page=await browser.newPage({viewport:{width:1280,height:900}});
  await page.setContent(read(tray?'tray.html':'index.html').replace(/<script\b(?![^>]*type="application\/json")[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,''));
- for(const file of tray?['tray.css']:['style.css','sharing.css'])await page.addStyleTag({content:read(file)});
+ for(const file of tray?['tray.css','session_ui.css']:['style.css','session_ui.css','sharing.css'])await page.addStyleTag({content:read(file)});
  await page.addScriptTag({content:read('i18n.js')});
  await page.evaluate(()=>{
   window.t=value=>uiI18n.t(value);window.feedback=uiI18n.floatingFeedback();
@@ -132,7 +132,7 @@ async function checkDownloadPolling(page){
  }
 }
 async function run(){
- browser=await chromium.launch({executablePath,headless:true});
+ browser=await chromium.launch({executablePath,headless:true,ignoreDefaultArgs:['--hide-scrollbars']});
  const hints=await load();
  hints.setDefaultTimeout(3500);
  await hints.evaluate(()=>{
@@ -463,7 +463,7 @@ async function run(){
   }
   assert.equal(await archive.innerText(),language==='zh'?'更多':'More');
   assert.equal(await archive.getAttribute('aria-label'),language==='zh'?'更多版本（GitHub）':'More releases on GitHub');
-  assert.equal(await archive.getAttribute('data-hint'),language==='zh'?'在 GitHub 查看更早版本':'Older releases on GitHub');
+  assert(await archive.evaluate(link=>!link.matches('[data-hint],[data-hint-overflow],[title]')),'More has no hover hint');
   assert.equal(await archive.getAttribute('href'),'https://github.com/qzz1008-glitch/codex-request-optimizer/releases');
   assert.equal(await archive.getAttribute('target'),'_blank');
   assert.equal(await notesDialog.locator('.dialog-heading a').count(),0);
@@ -605,6 +605,23 @@ async function run(){
   });
   await installedLink.click();
   assert(await versions.evaluate(node=>node.scrollTop>0),'The selected release scrolls into view in a long list');
+  await page.mouse.move(0,0); // Compare the scrollbars with none of their thumbs hovered.
+  const [mainBar,versionsBar,contentBar]=await page.evaluate(()=>
+   ['packet-list','updates-notes-versions','updates-notes-content'].map(id=>{
+    const node=$(id),thumb=getComputedStyle(node,'::-webkit-scrollbar-thumb');
+    return [getComputedStyle(node,'::-webkit-scrollbar').width,thumb.borderLeftWidth,thumb.backgroundColor,
+     thumb.backgroundClip,thumb.borderRadius,getComputedStyle(node,'::-webkit-scrollbar-button').display,
+     getComputedStyle(node).scrollbarGutter];
+   }));
+  assert.equal(mainBar[0],'10px');
+  assert.deepEqual(versionsBar,mainBar);
+  assert.deepEqual(contentBar,mainBar);
+  assert(await versions.evaluate(node=>node.clientWidth===node.nextElementSibling.clientWidth &&
+   [...node.querySelectorAll('.update-version-label')].every(label=>{
+    const range=document.createRange();
+    range.selectNodeContents(label);
+    return range.getClientRects().length===1;
+   })),'The scrollbar leaves version numbers on one line and aligned with More');
   const pinned=await archive.boundingBox(),longNav=await navigation.boundingBox();
   assert(pinned.y+pinned.height<=longNav.y+longNav.height+1,'More fits inside the version column');
   await versions.evaluate(node=>{node.scrollTop=0;});
@@ -913,7 +930,7 @@ async function run(){
      return {
       fullWidth:sections.every(section=>{
        const rect=section.getBoundingClientRect(),style=getComputedStyle(section);
-       return rect.left===area.left&&rect.right===area.right&&style.borderLeftWidth==='0px'&&style.borderRadius==='0px';
+       return rect.left===area.left&&rect.width===view.clientWidth&&style.borderLeftWidth==='0px'&&style.borderRadius==='0px';
       }),
       divider:network.top-quota.bottom,
       formsFit:sections.every(section=>{

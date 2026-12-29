@@ -981,7 +981,6 @@ const uiI18n = (() => {
     "更新内容":"Release notes",
     "更多":"More",
     "更多版本（GitHub）":"More releases on GitHub",
-    "在 GitHub 查看更早版本":"Older releases on GitHub",
     "暂时无法加载更新内容，请前往 GitHub 查看":"Release notes are unavailable right now. View them on GitHub.",
     "版本导航":"Version navigation",
     "版本说明":"Version notes",
