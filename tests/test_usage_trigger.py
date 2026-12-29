@@ -395,17 +395,22 @@ class UsageRelayTests(unittest.TestCase):
 
     def test_small_budget_prediction_respects_selected_level(self):
         import zstandard
+        from packet_inspector import zstd_prefix
         self.server.settings["auto_detect_providers"] = True
         small = request_body(text_bytes=69_000).ljust(69_999)
         original_80k = request_body(text_bytes=79_000).ljust(80_000)
         # These compress to about 85 KB and 93 KB, on opposite sides of prediction.
         medium = request_body(text_bytes=168_000)
         large = request_body(text_bytes=182_000)
-        samples = ((16, small, False), (16, original_80k, False), (16, medium, False), (16, large, True),
-                   (1, large, True), (1, medium, False))
-        for level, raw, predicted in samples:
+        # Growing requests may reuse the same compressor. Check the level at
+        # the actual encoder for both paths, including across a level change.
+        samples = ((16, small, False, False), (16, original_80k, False, True),
+                   (16, medium, False, True), (16, large, True, True),
+                   (1, large, True, False), (1, medium, False, False))
+        for level, raw, predicted, reused in samples:
             with self.subTest(level=level, size=len(raw)), patch(
-                    "zstandard.ZstdCompressor", wraps=zstandard.ZstdCompressor) as compressor:
+                    "zstandard.ZstdCompressor", wraps=zstandard.ZstdCompressor) as compressor, patch.object(
+                    zstd_prefix, "_tail_block", wraps=zstd_prefix._tail_block) as tail:
                 status, settings = self.api({"budget_bytes": 100_000, "zstd_level": level})
                 self.assertEqual(status, 200)
                 self.assertEqual(settings["native_compact_trigger_bytes"], 90_000)
@@ -415,7 +420,12 @@ class UsageRelayTests(unittest.TestCase):
                     result = json.loads(response.read()[len(DELTA):].split(b"data: ", 1)[1].strip())
                 finally:
                     client.close()
-                compressor.assert_called_once_with(level=level)
+                if reused:
+                    tail.assert_called_once_with(raw, level)
+                    self.assertFalse(any("level" in call.kwargs for call in compressor.call_args_list))
+                else:
+                    tail.assert_not_called()
+                    compressor.assert_called_once_with(level=level)
                 self.assertEqual(self.up.requests[-1][0], raw)
                 meta = self.server.store.list(limit=1)[0]
                 self.assertEqual(meta["transport_zstd_level"], level)

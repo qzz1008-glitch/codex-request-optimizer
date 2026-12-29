@@ -332,6 +332,34 @@ class RouterTests(unittest.TestCase):
         self.assertTrue(second.maintenance_enabled)
         self.assertEqual(second.store.get(packet["id"])[0]["state"], "complete")
 
+    def test_worker_switch_preserves_compression_settings_but_not_live_streams(self):
+        import zstandard as zstd
+        self.first.save_settings({**self.first.settings, "auto_detect_providers": True,
+                                  "zstd_enabled": True, "zstd_level": 9, "budget_bytes": 300000})
+        path = "/relay/" + self.first.settings["relay_token"] + "/responses"
+
+        def send(n, incremental):
+            body = json.dumps({"input": "fixture " * 3000 + "!" * n}).encode()
+            client = http.client.HTTPConnection("127.0.0.1", self.router.port, timeout=HTTP_TIMEOUT)
+            try:
+                client.request("POST", path, body, {"session_id": "continuing"})
+                self.assertEqual(client.getresponse().read(), b"ok")
+            finally:
+                client.close()
+            frame = self.seen[-1][1]
+            self.assertEqual(zstd.ZstdDecompressor().decompress(frame, allow_extra_data=False), body)
+            self.assertEqual(frame != zstd.ZstdCompressor(level=9).compress(body), incremental)
+
+        send(1, False)
+        send(2, True)
+        second = self.worker("2" * 32)
+        self.assertEqual(self.switch(second.worker_id)[0], 200)
+        self.assertFalse(self.first.zstd_prefixes._idle)
+        self.assertEqual((second.settings["zstd_level"], second.settings["budget_bytes"]), (9, 300000))
+        send(3, False)
+        send(4, True)
+        self.assertEqual(len(self.seen), 4)
+
     def test_cutover_does_not_rewrite_unchanged_settings(self):
         second = self.worker("2" * 32)
         with patch.object(second, "save_settings", wraps=second.save_settings) as save:

@@ -1,4 +1,4 @@
-zstandard>=0.23,<1
+zstandard==0.25.0
 Pillow>=11,<13
 imagequant==1.1.6
 tomlkit>=0.13,<1

@@ -14,7 +14,7 @@ import time
 
 from .analyzer import MAX_BODY, RequestJson, classify_request, encode, thread_identity
 from .compression_policy import is_main_request
-from .transport import DEFAULT_ZSTD_LEVEL, PreparedRequest, prepare_request_info
+from .transport import DEFAULT_ZSTD_LEVEL, PreparedRequest, compress_zstd, prepare_request_info
 from .maintenance import SQLiteReclaimer
 from .size_thresholds import thresholds_for
 from .locking import file_lock
@@ -110,6 +110,12 @@ def remaining_compaction_time(deadline):
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
                                      separators=(",", ":")).encode("utf8")).hexdigest()
+
+
+def session_key(upstream, path, thread, lower_headers):
+    """Keep the persisted checkpoint key stable and share its account isolation."""
+    names = ("authorization", "chatgpt-account-id", "openai-organization", "openai-project", "x-api-key", "api-key")
+    return digest([upstream, path, thread, {k: lower_headers[k] for k in names if k in lower_headers}])
 
 
 def user_text_parts(item):
@@ -364,18 +370,18 @@ def _plan_prefix(items, reused, budget, tail_budget, checkpoint, wire, attempt):
 
 
 def encode_changed_info(decoded, headers, path, compression, zstd_level=DEFAULT_ZSTD_LEVEL, *,
-                        on_compress=None):
+                        on_compress=None, incremental=None):
     original_encoding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity").strip().lower()
     if original_encoding == "gzip":
         if on_compress:
             on_compress()
         return PreparedRequest(gzip.compress(decoded, mtime=0), "gzip")
     if original_encoding == "zstd" and compression == "zstd":
-        import zstandard
         if on_compress:
             on_compress()
-        return PreparedRequest(zstandard.ZstdCompressor(level=zstd_level).compress(decoded), "zstd", zstd_level)
-    return prepare_request_info(decoded, {}, "POST", path, compression, zstd_level, on_compress=on_compress)
+        return PreparedRequest(compress_zstd(decoded, zstd_level, incremental=incremental), "zstd", zstd_level)
+    return prepare_request_info(decoded, {}, "POST", path, compression, zstd_level,
+                                on_compress=on_compress, incremental=incremental)
 
 
 def encode_changed(decoded, headers, path, compression, zstd_level=DEFAULT_ZSTD_LEVEL):
@@ -707,8 +713,7 @@ class OverflowCompactor:
             progress.session_id = thread
             progress.fields["stage"] = "session_lock"
         lower = {k.lower(): v for k, v in headers.items()}
-        auth_scope = {k: lower[k] for k in ("authorization", "chatgpt-account-id", "openai-organization", "openai-project", "x-api-key", "api-key") if k in lower}
-        key = digest([upstream, path, thread, auth_scope])
+        key = session_key(upstream, path, thread, lower)
         self._protect(key, scope)
         lock = self.locks[int(key[:8], 16) % len(self.locks)]
         with lock, file_lock(self.path.parent / "overflow-locks" / (str(int(key[:8], 16) % len(self.locks)) + ".lock")):
