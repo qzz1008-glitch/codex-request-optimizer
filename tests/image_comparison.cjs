@@ -719,6 +719,10 @@ async function run(){
   assert.equal(await buttons.last().evaluate(node=>getComputedStyle(node).cursor),'default');
   assert.equal(requests.length,beforeHover+1,'Hover loads one preview only');
   assert.equal(requests.at(-1),'index=1&side=before&thumbnail=1');
+  assert(await thumbnail.evaluate(img=>{
+    const style=getComputedStyle(img);
+    return style.borderWidth==='0px'&&style.padding==='0px'&&style.borderRadius==='0px'&&style.boxShadow==='none';
+  }),'The hover preview shows the entire image without a frame');
   assert(await previewInDetail(),'The preview begins 4px before the blue column and clears the image IDs');
   const initialWidth=(await thumbnail.boundingBox()).width;
   assert(await wheelOver(buttons.last(),100),'The visible preview consumes wheel events over its ID');

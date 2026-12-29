@@ -5598,13 +5598,14 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
       if(right-left<=gap||bottom-top<=gap)return hide();
       preview.style.maxWidth=Math.min(240,right-left)+"px";
       preview.style.maxHeight=Math.min(180,bottom-top)+"px";
-      const w=preview.offsetWidth,h=preview.offsetHeight;
+      // Integer offset sizes let the pointer drift off fractional edges on repeated zoom.
+      const box=preview.getBoundingClientRect(),appliedScale=Number(preview.style.scale)||1;
+      const w=box.width/appliedScale,h=box.height/appliedScale;
       scale=Math.min(scale,1.5,(right-left)/w,(bottom-top)/h);
       const width=w*scale,height=h*scale;
       let x=left,y=anchor.top+(anchor.height-height)/2;
       // Keep the hovered point under the pointer when shrinking near an edge.
       if(pointer) {
-        const box=preview.getBoundingClientRect();
         x=pointer.clientX-(pointer.clientX-box.left)*width/box.width;
         y=pointer.clientY-(pointer.clientY-box.top)*height/box.height;
       }
