@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import zlib
 
-from . import packet_chunks
+from . import packet_chunks, packet_rollups
 from .analyzer import compressed_packet_size
 from .request_context import (AUTOMATED_REQUEST_KINDS, INDEX_TASK_PREFIX, input_title_from_labels,
                               is_conversation_generation, last_user_text, request_session_context,
@@ -493,10 +493,14 @@ class SessionSummaries:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
             # A later short request can finish while an earlier stream is still open.
-            groups = db.execute("SELECT coalesce(thread,''),count(*),max(created),"
-                                "max(state IN ('captured','streaming')) FROM packet_summaries "
-                                "WHERE method!='GET' GROUP BY coalesce(thread,'') "
-                                "ORDER BY max(created) DESC,coalesce(thread,'')").fetchall()
+            if packet_rollups.installed(db):
+                groups = packet_rollups.visible_sessions(db, sidebar=True)
+            else:
+                # Read-only desktop can briefly be ahead of the relay during an upgrade.
+                groups = db.execute("SELECT coalesce(thread,''),count(*),max(created),"
+                                    "max(state IN ('captured','streaming')) FROM packet_summaries "
+                                    "WHERE method!='GET' GROUP BY coalesce(thread,'') "
+                                    "ORDER BY max(created) DESC,coalesce(thread,'')").fetchall()
             for thread, count, created, in_flight in groups[:MAX_SESSIONS]:
                 meta = _latest_session_packet(db, thread)
                 if meta is None:

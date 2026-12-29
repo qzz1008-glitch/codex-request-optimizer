@@ -1,6 +1,48 @@
 // Executed only by the development desktop. Never read page text or request bodies.
 (() => {
+  // Capture short-lived work between desktop samples. Keep only numbers and
+  // fixed bucket names. No per-request entries, identifiers or event history.
+  function observeWork() {
+    const routes = new Map([
+      ["/api/status", "status"], ["/api/session-summaries", "sessions"],
+      ["/api/packets", "packets"], ["/api/tray-status", "tray"], ["/api/packet-filters", "filters"]
+    ]);
+    const counts = {ring_transitions: 0, bar_transitions: 0};
+    for (const name of [...routes.values(), "long_tasks"]) {
+      counts[name + "_count"] = counts[name + "_ms"] = counts[name + "_max_ms"] = 0;
+    }
+    if (typeof PerformanceObserver !== "undefined") {
+      const observer = new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) {
+          let name;
+          if (entry.entryType === "longtask") name = "long_tasks";
+          else if (entry.initiatorType === "fetch") name = routes.get(new URL(entry.name).pathname);
+          if (!name) continue;
+          counts[name + "_count"]++;
+          counts[name + "_ms"] += entry.duration;
+          counts[name + "_max_ms"] = Math.max(counts[name + "_max_ms"], entry.duration);
+        }
+      });
+      observer.observe({entryTypes: ["resource", "longtask"].filter(type => PerformanceObserver.supportedEntryTypes.includes(type))});
+    }
+    document.addEventListener("transitionrun", event => {
+      if (event.propertyName === "stroke-dasharray" && event.target.matches(".session-token circle+circle")) counts.ring_transitions++;
+      if (event.propertyName === "transform" && event.target.matches(".session-size-fill")) counts.bar_transitions++;
+    }, true);
+    let start = performance.now();
+    return () => {
+      const now = performance.now(), result = {interval_ms: Math.round(now - start)};
+      start = now;
+      for (const key in counts) {
+        result[key] = Math.round(counts[key]);
+        counts[key] = 0;
+      }
+      return result;
+    };
+  }
+  globalThis.inspectorMemoryMetrics ??= observeWork();
   const page = {
+    ...globalThis.inspectorMemoryMetrics(),
     hidden: document.hidden,
     elements: document.getElementsByTagName("*").length,
     images: document.images.length,
@@ -11,10 +53,10 @@
   return {
     ...page, view: workspaceView, tab: workspaceView === "records" ? state.tab : null,
     packet_rows: document.getElementById("packet-rows")?.childElementCount,
-    session_rows: document.getElementById("session-list")?.childElementCount,
+    session_rows: document.querySelectorAll("#session-list .session-items > .session-row").length,
     list_reads: state.listRequest, detail_reads: state.detailRequest, token_cache: listTokenCache.size,
     body_nodes: requestBodyView?.nodes?.size || 0, input_labels: state.detail?.input_items?.length || 0,
     active_requests: state.status?.relay_active_requests ?? state.status?.active_requests,
-    timers: document.querySelectorAll("[data-running-request]").length
+    timers: document.querySelectorAll("#request-duration-value[data-pending-request], #overflow-round-clock").length
   };
 })()

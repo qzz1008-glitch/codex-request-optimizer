@@ -444,14 +444,26 @@ async function checkPacketMotion(page) {
   await page.waitForFunction(()=>!state.listController&&!state.polling&&data.wake);
   await page.emulateMedia({reducedMotion:'no-preference'});
   assert.equal(await page.evaluate(()=>typeof globalThis.inspectorMemoryMetrics),'undefined');
-  const metrics=await page.evaluate(fs.readFileSync(path.join(__dirname,'../packet_inspector/memory_probe.js'),'utf8'));
+  const probe=fs.readFileSync(path.join(__dirname,'../packet_inspector/memory_probe.js'),'utf8');
+  const metrics=await page.evaluate(probe);
   assert.equal(metrics.view,'records');
   assert.equal(metrics.tab,await page.evaluate(()=>state.tab));
   assert.equal(metrics.packet_rows,await page.locator('#packet-rows > *').count());
   assert.equal(metrics.detail_reads,await page.evaluate(()=>state.detailRequest));
-  assert.ok(metrics.session_rows>0);
+  assert.ok(metrics.session_rows>1);
+  assert.equal(metrics.session_rows,await page.locator('#session-list .session-item').count());
   assert.ok(Object.entries(metrics).every(([key,v])=>['view','tab','hidden'].includes(key)||v===undefined||Number.isInteger(v)),
     'Memory counters must exclude request and session content');
+  await page.route('**/api/status?*',route=>route.fulfill({json:{}}));
+  await page.evaluate(async()=>{
+    await fetch('/api/status?ignore=private-example').then(r=>r.json());
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  const interval=await page.evaluate(probe);
+  assert.equal(interval.status_count,1);
+  assert.equal(interval.status_ms,interval.status_max_ms);
+  assert.ok(!JSON.stringify(interval).includes('private-example'));
+  assert.equal((await page.evaluate(probe)).status_count,0);
   await page.evaluate(async()=>{
     stopPacketWatch();
     const list=$('packet-list'),body=$('packet-rows'),header=list.querySelector('th');
@@ -1334,6 +1346,12 @@ async function checkSessionMeterMotion(page){
     const falling=[midTransition(ring,8,65),midTransition(bar,5,74)];
     falling.forEach(a=>a.finish());
     check(fill(ring)===8&&fill(bar)===5,'Both fills shrink after compaction');
+    row.meter_wire_bytes=50400;
+    update(80400,50400);
+    check(fill(ring)===8.04&&fill(bar)===5.04&&!transition(ring)&&!transition(bar),
+      'Subpixel changes show exact readings without starting a fill animation');
+    check(sweep(ring)===ringSweep&&sweep(bar)===barSweep&&meters.dataset.hint.includes('50.4 kB'),
+      'Small changes retain both sweeps and update the displayed size');
     row.latest_packet={id:'failed',created:Date.now()/1000,wire_bytes:null,in_flight:false};
     row.meter_wire_bytes=null;
     renderSessions();
@@ -1557,6 +1575,8 @@ async function run(browser){
   await checkSessionMotion(page);
   await checkSessionMeters(page);
   await checkSessionMeterMotion(page);
+  const work=await page.evaluate(()=>globalThis.inspectorMemoryMetrics());
+  assert.ok(work.ring_transitions>0&&work.bar_transitions>0,'Count short meter transitions between desktop snapshots');
   assert.deepEqual(await page.evaluate(()=>data.errors),[]);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({livePackets:'passed'}));

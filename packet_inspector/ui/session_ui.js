@@ -236,11 +236,22 @@ function animateSessionMeter(event) {
 function sessionMeterSuffix(value,unit) {
   return unit&&value!=="—"?" "+unit:"";
 }
-function sessionMeters(group,limits,size,budget) {
+function sessionMeters(group,limits,size,budget,previousRow) {
   const tokens=group.token_window,meters=document.createElement("span");
   meters.className="session-meters";
   meters.append(sessionUsageBar("token",sortInputTokens(tokens),sessionTokenLimit(limits,tokens?.model)));
   if(budget!=null)meters.append(sessionUsageBar("size",size,budget));
+  // Interpolating an SVG stroke repaints the ring for the whole transition,
+  // even when the tip moves less than half a pixel. Always use the exact
+  // new reading, but skip that transition and leave the ambient sweep alone.
+  for(const meter of meters.children) {
+    const ring=meter.classList.contains("session-token");
+    const previous=previousRow?.querySelector(ring?".session-token":".session-size");
+    if(!previous)continue;
+    const from=previous.style.getPropertyValue("--session-fill"),to=meter.style.getPropertyValue("--session-fill");
+    const distance=Math.abs(to-from)/100*(ring?Math.PI*10*10/12:42);
+    if(from&&to&&distance>0&&distance<.5)meter.dataset.instant="";
+  }
   meters.dataset.hint=Array.from(meters.children,({dataset:{label,current,maximum,unit}})=>
     label+" "+[current,maximum].map(value=>value+sessionMeterSuffix(value,unit)).join(" / ")).join("\n");
   return meters;

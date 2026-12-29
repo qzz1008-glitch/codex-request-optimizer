@@ -63,6 +63,19 @@ async function run(){
  const footer=page.locator('.record-summary:not([inert]):visible > span');
  const recordsFooter=await footer.allTextContents();
  assert.equal(recordsFooter[1],'2 个会话');
+ const integrated=await page.evaluate(async()=>{
+   const storage=state.status.storage;
+   storage.record_scope={...recordScope,recorded_sessions:5};
+   storage.filter_options={kinds:['generation'],statuses:['http:200'],threads:[...state.sessions]};
+   await refreshFilters();
+   await refreshRecordScope(storage);
+   renderStorageInfo();
+   const result=[$('recorded-session-count').textContent,fixture.summaryCalls,state.filterOptions.statuses[0]];
+   delete storage.filter_options;delete storage.record_scope;
+   renderStorageInfo();
+   return result;
+ });
+ assert.deepEqual(integrated,['5 个会话',1,'http:200'],'Inline statistics and filters do not need another request');
  const sidebarSettled=()=>page.waitForFunction(()=>!$('session-list').getAnimations({subtree:true}).some(a=>a instanceof CSSTransition));
  async function checkTrendLayout(){
    await page.waitForFunction(()=>workspaceView==='trends'&&$('token-trend-view').getBoundingClientRect().right<=innerWidth+1);

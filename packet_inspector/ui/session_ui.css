@@ -76,6 +76,7 @@
     transition:stroke-dasharray var(--fill-time),stroke-dashoffset var(--fill-time),opacity var(--fill-time)
   }
   .session-size-fill{transition:transform var(--fill-time)}
+  .session-meter[data-instant] :is(circle+circle,.session-size-fill){transition:none}
   :is(.workspace[data-view="records"],.tray-sessions) .session-row[data-active] .session-meter{
     --fill-time:.42s cubic-bezier(.36,0,.24,1) 90ms;
     & .session-ring-light{display:block}

@@ -15,6 +15,9 @@ def sample(now, mib, pid=12):
 
 class MemoryDiagnosticsTests(unittest.TestCase):
     def setUp(self):
+        logical_cpus = patch.object(memory.os, "cpu_count", return_value=20)
+        logical_cpus.start()
+        self.addCleanup(logical_cpus.stop)
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -29,6 +32,26 @@ class MemoryDiagnosticsTests(unittest.TestCase):
         self.assertEqual(latest["delta_seconds"], 300)
         self.assertEqual(latest["processes"][0]["delta_mib"], 10)
         self.assertEqual(len(self.journal.recent), 11)
+
+    def test_cpu_events_use_last_interval_and_only_continuing_processes(self):
+        self.journal.record(sample(0, 210), 0)
+        self.journal.record(sample(30, 210), 30)
+        current = sample(60, 210)
+        current["processes"][0]["cpu_seconds"] = 60
+        current["processes"].append({"pid": 13, "role": "gpu", "private_mib": 5, "cpu_seconds": 100})
+        self.journal.record(current, 60)
+        self.assertEqual(current["cpu_percent"], 7.5)
+        self.assertEqual(current["cpu_interval_seconds"], 30)
+        self.assertEqual(current["processes"][0]["cpu_percent"], 7.5)
+        self.assertNotIn("cpu_percent", current["processes"][1])
+        event = json.loads(next(self.path.glob("event-*.json")).read_text())
+        self.assertTrue(event["high_cpu"])
+        self.assertFalse(event["high_total"])
+        self.assertEqual(event["triggered_at"], "60")
+        self.assertEqual(event["growing_pids"], [])
+        restarted = sample(90, 210)
+        self.journal.record(restarted, 90)
+        self.assertNotIn("cpu_percent", restarted)
 
     def test_cpu_conversion_failure_preserves_memory_and_growth_events(self):
         api, process = Mock(), Mock()
@@ -89,10 +112,14 @@ class MemoryDiagnosticsTests(unittest.TestCase):
 
     def test_untrusted_fields_never_enter_logs(self):
         result = memory._metrics({"view": "records", "tab": "sensitive", "title": "sensitive",
-                                  "list_reads": "sensitive", "dialogs": {}, "hidden": False, "timers": 2},
+                                  "list_reads": "sensitive", "dialogs": {}, "hidden": False, "timers": 2,
+                                  "sessions_count": 12, "status_ms": 234, "status_max_ms": 42, "packets_ms": -1,
+                                  "ring_transitions": 13, "bar_transitions": 0, "long_tasks_ms": 88, "url": "sensitive"},
                                  {"usedSize": memory.MIB, "other": "sensitive", "totalSize": float("inf")},
                                  {"jsEventListeners": 42, "source": "sensitive", "nodes": False})
         self.assertEqual(result, {"view": "records", "hidden": False, "timers": 2,
+                                  "sessions_count": 12, "status_ms": 234, "status_max_ms": 42,
+                                  "ring_transitions": 13, "bar_transitions": 0, "long_tasks_ms": 88,
                                   "js_used_mib": 1.0, "jsEventListeners": 42})
 
     def test_only_current_runtime_and_valid_worker_paths_are_used(self):

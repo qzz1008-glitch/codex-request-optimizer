@@ -12,7 +12,7 @@ import time
 import uuid
 import zlib
 
-from . import packet_chunks
+from . import packet_chunks, packet_rollups
 from .analyzer import CLASSIFICATION_VERSION, classify_request, compare_packets, reasoning_ciphertext_bytes
 from .maintenance import SQLiteReclaimer
 from .request_context import (AUTOMATED_REQUEST_KINDS, comparison_group, input_title_from_labels,
@@ -111,10 +111,12 @@ class Store:
         c.execute("CREATE TABLE IF NOT EXISTS packet_index_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL)")
         c.execute("INSERT OR IGNORE INTO packet_index_state VALUES(1,0)")
         for event in ("INSERT", "UPDATE"):
-            remove_old = "DELETE FROM packet_summaries WHERE id=OLD.id;" if event == "UPDATE" else ""
+            # External INSERT OR REPLACE writers need an explicit delete too.
+            # SQLite normally skips delete triggers on implicit replacements.
+            old_id = "OLD.id" if event == "UPDATE" else "NEW.id"
             c.execute(f"DROP TRIGGER IF EXISTS packet_summary_{event.lower()}")
             c.execute(f"""CREATE TRIGGER packet_summary_{event.lower()} AFTER {event} ON packets BEGIN
-                {remove_old}
+                DELETE FROM packet_summaries WHERE id={old_id};
                 INSERT OR REPLACE INTO packet_summaries ({SUMMARY_COLUMNS}) VALUES({summary_values('NEW')});
                 UPDATE packet_index_state SET revision=revision+1 WHERE singleton=1;
                 END""")
@@ -139,6 +141,7 @@ class Store:
             WHERE NOT EXISTS (SELECT 1 FROM packet_summaries s WHERE s.id=p.id)""").rowcount
         if added:
             c.execute("UPDATE packet_index_state SET revision=revision+1 WHERE singleton=1")
+        packet_rollups.initialize(c)
         # The summary already retains usage metadata. Index only rows that
         # actually need cleanup, without loading the retained request details.
         c.execute(f"CREATE INDEX IF NOT EXISTS packet_summary_legacy_usage "
@@ -444,22 +447,22 @@ class Store:
         return [project(json.loads(r["meta"])) for r in rows]
 
     def filter_options(self):
-        kinds, statuses, threads = set(), set(), {}
         with self.connect() as c:
-            rows = c.execute("SELECT thread,kind,status_key FROM packet_summaries WHERE method!='GET' ORDER BY created DESC,id DESC")
-            for row in rows:
-                kinds.add(row["kind"])
-                statuses.add(row["status_key"])
-                threads.setdefault(row["thread"] or "", None)
-        return {"kinds": sorted(kinds), "statuses": sorted(statuses), "threads": list(threads)}
+            c.execute("BEGIN")
+            return packet_rollups.filter_options(c)
 
     def stats(self):
         with self.connect() as c:
             c.execute("BEGIN")
-            row = c.execute("SELECT count(*) AS count,coalesce(sum(CASE WHEN capture_owner='existing_exit' AND state IN ('captured','streaming') THEN 1 ELSE 0 END),0) AS observed_active,(SELECT revision FROM packet_index_state WHERE singleton=1) AS revision FROM packet_summaries").fetchone()
+            revision = c.execute("SELECT revision FROM packet_index_state WHERE singleton=1").fetchone()[0]
+            scope = packet_rollups.statistics(c)
+            filters = packet_rollups.filter_options(c)
+            observed = c.execute("SELECT coalesce(sum(observed),0) FROM packet_rollups").fetchone()[0]
             oldest_created = c.execute("SELECT min(created) FROM packet_summaries WHERE method!='GET'").fetchone()[0]
             stored = packet_chunks.stored_bytes(c)
-            threads = c.execute("SELECT thread,count(*) AS count FROM packet_summaries GROUP BY thread ORDER BY max(created) DESC LIMIT 120").fetchall()
+            threads = c.execute("""SELECT thread, sum(requests) AS count FROM packet_rollups r
+                GROUP BY thread ORDER BY (SELECT max(created) FROM packet_summaries WHERE thread=r.thread) DESC
+                LIMIT 120""").fetchall()
         disk_bytes = 0
         for path in self.directory.glob("packets.sqlite*"):
             try:
@@ -467,7 +470,9 @@ class Store:
                     disk_bytes += path.stat().st_size
             except FileNotFoundError:
                 pass  # A concurrent SQLite close can checkpoint and unlink WAL files.
-        return {**dict(row), "oldest_created": oldest_created, "disk_bytes": disk_bytes,
+        return {"count": scope["recorded_requests"], "observed_active": observed, "revision": revision,
+                "record_scope": scope, "filter_options": filters,
+                "oldest_created": oldest_created, "disk_bytes": disk_bytes,
                 "max_bytes": self.max_bytes, "stored": stored,
                 "threads": [dict(r) for r in threads]}
 
@@ -478,33 +483,7 @@ class Store:
             revision = c.execute("SELECT revision FROM packet_index_state WHERE singleton=1").fetchone()[0]
             if self._tray_cache is not None and self._tray_cache[0] == revision:
                 return dict(self._tray_cache[1])
-            usage_valid = " AND ".join(
-                f"json_type(meta,'$.upstream_usage.{key}')='integer' AND json_extract(meta,'$.upstream_usage.{key}')>=0"
-                for key in ("input_tokens", "output_tokens", "total_tokens"))
-            row = c.execute(f"""WITH counters AS (
-                SELECT thread,created,CASE WHEN json_type(meta,'$.usage_override_applied')='true'
-                    OR (json_type(meta,'$.overflow_compaction_calls')='integer' AND json_extract(meta,'$.overflow_compaction_calls')>0)
-                    OR json_type(meta,'$.overflow_cache_hit')='true'
-                    OR substr(json_extract(meta,'$.relay_error'),1,9)='overflow_'
-                    OR json_type(meta,'$.native_retry_advised')='true'
-                    OR (json_type(meta,'$.capacity_retry_count')='integer' AND json_extract(meta,'$.capacity_retry_count')>0)
-                    THEN 1 ELSE 0 END AS protected,
-                CASE WHEN kind='compaction' AND method='POST' AND status=200
-                    AND state IN ('streaming','complete') AND {usage_valid}
-                    THEN json_extract(meta,'$.upstream_usage.input_tokens')
-                END AS compact_tokens
-                FROM packet_summaries),
-                session_compactions AS (
-                    SELECT avg(compact_tokens) AS average_tokens FROM counters
-                    WHERE compact_tokens IS NOT NULL AND nullif(trim(thread),'') IS NOT NULL
-                    GROUP BY trim(thread))
-                SELECT count(*) AS recorded_requests,coalesce(sum(protected),0) AS protected_requests,
-                    count(DISTINCT nullif(trim(thread),'')) AS recorded_sessions,
-                    min(created) AS first_recorded_at,max(created) AS last_recorded_at,
-                    count(compact_tokens) AS compaction_samples,
-                    (SELECT avg(average_tokens) FROM session_compactions) AS average_compact_input_tokens
-                FROM counters""").fetchone()
-            result = dict(row)
+            result = packet_rollups.statistics(c)
             self._tray_cache = revision, result
             return dict(result)
 

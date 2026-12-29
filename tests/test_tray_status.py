@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+from packet_inspector import packet_rollups
 from packet_inspector.storage import Store
 from tests.storage_fixtures import evict_oldest
 from packet_inspector.tray import NativeTray, tray_status_lines
@@ -125,6 +126,70 @@ class TrayStatisticsTests(unittest.TestCase):
         self.assertEqual(self.store.tray_statistics(), {"recorded_requests": 0, "protected_requests": 0,
                                                        "recorded_sessions": 0, "first_recorded_at": None, "last_recorded_at": None,
                                                        "compaction_samples": 0, "average_compact_input_tokens": None})
+
+    def test_upgrading_backfills_once_and_rolls_back_group_changes_with_the_packet(self):
+        first = self.record(compact=True, upstream_usage=usage(80000), overflow_cache_hit=True)
+        self.record(compact=True, upstream_usage=usage(0), thread_id=" fixture ")
+        self.record(thread_id="other", state="complete", status=503)
+        self.record(method="GET", thread_id="models", status=404)
+        expected = self.store.tray_statistics()
+        self.assertEqual(expected["average_compact_input_tokens"], 40000)
+        revision = self.store.packet_revision()
+        with self.store.connect() as db:
+            db.execute("DROP TRIGGER packet_rollup_insert")
+            db.execute("DROP TRIGGER packet_rollup_delete")
+            db.execute("DROP TABLE packet_rollups")
+        store = Store(self.root)
+        self.assertEqual(store.packet_revision(), revision)
+        self.assertEqual(store.stats()["record_scope"], expected)
+        self.assertEqual(Store(self.root).tray_statistics(), expected)
+        with store.connect() as db:
+            db.execute("DELETE FROM packets WHERE id=?", (first,))
+            self.assertEqual(packet_rollups.statistics(db)["protected_requests"], 0)
+            db.rollback()
+        self.assertEqual(store.stats()["record_scope"], expected)
+        self.store.update(first, upstream_usage=usage(90000), overflow_cache_hit=False)
+        stats = store.stats()
+        self.assertEqual(stats["record_scope"]["average_compact_input_tokens"], 45000)
+        self.assertEqual(stats["record_scope"]["protected_requests"], 0)
+        self.assertEqual(stats["filter_options"], store.filter_options())
+        self.assertNotIn("http:404", stats["filter_options"]["statuses"])
+        self.assertEqual(stats["count"], 4)
+        store.configure_limits(1)
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM packet_rollups").fetchone()[0], 0)
+
+    def test_sidebar_retains_active_stream_and_uses_latest_non_get_after_out_of_order_changes(self):
+        def add(thread, key, created, method="POST"):
+            return self.store.add({"method": method, "thread_id": thread}, packet_id=key, created=created)
+        add("b", "first", 1)
+        add("b", "z", 3)
+        add("a", "x", 3)
+        add("a", "newest", 5, "GET")
+        self.store.update("z", state="complete", status=200)
+        self.store.update("x", state="complete", status=404)
+        self.assertEqual(self.store.stats()["filter_options"]["threads"], ["b", "a"])
+        with self.store.connect() as db:
+            rows = packet_rollups.visible_sessions(db, sidebar=True)
+            self.assertEqual(list(map(tuple, rows)), [("a", 1, 3, 0), ("b", 2, 3, 1)])
+            db.execute("DELETE FROM packets WHERE id='z'")
+        self.assertEqual(self.store.filter_options()["threads"], ["a", "b"])
+        self.assertNotIn("http:200", self.store.filter_options()["statuses"])
+        self.store.update("first", state="complete", status=201)
+        with self.store.connect() as db:
+            self.assertEqual(tuple(packet_rollups.visible_sessions(db)[1]), ("b", 1, 1, 0))
+
+    def test_replacing_an_existing_id_does_not_leave_old_counters(self):
+        key = self.record(compact=True, upstream_usage=usage(80000), usage_override_applied=True)
+        with self.store.connect() as db:
+            db.execute("""INSERT OR REPLACE INTO packets VALUES (?,2,'new',200,NULL,
+                '{"method":"POST","state":"complete"}',NULL)""", (key,))
+        stats = self.store.stats()
+        self.assertEqual(stats["threads"], [{"thread": "new", "count": 1}])
+        self.assertEqual(stats["count"], 1)
+        self.assertEqual(stats["record_scope"]["protected_requests"], 0)
+        self.assertEqual(stats["record_scope"]["compaction_samples"], 0)
+        self.assertEqual(stats["filter_options"]["kinds"], ["generation"])
 
     def test_record_scope_uses_retained_times_and_distinct_nonempty_session_ids(self):
         for timestamp, thread in ((1000, "one"), (2000, "two"), (3000, "one"), (4000, ""), (5000, " ")):

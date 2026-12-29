@@ -18,12 +18,16 @@ FOLLOW_UP = 120
 GROWTH_MIB = 48
 HIGH_MIB = 640
 HIGH_STEP_MIB = 64
+HIGH_CPU_PERCENT = 5
 EVENT_FILES = 8
 MIB = 1024 * 1024
 # Collect page counts without reading text, taking heap snapshots or forcing GC.
 PAGE = Path(__file__).with_name("memory_probe.js").read_text(encoding="utf8")
 COUNTERS = ("animations", "dialogs", "elements", "images", "packet_rows", "session_rows", "list_reads", "detail_reads",
-            "token_cache", "body_nodes", "active_requests", "timers", "input_labels")
+            "token_cache", "body_nodes", "active_requests", "timers", "input_labels",
+            "interval_ms", "ring_transitions", "bar_transitions")
+COUNTERS += tuple(f"{name}_{field}" for name in ("status", "sessions", "packets", "tray", "filters", "long_tasks")
+                  for field in ("count", "ms", "max_ms"))
 HEAP = {"usedSize": "js_used_mib", "totalSize": "js_capacity_mib",
         "embedderHeapUsedSize": "blink_mib", "backingStorageSize": "backing_mib"}
 
@@ -202,7 +206,7 @@ def snapshot(root, windows):
 
 
 class MemoryJournal:
-    """Replace one live snapshot. Only retain timelines for growth or high usage."""
+    """Replace one live snapshot. Retain bounded timelines on memory or CPU spikes."""
 
     def __init__(self, directory):
         self.directory = Path(directory) / "memory"
@@ -225,6 +229,20 @@ class MemoryJournal:
             return
         while self.recent and now - self.recent[0][0] > WINDOW + 1:
             self.recent.popleft()
+        if self.recent:
+            last_time, last = self.recent[-1]
+            elapsed = now - last_time
+            previous = {(p["pid"], p["role"]): p.get("cpu_seconds") for p in last["processes"]}
+            capacity = elapsed * (os.cpu_count() or 1)
+            sample["cpu_interval_seconds"] = round(elapsed, 1)
+            for proc in sample["processes"]:
+                old = previous.get((proc["pid"], proc["role"]))
+                cpu = proc.get("cpu_seconds")
+                if capacity > 0 and old is not None and cpu is not None and cpu >= old:
+                    proc["cpu_percent"] = round(100 * (cpu - old) / capacity, 2)
+            rates = [p["cpu_percent"] for p in sample["processes"] if "cpu_percent" in p]
+            if rates:
+                sample["cpu_percent"] = round(sum(rates), 2)
         start, before = self.recent[0] if self.recent else (now, sample)
         baseline = {p["pid"]: p for p in before["processes"]}
         sample["delta_seconds"] = round(now - start, 1)
@@ -244,6 +262,7 @@ class MemoryJournal:
         if total < HIGH_MIB - HIGH_STEP_MIB:
             self.high_water = 0
         high = total >= max(HIGH_MIB, self.high_water + HIGH_STEP_MIB)
+        busy = sample.get("cpu_percent", 0) >= HIGH_CPU_PERCENT
         self.recent.append((now, sample))
         atomic_json(self.directory / "latest.json", sample)
         if self.pending:
@@ -252,9 +271,9 @@ class MemoryJournal:
             if now >= until:
                 self.pending = None
             atomic_json(path, event)
-        elif now >= self.next_event and (growing or high):
+        elif now >= self.next_event and (growing or high or busy):
             path = self._slot()
-            event = {"triggered_at": sample["time"], "growing_pids": growing, "high_total": high,
+            event = {"triggered_at": sample["time"], "growing_pids": growing, "high_total": high, "high_cpu": busy,
                      "samples": [s for _, s in self.recent]}
             atomic_json(path, event)
             self.pending = path, event, now + FOLLOW_UP

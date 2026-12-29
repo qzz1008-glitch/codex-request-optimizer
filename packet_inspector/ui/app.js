@@ -874,7 +874,7 @@ function compact(n) { if (n === undefined || n === null) return "—"; return n 
 let recordScope = null, recordScopePending = false;
 function renderRecordScope() {
   const empty = state.status?.storage?.count === 0;
-  const scope = empty ? null : recordScope;
+  const scope = empty ? null : state.status?.storage?.record_scope ?? recordScope;
   const protectedCount = empty ? 0 : scope?.protected_requests;
   const samples = scope?.compaction_samples, average = scope?.average_compact_input_tokens;
   setText($("trend-protection-count"), Number.isSafeInteger(protectedCount) && protectedCount >= 0 ? nf.format(protectedCount) : "—");
@@ -894,9 +894,12 @@ function renderRecordScope() {
   const startLabel = dateFormat.format(start) + " " + minuteFormat.format(start);
   const endLabel = dateFormat.format(end) + " " + minuteFormat.format(end);
   setText(range, startLabel === endLabel ? startLabel : startLabel + " – " + endLabel);
-  range.dataset.hint = title + " · " + timestampFormat.format(start) + (first === last ? "" : " – " + timestampFormat.format(end));
+  const hint = title + " · " + timestampFormat.format(start) + (first === last ? "" : " – " + timestampFormat.format(end));
+  if(range.dataset.hint!==hint)range.dataset.hint=hint;
 }
 async function refreshRecordScope(storage) {
+  // A previous relay can still serve the desktop while an upgrade drains.
+  if(storage?.record_scope)return;
   const revision = storage?.revision;
   if (!storage?.count || recordScopePending || (Number.isSafeInteger(revision) && recordScope?.revision === revision)) return;
   recordScopePending = true;
@@ -952,7 +955,11 @@ function setFilterOptions(key, options) {
   if(current && !options.some(o=>o.value===current)) options.push({value:current,label:select.selectedOptions[0]?.textContent||current});
   const all=key==="kind"?t("全部类型"):t("全部");
   const signature=JSON.stringify([current,all,options]);
-  if(select.dataset.optionsVersion===signature || select.contains(document.activeElement))return;
+  if(select.dataset.optionsVersion===signature)return;
+  if(select.contains(document.activeElement)){
+    select.addEventListener("blur",renderFilterOptions,{once:true});
+    return;
+  }
   select.dataset.optionsVersion=signature;
   const entries=[{value:"",label:all},...options];
   select.replaceChildren(...entries.map(entry=>{const option=el("option","",entry.label);option.value=entry.value;return option;}));
@@ -962,13 +969,19 @@ function setFilterOptions(key, options) {
   select.dataset.hint=chosen?chosen.title||chosen.label:"";
 }
 async function refreshFilters() {
-  const revision=state.status?.storage.revision;
-  const {kinds,statuses,threads}=await api("/api/packet-filters");
-  state.filterOptions={kinds,statuses};
-  renderFilterOptions();
-  state.sessions=threads;
+  const storage=state.status?.storage,revision=storage?.revision;
+  const {kinds,statuses,threads}=storage?.filter_options??await api("/api/packet-filters");
+  if(revision!==state.status?.storage?.revision)return;
+  const same=(a,b)=>a?.length===b.length&&b.every((value,i)=>value===a[i]);
+  if(!same(state.filterOptions?.kinds,kinds)||!same(state.filterOptions?.statuses,statuses)){
+    state.filterOptions={kinds,statuses};
+    renderFilterOptions();
+  }
   state.filterRevision=revision;
-  renderStorageInfo();renderSessions();
+  if(!same(state.sessions,threads)){
+    state.sessions=threads;
+    if(!storage?.filter_options)renderSessions();
+  }
 }
 function renderFilterOptions() {
   const options=state.filterOptions;
@@ -1008,7 +1021,7 @@ async function refreshSessionSummaries(fromLabels=false) {
   state.sessionRevision=revision;
   const previousMembers=sessionMembership(selectedSessionGroup());
   sessionMetadataLoading=true;
-  const previousContext=sessionContext;
+  const previousContext=sessionContext,previousSummaries=sessionSummaries;
   let detail,previousSession;
   const revisionQuery=sessionContextRevision?"&context_revision="+encodeURIComponent(sessionContextRevision):"";
   try {
@@ -1048,7 +1061,11 @@ async function refreshSessionSummaries(fromLabels=false) {
       renderSessions();
       if(state.filters.thread&&previousMembers!==sessionMembership(selectedSessionGroup()))state.listRevision=null;
     }
-    renderList();
+    // A title, activity or token update only affects the list count. The one
+    // packet label derived from session metadata is its auxiliary kind.
+    const kinds=rows=>new Map(rows.map(row=>[row.thread_id,auxiliarySessionKind(row)]).filter(([,kind])=>kind));
+    const before=kinds(previousSummaries),after=kinds(sessionSummaries);
+    renderList({countsOnly:before.size===after.size&&[...before].every(([id,kind])=>after.get(id)===kind)});
     if(detail&&detail===state.detail) {
       const current=requestSessionInfo(detail);
       if(current.kind!==previousSession.kind||current.name!==previousSession.name)renderHeaders(detail);
@@ -1072,15 +1089,16 @@ function sessionConnections(groups,selected) {
   };
   return [...parents].filter(([child,parent])=>(child===focus.thread_id||parent===focus.thread_id)&&valid(child)).map(([child,parent])=>({parent,child}));
 }
-function renderSessionConnections() {
+function renderSessionConnections(links) {
   const list=$("session-list"),items=list.querySelector(".session-items");
   if(!items)return;
   items.querySelector(".session-connections")?.remove();
-  const nodes=new Map(Array.from(items.querySelectorAll(".session-item"),item=>{
-    item.classList.remove("session-linked");return [item.dataset.session,item];
-  }));
+  for(const item of items.querySelectorAll(".session-linked"))item.classList.remove("session-linked");
   if($("records-view").dataset.view==="trends")return;
-  const connections=sessionConnections(sessionGroups(),state.filters.thread).filter(link=>nodes.has("thread:"+link.parent)&&nodes.has("thread:"+link.child));
+  links??=sessionConnections(sessionGroups(),state.filters.thread);
+  if(!links.length)return;
+  const nodes=new Map(Array.from(items.querySelectorAll(".session-item"),item=>[item.dataset.session,item]));
+  const connections=links.filter(link=>nodes.has("thread:"+link.parent)&&nodes.has("thread:"+link.child));
   if(!connections.length)return;
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
   svg.setAttribute("class","session-connections");svg.setAttribute("aria-hidden","true");
@@ -1436,7 +1454,7 @@ function renderSessions() {
     const updated=Number.isFinite(data.updated_at)?new Date(data.updated_at*1000):null;
     const meta=el("div","session-meta");
     if(!otherGroup) {
-      const meters=sessionMeters(data,sessionContext,size,limit);
+      const meters=sessionMeters(data,sessionContext,size,limit,current);
       meters.dataset.hintDelay="65";
       item.setAttribute("aria-description",meters.dataset.hint);
       meta.append(meters);
@@ -1465,10 +1483,13 @@ function renderSessions() {
   const selectedItem=items.find(item=>item.dataset.session===selected);
   const anchor=selectedItem&&visible(selectedItem)?selectedItem:items.find(visible);
   const anchorId=anchor?.dataset.session, anchorOffset=anchor?anchor.getBoundingClientRect().top-bounds.top:0;
-  sessionConnectionObserver.disconnect();
-  list.setAttribute("aria-busy",String(!sessionMetadataAt));
+  if(list.getAttribute("aria-busy")!==String(!sessionMetadataAt))list.setAttribute("aria-busy",String(!sessionMetadataAt));
   let container=list.querySelector(".session-items");
-  if(!container){container=el("div","session-items");list.replaceChildren(container);}
+  if(!container){
+    sessionConnectionObserver.disconnect();
+    container=el("div","session-items");list.replaceChildren(container);
+    sessionConnectionObserver.observe(container);
+  }
   container.classList.toggle("session-loading",!rows.length&&!sessionMetadataAt);
   if(rows.length)reconcileContent(container,rows);
   else if(!sessionMetadataAt)showLoading(container,"正在加载会话…");
@@ -1490,8 +1511,7 @@ function renderSessions() {
   // Keep an in-progress smooth scroll when the refreshed rows have the same position.
   if(Math.abs(restoredScroll-currentScroll)>=.5)list.scrollTop=restoredScroll;
   playMotion?.(updatedItems);
-  renderSessionConnections();
-  sessionConnectionObserver.observe(container);
+  renderSessionConnections(connections);
   tokenTrendView?.scheduleRender();
 }
 function revealSessionRow(value) {
@@ -1925,16 +1945,18 @@ async function tokenSortedPackets(query,revision,signal,backward=false) {
 }
 function renderListEmpty() {
   const empty=$("list-empty");
-  empty.hidden=!state.status||!!state.listController||state.listRevision===null||state.packets.length>0;
+  const hidden=!state.status||!!state.listController||state.listRevision===null||state.packets.length>0;
+  if(empty.hidden!==hidden)empty.hidden=hidden;
   setText(empty,Object.values(state.filters).some(Boolean)?t("没有符合筛选条件的请求。"):t("暂无请求记录。"));
 }
-function renderList() {
+function renderList({countsOnly=false}={}) {
   if(!state.status)return;
   renderListEmpty();
   const filtered=Object.values(state.filters).some(Boolean);
   const sessionCount=selectedSessionGroup()?.packet_count;
   const total=!filtered?state.status.storage.count:!state.filters.kind && !state.filters.status && state.filters.thread && Number.isFinite(sessionCount)?sessionCount:null;
   setText($("record-count"),total===null?nf.format(state.packets.length)+(state.canLoadMore?"+":"")+t(" 条"):nf.format(total)+t(" 条"));
+  if(countsOnly)return;
   renderSort();
   const root=$("packet-rows"),rows=[],added=[];
   const remaining=new Map(Array.from(root.children,row=>[row.dataset.packetId,row]));
@@ -2191,26 +2213,30 @@ async function refreshStatus(fill=false,signal) {
   const refreshDraft=settingsEditing&&state.settingsRefreshPending&&
     !$("settings-dialog").querySelector(".settings-content :focus")&&!changedSettings().length;
   state.settingsRefreshPending=false;
+  const refreshRows=fill||!state.status||status.packet_size_protection_enabled!==state.status.packet_size_protection_enabled||
+    status.budget_bytes!==state.status.budget_bytes;
   state.status=status;
   state.statusUpdatedAt=Date.now();
   if(refreshDraft)restoreSettings();
   if(!settingsEditing&&["zh","en"].includes(status.ui_language)&&uiI18n.language!==status.ui_language)
     await setInterfaceLanguage(status.ui_language);
   if(signal?.aborted)return;
-  renderStatus(fill);
+  renderStatus(fill,refreshRows);
   void refreshRecordScope(status.storage);
 }
 function renderConnectionActions() {
   const s=state.status;if(!s)return;
   renderCompressionMode();
 }
-function renderStatus(fill=false) {
+function renderStatus(fill=false,refreshRows=true) {
   const s=state.status;if(!s)return;
   renderConnectionActions();
   $("empty-connect").hidden=!!s.profile.active;
   renderStorageInfo();
-  if(fill) fillSettings();else {renderSharingNavigation(s);fillEntryPort();renderCompressionMode();renderLanguageSelection();}
-  renderSessions();renderList();
+  if(fill) fillSettings();else {renderSharingNavigation(s);fillEntryPort();renderLanguageSelection();}
+  // Packet and session reads render their own rows. Avoid walking the old
+  // lists on every status poll immediately before their new snapshots arrive.
+  if(refreshRows){renderSessions();renderList();}
   renderProtectionPanelState();
   renderExitRequest();
   renderServiceRestart(s.ui_restart_request);
@@ -7413,7 +7439,8 @@ async function initializePage() {
       }
       renderSessions();
     }
-    await Promise.all([refreshStatus(true),refreshFilters()]);
+    await refreshStatus(true);
+    await refreshFilters();
     refreshUpdateNotice();
     if(workspaceView==="trends")void tokenTrendView.refresh();
     await refreshSessionSummaries();
