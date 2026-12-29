@@ -20,7 +20,20 @@ def validate_zstd_level(value):
     return value
 
 
-def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *, on_compress=None):
+def compress_zstd(decoded, level, *, incremental=None, original_size=None):
+    import zstandard
+    if incremental is not None:
+        try:
+            candidate = incremental(decoded, level, len(decoded) if original_size is None else original_size)
+        except Exception:
+            # Optional identity lookup and caching must never block forwarding.
+            candidate = None
+        if candidate is not None:
+            return candidate
+    return zstandard.ZstdCompressor(level=level).compress(decoded)
+
+
+def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *, on_compress=None, incremental=None):
     level = validate_zstd_level(zstd_level)
     import zstandard
     decoded = body
@@ -32,14 +45,14 @@ def prepare_zstd(body, encoding, zstd_level=DEFAULT_ZSTD_LEVEL, *, on_compress=N
             return PreparedRequest(body, encoding)
     if on_compress:
         on_compress()
-    compressed = zstandard.ZstdCompressor(level=level).compress(decoded)
+    compressed = compress_zstd(decoded, level, incremental=incremental, original_size=len(body))
     if len(compressed) < len(body):
         return PreparedRequest(compressed, "zstd", level)
     return PreparedRequest(body, encoding or "identity")
 
 
 def prepare_request_info(body, headers, method, path, mode, zstd_level=DEFAULT_ZSTD_LEVEL, *,
-                         on_compress=None):
+                         on_compress=None, incremental=None):
     encoding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "identity")
     # The Responses and JSON Images endpoints accept zstd request bodies.
     # Keep multipart image uploads and other endpoints byte-for-byte intact.
@@ -48,7 +61,7 @@ def prepare_request_info(body, headers, method, path, mode, zstd_level=DEFAULT_Z
                      or is_json_image_request(path, headers))
                 and encoding.strip().lower() in {"", "identity", "zstd"})
     if eligible:
-        return prepare_zstd(body, encoding, zstd_level, on_compress=on_compress)
+        return prepare_zstd(body, encoding, zstd_level, on_compress=on_compress, incremental=incremental)
     return PreparedRequest(body, encoding or "identity")
 
 

@@ -18,6 +18,7 @@ from urllib.request import Request, urlopen
 from tests.test_packet_inspector import Upstream, zstandard
 from tests.test_image_isolation import request_body
 from packet_inspector.analyzer import decode_body
+from packet_inspector.zstd_prefix import PrefixCache
 from scripts.build_inspector import PUBLIC_FILES
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -107,6 +108,23 @@ def main():
             assert zstandard.ZstdDecompressor().decompress(sent["body"])==raw
             compressed_results.append({"kind":"compaction" if compact else "generation","input_bytes":len(raw),"wire_bytes":len(sent["body"])})
         image_status=api("/api/status")
+        # A missing native sequence binding would silently switch every request
+        # to one-shot compression. Require actual reuse in the packaged worker.
+        expected = PrefixCache()
+        for i in range(3):
+            raw = json.dumps({"input": "retained context " * 800 + "!" * i}).encode()
+            candidate = expected.compress("fixture", raw, 16, len(raw) - 1)
+            c = http.client.HTTPConnection("127.0.0.1", runtime["port"], timeout=5)
+            c.request("POST", "/relay/" + settings["relay_token"] + "/responses", raw,
+                      {"Content-Type": "application/json", "session_id": "prefix-fixture"})
+            r = c.getresponse()
+            assert r.status == 200
+            r.read()
+            c.close()
+            wire = upstream.requests[-1]["body"]
+            assert zstandard.ZstdDecompressor().decompress(wire, allow_extra_data=False) == raw
+            if i:
+                assert candidate and wire == candidate != zstandard.ZstdCompressor(level=16).compress(raw)
         assert image_status["image_save_dir_supported"]
         assert image_status["image_save_dir"]==str((folder/"images").resolve())
         custom_image_folder=folder/"图片目录 with spaces"
@@ -140,7 +158,7 @@ def main():
         (local/"inspector-smoke-current.json").write_text(json.dumps({"data_dir":str(folder),"url":base+"/"}),encoding="utf8")
         print(json.dumps({"packaged_smoke":"ok","body_bytes_unchanged":True,"zstd_bundled":True,
                           "analysis_only_requests":byte_results,"standalone_compression":compressed_results,
-                          "native_image_direct":"verified",
+                          "native_image_direct":"verified","incremental_zstd":"verified",
                           "image_save_directory":"verified",
                           "public_files_verified":True,"real_config_changed":False}),flush=True)
         if args.keep_open:

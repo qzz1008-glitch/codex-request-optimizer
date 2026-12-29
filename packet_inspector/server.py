@@ -41,6 +41,7 @@ from .storage import DEFAULT_STORAGE_BYTES, Store
 from .storage_paths import resolve_directory, path_settings, grouped_paths
 from .storage_migration import migrate_legacy_storage
 from .transport import DEFAULT_ZSTD_LEVEL, prepare_request_info, validate_zstd_level
+from .zstd_prefix import PrefixCache
 from .request_types import is_json_image_request
 from .image_upload import optimize_image_request
 from .request_context import request_image_paths, trend_packet_metadata
@@ -61,7 +62,7 @@ from .loopback_proxy import repair_loopback_proxy
 from .size_thresholds import DEFAULT_BUDGET_BYTES, MIN_BUDGET_BYTES, thresholds_for
 from .usage_trigger import raw_chunks, request_prediction
 from .overflow import (CheckpointStream, OverflowCompactor, OverflowFailure, OverflowProgress, encode_changed_info,
-                       remaining_compaction_time)
+                       remaining_compaction_time, session_key)
 from .image_config import LEGACY_IMAGE_WORKER_HEADER, cleanup_retired_tool, retire_image_tool, retirement_pending
 from .image_cache import (ImageCache, ImagePreparationError, MAX_IMAGE_BYTES, check_image_directory,
                               resolve_image_directory)
@@ -273,6 +274,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.store = Store(self.cache_dir, self.settings["max_storage_bytes"],
                            capture_owner="relay:" + worker_id if worker_id else "relay", reuse_writer=True)
         self.capture_slots = threading.BoundedSemaphore(2)
+        self.zstd_prefixes = PrefixCache()
         self.capture_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="packet-capture")
         self.image_comparisons = ImageComparisons(self.settings["relay_token"].encode(), self.store)
         self.direct_images = DirectImages(self.image_comparisons)
@@ -412,6 +414,7 @@ class InspectorServer(ThreadingHTTPServer):
         self.connection_resume.ready = True
 
     def _maintenance_step(self):
+        self.zstd_prefixes.expire()
         for opener in (self.opener, self.local_opener):
             if pool := getattr(opener, "inspector_pool", None):
                 pool.expire()
@@ -460,6 +463,7 @@ class InspectorServer(ThreadingHTTPServer):
             if action == "pause":
                 self.maintenance_enabled = False
                 self.worker_state = "draining"
+                self.zstd_prefixes.clear()
                 self.store.enable_revision_waits(False)
             elif action == "upgrade_prepare":
                 if self.worker_state != "standby":
@@ -709,6 +713,8 @@ class InspectorServer(ThreadingHTTPServer):
             return {"read_error": type(exc).__name__}
 
     def server_close(self):
+        if getattr(self, "zstd_prefixes", None) is not None:
+            self.zstd_prefixes.clear()
         if getattr(self, "store", None) is not None:
             self.store.enable_revision_waits(False)
         for opener in (getattr(self, "opener", None), getattr(self, "local_opener", None)):
@@ -756,6 +762,9 @@ class InspectorServer(ThreadingHTTPServer):
                 with suppress(OSError):
                     staging.unlink()
                 raise
+            if any(value.get(k) != self.settings.get(k)
+                   for k in ("zstd_enabled", "zstd_level", "auto_detect_providers")):
+                self.zstd_prefixes.clear()
             self.settings = value
 
     def linux_image_settings(self, identity):
@@ -1854,6 +1863,21 @@ class Handler(BaseHTTPRequestHandler):
         def encode_transport(encoder, *args):
             compression_started = None
 
+            def incremental(decoded, level, original_size):
+                # Capture may still be in progress. Use the request's explicit
+                # identity, never the most recently captured packet or parent.
+                thread = thread_identity(headers, {})
+                if not thread and capture_enabled:
+                    try:
+                        thread = thread_identity(headers, parsed.value)
+                    except (ValueError, RecursionError):
+                        return None
+                if not thread:
+                    return None
+                lower = {k.lower(): v for k, v in headers.items()}
+                key = session_key(upstream, self.path, thread, lower)
+                return self.server.zstd_prefixes.compress(key, decoded, level, min(budget, original_size - 1))
+
             def mark_compressing():
                 nonlocal compression_started
                 with stage_lock:
@@ -1868,7 +1892,8 @@ class Handler(BaseHTTPRequestHandler):
                 compression_started = time.perf_counter()
 
             try:
-                return encoder(*args, on_compress=mark_compressing)
+                return encoder(*args, on_compress=mark_compressing,
+                               incremental=incremental if response_path.endswith("/responses") else None)
             finally:
                 if compression_started is not None:
                     transport_timing["transport_compression_ms"] = round((time.perf_counter() - compression_started) * 1000, 3)
