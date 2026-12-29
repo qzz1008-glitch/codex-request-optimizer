@@ -2480,7 +2480,7 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
   .record-summary{transition:transform var(--workspace-switch-time) var(--workspace-switch-easing),opacity var(--workspace-switch-time) var(--workspace-switch-easing),visibility 0s}
   .record-summary[inert]{transition-delay:0s,0s,var(--workspace-switch-time)}
 }
-body[data-desktop-startup] #record-count{visibility:hidden}
+body[data-desktop-startup] :is(#record-count,#empty-state){visibility:hidden}
 .inline-feedback>p,.inline-feedback .sharing-message{margin:0;padding:0;border:0;background:none}
 /* Keep list feedback at the bottom without reserving an empty footer row. */
 .requests-inline-feedback{position:absolute;z-index:2;inset:auto calc(var(--view-inset) + 11px) calc(var(--view-inset) + 6px) calc(var(--view-inset) + 1px);height:26px;display:grid;place-items:center;pointer-events:none}

@@ -1344,11 +1344,17 @@ async function openPage(browser,initialSession=null){
     return route.abort();
   });
   await page.goto('http://live.test/');
+  const emptyDetail=page.locator('#empty-state');
   await page.evaluate(()=>{
     document.body.dataset.desktopStartup='service';
     renderSessions();
-    delete document.body.dataset.desktopStartup;
   });
+  assert.equal(await emptyDetail.isVisible(),false,'Do not prompt for a request before the relay is ready');
+  await page.evaluate(()=>{document.body.dataset.desktopStartup='sessions';});
+  assert.equal(await emptyDetail.isVisible(),false,'Keep the detail pane quiet while the first session loads');
+  await page.evaluate(()=>{delete document.body.dataset.desktopStartup;});
+  assert.equal(await emptyDetail.isVisible(),true,'An empty workspace still has selection guidance');
+  assert.equal(await page.locator('#empty-connect').isVisible(),false,'Wait for connection status before offering setup');
   const sessionLoading=page.locator('#session-list progress:indeterminate');
   assert.equal(await sessionLoading.count(),1,'Show the session indicator even before the first status response');
   await page.evaluate(async()=>{
