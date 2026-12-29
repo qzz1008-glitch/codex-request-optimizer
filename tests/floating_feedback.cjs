@@ -882,10 +882,12 @@ async function run(){
  await recovery.evaluate(async()=>{replies.push({});await callApi('/api/status');});await noPopup(recovery);
  assert.equal(await recovery.locator('#notice').evaluate(node=>node.hidden),true);cases++;
  await recovery.evaluate(async()=>{
-  document.getElementById('settings-dialog').showModal();replies.push(serviceFailure);await callApi('/api/status');
+  document.getElementById('settings-dialog').showModal();
+  for(let i=0;i<5;i++){replies.push(serviceFailure);await callApi('/api/status');}
  });await noPopup(recovery);
- assert.equal(await recovery.locator('#settings-inline-feedback').textContent(),'forwarding_service_unavailable');
+ assert.equal(await recovery.locator('#settings-inline-feedback').textContent(),'正在重新连接…');
  await recovery.evaluate(async()=>{replies.push({});await callApi('/api/status');});await noPopup(recovery);
+ assert.equal(await recovery.locator('#settings-dialog').evaluate(dialog=>dialog.open),true);
  assert.equal(await recovery.locator('#settings-inline-feedback').textContent(),'');cases++;
  const sharing=await load();
  await sharing.emulateMedia({reducedMotion:'reduce'});

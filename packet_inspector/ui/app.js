@@ -1562,8 +1562,9 @@ function message(text, error=false) {
   notice.hidden=false;
 }
 function fail(err) {
-  message(err.message || String(err), true);
-  if(err.message==="forwarding_service_unavailable"&&err.requestSequence) {
+  const unavailable=err.message==="forwarding_service_unavailable";
+  message(unavailable&&err.requestKey==="GET /api/status"?"正在重新连接…":err.message || String(err), true);
+  if(unavailable&&err.requestSequence) {
     const notice=$("notice");notice.dataset.recoverEndpoint=err.requestKey;notice.dataset.recoverSequence=String(err.requestSequence);
   }
 }

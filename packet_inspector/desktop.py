@@ -5,7 +5,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 from ctypes import wintypes
-from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -121,26 +120,6 @@ def tray_available(data_dir, status):
         return bool(user.FindWindowW("CodexPacketInspectorTray-" + str(int(runtime["pid"])), None))
     except (OSError, ValueError, KeyError, TypeError):
         return False
-
-
-def watch_service(port, lifecycle, data_dir, *, idle=None):
-    """A busy local entry or a short transport failure must not dispose the UI."""
-    failures = 0
-    while not lifecycle.closed.wait(1):
-        try:
-            local_api(port, "/health")
-        except (OSError, ValueError, HTTPException) as exc:
-            failures += 1
-            if failures < 3:
-                continue
-            trace = StartupTrace(data_dir, "desktop")
-            trace.step("service.disconnected", port=port, consecutive_failures=failures)
-            trace.fail(exc)
-            lifecycle.exit()
-            return
-        failures = 0
-        if idle is not None:
-            idle.check()
 
 
 class SingleWindow:
@@ -394,9 +373,9 @@ def run(arguments, *, entry_window=None, prepare_entry=None):
                 from .memory_diagnostics import monitor
                 threading.Thread(target=monitor, args=(options.data_dir, window, panel, lifecycle.closed),
                                  name="desktop-memory", daemon=True).start()
-            # A tray-only host starts on about:blank. It may never receive the
-            # main page's loaded event, but still needs health and idle checks.
-            watch_service(options.port, lifecycle, options.data_dir, idle=idle)
+            # The page's status poll handles relay outages. Tray-only hosts
+            # can stay on about:blank, so idle release runs independently.
+            idle.run()
 
         webview.start(workers, gui="edgechromium", private_mode=True, debug=False, icon=str(APP_ICON))
         if startup_error is not None:

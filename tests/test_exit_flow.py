@@ -288,7 +288,7 @@ class DesktopExitTests(unittest.TestCase):
         identity = self.intent()
         self.assertEqual(self.request("/api/exit", {"request_id": identity, "action": "direct"})[0], 200)
         self.assertTrue(closed.wait(1), "A committed tray exit must explicitly close its desktop window")
-        # A fast restart or an existing entry can still answer before a health poll.
+        # A fast restart or an existing entry can still answer after a committed exit.
         self.assertEqual(self.request("/api/status")[0], 200)
         record = json.loads((self.folder / "desktop-exit-result.json").read_text(encoding="utf8"))
         self.assertTrue(record["stopped"])

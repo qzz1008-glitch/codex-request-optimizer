@@ -286,9 +286,12 @@ class TrayIdle:
         return (self.lifecycle.hidden.is_set() and not self.panel.visible
                 and not self.lifecycle.exiting.is_set() and not self.lifecycle.closed.is_set())
 
+    def run(self):
+        # Keep WebView calls off the WinForms and activation threads.
+        while not self.lifecycle.closed.wait(1):
+            self.check()
+
     def check(self):
-        # Called by the existing health poll. Never query the page on the
-        # WinForms or activation thread, or while either window is visible.
         if not self._inactive():
             self.reset()
             return

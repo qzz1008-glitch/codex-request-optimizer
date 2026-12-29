@@ -11,32 +11,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from packet_inspector.desktop import SingleWindow, watch_service
+from packet_inspector.desktop import SingleWindow
 from packet_inspector.router import PROTOCOL, atomic_json, open_desktop
 from packet_inspector.window_lifecycle import (activate_from_tray, request_window_exit, request_main_window,
                                                 request_tray_panel, tray_panel_host_running, tray_panel_ready)
-
-
-class DesktopHealthTests(unittest.TestCase):
-    def test_recovered_health_check_resets_the_disconnect_count(self):
-        lifecycle = Mock()
-        lifecycle.closed.wait.side_effect = [False] * 5 + [True]
-        with patch("packet_inspector.desktop.local_api", side_effect=[TimeoutError, OSError, {}, ValueError, OSError]), \
-                patch("packet_inspector.desktop.StartupTrace") as trace:
-            watch_service(47844, lifecycle, Path.cwd())
-        lifecycle.exit.assert_not_called()
-        trace.assert_not_called()
-
-    def test_persistent_disconnect_closes_the_window_and_records_the_reason(self):
-        lifecycle = Mock()
-        lifecycle.closed.wait.return_value = False
-        with patch("packet_inspector.desktop.local_api", side_effect=ConnectionRefusedError) as health, \
-                patch("packet_inspector.desktop.StartupTrace") as trace:
-            watch_service(47844, lifecycle, Path.cwd())
-        self.assertEqual(health.call_count, 3)
-        lifecycle.exit.assert_called_once()
-        trace.return_value.step.assert_called_once_with("service.disconnected", port=47844, consecutive_failures=3)
-        trace.return_value.fail.assert_called_once()
 
 
 @unittest.skipUnless(os.name == "nt", "Windows named window handles")

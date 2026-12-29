@@ -374,8 +374,8 @@ class UIHandler(BaseHTTPRequestHandler):
         finally:
             if callable(close_window):
                 try:
-                    # Closing is part of the committed exit, even if the entry restarts
-                    # before the desktop's next health poll or the HTTP client disconnects.
+                    # A committed exit closes the window even if the entry has
+                    # already restarted or the HTTP client disconnected.
                     close_window()
                 except Exception as exc:
                     requests.record(state="window_close_failed", error=type(exc).__name__)

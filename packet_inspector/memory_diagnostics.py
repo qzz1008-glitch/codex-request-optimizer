@@ -282,7 +282,7 @@ class MemoryJournal:
 
 
 def monitor(data_dir, window, panel, closed):
-    """Independent of forwarding and the service watchdog, including on shutdown."""
+    """Independent of forwarding and idle release, including on shutdown."""
     root = Path(data_dir)
     journal = MemoryJournal(log_directory(root))
     while not closed.wait(INTERVAL):

@@ -26,6 +26,24 @@ class TrayIdleTests(unittest.TestCase):
             self.idle.check()
             return self.idle.ready()
 
+    def test_idle_worker_keeps_visible_window_without_polling_relay(self):
+        self.life.exit = Mock()
+        with patch.object(self.life.closed, "wait", side_effect=[False] * 10 + [True]), \
+                patch("packet_inspector.desktop.local_api", side_effect=TimeoutError) as api:
+            self.idle.run()
+        api.assert_not_called()
+        self.life.exit.assert_not_called()
+        self.page.assert_not_called()
+        self.assertFalse(self.idle.ready())
+
+    def test_idle_worker_still_checks_hidden_host_after_grace_period(self):
+        self.life.hidden.set()
+        with patch.object(self.life.closed, "wait", side_effect=[False, False, False, True]), \
+                patch("packet_inspector.window_lifecycle.time.monotonic", side_effect=[10, 69, 70]):
+            self.idle.run()
+        self.page.assert_called_once()
+        self.assertTrue(self.idle.ready())
+
     def test_no_release_for_visible_minimized_or_just_hidden_window(self):
         self.assertFalse(self.check(0))
         self.assertFalse(self.check(1000))
