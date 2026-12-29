@@ -2274,18 +2274,15 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .image-comparison-key{display:flex;align-items:center;min-block-size:24px}
 .image-comparison-key button{
   display:inline-flex;align-items:center;justify-content:flex-start;min-width:0;height:24px;
-  padding:0;border:0;border-radius:3px;background:transparent;box-shadow:none;font:inherit;color:inherit
+  padding:0;border:0;border-radius:3px;background:transparent;box-shadow:none;font:inherit;color:inherit;cursor:default
 }
 .image-comparison-key button:hover{color:var(--accent)}
-.image-comparison-key button[aria-haspopup]:hover{text-decoration:underline;text-underline-offset:2px;cursor:zoom-in}
+.image-comparison-key button[aria-haspopup]:hover{text-decoration:underline;text-underline-offset:2px}
 .image-comparison-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .image-comparison-label.image-identifier{font-family:Consolas,"Cascadia Mono",monospace}
 .image-thumbnail{
-  position:fixed;inset:auto;margin:0;z-index:1000;object-fit:contain;max-width:min(240px,42vw);max-height:min(180px,42vh);
+  position:fixed;inset:auto;margin:0;z-index:1000;object-fit:contain;
   background:var(--panel);padding:4px;border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px #0002
-}
-@supports (position-area:left){
-  .image-thumbnail:popover-open{position-area:left;position-try-fallbacks:flip-inline;margin-inline:10px}
 }
 .image-comparison-key .image-history-toggle{
   position:relative;flex:none;inline-size:var(--detail-subgroup-indent);

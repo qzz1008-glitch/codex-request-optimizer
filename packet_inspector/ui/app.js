@@ -5494,7 +5494,7 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
   preview.alt=t("快速预览");
   preview.setAttribute("role","tooltip");
   if("popover" in HTMLElement.prototype)preview.setAttribute("popover","hint");
-  let leaveTimer;
+  let leaveTimer,resize;
   const timer=setTimeout(()=>{
     if(path)preview.src=imagePreviewUrl(packet.id,{path});
     else if(image.comparison_id)preview.src=imagePreviewUrl(packet.id,{index,side:"before"});
@@ -5510,6 +5510,7 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
     clearTimeout(leaveTimer);
     controller.abort();
     observer.disconnect();
+    resize?.disconnect();
     preview.onload=preview.onerror=null;
     preview.removeAttribute("src");
     preview.remove();
@@ -5524,18 +5525,29 @@ function previewImageThumbnail(event,{packet,path,index,image}) {
   preview.onerror=path?hide:recover;
   preview.onload=()=>{
     if(signal.aborted||!button.matches(":hover")||!button.getClientRects().length)return hide();
-    document.body.append(preview);
-    const cell=button.closest("th");
-    if(preview.showPopover) {
-      preview.showPopover({source:cell});
-      preview.ontoggle=e=>{if(e.newState==="closed")hide();};
-      if(CSS.supports("position-area: left"))return;
+    const cell=button.closest("th"),table=cell.closest("table"),pane=cell.closest(".detail-content");
+    // Viewport-based flipping would let the preview cover the adjacent request list.
+    function position() {
+      const anchor=cell.getBoundingClientRect(),bounds=pane.getBoundingClientRect(),gap=10;
+      const left=anchor.right+gap,top=Math.max(bounds.top,0)+gap;
+      const right=Math.min(table.getBoundingClientRect().right,bounds.left+pane.clientWidth,innerWidth)-gap;
+      const bottom=Math.min(bounds.bottom,innerHeight)-gap;
+      if(right-left<=gap||bottom-top<=gap)return hide();
+      preview.style.maxWidth=Math.min(240,right-left)+"px";
+      preview.style.maxHeight=Math.min(180,bottom-top)+"px";
+      preview.style.left=left+"px";
+      const height=preview.offsetHeight;
+      preview.style.top=Math.max(top,Math.min(anchor.top+(anchor.height-height)/2,bottom-height))+"px";
     }
-    const anchor=cell.getBoundingClientRect(),gap=10;
-    const left=anchor.left-preview.offsetWidth-gap;
-    preview.style.left=(left>=gap?left:anchor.right+gap)+"px";
-    preview.style.top=Math.max(gap,Math.min(anchor.top+(anchor.height-preview.offsetHeight)/2,
-      innerHeight-preview.offsetHeight-gap))+"px";
+    document.body.append(preview);
+    if(preview.showPopover) {
+      preview.showPopover();
+      preview.ontoggle=e=>{if(e.newState==="closed")hide();};
+    }
+    resize=new ResizeObserver(position);
+    resize.observe(pane);
+    resize.observe(table);
+    position();
   };
   button.addEventListener("pointerleave",()=>{
     if(!preview.isConnected)return hide();

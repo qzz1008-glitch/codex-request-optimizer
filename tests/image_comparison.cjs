@@ -616,26 +616,44 @@ async function run(){
     }),'Family controls and IDs stay indented on one line: '+lang+' '+width+'px');
   }
   const thumbnail=page.locator('img.image-thumbnail');
-  await page.evaluate(()=>paintFamily(325,'zh'));
+  // Leave space to the left, as in the desktop layout, so a viewport-based flip would fit.
+  await page.setViewportSize({width:1120,height:730});
+  await page.evaluate(()=>{
+    $('headers-content').style.cssText='position:fixed;right:24px;top:110px;width:420px;height:210px;padding:10px';
+    paintFamily(325,'zh');
+  });
+  const previewInDetail=()=>thumbnail.evaluate(img=>{
+    const box=img.getBoundingClientRect(),pane=document.querySelector('.detail-content').getBoundingClientRect();
+    const table=document.querySelector('.forwarding-table').getBoundingClientRect();
+    const label=document.querySelector('.image-history-parent th').getBoundingClientRect();
+    return box.width>0&&box.width<=240&&box.height>0&&box.height<=180&&
+      box.left>label.right&&box.right<=Math.min(table.right,pane.right)&&box.top>=pane.top&&box.bottom<=pane.bottom;
+  });
   const narrowColumns=await columns(),beforeHover=requests.length;
+  await toggle.hover();
+  assert.equal(await toggle.evaluate(node=>getComputedStyle(node).cursor),'default');
   await buttons.last().hover();
   await thumbnail.waitFor();
+  assert.equal(await buttons.last().evaluate(node=>getComputedStyle(node).cursor),'default');
   assert.equal(requests.length,beforeHover+1,'Hover loads one preview only');
   assert.equal(requests.at(-1),'index=1&side=before');
-  assert(await thumbnail.evaluate(img=>{
-    const box=img.getBoundingClientRect(),label=document.querySelector('.image-history-parent th').getBoundingClientRect();
-    return box.width<=240&&box.height<=180&&box.left>=0&&box.right<=innerWidth&&box.top>=0&&box.bottom<=innerHeight&&
-      (box.left>=label.right||box.right<=label.left);
-  }));
+  assert(await previewInDetail(),'The preview stays to the right of the IDs inside the details pane');
   assert.deepEqual(await columns(),narrowColumns);
   await page.evaluate(()=>paintFamily(325,'zh'));
   assert(await thumbnail.isVisible(),'An unchanged refresh keeps the preview');
+  const previewWidth=await thumbnail.evaluate(img=>img.offsetWidth);
+  await page.evaluate(()=>paintFamily(258,'zh'));
+  await page.waitForFunction(width=>document.querySelector('.image-thumbnail')?.offsetWidth<width,previewWidth);
+  assert(await previewInDetail(),'Narrowing the table resizes the open preview');
   await thumbnail.hover();
   assert(await thumbnail.isVisible(),'The pointer can move to the thumbnail');
   await page.keyboard.press('Escape');
   await thumbnail.waitFor({state:'detached'});
+  await page.evaluate(()=>paintFamily(325,'zh'));
   await views.first().hover();
   await thumbnail.waitFor();
+  assert.equal(await views.first().evaluate(node=>getComputedStyle(node).cursor),'default');
+  assert(await previewInDetail(),'Path previews also stay inside the pane at the lower edge');
   assert.equal(new URLSearchParams(requests.at(-1)).get('path'),'/images/b.png');
   await views.first().click();await images.first().waitFor();
   assert.equal(await thumbnail.count(),0);
