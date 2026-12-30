@@ -800,8 +800,9 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-result-fields>.request-overview-facts{min-height:0;min-width:0}
 .request-duration{flex:none}
 .request-duration,.request-token-value{height:18px}
-.request-metric,.packet-tokens{
-  --metric-width:64px;--unfold-travel:calc(var(--metric-width) + 16px);
+.request-metric,.packet-tokens{--metric-width:64px}
+.packet-tokens{
+  position:relative;--unfold-travel:calc(var(--metric-width) + 16px);
   --unfold-time:.46s;--unfold-ease:cubic-bezier(.32,.08,.42,1);
   --unfold:var(--unfold-time) var(--unfold-ease)
 }
@@ -818,14 +819,13 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .request-duration .request-metric:enabled:not([inert]):is(:hover,:focus-visible,[aria-expanded=true])::before{opacity:0}
 .request-metric-value{display:inline-block;vertical-align:top;pointer-events:none}
-.packet-token-value{display:block;width:fit-content;margin-inline:auto}
-/* Anchor the soft edge to the right of each value. Only the opaque part
-   grows with the text, so every row sweeps the same distance in pixels. */
-.packet-token-value,.request-metric-value{mask-size:calc(100% + var(--unfold-travel)) 100%;mask-repeat:no-repeat}
-.request-metric[inert]>.request-metric-value,.packet-tokens[aria-busy]>.packet-token-value{
+.packet-token-value{
+  display:block;width:fit-content;margin-inline:auto;
+  mask-size:calc(100% + var(--unfold-travel)) 100%;mask-repeat:no-repeat
+}
+.packet-tokens[aria-busy]>.packet-token-value{
   mask-image:linear-gradient(to left,transparent var(--metric-width),#000 var(--unfold-travel))
 }
-.packet-tokens{position:relative}
 /* Square tiles keep each dot centered on the same pixel grid in both axes. */
 .packet-tokens::before{
   content:"";display:none;position:absolute;top:calc(50% - 4px);width:24px;height:8px;pointer-events:none;
@@ -835,7 +835,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .packet-tokens::before{left:calc(50% - 12px)}
 .packet-tokens[aria-busy]::before{display:block}
 @container style(--ui-motion:full){
-  .request-status{transition:color .12s ease}
+  [data-pending-request]>.request-status{transition:color .12s ease}
   .request-status,.packet-tokens{--sweep-period:1.9s}
   @media screen and (forced-colors:none){
     @supports (background-clip:text) and (-webkit-text-fill-color:transparent){
@@ -851,7 +851,6 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
       }
     }
   }
-  .request-duration .request-metric[inert]::before{animation:duration-separator-in .17s .12s backwards}
   .packet-tokens::before{
     /* One moving highlight spans adjacent dots without wrapping onto the first. */
     color:transparent;
@@ -868,9 +867,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
     transition:mask-position var(--unfold),opacity calc(var(--unfold-time) / 2) var(--unfold-ease),
       mask-image 0s var(--unfold-time) allow-discrete
   }
-  .request-metric[inert]>.request-metric-value{animation:request-metric-unfold var(--unfold) backwards}
 }
-@keyframes duration-separator-in{from{opacity:0}to{opacity:1}}
 /* The highlight starts and ends outside the text, so the reset is invisible. */
 @keyframes request-status-sheen{
   from{background-position:100% 0}
@@ -882,11 +879,6 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   0%,100%{background-position:100% 0;color:transparent}
   14.4737%,72.3684%{color:color-mix(in srgb,var(--accent) 82%,var(--muted))}
   86.8421%{background-position:0% 0;color:transparent}
-}
-@keyframes request-metric-unfold{
-  from{mask-position:100% 0;opacity:0}
-  50%{opacity:1}
-  to{mask-position:0% 0;opacity:1}
 }
 .request-metric:enabled:not([inert])::after{
   content:"";position:absolute;left:3px;top:50%;width:5px;height:5px;border-left:1.5px solid;border-bottom:1.5px solid;

@@ -652,63 +652,55 @@ async function checkPacketFollowing(page) {
     const metrics=Array.from($('headers-content').querySelectorAll('.request-metric'));
     const values=metrics.map(b=>b.textContent);
     if(values.join('|')!=='500 ms|6,500|200')throw Error('Show the three final totals before switching: '+values);
-    const animations=metrics.map(b=>b.firstElementChild.getAnimations().find(a=>a.animationName==='request-metric-unfold'));
-    if(animations.some(a=>!a)||metrics.some(b=>!b.inert))throw Error('Unfold all totals before enabling details');
-    const fields=$('headers-content').querySelector('.request-result-fields');
+    const header=$('headers-content'),status=header.querySelector('.request-status');
+    const fields=header.querySelector('.request-result-fields');
     const expansion=fields.getAnimations().find(a=>a.effect.getKeyframes().some(frame=>frame.gridTemplateRows));
-    if(!expansion)throw Error('Incoming usage should expand below the status');
-    const heights=[0,.25,1].map(fraction=>{
+    if(!expansion||expansion.effect.getTiming().delay!==0||status.textContent!=='完成')
+      throw Error('Expand the details in the same frame as the final status');
+    const settledText=[status,...metrics.map(b=>b.firstElementChild),...fields.querySelectorAll('dt')];
+    const heights=[0,.15,.5].map(fraction=>{
       expansion.pause();expansion.currentTime=expansion.effect.getTiming().duration*fraction;
+      if(settledText.some(node=>{
+        const style=getComputedStyle(node);
+        return style.opacity!=='1'||style.maskImage!=='none'||style.transform!=='none'||node.getAnimations().length;
+      }))throw Error('Only the field container should move. Show all text without a fade, wipe or slide');
       return fields.offsetHeight;
     });
     if(heights[0]!==0||heights[1]<=0||heights[1]>=heights[2])throw Error('Expected a smooth two-row expansion: '+heights);
-    expansion.play();
-    const token=$('packet-rows').querySelector('tr.selected .packet-token-value');
-    const reveals=[token.getAnimations(),...animations.map(a=>[a])];
     const ends=metrics.map(b=>b.firstElementChild.getBoundingClientRect().right);
     if(Math.max(...ends)-Math.min(...ends)>.5)throw Error('Align the right edges of all three totals');
-    let reference;
-    for(const group of reveals){
-      if(!group.length)throw Error('Unfold the list count when its dots disappear');
-      const target=group[0].effect.target,range=document.createRange();
-      range.selectNodeContents(target);
-      if(Math.abs(target.getBoundingClientRect().width-range.getBoundingClientRect().width)>1)
-        throw Error('The reveal must use the text width even for short totals');
-      const fade=target.parentElement.getAnimations({subtree:true}).find(a=>
-        a.effect.pseudoElement==='::before'&&a.transitionProperty==='opacity');
-      const wipe=group.find(a=>a.animationName==='request-metric-unfold'||a.transitionProperty?.includes('mask-position'));
-      const {delay,duration}=wipe.effect.getTiming();
-      if(delay!==0)throw Error('All four numbers should appear without staggering');
-      if(target===token){
-        if(!fade||fade.effect.getTiming().delay!==0||fade.effect.getTiming().duration>=duration)
-          throw Error('List dots must fade immediately and clear before the number finishes opening');
-      }else if(fade)throw Error('There should be no individual loading dots on duration or token totals');
-      // A percentage of each string's own width would make shorter totals
-      // reveal ahead of the same digit positions on the other rows.
-      const style=getComputedStyle(target);
-      const travel=Number(style.maskSize.match(/\+ ([\d.]+)px/)?.[1]);
-      if(!(travel>0)||!style.maskImage.includes('to left'))throw Error('Anchor the reveal to the right edge');
-      const frames=[.2,.35,.5,.65,.8].map(fraction=>{
-        for(const animation of group){animation.pause();animation.currentTime=delay+duration*fraction;}
-        return {offset:travel*parseFloat(style.maskPosition)/100,opacity:+style.opacity};
-      });
-      if(frames[1].opacity<=0||frames[1].opacity>=1)
-        throw Error('The numbers must still be unfolding partway through the animation');
-      if(!(frames[1].offset>travel/2&&frames[3].offset<travel/2))
-        throw Error('The mask must reveal the first digits before the last');
-      reference??={duration,mask:style.maskImage,frames};
-      if(duration!==reference.duration||style.maskImage!==reference.mask||frames.some(({offset,opacity},i)=>
-        Math.abs(offset-reference.frames[i].offset)>.1||Math.abs(opacity-reference.frames[i].opacity)>.001))
-        throw Error('Reveal the same right-aligned positions at the same opacity in both columns');
-    }
+
+    // The middle column keeps its own dot-to-number transition.
+    const token=$('packet-rows').querySelector('tr.selected .packet-token-value');
+    const reveals=token.getAnimations(),range=document.createRange();
+    range.selectNodeContents(token);
+    if(Math.abs(token.getBoundingClientRect().width-range.getBoundingClientRect().width)>1)
+      throw Error('The list reveal must use the text width even for short totals');
+    const fade=token.parentElement.getAnimations({subtree:true}).find(a=>
+      a.effect.pseudoElement==='::before'&&a.transitionProperty==='opacity');
+    const wipe=reveals.find(a=>a.transitionProperty?.includes('mask-position'));
+    if(!wipe||wipe.effect.getTiming().delay!==0)throw Error('Unfold the list count as soon as its dots disappear');
+    const {duration}=wipe.effect.getTiming();
+    if(!fade||fade.effect.getTiming().delay!==0||fade.effect.getTiming().duration>=duration)
+      throw Error('List dots must fade immediately and clear before the number finishes opening');
+    const style=getComputedStyle(token);
+    if(!style.maskImage.includes('to left'))throw Error('Anchor the list reveal to the right edge');
+    const frames=[.35,.65].map(fraction=>{
+      for(const animation of reveals){animation.pause();animation.currentTime=duration*fraction;}
+      return {offset:parseFloat(style.maskPosition),opacity:+style.opacity};
+    });
+    if(frames[0].opacity<=0||frames[0].opacity>=1||frames[0].offset<=50||frames[1].offset>=50)
+      throw Error('The list token count should still appear from left to right');
+
     renderHeaders(state.detail);
-    if(metrics.some((b,i)=>!b.inert||!b.firstElementChild.getAnimations().includes(animations[i])))throw Error('Refreshing must keep the original unfold and interaction lock');
-    // Let the list dots finish fading on the document clock.
-    await until(()=>[token.parentElement,...metrics].every(n=>!n.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer')),
+    if(!fields.getAnimations().includes(expansion)||metrics.some(b=>!b.isConnected||!b.inert))
+      throw Error('Refreshing must keep the original expansion and interaction lock');
+    await until(()=>!token.parentElement.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer'),
       'Finished totals must not keep a shimmer running');
-    for(const animation of reveals.flat())animation.play();
-    await Promise.all(animations.map(a=>a.finished));
-    await until(()=>metrics.every(b=>!b.inert),'Details must unlock after unfolding');
+    for(const animation of reveals)animation.play();
+    expansion.currentTime=0;expansion.play();
+    await expansion.finished;
+    await until(()=>metrics.every(b=>!b.inert),'Details must unlock after expanding');
     const settled=performance.now();
     if(getComputedStyle(token).maskImage!=='none')throw Error('Finished list numbers should not keep a mask');
     if(metrics.some(b=>getComputedStyle(b,'::before').maskImage!=='none'))

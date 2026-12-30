@@ -3723,28 +3723,16 @@ function trackPacketResult(m,metrics) {
   if(!m.id||m.id!==state.selected)return;
   if(requestPending(m)){packetResult={id:m.id,unfold:true};return;}
   const previous=packetResult?.id===m.id?packetResult:null;
-  // Only incoming results unfold. Reading history and refreshing an existing
-  // total should not replay the animation.
+  // Paint the final status and duration immediately. Only the block below
+  // them expands, once per incoming result, even if details refresh mid-slide.
   let reveal=previous?.reveal;
-  // Restore the interaction lock before style resolution so a live refresh
-  // keeps the original sweep. Wait for all visible totals to finish together.
-  if(reveal||(previous?.unfold&&motionEnabled())){
-    for(const button of metrics)button.inert=true;
-    if(!reveal){
-      const animations=Array.from(metrics,button=>button.firstElementChild.getAnimations()
-        .find(animation=>animation.animationName==="request-metric-unfold"));
-      const root=$("headers-content"),fields=root.querySelector(".request-result-fields");
-      const timing=root.querySelector(".request-duration"),status=root.querySelector(".request-status");
-      const transition={duration:240,easing:"cubic-bezier(.22,.7,.25,1)"};
-      if(fields)animations.push(fields.animate([
-        {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
-      ],transition));
-      if(timing&&status)animations.push(status.animate([
-        {transform:"translateX("+timing.offsetWidth+"px)"},{transform:"translateX(0)"}
-      ],transition));
-      reveal=Promise.allSettled(animations.map(animation=>animation?.finished));
-    }
+  if(previous?.unfold&&motionEnabled()){
+    const fields=$("headers-content").querySelector(".request-result-fields");
+    if(fields)reveal=fields.animate([
+      {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
+    ],{duration:240,easing:"cubic-bezier(.22,.7,.25,1)"}).finished.catch(()=>{});
   }
+  if(reveal)for(const button of metrics)button.inert=true;
   // Only the visible totals matter. A later breakdown or a hover animation
   // must not restart the hold. Failed requests can have no usage at all.
   const signature=Array.from(metrics,metric=>metric.textContent).join("\n");
