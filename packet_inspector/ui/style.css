@@ -790,10 +790,9 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-overview-facts .fact-row:has(#request-status-value,.request-token-value){align-items:center}
 #request-status-value{display:flex;align-items:center;justify-content:flex-end}
 .request-status{
-  --status-loading-space:28px;position:relative;font-weight:600;
+  font-weight:600;
   color:light-dark(hsl(from var(--phase) h s min(l,33)),hsl(from var(--phase) h s max(l,70)))
 }
-[data-pending-request]>.request-status{padding-right:var(--status-loading-space)}
 .request-status.request-complete{color:var(--green)}
 .request-status.request-failed{color:var(--danger)}
 .request-status.request-interrupted{color:var(--muted)}
@@ -827,24 +826,38 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   mask-image:linear-gradient(to left,transparent var(--metric-width),#000 var(--unfold-travel))
 }
 .packet-tokens{position:relative}
-/* The list and status share one three-dot sweep. */
-.packet-tokens::before,.request-status::before{
+/* Square tiles keep each dot centered on the same pixel grid in both axes. */
+.packet-tokens::before{
   content:"";display:none;position:absolute;top:calc(50% - 4px);width:24px;height:8px;pointer-events:none;
   mask:radial-gradient(circle,#000 2px,transparent 3px) center/8px 100% repeat-x;
   background-color:color-mix(in srgb,var(--muted) 46%,transparent)
 }
 .packet-tokens::before{left:calc(50% - 12px)}
-.request-status::before{right:0}
-.packet-tokens[aria-busy]::before,[data-pending-request]>.request-status::before{display:block}
+.packet-tokens[aria-busy]::before{display:block}
 @container style(--ui-motion:full){
   .request-status{transition:color .12s ease}
+  .request-status,.packet-tokens{--sweep-period:1.9s}
+  @media screen and (forced-colors:none){
+    @supports (background-clip:text) and (-webkit-text-fill-color:transparent){
+      [data-pending-request]>.request-status:not(.request-failed,.request-interrupted){
+        /* Keep the phase hue and bound the lightness of both ends of the sweep. */
+        --shade:light-dark(oklch(from currentColor 35% c h),oklch(from currentColor 71% c h));
+        --shine:light-dark(oklch(from currentColor 56% c h),oklch(from currentColor 96% calc(c * .35) h));
+        background-color:currentColor;
+        background-image:linear-gradient(102deg in oklab,var(--shade) 37%,var(--shine),var(--shade) 63%);
+        background-size:300% 100%;background-repeat:no-repeat;
+        background-clip:text;-webkit-text-fill-color:transparent;
+        animation:request-status-sheen var(--sweep-period) linear infinite
+      }
+    }
+  }
   .request-duration .request-metric[inert]::before{animation:duration-separator-in .17s .12s backwards}
-  .packet-tokens::before,.request-status::before{
+  .packet-tokens::before{
     /* One moving highlight spans adjacent dots without wrapping onto the first. */
     color:transparent;
     background-image:linear-gradient(90deg,transparent 32%,currentColor 50%,transparent 68%);
     background-size:200% 100%;background-repeat:no-repeat;
-    animation:metric-shimmer 1.9s linear infinite
+    animation:metric-shimmer var(--sweep-period) linear infinite
   }
   .packet-tokens:not([aria-busy])::before{
     opacity:0;transition:opacity .16s ease-out,display .16s allow-discrete
@@ -858,6 +871,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   .request-metric[inert]>.request-metric-value{animation:request-metric-unfold var(--unfold) backwards}
 }
 @keyframes duration-separator-in{from{opacity:0}to{opacity:1}}
+/* The highlight starts and ends outside the text, so the reset is invisible. */
+@keyframes request-status-sheen{
+  from{background-position:100% 0}
+  86.8421%,to{background-position:0% 0}
+}
 /* Cross one dot every 550 ms, at full intensity from the first center to
    the third. Reset invisibly during the final 250 ms of the 1900 ms loop. */
 @keyframes metric-shimmer{

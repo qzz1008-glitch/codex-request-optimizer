@@ -176,12 +176,18 @@ async function checkPacketProgress(page) {
     assert.equal(await details.locator('.request-metric,.request-result-fields,.request-breakdown-hint').count(),0);
     assert.doesNotMatch(await status.textContent(),/HTTP|[.·…]/);
     assert.ok(await status.evaluate(label=>{
-      const dots=getComputedStyle(label,'::before'),text=document.createRange();
+      const style=getComputedStyle(label),text=document.createRange();
       text.selectNodeContents(label);
-      const gap=label.getBoundingClientRect().right-parseFloat(dots.width)-text.getBoundingClientRect().right;
-      return dots.display==='block'&&dots.animationName==='metric-shimmer'&&gap>=3&&gap<=5;
-    }),'The loading dots follow the status text with a small gap and no separator');
+      const gap=label.parentElement.getBoundingClientRect().right-text.getBoundingClientRect().right;
+      return style.animationName==='request-status-sheen'&&style.backgroundClip==='text'&&
+        style.backgroundImage.startsWith('linear-gradient(')&&Math.abs(gap)<1&&
+        getComputedStyle(label,'::before').content==='none';
+    }),'The moving highlight stays inside the right-aligned text without trailing dots');
   };
+  const checkStaticStatus=async()=>assert.ok(await status.evaluate(label=>{
+    const style=getComputedStyle(label);
+    return style.animationName==='none'&&style.backgroundImage==='none'&&style.webkitTextFillColor===style.color;
+  }),'Static states should have readable text with no moving highlight');
   const breakdown=details.locator('.request-breakdown-hint:visible');
   const started_at_ms=Date.now()-13500;
   const p={...original,state:'captured',status:null,upstream_usage:null,outbound_wire_bytes:null,request_stage:'preparing',
@@ -193,9 +199,7 @@ async function checkPacketProgress(page) {
     return cell.ariaBusy==='true'&&cell.ariaLabel==='等待输入 Token 记录'&&cell.dataset.hint===''&&!cell.textContent&&
       dots.animationName==='metric-shimmer'&&Math.abs(parseFloat(dots.left)*2+parseFloat(dots.width)-cell.clientWidth)<=1;
   }),'Awaiting input tokens should use centered dots in the list');
-  const placeholders=page.locator('#packet-rows .selected .packet-tokens[aria-busy], #headers-content [data-pending-request]>.request-status');
-  assert.equal(await placeholders.count(),2);
-  assert.ok(await placeholders.evaluateAll(nodes=>nodes.every(node=>{
+  assert.ok(await listTokens.evaluate(node=>{
     const sweep=node.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer');
     const style=getComputedStyle(node,'::before');
     const pitch=parseFloat(style.maskSize);
@@ -223,7 +227,7 @@ async function checkPacketProgress(page) {
         return alpha()===0;
       });
     }finally{sweep.currentTime=originalTime;}
-  })),'Both sets of dots sweep continuously and go dark between passes');
+  }),'The list dots sweep continuously and go dark between passes');
   assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
@@ -239,10 +243,25 @@ async function checkPacketProgress(page) {
   await page.evaluate(()=>{$('headers-content').replaceChildren();renderHeaders(state.detail);});
   await checkLoading();
   await page.waitForFunction(()=>{
-    const dots=document.querySelectorAll('#packet-rows .selected .packet-tokens, #headers-content .request-status');
-    const start=node=>node.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer')?.startTime;
-    return dots.length===2&&start(dots[0])===0&&start(dots[1])===0;
+    const sweep=(selector,name)=>document.querySelector(selector)?.getAnimations({subtree:true}).find(a=>a.animationName===name);
+    const dots=sweep('#packet-rows .selected .packet-tokens','metric-shimmer');
+    const sheen=sweep('#headers-content .request-status','request-status-sheen');
+    return dots?.startTime===0&&sheen?.startTime===0&&dots.effect.getTiming().duration===sheen.effect.getTiming().duration;
   });
+  assert.ok(await status.evaluate(label=>{
+    const sweep=label.getAnimations().find(a=>a.animationName==='request-status-sheen');
+    const saved=sweep.currentTime,style=getComputedStyle(label);
+    const positions=[0,825,1650,1899].map(time=>{
+      sweep.currentTime=time;
+      return [parseFloat(style.backgroundPositionX),label.getBoundingClientRect().right];
+    });
+    sweep.currentTime=saved;
+    return positions.every(([x,right],i)=>Math.abs(x-[100,50,0,0][i])<.01&&right===positions[0][1]);
+  }),'Sweep from left to right and pause off the text without moving the label');
+  await page.evaluate(()=>{document.documentElement.dataset.clientAnimations='false';});
+  await checkStaticStatus();
+  await page.evaluate(()=>{delete document.documentElement.dataset.clientAnimations;});
+  await checkLoading();
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
   await checkLoading();
   assert.match(await details.textContent(),/传输压缩中/);
@@ -299,6 +318,7 @@ async function checkPacketProgress(page) {
   assert.deepEqual(await times.allTextContents(),['6.8 秒','228.2 秒']);
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
   await checkStatus();
+  await checkStaticStatus();
   assert.equal(await duration.count(),0,'A missing duration leaves no dangling separator');
   assert.deepEqual(await details.locator('.request-result-fields dd').allTextContents(),['HTTP 413']);
   assert.equal(await durationBar.locator('span').count(),0);
@@ -374,7 +394,7 @@ async function checkPacketProgress(page) {
   assert.equal(await elapsed(),'20.0 秒');
   await checkStatus();
   assert.equal(await status.textContent(),'完成');
-  assert.equal(await status.evaluate(n=>getComputedStyle(n,'::before').display),'none');
+  await checkStaticStatus();
   assert.doesNotMatch(await details.textContent(),/HTTP 200/);
   assert.ok(await duration.evaluate(b=>b.closest('.fact-row').querySelector('.request-status')!==null));
   assert.equal(await status.evaluate(n=>n.closest('section').offsetHeight)-pendingHeight,
