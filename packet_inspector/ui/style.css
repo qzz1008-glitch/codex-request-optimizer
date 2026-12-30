@@ -816,13 +816,15 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .request-overview-facts .request-metric:disabled{cursor:default}
 .request-duration .request-metric{display:flex;align-items:center;min-width:0;padding:0}
-.request-duration .request-metric-value{position:relative;padding-left:15px}
+.request-duration .request-metric-value{position:relative;display:flex;align-items:center;padding-left:11px}
 .request-duration .request-metric-value::before{
   content:"·";position:absolute;left:0;width:15px;text-align:center;color:var(--muted)
 }
 .request-metric-value{display:inline-block;vertical-align:top;pointer-events:none}
-.request-metric-value[data-reserve]::after{content:attr(data-reserve);visibility:hidden}
-.request-duration-fraction,.request-duration-unit{display:inline-block;vertical-align:top;white-space:pre}
+/* Reserve room for 9,999.9 without moving the separator or the unit. */
+.request-duration-number{min-width:calc(5ch + .55em);text-align:end}
+.request-duration[role=timer] .request-duration-number::before{content:".0";visibility:hidden}
+.request-duration-unit{white-space:pre}
 .packet-token-value{
   display:block;width:fit-content;margin-inline:auto;
   mask-size:calc(100% + var(--unfold-travel)) 100%;mask-repeat:no-repeat

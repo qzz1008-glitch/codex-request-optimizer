@@ -185,6 +185,7 @@ async function checkPacketProgress(page) {
         style.backgroundImage.startsWith('linear-gradient(')&&Math.abs(gap)<1&&
         getComputedStyle(label,'::before').content==='none'&&getComputedStyle(clock,'::before').content==='"·"'&&
         label.parentElement.disabled&&/^[\d,]+ 秒$/.test(clock.textContent)&&
+        Math.abs(clock.lastElementChild.getBoundingClientRect().right-clock.getBoundingClientRect().right)<.5&&
         Math.abs(clock.getBoundingClientRect().right-label.parentElement.getBoundingClientRect().right)<1;
     }),'Keep the highlight inside the phase label and separate it from whole seconds by one dot');
   };
@@ -669,9 +670,24 @@ async function checkPacketFollowing(page) {
     add();add();await live();
     await packetScroll?.finished;
     selected(source.id,'New arrivals must wait for the streaming request');
-    const running=$('request-duration-value').querySelector('.request-duration-whole');
+    const timer=$('request-duration-value'),started=timer.dataset.startedMs;
+    const running=timer.querySelector('.request-duration-whole'),reading=running.closest('.request-metric-value');
+    const unit=reading.lastElementChild,dotLeft=reading.getBoundingClientRect().left,unitLeft=unit.getBoundingClientRect().left;
+    function checkClockAlignment(){
+      if(Math.abs(reading.getBoundingClientRect().left-dotLeft)>.5||Math.abs(unit.getBoundingClientRect().left-unitLeft)>.5||
+          Math.abs(unit.getBoundingClientRect().right-timer.getBoundingClientRect().right)>.5)
+        throw Error('The separator must stay fixed and the timer must end at the right edge');
+    }
+    for(const sec of [0,9,10,99,100,999,1000,9999]){
+      timer.dataset.startedMs=String(Date.now()-sec*1000);
+      refreshRequestClocks();
+      if(running.textContent!==nf.format(sec))throw Error('Expected the live clock to show '+sec);
+      checkClockAlignment();
+    }
+    timer.dataset.startedMs=started;
+    refreshRequestClocks();
     const whole=running.firstChild,seconds=Number(whole.nodeValue);
-    const clockOrigin=running.getBoundingClientRect(),unitLeft=running.parentElement.lastChild.getBoundingClientRect().left;
+    const clockOrigin=running.getBoundingClientRect();
     Object.assign(source,{state:'complete',duration_ms:seconds*1000+500,upstream_usage:{
       input_tokens:6500,input_tokens_details:{cached_tokens:3000},
       output_tokens:200,output_tokens_details:{reasoning_tokens:120}}});
@@ -685,32 +701,29 @@ async function checkPacketFollowing(page) {
     if(!expansion||expansion.effect.getTiming().delay!==0||status.textContent!=='完成')
       throw Error('Expand the details in the same frame as the final status');
     const fraction=metrics[0].querySelector('.request-duration-fraction');
-    const digits=fraction.getAnimations()[0];
+    const digits=fraction.parentElement.getAnimations()[0];
     if(!digits||digits.effect.getTiming().duration!==expansion.effect.getTiming().duration)
       throw Error('Open the decimal places in sync with the details');
-    const unit=fraction.nextElementSibling,shift=unit.getAnimations()[0];
-    if(!shift||shift.effect.getTiming().duration!==expansion.effect.getTiming().duration)
-      throw Error('Move the unit in step with the new decimal places');
-    const units=[],edges=[];
+    const integers=[],edges=[];
     const settledText=[status,running,...metrics.map(b=>b.lastElementChild),...fields.querySelectorAll('dt')];
     const heights=[0,.15,.5,.95].map(progress=>{
-      for(const a of [expansion,digits,shift]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
+      for(const a of [expansion,digits]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
       edges.push(status.getBoundingClientRect().left);
       const current=fraction.previousElementSibling,rect=current.getBoundingClientRect();
-      if(current.firstChild!==whole||Math.abs(rect.left-clockOrigin.left)>.5||Math.abs(rect.top-clockOrigin.top)>.5)
-        throw Error('Keep the original seconds text node at its exact position');
-      units.push(unit.getBoundingClientRect().left);
+      checkClockAlignment();
+      integers.push(rect.left);
       const opened=digits.effect.getComputedTiming().progress*fraction.getBoundingClientRect().width;
-      if(Math.abs(units.at(-1)-unitLeft-opened)>.5)throw Error('Do not leave a blank gap beside the seconds');
+      if(current.firstChild!==whole||Math.abs(rect.left-clockOrigin.left+opened)>.5||Math.abs(rect.top-clockOrigin.top)>.5)
+        throw Error('Keep the original seconds and move them left by the visible decimal width');
       if(settledText.some(node=>{
         const style=getComputedStyle(node);
         return style.opacity!=='1'||style.maskImage!=='none'||style.transform!=='none'||node.getAnimations().length;
-      }))throw Error('Only the field container should move. Show all text without a fade, wipe or slide');
+      }))throw Error('Show the status and field text without a separate fade, wipe or slide');
       return fields.offsetHeight;
     });
     if(heights[0]!==0||heights[1]<=0||heights[1]>=heights[2])throw Error('Expected a smooth two-row expansion: '+heights);
-    if(units[0]>=units[1]||units[1]>=units[2]||Math.max(...edges)-Math.min(...edges)>.5)
-      throw Error('Only the unit should move as the decimal places appear: '+units+' / '+edges);
+    if(integers[0]<=integers[1]||integers[1]<=integers[2]||Math.max(...edges)-Math.min(...edges)>.5)
+      throw Error('Only the number should move as the decimal places appear: '+integers+' / '+edges);
     const ends=metrics.map(b=>b.lastElementChild.getBoundingClientRect().right);
     if(Math.max(...ends)-Math.min(...ends)>.5)throw Error('Align the right edges of all three totals');
 
@@ -743,10 +756,10 @@ async function checkPacketFollowing(page) {
       throw Error('Refreshing must keep the original expansion and interaction lock');
     await until(()=>!token.parentElement.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer'),
       'Finished totals must not keep a shimmer running');
-    for(const animation of [expansion,digits,shift,...reveals]){animation.currentTime=0;animation.play();}
-    await Promise.all([expansion.ready,wipe.ready,digits.ready,shift.ready]);
-    if([wipe,digits,shift].some(a=>Math.abs(expansion.startTime-a.startTime)>.1))
-      throw Error('The list, unit, fractional digits and details must use the same frame');
+    for(const animation of [expansion,digits,...reveals]){animation.currentTime=0;animation.play();}
+    await Promise.all([expansion.ready,wipe.ready,digits.ready]);
+    if([wipe,digits].some(a=>Math.abs(expansion.startTime-a.startTime)>.1))
+      throw Error('The list, fractional digits and details must use the same frame');
     // If the compositor delays one column, the other must not start the hold early.
     wipe.pause();
     await expansion.finished;

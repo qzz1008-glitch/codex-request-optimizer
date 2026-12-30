@@ -383,12 +383,8 @@ for(const bad of [{duration_ms:0},{duration_ms:null},{headers_ms:-1},{headers_ms
   assert.deepEqual(phases({...timed,...bad}),[]);
 }
 assert.equal(context.durationText(87.1),'87.1 ms');
-const ticking=context.requestDurationValue(460,true);
-assert.equal(ticking.textContent,'0 秒');
-assert.equal(ticking.dataset.reserve,'.00');
-context.updateRunningDuration(ticking,12600);
-assert.equal(ticking.textContent,'12 秒');
-assert.equal(ticking.dataset.reserve,'.0');
+assert.equal(context.requestDurationValue(460,true).textContent,'0 秒');
+assert.equal(context.requestDurationValue(12600,true).textContent,'12 秒');
 assert.equal(context.durationText(.01),'<0.1 ms');
 assert.equal(context.durationText(1000),'1.0 秒');
 assert.equal(context.durationText(1234),'1.2 秒');

@@ -3745,11 +3745,13 @@ function packetResultReveal(id,previous) {
       pending.push(slide.finished);
     };
     if(fraction){
-      // Append the decimal in place. Only the unit moves into the trailing
-      // space reserved by the clock, at the same speed as the reveal.
+      // Slide just the number left as its decimal places become visible.
+      // The separator and the unit never participate in this animation.
       const width=fraction.getBoundingClientRect().width;
-      expand(fraction,[{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0 0% 0 0)"}]);
-      expand(fraction.nextElementSibling,[{transform:`translateX(-${width}px)`},{transform:"translateX(0)"}]);
+      expand(fraction.parentElement,[
+        {transform:`translateX(${width}px)`,clipPath:`inset(0 ${width}px 0 0)`},
+        {transform:"translateX(0)",clipPath:"inset(0 0 0 0)"}
+      ]);
     }
     if(fields)expand(fields,[
       {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
@@ -3788,16 +3790,12 @@ function durationText(ms) {
   if(ms>0&&ms<.1)return "<0.1 ms";
   return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":durationSecondsFormat.format(ms/1000)+" "+t("秒");
 }
-function updateRunningDuration(value,ms) {
-  setText(value.children[0],nf.format(Math.floor(ms/1000)));
-  const reserve=ms<1000?".00":".0";
-  if(value.dataset.reserve!==reserve)value.dataset.reserve=reserve;
-}
 function requestDurationValue(ms,running=false) {
-  const value=el("span","request-metric-value");
+  const value=el("span","request-metric-value"),number=el("span","request-duration-number");
   const whole=el("span","request-duration-whole"),fraction=el("span","request-duration-fraction");
-  value.append(whole,fraction,el("span","request-duration-unit"," "+t("秒")));
-  if(running)updateRunningDuration(value,ms);
+  number.append(whole,fraction);
+  value.append(number,el("span","request-duration-unit"," "+t("秒")));
+  if(running)whole.textContent=nf.format(Math.floor(ms/1000));
   else{
     const format=ms<1000?shortSecondsFormat:durationSecondsFormat;
     const seconds=ms>0&&ms<10?"<0.01":format.format(ms/1000);
@@ -4278,8 +4276,9 @@ function refreshRequestClocks() {
   for(const clock of [duration,$("overflow-round-clock")]){
     if(!clock?.dataset.startedMs)continue;
     const elapsed=Math.max(0,now-Number(clock.dataset.startedMs));
-    if(clock===duration)updateRunningDuration(clock.querySelector(".request-metric-value"),elapsed);
-    else setText(clock,nf.format(Math.floor(elapsed/1000))+" "+t("秒"));
+    const seconds=nf.format(Math.floor(elapsed/1000));
+    if(clock===duration)setText(clock.querySelector(".request-duration-whole"),seconds);
+    else setText(clock,seconds+" "+t("秒"));
     delay=Math.min(delay,1000-elapsed%1000);
   }
   if(Number.isFinite(delay))requestClockTimer=setTimeout(refreshRequestClocks,Math.ceil(delay));
