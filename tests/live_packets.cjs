@@ -124,6 +124,42 @@ async function checkRequestColumns(page) {
   }
   await page.setViewportSize(viewport);
 }
+async function checkRequestErrors(page) {
+  const viewport=page.viewportSize(),result=page.locator('#headers-content .request-result-fields');
+  const summary=result.locator('.request-error-value button'),hint=result.locator('#request-breakdown-error');
+  await page.setViewportSize({width:1200,height:720});
+  const failure={id:'proxy-error',source:'live',state:'relay_error',duration_ms:1900,client_error_status:407,
+    network_error:{message:'代理 CONNECT 失败（proxy.example:8080）: HTTP 407 Proxy Authentication Required；请求正文尚未发送。 诊断 ID: '+'a'.repeat(32)}};
+  await page.evaluate(packet=>renderHeaders(packet),failure);
+  assert.deepEqual(await result.locator('dt').allTextContents(),['错误原因']);
+  assert.equal(await summary.textContent(),'HTTP 407 · 代理要求身份验证');
+  const height=await result.evaluate(n=>n.offsetHeight);
+  await summary.hover();
+  await hint.waitFor({state:'visible'});
+  assert.ok(await summary.evaluate(button=>{
+    const tip=button.nextElementSibling.getBoundingClientRect(),row=button.getBoundingClientRect();
+    return tip.right<row.left&&tip.left>=0&&getComputedStyle(button).color===getComputedStyle(document.querySelector('.request-status')).color;
+  }),'The error remains red while its details open to the left');
+  assert.equal(await result.evaluate(n=>n.offsetHeight),height);
+  await hint.hover();
+  await page.waitForTimeout(180);
+  assert.equal(await summary.getAttribute('aria-expanded'),'true','The diagnostic ID is reachable within the hover panel');
+  const raw='<test> '+('long-error-'.repeat(300))+'\nmore details';
+  await page.evaluate(packet=>renderHeaders(packet),{...failure,id:'other-error',client_error_status:502,network_error:{message:raw}});
+  assert.equal(await hint.isVisible(),false,'A new request must not inherit the old panel');
+  assert.equal(await result.evaluate(n=>n.offsetHeight),height);
+  assert.ok(await summary.evaluate(b=>b.scrollWidth>b.clientWidth&&getComputedStyle(b).textOverflow==='ellipsis'&&
+    b.getBoundingClientRect().right===b.closest('.fact-row').getBoundingClientRect().right));
+  await summary.hover();
+  await hint.waitFor({state:'visible'});
+  assert.equal(await hint.locator('.request-error-message').textContent(),raw);
+  assert.ok(await hint.locator('.request-error-content').evaluate(n=>n.scrollHeight>n.clientHeight&&n.scrollWidth===n.clientWidth));
+  await page.keyboard.press('Escape');
+  assert.equal(await hint.isVisible(),false);
+  await page.mouse.move(1,1);
+  await page.evaluate(()=>renderHeaders(state.detail));
+  await page.setViewportSize(viewport);
+}
 async function checkPacketProgress(page) {
   const tokenStates=await page.evaluate(()=>{
     const cell=document.createElement('td'),packet={id:'usage-test',method:'POST',path:'/responses',state:'complete',status:200};
@@ -1942,6 +1978,7 @@ async function run(browser){
   // The size breakdown above was expanded in the detail pane. Resume live following.
   await page.locator('#packet-rows tr.selected .packet-open').click();
   await checkPacketProgress(page);
+  await checkRequestErrors(page);
   // Pinning a breakdown pauses the detail pane until the reader reselects the latest row.
   await page.locator('#packet-rows tr.selected .packet-open').click();
   await page.waitForFunction(()=>!packetFollowPaused);

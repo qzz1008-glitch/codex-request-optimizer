@@ -356,10 +356,39 @@ for(const [failure,phase] of [
   assert.equal(basicFacts()['输入 Token'],undefined);
   assert.equal(basicFacts()['输出 Token'],undefined);
   assert.equal(metric('duration').lastChild.textContent,'1.3 秒');
-  const errorCode=failure.client_error_status||failure.status;
-  assert.equal(basicFacts()['错误代码'],errorCode?'HTTP '+errorCode:undefined);
-  if(failure.network_error)assert.equal(basicFacts()['错误原因'],'Timeout');
+  assert.equal(basicFacts()['错误代码'],undefined);
+  const expected=failure.network_error?'HTTP 502 · Timeout':failure.status===429?'HTTP 429 · 请求过于频繁':
+    phase==='failed'?'未记录具体原因':undefined;
+  assert.equal(basicFacts()['错误原因'],expected);
 }
+const diagnosticId='abcde0123456789ffedcba9876543210';
+const proxyError={source:'live',state:'relay_error',client_error_status:407,network_error:{
+  diagnostic_id:diagnosticId,phase:'proxy_connect',proxy_status:407,
+  message:'代理 CONNECT 失败（proxy.example:8080）: HTTP 407 Proxy Authentication Required；请求正文尚未发送。 诊断 ID: '+diagnosticId
+}};
+function errorContent(){
+  return descendants(rendered.children[0]).find(n=>n.className==='request-error-content').children.map(n=>n.textContent);
+}
+context.renderHeaders(proxyError);
+assert.equal(basicFacts()['错误原因'],'HTTP 407 · 代理要求身份验证');
+assert.equal(metric('error').attributes['aria-describedby'],'request-breakdown-error');
+assert.deepEqual(errorContent(),['代理要求身份验证HTTP 407','代理地址','proxy.example:8080','发送状态','请求正文尚未发送',
+  'Proxy Authentication Required','诊断 ID',diagnosticId]);
+english=true;
+context.renderHeaders({state:'relay_error',network_error:{message:proxyError.network_error.message}});
+assert.equal(basicFacts()['Error reason'],'HTTP 407 · Proxy authentication required');
+assert.deepEqual(errorContent(),['Proxy authentication requiredHTTP 407','Proxy address','proxy.example:8080',
+  'Send status','Request body not sent','Diagnostic ID',diagnosticId]);
+english=false;
+context.renderHeaders({state:'relay_error',client_error_status:407,network_error:{message:'Unrecognized proxy response'}});
+assert.deepEqual(errorContent(),['代理要求身份验证HTTP 407','Unrecognized proxy response'],'A 407 alone does not establish the send status');
+context.renderHeaders({state:'relay_error',client_error_status:502,network_diagnostic_id:diagnosticId,
+  network_error:{message:'DNS 或 TCP 连接失败: TimeoutError: timeout\nsecond line'}});
+assert.equal(basicFacts()['错误原因'],'HTTP 502 · DNS 或 TCP 连接失败');
+assert.deepEqual(errorContent(),['DNS 或 TCP 连接失败HTTP 502','TimeoutError: timeout\nsecond line','诊断 ID',diagnosticId]);
+context.renderHeaders({state:'relay_error',relay_error:'Unrecognized failure\nOriginal details'});
+assert.equal(basicFacts()['错误原因'],'Unrecognized failure');
+assert.deepEqual(errorContent(),['错误原因','Unrecognized failure\nOriginal details']);
 for(const state of ['interrupted','client_disconnected','complete','relay_error'])
   assert.equal(context.requestPending({state}),false);
 const timed={duration_ms:2000,headers_ms:800,send_started_ms:100,retry_started_ms:300,sent_ms:500};
@@ -506,8 +535,8 @@ context.renderHeaders({source:'live',state:'relay_error',status:413,relay_error:
   overflow_covered_items:281,overflow_input_items:372,overflow_current_wire_bytes:302323,overflow_round:3,
   overflow_round_sizes:[952705,738192,302323,null],overflow_round_durations_ms:[6530,315.2,16000]});
 assert.equal(basicFacts()['状态'],'未发送 · 压缩超时');
-assert.equal(basicFacts()['错误代码'],'HTTP 413');
-assert.equal(basicFacts()['错误原因'],undefined);
+assert.equal(basicFacts()['错误代码'],undefined);
+assert.equal(basicFacts()['错误原因'],'HTTP 413');
 assert.equal(protectionFacts()['超限压缩'],'✓');
 assert.deepEqual(roundFacts(),[['第1轮','complete','952.7 KB → 738.2 KB'],['第2轮','complete','738.2 KB → 302.3 KB'],['第3轮','failed','302.3 KB → 超时']]);
 assert.deepEqual(roundTimes(),['6.5 秒','315 ms','16.0 秒']);

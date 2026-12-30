@@ -1714,8 +1714,8 @@ function requestStatusLabel(m,phase) {
   const ended=m.response_summary?.status;
   return Object.hasOwn(endings,ended)?t(endings[ended]):states[m.state]||t("尚未收到");
 }
-function requestErrorCode(m) {
-  return [m.status,m.client_error_status].find(n=>Number.isInteger(n)&&n>=400&&n<=599);
+function requestErrorCode(m,fallback) {
+  return [m.status,m.client_error_status,fallback].find(n=>Number.isInteger(n)&&n>=400&&n<=599);
 }
 function autoRetryCount(p) {
   return [p.capacity_retry_count,p.bad_request_retry_count].reduce((sum,n)=>sum+(Number.isInteger(n)&&n>0?n:0),0);
@@ -3652,7 +3652,7 @@ async function openSettings() {
   }
 }
 function packetDetailVersion(p) {
-  return JSON.stringify([p.state,p.status,p.client_error_status,p.network_error?.message,p.relay_error,
+  return JSON.stringify([p.state,p.status,p.client_error_status,p.network_error,p.network_diagnostic_id,p.relay_error,
     transferVersion(p),p.live_timing?.started_at_ms,p.overflow_round_sizes,p.overflow_round_durations_ms,
     p.overflow_round_started_ms,p.transport_compression_ms,p.overflow_compaction_ms,
     p.send_started_ms,p.retry_started_ms,p.sent_ms,p.headers_ms,p.duration_ms,
@@ -3859,14 +3859,28 @@ function requestDurationParts(m) {
   through("receive","接收响应",total);
   return parts.length>1?parts:[];
 }
-function requestMetric(value,label,kind,m,total,parts,format,status=null) {
-  const button=el("button","request-metric"),duration=kind==="duration";
-  value.classList.add(duration?"request-duration":"request-token-value");
-  if(duration)value.id="request-duration-value";
+function requestMetricButton(value,kind,m) {
+  const button=el("button","request-metric");
   button.type="button";
   button.dataset.kind=kind;
   button.dataset.renderKey=kind+":"+m.id;
   value.append(button);
+  return button;
+}
+function requestMetricHint(value,button) {
+  const tip=el("div","request-breakdown-hint");
+  tip.id="request-breakdown-"+button.dataset.kind;
+  tip.setAttribute("popover","manual");
+  tip.setAttribute("role","tooltip");
+  button.setAttribute("aria-controls",tip.id);
+  button.setAttribute("aria-expanded","false");
+  value.append(tip);
+  return tip;
+}
+function requestMetric(value,label,kind,m,total,parts,format,status=null) {
+  const button=requestMetricButton(value,kind,m),duration=kind==="duration";
+  value.classList.add(duration?"request-duration":"request-token-value");
+  if(duration)value.id="request-duration-value";
   const running=duration&&requestPending(m);
   const reading=duration?requestDurationValue(total,running):
     el("span","request-metric-value",Number.isFinite(total)&&total>=0?format(total):"—");
@@ -3875,16 +3889,10 @@ function requestMetric(value,label,kind,m,total,parts,format,status=null) {
   button.disabled=parts.length===0;
   if(running)return;
   const labels=[(status?status.textContent+" · ":"")+label+" · "+reading.textContent];
-  const tip=el("div","request-breakdown-hint"),bar=el("div",duration?"request-duration-bar":"token-subset");
-  tip.id="request-breakdown-"+kind;
-  tip.setAttribute("popover","manual");
-  tip.setAttribute("role","tooltip");
-  button.setAttribute("aria-controls",tip.id);
-  button.setAttribute("aria-expanded","false");
+  const tip=requestMetricHint(value,button),bar=el("div",duration?"request-duration-bar":"token-subset");
   bar.dataset.kind=kind;
   bar.setAttribute("aria-hidden","true");
   tip.append(bar);
-  value.append(tip);
   for(const {phase,label,value} of parts){
     const percent=value/total*100,rounded=Math.round(percent*10)/10,amount=format(value);
     const share=percent>0&&percent<.1?"<0.1%":percent<100&&percent>99.9?">99.9%":nf.format(rounded)+"%";
@@ -3931,6 +3939,62 @@ function requestSessionInfo(m) {
   const name=kind&&!["index_task","subagent","input"].includes(session?.title_source)?sessionTitle(session):null;
   return {kind,name};
 }
+function requestErrorInfo(m) {
+  const network=m.network_error,timeout=m.relay_error==="overflow_compaction_limit";
+  const reason=network?.message||network?.cause?.message||(timeout?null:m.relay_error);
+  let message=typeof reason==="string"?reason.trim():"";
+  // The relay includes the diagnostic ID in the client-facing message too.
+  // Older records may only have that message. Keep unknown formats intact.
+  const suffix=message.match(/诊断 ID\s*[:：]\s*([\w-]+)$/);
+  const id=network?.diagnostic_id||m.network_diagnostic_id||suffix?.[1];
+  if(suffix&&suffix[1]===id)message=message.slice(0,suffix.index).trimEnd();
+  // Only split the known RequestTrace.client_error formats. HTTP status alone
+  // cannot tell us whether the request body left this machine.
+  const proxy=message.match(/^代理 CONNECT 失败（([^）]*)）[:：]\s*(.*?)；请求正文尚未发送。$/s);
+  const transport=message.match(/^(DNS 或 TCP 连接失败|TLS 连接失败|上游请求上传失败|等待上游响应失败|读取上游响应失败|上游连接失败)[:：]\s*(.+)$/s);
+  const proxyCode=network?.proxy_status??Number(proxy?.[2].match(/^HTTP ([45]\d\d)\b/)?.[1]);
+  const code=requestErrorCode(m,proxyCode);
+  const http=code?"HTTP "+code:"";
+  let title="",detail=message;
+  if(proxy){
+    title=t("代理 CONNECT 失败");
+    detail=proxy[2];
+  }else if(transport){
+    title=t(transport[1]);
+    detail=transport[2];
+  }
+  if(code===407)title=t("代理要求身份验证");
+  if(http&&(detail===http||detail.startsWith(http+" ")))detail=detail.slice(http.length).trimStart();
+  if(!title&&!detail&&!timeout){
+    const reasons={400:"请求无效",401:"需要身份验证",403:"拒绝访问",404:"未找到资源",408:"请求超时",
+      413:"请求正文过大",429:"请求过于频繁",500:"服务器内部错误",502:"网关错误",503:"服务不可用",504:"网关超时"};
+    if(reasons[code])title=t(reasons[code]);
+  }
+  if(title&&title.toLowerCase()===detail.toLowerCase())detail="";
+  return {http,title,detail,id,address:proxy?.[1],unsent:!!proxy};
+}
+function renderRequestError(rows,m,phase) {
+  const {http,title,detail,id,address,unsent}=requestErrorInfo(m);
+  const summary=[http,title||t(detail.split(/\r?\n/,1)[0])].filter(Boolean).join(" · ");
+  if(!summary&&!id&&(phase!=="failed"||m.relay_error==="overflow_compaction_limit"))return;
+  const value=fact(rows,t("错误原因")).lastChild;
+  value.classList.add("request-error-value");
+  const button=requestMetricButton(value,"error",m);
+  button.textContent=summary||t("未记录具体原因");
+  if(!detail&&!unsent&&!id){button.disabled=true;return;}
+  const tip=requestMetricHint(value,button);
+  button.setAttribute("aria-describedby",tip.id);
+  const content=el("div","request-error-content"),heading=el("div","request-error-heading");
+  heading.append(el("strong","",title||t("错误原因")));
+  if(http)heading.append(el("span","",http));
+  content.append(heading);
+  const field=(label,text,cls="")=>content.append(el("span","request-error-label",t(label)),el("span",cls,text));
+  if(address)field("代理地址",address);
+  if(unsent)field("发送状态",t("请求正文尚未发送"));
+  if(detail)content.append(el("div","request-error-message",t(detail)));
+  if(id)field("诊断 ID",id,"request-error-id");
+  tip.append(content);
+}
 function renderRequestResult(section,facts,m) {
   const phase=packetStatus(m);
   const value=fact(facts,t("状态")).lastChild;
@@ -3956,13 +4020,8 @@ function renderRequestResult(section,facts,m) {
   }else value.append(status);
   if(running)return;
   const rows=el("dl","request-overview-facts");
-  if(phase==="failed"||phase==="interrupted"){
-    const code=requestErrorCode(m),timedOut=m.relay_error==="overflow_compaction_limit";
-    const reason=m.network_error?.message||(timedOut?null:m.relay_error);
-    if(code)fact(rows,t("错误代码"),"HTTP "+code);
-    if(typeof reason==="string"&&reason)fact(rows,t("错误原因"),t(reason)).classList.add("request-error-detail");
-    else if(!code&&phase==="failed"&&!timedOut)fact(rows,t("错误原因"),t("未记录具体原因"));
-  } else renderRequestTokens(rows,m);
+  if(phase==="failed"||phase==="interrupted")renderRequestError(rows,m,phase);
+  else renderRequestTokens(rows,m);
   if(rows.children.length){
     const fields=el("div","request-result-fields");
     fields.dataset.renderKey="result:"+m.id;
@@ -6307,6 +6366,7 @@ document.addEventListener("animationstart",event=>{
 const requestMetrics=bindRequestMetrics($("headers-content"));
 function bindRequestMetrics(root) {
   const selector="button.request-metric:enabled:not([inert])",viewport=root.closest(".detail-content");
+  const wrapper=":is(.request-duration,.request-token-value,.request-error-value)";
   let anchor,tip,timer,pinned=false;
   const resize=new ResizeObserver(place);
   function close() {
@@ -6361,7 +6421,7 @@ function bindRequestMetrics(root) {
     for(const button of root.querySelectorAll(".request-metric[inert]"))button.inert=false;
     // A stationary pointer can stay on the wrapper without a new pointerover.
     if(pinned||!document.hasFocus()||!matchMedia("(any-hover: hover)").matches)return;
-    const button=root.querySelector(":is(.request-duration,.request-token-value):hover > "+selector);
+    const button=root.querySelector(wrapper+":hover > "+selector);
     if(button)hover(button);
   }
   // Delegate to the stable container so live replacements need no listeners.
@@ -6372,7 +6432,7 @@ function bindRequestMetrics(root) {
     if(button)hover(button);
   });
   root.addEventListener("pointerout",event=>{
-    if(pinned||(!event.target.closest(".request-duration,.request-token-value")&&!tip?.contains(event.target)))return;
+    if(pinned||(!event.target.closest(wrapper)&&!tip?.contains(event.target)))return;
     const next=event.relatedTarget;
     if(next&&(anchor?.contains(next)||tip?.contains(next)))return;
     clearTimeout(timer);
