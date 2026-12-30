@@ -816,13 +816,13 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 }
 .request-overview-facts .request-metric:disabled{cursor:default}
 .request-duration .request-metric{display:flex;align-items:center;min-width:0;padding:0}
-.request-duration .request-metric-value{position:relative;display:flex;align-items:center;padding-left:11px}
+.request-duration .request-metric-value{position:relative;display:flex;align-items:center;padding-left:12px}
 .request-duration .request-metric-value::before{
-  content:"·";position:absolute;left:0;width:15px;text-align:center;color:var(--muted)
+  content:"·";position:absolute;left:0;width:12px;text-align:center;color:var(--muted)
 }
 .request-metric-value{display:inline-block;vertical-align:top;pointer-events:none}
-/* Reserve room for 9,999.9 without moving the separator or the unit. */
-.request-duration-number{min-width:calc(5ch + .55em);text-align:end}
+/* 0.00 and 99.9 share one compact slot. Longer timers reserve only their decimal. */
+.request-duration-number{min-width:calc(3ch + .3em);text-align:end}
 .request-duration[role=timer] .request-duration-number::before{content:".0";visibility:hidden}
 .request-duration-unit{white-space:pre}
 .packet-token-value{
@@ -841,7 +841,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .packet-tokens::before{left:calc(50% - 12px)}
 .packet-tokens[aria-busy]::before{display:block}
 @container style(--ui-motion:full){
-  [data-pending-request] .request-status{transition:color .12s ease}
+  .request-status{transition:color .12s ease}
   .request-status,.packet-tokens{--sweep-period:1.9s}
   @media screen and (forced-colors:none){
     @supports (background-clip:text) and (-webkit-text-fill-color:transparent){
@@ -893,7 +893,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-duration .request-metric:enabled:not([inert])::after{left:-12px}
 .request-overview-facts .request-metric:enabled:not([inert]):is(:hover,:focus-visible,[aria-expanded=true]){color:var(--accent)}
 .request-duration .request-metric:enabled:not([inert]):is(:hover,:focus-visible,[aria-expanded=true]){
-  .request-status,.request-metric-value::before{color:inherit}
+  .request-status,.request-metric-value::before{color:inherit;transition:none}
 }
 .request-metric:enabled:is(:hover,:focus-visible,[aria-expanded=true])::after{opacity:1;transform:translate(0,-50%) rotate(45deg)}
 .request-metric:focus-visible{outline:2px solid var(--accent);outline-offset:3px}

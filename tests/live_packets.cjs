@@ -672,22 +672,34 @@ async function checkPacketFollowing(page) {
     selected(source.id,'New arrivals must wait for the streaming request');
     const timer=$('request-duration-value'),started=timer.dataset.startedMs;
     const running=timer.querySelector('.request-duration-whole'),reading=running.closest('.request-metric-value');
-    const unit=reading.lastElementChild,dotLeft=reading.getBoundingClientRect().left,unitLeft=unit.getBoundingClientRect().left;
-    function checkClockAlignment(){
-      if(Math.abs(reading.getBoundingClientRect().left-dotLeft)>.5||Math.abs(unit.getBoundingClientRect().left-unitLeft)>.5||
+    const unit=reading.lastElementChild,unitLeft=unit.getBoundingClientRect().left;
+    const separator=()=>reading.getBoundingClientRect().left+parseFloat(getComputedStyle(reading,'::before').width)/2;
+    function checkClockAlignment(dot){
+      if(Math.abs(separator()-dot)>.5||Math.abs(unit.getBoundingClientRect().left-unitLeft)>.5||
           Math.abs(unit.getBoundingClientRect().right-timer.getBoundingClientRect().right)>.5)
         throw Error('The separator must stay fixed and the timer must end at the right edge');
     }
-    for(const sec of [0,9,10,99,100,999,1000,9999]){
-      timer.dataset.startedMs=String(Date.now()-sec*1000);
-      refreshRequestClocks();
-      if(running.textContent!==nf.format(sec))throw Error('Expected the live clock to show '+sec);
-      checkClockAlignment();
+    const phaseStyle=label=>{
+      const style=getComputedStyle(label);
+      return [style.transitionProperty,style.transitionDuration,style.transitionTimingFunction].join(' ');
+    };
+    const before=phaseStyle(timer.querySelector('.request-status'));
+    for(const range of [[0,9,10,99],[100,999],[1000,9999]]){
+      let dot;
+      for(const sec of range){
+        timer.dataset.startedMs=String(Date.now()-sec*1000);
+        refreshRequestClocks();
+        if(running.textContent!==nf.format(sec))throw Error('Expected the live clock to show '+sec);
+        dot??=separator();
+        checkClockAlignment(dot);
+        const gap=running.getBoundingClientRect().left-dot;
+        if(gap<4||gap>(sec<10?24:17))throw Error('Unexpected gap before '+sec+' seconds: '+gap);
+      }
     }
     timer.dataset.startedMs=started;
     refreshRequestClocks();
     const whole=running.firstChild,seconds=Number(whole.nodeValue);
-    const clockOrigin=running.getBoundingClientRect();
+    const clockOrigin=running.getBoundingClientRect(),dotLeft=separator();
     Object.assign(source,{state:'complete',duration_ms:seconds*1000+500,upstream_usage:{
       input_tokens:6500,input_tokens_details:{cached_tokens:3000},
       output_tokens:200,output_tokens_details:{reasoning_tokens:120}}});
@@ -696,6 +708,8 @@ async function checkPacketFollowing(page) {
     const values=metrics.map(b=>b.lastElementChild.textContent);
     if(values.join('|')!==seconds+(seconds?'.5':'.50')+' 秒|6,500|200')throw Error('Show the three final totals before switching: '+values);
     const header=$('headers-content'),status=header.querySelector('.request-status');
+    if(before!==phaseStyle(status)||!before.startsWith('color ')||getComputedStyle(status).transitionDuration==='0s')
+      throw Error('Use the same color transition when the final status replaces a live phase');
     const fields=header.querySelector('.request-result-fields');
     const expansion=fields.getAnimations().find(a=>a.effect.getKeyframes().some(frame=>frame.gridTemplateRows));
     if(!expansion||expansion.effect.getTiming().delay!==0||status.textContent!=='完成')
@@ -710,14 +724,15 @@ async function checkPacketFollowing(page) {
       for(const a of [expansion,digits]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
       edges.push(status.getBoundingClientRect().left);
       const current=fraction.previousElementSibling,rect=current.getBoundingClientRect();
-      checkClockAlignment();
+      checkClockAlignment(dotLeft);
       integers.push(rect.left);
       const opened=digits.effect.getComputedTiming().progress*fraction.getBoundingClientRect().width;
       if(current.firstChild!==whole||Math.abs(rect.left-clockOrigin.left+opened)>.5||Math.abs(rect.top-clockOrigin.top)>.5)
         throw Error('Keep the original seconds and move them left by the visible decimal width');
       if(settledText.some(node=>{
         const style=getComputedStyle(node);
-        return style.opacity!=='1'||style.maskImage!=='none'||style.transform!=='none'||node.getAnimations().length;
+        return style.opacity!=='1'||style.maskImage!=='none'||style.transform!=='none'||
+          node.getAnimations().some(a=>node!==status||a.transitionProperty!=='color');
       }))throw Error('Show the status and field text without a separate fade, wipe or slide');
       return fields.offsetHeight;
     });
