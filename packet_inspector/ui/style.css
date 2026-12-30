@@ -788,7 +788,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .detail-content .fact-row>.image-path-value{text-align:start}
 .image-path-value .image-path-item{padding-block:2px}
 .request-overview-facts .fact-row:has(#request-status-value,.request-token-value){align-items:center}
-#request-status-value{display:flex;align-items:center;justify-content:space-between}
+#request-status-value{display:flex;align-items:center;justify-content:flex-end}
 .request-status{
   font-weight:600;
   color:light-dark(hsl(from var(--phase) h s min(l,33)),hsl(from var(--phase) h s max(l,70)))
@@ -807,23 +807,22 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   --unfold-time:calc(var(--result-reveal-ms) * 1ms);--unfold-ease:cubic-bezier(.32,.08,.42,1);
   --unfold:var(--unfold-time) var(--unfold-ease)
 }
-.request-overview-facts .request-metric,.request-clock{
+.request-overview-facts .request-metric{
   position:relative;display:block;height:18px;padding:0 0 0 15px;
   color:var(--ink);font:inherit;font-size:12px;font-weight:500;line-height:18px;letter-spacing:normal;
-  font-variant-numeric:tabular-nums;text-align:end;white-space:nowrap
-}
-.request-overview-facts .request-metric{
+  font-variant-numeric:tabular-nums;text-align:end;white-space:nowrap;
   isolation:isolate;margin:0;min-width:var(--metric-width);min-height:0;
   border:0;border-radius:4px;background:transparent;box-shadow:none;cursor:pointer;opacity:1
 }
 .request-overview-facts .request-metric:disabled{cursor:default}
-.request-duration .request-metric{min-width:0}
-.request-duration .request-metric::before,.request-clock::before{
+.request-duration .request-metric{display:flex;align-items:center;min-width:0;padding:0}
+.request-duration .request-metric-value{position:relative;padding-left:15px}
+.request-duration .request-metric-value::before{
   content:"·";position:absolute;left:0;width:15px;text-align:center;color:var(--muted)
 }
-.request-duration .request-metric:enabled:not([inert]):is(:hover,:focus-visible,[aria-expanded=true])::before{opacity:0}
 .request-metric-value{display:inline-block;vertical-align:top;pointer-events:none}
-.request-duration-fraction{display:inline-block;vertical-align:top;overflow:hidden;text-align:start}
+.request-metric-value[data-reserve]::after{content:attr(data-reserve);visibility:hidden}
+.request-duration-fraction,.request-duration-unit{display:inline-block;vertical-align:top;white-space:pre}
 .packet-token-value{
   display:block;width:fit-content;margin-inline:auto;
   mask-size:calc(100% + var(--unfold-travel)) 100%;mask-repeat:no-repeat
@@ -840,11 +839,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .packet-tokens::before{left:calc(50% - 12px)}
 .packet-tokens[aria-busy]::before{display:block}
 @container style(--ui-motion:full){
-  [data-pending-request]>.request-status{transition:color .12s ease}
+  [data-pending-request] .request-status{transition:color .12s ease}
   .request-status,.packet-tokens{--sweep-period:1.9s}
   @media screen and (forced-colors:none){
     @supports (background-clip:text) and (-webkit-text-fill-color:transparent){
-      [data-pending-request]>.request-status:not(.request-failed,.request-interrupted){
+      [data-pending-request] .request-status:not(.request-failed,.request-interrupted){
         /* Keep the phase hue and bound the lightness of both ends of the sweep. */
         --shade:light-dark(oklch(from currentColor 35% c h),oklch(from currentColor 71% c h));
         --shine:light-dark(oklch(from currentColor 56% c h),oklch(from currentColor 96% calc(c * .35) h));
@@ -889,7 +888,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   content:"";position:absolute;left:3px;top:50%;width:5px;height:5px;border-left:1.5px solid;border-bottom:1.5px solid;
   opacity:0;transform:translate(3px,-50%) rotate(45deg)
 }
-.request-overview-facts .request-metric:enabled:is(:hover,:focus-visible,[aria-expanded=true]){color:var(--accent)}
+.request-duration .request-metric:enabled:not([inert])::after{left:-12px}
+.request-overview-facts .request-metric:enabled:not([inert]):is(:hover,:focus-visible,[aria-expanded=true]){color:var(--accent)}
+.request-duration .request-metric:enabled:not([inert]):is(:hover,:focus-visible,[aria-expanded=true]){
+  .request-status,.request-metric-value::before{color:inherit}
+}
 .request-metric:enabled:is(:hover,:focus-visible,[aria-expanded=true])::after{opacity:1;transform:translate(0,-50%) rotate(45deg)}
 .request-metric:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .request-breakdown-hint{

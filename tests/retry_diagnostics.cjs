@@ -105,7 +105,8 @@ function basicFacts(){
   for(const row of descendants(rendered.children[0]).filter(child=>child.className==='fact-row')){
     const button=row.lastChild.children[0];
     if(button?.className==='request-metric')facts[row.children[0].text]=button.textContent;
-    if(row.lastChild.id==='request-status-value')facts[row.children[0].text]=button.textContent;
+    if(row.lastChild.id==='request-status-value')
+      facts[row.children[0].text]=descendants(row).find(n=>n.className?.startsWith('request-status ')).textContent;
   }
   return facts;
 }
@@ -326,11 +327,11 @@ const historicalImageRequest={source:'live',model:'example',state:'complete',sta
 context.renderHeaders(historicalImageRequest);
 assert.deepEqual(basicFacts(),{'模型':'example','状态':'完成'});
 const statusField=descendants(rendered).find(n=>n.id==='request-status-value');
-assert.equal(statusField.children[1].children[0],metric('duration'));
-assert.equal(metric('duration').textContent,'1.3 秒');
+assert.equal(statusField.children[0].children[0],metric('duration'));
+assert.equal(metric('duration').lastChild.textContent,'1.3 秒');
 const oldBar=descendants(rendered).find(n=>n.className==='request-duration-bar');
 assert.equal(oldBar.children.length,0);
-assert.equal(metricDescription('duration'),'耗时 · 1.3 秒');
+assert.equal(metricDescription('duration'),'完成 · 耗时 · 1.3 秒');
 assert.equal(metric('duration').disabled,true);
 const phases=packet=>Array.from(context.requestDurationParts(packet),p=>[p.phase,p.value]);
 for(const state of ['captured','streaming']){
@@ -351,11 +352,10 @@ for(const [failure,phase] of [
   const packet={...modelCall,source:'live',duration_ms:1250,upstream_usage:usage,...failure};
   context.renderHeaders(packet);
   assert.equal(context.packetStatus(packet),phase);
-  const value=descendants(rendered).find(n=>n.id==='request-status-value');
-  assert.equal(value.children[0].className,'request-status request-'+phase);
+  assert.equal(metric('duration').children[0].className,'request-status request-'+phase);
   assert.equal(basicFacts()['输入 Token'],undefined);
   assert.equal(basicFacts()['输出 Token'],undefined);
-  assert.equal(metric('duration').textContent,'1.3 秒');
+  assert.equal(metric('duration').lastChild.textContent,'1.3 秒');
   const errorCode=failure.client_error_status||failure.status;
   assert.equal(basicFacts()['错误代码'],errorCode?'HTTP '+errorCode:undefined);
   if(failure.network_error)assert.equal(basicFacts()['错误原因'],'Timeout');
@@ -383,6 +383,12 @@ for(const bad of [{duration_ms:0},{duration_ms:null},{headers_ms:-1},{headers_ms
   assert.deepEqual(phases({...timed,...bad}),[]);
 }
 assert.equal(context.durationText(87.1),'87.1 ms');
+const ticking=context.requestDurationValue(460,true);
+assert.equal(ticking.textContent,'0 秒');
+assert.equal(ticking.dataset.reserve,'.00');
+context.updateRunningDuration(ticking,12600);
+assert.equal(ticking.textContent,'12 秒');
+assert.equal(ticking.dataset.reserve,'.0');
 assert.equal(context.durationText(.01),'<0.1 ms');
 assert.equal(context.durationText(1000),'1.0 秒');
 assert.equal(context.durationText(1234),'1.2 秒');
@@ -400,8 +406,8 @@ context.renderHeaders({...historicalImageRequest,...timed});
 assert.equal(context.requestDurationValue(375).textContent,'0.38 s');
 const durationBar=descendants(rendered).find(n=>n.className==='request-duration-bar');
 assert.equal(basicFacts().Duration,undefined);
-assert.equal(metric('duration').textContent,'2.0 s');
-assert.match(metricDescription('duration'),/^Duration · 2\.0 s/);
+assert.equal(metric('duration').lastChild.textContent,'2.0 s');
+assert.ok(metricDescription('duration').startsWith(metric('duration').children[0].textContent+' · Duration · 2.0 s'));
 assert.deepEqual(durationBar.children.map(s=>Number(s.style.flexGrow)),[5,10,10,15,60]);
 assert.match(metricDescription('duration'),/Prior attempts · 200 ms · 10%/);
 assert.match(metricDescription('duration'),/Receive response · 1.2 s · 60%/);

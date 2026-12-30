@@ -3727,7 +3727,7 @@ function renderProtectionPanelState() {
 const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
 const shortSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
 const packetResultHoldMs=300;
-function packetResultReveal(id,previous,statusWidth) {
+function packetResultReveal(id,previous) {
   // A late usage lookup may only animate the list count, while a fast
   // request may only expand the details. Never wait on the looping dots.
   const pending=[];
@@ -3745,13 +3745,11 @@ function packetResultReveal(id,previous,statusWidth) {
       pending.push(slide.finished);
     };
     if(fraction){
-      // Interpolate the whole line first. The decimal places grow into the
-      // room left by the shorter status without moving the seconds unit.
-      const line=$("request-status-value");
-      if(statusWidth)expand(line,[
-        {minWidth:statusWidth+"px"},{minWidth:line.getBoundingClientRect().width+"px"}
-      ]);
-      expand(fraction,[{width:"0px"},{width:fraction.getBoundingClientRect().width+"px"}]);
+      // Append the decimal in place. Only the unit moves into the trailing
+      // space reserved by the clock, at the same speed as the reveal.
+      const width=fraction.getBoundingClientRect().width;
+      expand(fraction,[{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0 0% 0 0)"}]);
+      expand(fraction.nextElementSibling,[{transform:`translateX(-${width}px)`},{transform:"translateX(0)"}]);
     }
     if(fields)expand(fields,[
       {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
@@ -3759,7 +3757,7 @@ function packetResultReveal(id,previous,statusWidth) {
   }
   return pending.length?Promise.allSettled(pending):null;
 }
-function trackPacketResult(m,metrics,statusWidth) {
+function trackPacketResult(m,metrics) {
   if(!m.id||m.id!==state.selected)return;
   if(requestPending(m)){packetResult={id:m.id,unfold:true};return;}
   const previous=packetResult?.id===m.id?packetResult:null;
@@ -3767,7 +3765,7 @@ function trackPacketResult(m,metrics,statusWidth) {
   // must not restart the hold. Failed requests can have no usage at all.
   const signature=Array.from(metrics,metric=>metric.textContent).join("\n");
   const changed=previous?.signature!==signature;
-  const reveal=changed&&motionEnabled()?packetResultReveal(m.id,previous,statusWidth):previous?.reveal;
+  const reveal=changed&&motionEnabled()?packetResultReveal(m.id,previous):previous?.reveal;
   if(reveal)for(const button of metrics)button.inert=true;
   if(!changed)return;
   const result=packetResult={id:m.id,signature,reveal,ready:false};
@@ -3790,12 +3788,23 @@ function durationText(ms) {
   if(ms>0&&ms<.1)return "<0.1 ms";
   return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":durationSecondsFormat.format(ms/1000)+" "+t("秒");
 }
-function requestDurationValue(ms) {
-  const format=ms<1000?shortSecondsFormat:durationSecondsFormat;
-  const seconds=ms>0&&ms<10?"<0.01":format.format(ms/1000);
-  const [whole,fraction]=seconds.split(".");
-  const value=el("span","request-metric-value",whole);
-  value.append(el("span","request-duration-fraction","."+fraction),el("span",""," "+t("秒")));
+function updateRunningDuration(value,ms) {
+  setText(value.children[0],nf.format(Math.floor(ms/1000)));
+  const reserve=ms<1000?".00":".0";
+  if(value.dataset.reserve!==reserve)value.dataset.reserve=reserve;
+}
+function requestDurationValue(ms,running=false) {
+  const value=el("span","request-metric-value");
+  const whole=el("span","request-duration-whole"),fraction=el("span","request-duration-fraction");
+  value.append(whole,fraction,el("span","request-duration-unit"," "+t("秒")));
+  if(running)updateRunningDuration(value,ms);
+  else{
+    const format=ms<1000?shortSecondsFormat:durationSecondsFormat;
+    const seconds=ms>0&&ms<10?"<0.01":format.format(ms/1000);
+    const [integer,decimal]=seconds.split(".");
+    whole.textContent=integer;
+    fraction.textContent="."+decimal;
+  }
   return value;
 }
 function finishedRequestSummary(m) {
@@ -3845,7 +3854,7 @@ function requestDurationParts(m) {
   through("receive","接收响应",total);
   return parts.length>1?parts:[];
 }
-function requestMetric(value,label,kind,m,total,parts,format) {
+function requestMetric(value,label,kind,m,total,parts,format,status=null) {
   const button=el("button","request-metric"),duration=kind==="duration";
   value.classList.add(duration?"request-duration":"request-token-value");
   if(duration)value.id="request-duration-value";
@@ -3853,11 +3862,14 @@ function requestMetric(value,label,kind,m,total,parts,format) {
   button.dataset.kind=kind;
   button.dataset.renderKey=kind+":"+m.id;
   value.append(button);
-  const reading=duration?requestDurationValue(total):
+  const running=duration&&requestPending(m);
+  const reading=duration?requestDurationValue(total,running):
     el("span","request-metric-value",Number.isFinite(total)&&total>=0?format(total):"—");
+  if(status)button.append(status);
   button.append(reading);
   button.disabled=parts.length===0;
-  const labels=[label+" · "+reading.textContent];
+  if(running)return;
+  const labels=[(status?status.textContent+" · ":"")+label+" · "+reading.textContent];
   const tip=el("div","request-breakdown-hint"),bar=el("div",duration?"request-duration-bar":"token-subset");
   tip.id="request-breakdown-"+kind;
   tip.setAttribute("popover","manual");
@@ -3920,25 +3932,24 @@ function renderRequestResult(section,facts,m) {
   value.id="request-status-value";
   const status=el("span","request-status request-"+phase,requestStatusLabel(m,phase));
   status.dataset.renderKey="status:"+m.id;
-  value.append(status);
-  if(requestPending(m)){
+  const running=requestPending(m);
+  // Keep the same keyed button and number throughout the request. Only
+  // enable the duration breakdown after the final timings arrive.
+  let elapsed=m.duration_ms;
+  const timing=el("div");
+  if(running){
     value.dataset.pendingRequest=m.id;
-    // Use the same origin as the final duration, even across stages and retries.
-    const started=m.live_timing?.started_at_ms??m.created*1000;
-    if(Number.isFinite(started)&&started>0){
-      const clock=el("span","request-clock");
-      clock.id="request-clock";
-      clock.setAttribute("role","timer");
-      clock.dataset.startedMs=String(Math.round(started));
-      value.append(clock);
-    }
-    return;
+    const started=Math.round(m.live_timing?.started_at_ms??m.created*1000);
+    if(!Number.isFinite(started)||started<=0){value.append(status);return;}
+    timing.setAttribute("role","timer");
+    timing.dataset.startedMs=String(started);
+    elapsed=Math.max(0,Date.now()-started);
   }
-  if(Number.isFinite(m.duration_ms)&&m.duration_ms>=0){
-    const timing=el("div");
-    requestMetric(timing,t("耗时"),"duration",m,m.duration_ms,requestDurationParts(m),durationText);
+  if(Number.isFinite(elapsed)&&elapsed>=0){
+    requestMetric(timing,t("耗时"),"duration",m,elapsed,requestDurationParts(m),durationText,status);
     value.append(timing);
-  }
+  }else value.append(status);
+  if(running)return;
   const rows=el("dl","request-overview-facts");
   if(phase==="failed"||phase==="interrupted"){
     const code=requestErrorCode(m),timedOut=m.relay_error==="overflow_compaction_limit";
@@ -4263,10 +4274,12 @@ function refreshRequestClocks() {
   }
   const now=Date.now();
   let delay=Infinity;
-  for(const clock of [$("request-clock"),$("overflow-round-clock")]){
-    if(!clock)continue;
+  const duration=$("request-duration-value");
+  for(const clock of [duration,$("overflow-round-clock")]){
+    if(!clock?.dataset.startedMs)continue;
     const elapsed=Math.max(0,now-Number(clock.dataset.startedMs));
-    setText(clock,nf.format(Math.floor(elapsed/1000))+" "+t("秒"));
+    if(clock===duration)updateRunningDuration(clock.querySelector(".request-metric-value"),elapsed);
+    else setText(clock,nf.format(Math.floor(elapsed/1000))+" "+t("秒"));
     delay=Math.min(delay,1000-elapsed%1000);
   }
   if(Number.isFinite(delay))requestClockTimer=setTimeout(refreshRequestClocks,Math.ceil(delay));
@@ -6059,12 +6072,9 @@ function renderHeaders(m,finished=finishedRequestSummary(m)) {
   const root=document.createDocumentFragment();
   root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
   const container=$("headers-content");
-  const line=$("request-status-value");
-  const statusWidth=m.id&&line?.dataset.pendingRequest===m.id&&!requestPending(m)
-    ?line.getBoundingClientRect().width:0;
   reconcileContent(container,root);renderProtectionPanelState();
   requestMetrics.place();
-  trackPacketResult(m,container.querySelectorAll(".request-metric"),statusWidth);
+  trackPacketResult(m,container.querySelectorAll(".request-metric"));
   refreshRequestClocks();
 }
 async function setInterfaceLanguage(language,{persist=true}={}) {

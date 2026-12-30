@@ -161,10 +161,10 @@ async function checkPacketProgress(page) {
   };
   const baseline=await height();
   const listTokens=row.locator('.packet-tokens');
-  const duration=details.locator('.request-duration .request-metric'),elapsed=()=>duration.textContent();
+  const duration=details.locator('.request-duration .request-metric'),elapsed=()=>duration.locator('.request-metric-value').textContent();
   const durationBar=details.locator('.request-duration-bar');
   const status=details.locator('.request-status');
-  const clock=details.locator('#request-clock');
+  const clock=details.locator('.request-duration[role=timer]');
   const checkStatus=async()=>{
     assert.ok(await status.evaluate(label=>{
       const selected=document.querySelector('#packet-rows .selected');
@@ -174,7 +174,7 @@ async function checkPacketProgress(page) {
   };
   const checkLoading=async()=>{
     await checkStatus();
-    assert.equal(await details.locator('.request-metric,.request-result-fields,.request-breakdown-hint').count(),0);
+    assert.equal(await details.locator('.request-metric:enabled,.request-result-fields,.request-breakdown-hint').count(),0);
     assert.doesNotMatch(await status.textContent(),/HTTP|[.·…]/);
     assert.ok(await status.evaluate(label=>{
       const style=getComputedStyle(label),text=document.createRange();
@@ -184,7 +184,7 @@ async function checkPacketProgress(page) {
       return style.animationName==='request-status-sheen'&&style.backgroundClip==='text'&&
         style.backgroundImage.startsWith('linear-gradient(')&&Math.abs(gap)<1&&
         getComputedStyle(label,'::before').content==='none'&&getComputedStyle(clock,'::before').content==='"·"'&&
-        clock.getAttribute('role')==='timer'&&/^[\d,]+ 秒$/.test(clock.textContent)&&
+        label.parentElement.disabled&&/^[\d,]+ 秒$/.test(clock.textContent)&&
         Math.abs(clock.getBoundingClientRect().right-label.parentElement.getBoundingClientRect().right)<1;
     }),'Keep the highlight inside the phase label and separate it from whole seconds by one dot');
   };
@@ -235,7 +235,7 @@ async function checkPacketProgress(page) {
   assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await clock.getAttribute('data-started-ms'),String(started_at_ms));
-  const initialTime=await clock.textContent();
+  const initialTime=await elapsed();
   assert.notEqual(await page.evaluate(()=>requestClockTimer),null);
   await listTokens.hover();
   await page.waitForTimeout(390);
@@ -244,7 +244,7 @@ async function checkPacketProgress(page) {
   await page.waitForTimeout(390);
   assert.equal(await page.locator('.hover-hint:visible').count(),0);
   assert.equal(await breakdown.count(),0);
-  await page.waitForFunction(initial=>$('request-clock').textContent!==initial,initialTime);
+  await page.waitForFunction(initial=>document.querySelector('.request-duration .request-metric-value').textContent!==initial,initialTime);
   await page.mouse.move(1,1);
   // Details can be opened long after the row started waiting for tokens.
   await page.evaluate(()=>{$('headers-content').replaceChildren();renderHeaders(state.detail);});
@@ -358,7 +358,7 @@ async function checkPacketProgress(page) {
   assert.equal(await listTokens.getAttribute('aria-busy'),'true');
   assert.equal(await height(),baseline);
   const receiving=await color();
-  assert.ok(await clock.evaluate(n=>+n.textContent.split(' ')[0]>=22),'Count from the request start, not the response headers');
+  assert.ok(await clock.evaluate(n=>+n.querySelector('.request-duration-whole').textContent>=22),'Count from the request start, not the response headers');
   await page.evaluate(()=>showTab('overview'));
   assert.equal(await page.evaluate(()=>requestClockTimer),null,'Hidden details must not keep the clock running');
   await page.evaluate(()=>showTab('headers'));
@@ -389,7 +389,7 @@ async function checkPacketProgress(page) {
     const stopped=await page.evaluate(()=>{
       const snapshot=()=>({
         green:!!document.querySelector('#packet-rows .selected.request-complete'),
-        elapsed:$('request-duration-value').firstChild.textContent,running:!!document.querySelector('.request-metric[aria-busy]'),
+        elapsed:$('request-duration-value').querySelector('.request-metric-value').textContent,running:!!document.querySelector('.request-metric[aria-busy]'),
         timer:requestClockTimer!==null
       });
       const first=snapshot();
@@ -419,6 +419,16 @@ async function checkPacketProgress(page) {
   await breakdown.waitFor({state:'visible',timeout:2000});
   assert.equal(await breakdown.getAttribute('id'),'request-breakdown-duration','A stationary pointer opens details once the totals have unfolded');
   assert.equal(await duration.evaluate(b=>getComputedStyle(b,'::before').maskImage),'none','Hovering must not restore the placeholder');
+  await page.mouse.move(1,1);
+  await breakdown.waitFor({state:'hidden'});
+  await status.hover();
+  await breakdown.waitFor({state:'visible'});
+  assert.ok(await duration.evaluate(button=>{
+    const [label,reading]=button.children;
+    return [getComputedStyle(label),getComputedStyle(reading,'::before'),getComputedStyle(reading)]
+      .every(style=>style.color===getComputedStyle(button).color)&&
+      button.nextElementSibling.getBoundingClientRect().right<button.getBoundingClientRect().left;
+  }),'Hovering the status should highlight the label, dot and time together, with the breakdown beside them');
   await page.mouse.move(1,1);
   await breakdown.waitFor({state:'hidden'});
   const colors=nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor);
@@ -659,14 +669,16 @@ async function checkPacketFollowing(page) {
     add();add();await live();
     await packetScroll?.finished;
     selected(source.id,'New arrivals must wait for the streaming request');
-    const runningLeft=$('request-status-value').firstElementChild.getBoundingClientRect().left;
-    Object.assign(source,{state:'complete',duration_ms:500,upstream_usage:{
+    const running=$('request-duration-value').querySelector('.request-duration-whole');
+    const whole=running.firstChild,seconds=Number(whole.nodeValue);
+    const clockOrigin=running.getBoundingClientRect(),unitLeft=running.parentElement.lastChild.getBoundingClientRect().left;
+    Object.assign(source,{state:'complete',duration_ms:seconds*1000+500,upstream_usage:{
       input_tokens:6500,input_tokens_details:{cached_tokens:3000},
       output_tokens:200,output_tokens_details:{reasoning_tokens:120}}});
     await live();
     const metrics=Array.from($('headers-content').querySelectorAll('.request-metric'));
-    const values=metrics.map(b=>b.textContent);
-    if(values.join('|')!=='0.50 秒|6,500|200')throw Error('Show the three final totals before switching: '+values);
+    const values=metrics.map(b=>b.lastElementChild.textContent);
+    if(values.join('|')!==seconds+(seconds?'.5':'.50')+' 秒|6,500|200')throw Error('Show the three final totals before switching: '+values);
     const header=$('headers-content'),status=header.querySelector('.request-status');
     const fields=header.querySelector('.request-result-fields');
     const expansion=fields.getAnimations().find(a=>a.effect.getKeyframes().some(frame=>frame.gridTemplateRows));
@@ -676,16 +688,20 @@ async function checkPacketFollowing(page) {
     const digits=fraction.getAnimations()[0];
     if(!digits||digits.effect.getTiming().duration!==expansion.effect.getTiming().duration)
       throw Error('Open the decimal places in sync with the details');
-    const fit=status.parentElement.getAnimations()[0];
-    if(!fit||fit.effect.getTiming().duration!==expansion.effect.getTiming().duration)
-      throw Error('Resize the status and timer as one line');
-    const widths=[],units=[],edges=[];
-    const settledText=[status,...metrics.map(b=>b.firstElementChild),...fields.querySelectorAll('dt')];
+    const unit=fraction.nextElementSibling,shift=unit.getAnimations()[0];
+    if(!shift||shift.effect.getTiming().duration!==expansion.effect.getTiming().duration)
+      throw Error('Move the unit in step with the new decimal places');
+    const units=[],edges=[];
+    const settledText=[status,running,...metrics.map(b=>b.lastElementChild),...fields.querySelectorAll('dt')];
     const heights=[0,.15,.5,.95].map(progress=>{
-      for(const a of [expansion,digits,fit]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
+      for(const a of [expansion,digits,shift]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
       edges.push(status.getBoundingClientRect().left);
-      widths.push(fraction.getBoundingClientRect().width);
-      units.push(fraction.nextElementSibling.getBoundingClientRect().left);
+      const current=fraction.previousElementSibling,rect=current.getBoundingClientRect();
+      if(current.firstChild!==whole||Math.abs(rect.left-clockOrigin.left)>.5||Math.abs(rect.top-clockOrigin.top)>.5)
+        throw Error('Keep the original seconds text node at its exact position');
+      units.push(unit.getBoundingClientRect().left);
+      const opened=digits.effect.getComputedTiming().progress*fraction.getBoundingClientRect().width;
+      if(Math.abs(units.at(-1)-unitLeft-opened)>.5)throw Error('Do not leave a blank gap beside the seconds');
       if(settledText.some(node=>{
         const style=getComputedStyle(node);
         return style.opacity!=='1'||style.maskImage!=='none'||style.transform!=='none'||node.getAnimations().length;
@@ -693,12 +709,9 @@ async function checkPacketFollowing(page) {
       return fields.offsetHeight;
     });
     if(heights[0]!==0||heights[1]<=0||heights[1]>=heights[2])throw Error('Expected a smooth two-row expansion: '+heights);
-    if(widths[0]!==0||widths[1]<=0||widths[1]>=widths[2]||Math.max(...units)-Math.min(...units)>.5)
-      throw Error('Reveal fractional digits without shifting the unit: '+widths+' / '+units);
-    const travel=edges.slice(1).reduce((sum,x,i)=>sum+Math.abs(x-edges[i]),0);
-    if(Math.abs(edges[0]-runningLeft)>.5||travel>Math.abs(edges.at(-1)-edges[0])+.5)
-      throw Error('The status must keep its starting edge and never shrink then grow: '+runningLeft+' / '+edges);
-    const ends=metrics.map(b=>b.firstElementChild.getBoundingClientRect().right);
+    if(units[0]>=units[1]||units[1]>=units[2]||Math.max(...edges)-Math.min(...edges)>.5)
+      throw Error('Only the unit should move as the decimal places appear: '+units+' / '+edges);
+    const ends=metrics.map(b=>b.lastElementChild.getBoundingClientRect().right);
     if(Math.max(...ends)-Math.min(...ends)>.5)throw Error('Align the right edges of all three totals');
 
     // The list count and the expanding details share a finish time.
@@ -730,10 +743,10 @@ async function checkPacketFollowing(page) {
       throw Error('Refreshing must keep the original expansion and interaction lock');
     await until(()=>!token.parentElement.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer'),
       'Finished totals must not keep a shimmer running');
-    for(const animation of [expansion,digits,fit,...reveals]){animation.currentTime=0;animation.play();}
-    await Promise.all([expansion.ready,wipe.ready,digits.ready,fit.ready]);
-    if([wipe,digits,fit].some(a=>Math.abs(expansion.startTime-a.startTime)>.1))
-      throw Error('The list, status, fractional digits and details must use the same frame');
+    for(const animation of [expansion,digits,shift,...reveals]){animation.currentTime=0;animation.play();}
+    await Promise.all([expansion.ready,wipe.ready,digits.ready,shift.ready]);
+    if([wipe,digits,shift].some(a=>Math.abs(expansion.startTime-a.startTime)>.1))
+      throw Error('The list, unit, fractional digits and details must use the same frame');
     // If the compositor delays one column, the other must not start the hold early.
     wipe.pause();
     await expansion.finished;
@@ -1728,7 +1741,7 @@ async function checkPacketMetricSync(browser){
       return response;
     };
     const cell=p=>listTokenCells.get(p.id);
-    const totals=()=>[...$('headers-content').querySelectorAll('.request-metric')].map(b=>b.textContent).join('|');
+    const totals=()=>[...$('headers-content').querySelectorAll('.request-metric-value')].map(b=>b.textContent).join('|');
     const check=(p,value,expected)=>{
       if(state.selected!==p.id||cell(p).ariaBusy||cell(p).textContent!==value||totals()!==expected)
         throw Error('List/detail mismatch: '+cell(p).textContent+' vs '+totals());
