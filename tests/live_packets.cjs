@@ -181,13 +181,13 @@ async function checkPacketProgress(page) {
       text.selectNodeContents(label);
       const clock=label.nextElementSibling;
       const gap=clock.getBoundingClientRect().left-text.getBoundingClientRect().right;
-      return style.animationName==='request-status-sheen'&&style.backgroundClip==='text'&&
-        style.backgroundImage.startsWith('linear-gradient(')&&Math.abs(gap)<1&&
-        getComputedStyle(label,'::before').content==='none'&&getComputedStyle(clock,'::before').content==='"·"'&&
+      const dot=getComputedStyle(clock,'::before');
+      return style.animationName==='none'&&style.backgroundImage==='none'&&Math.abs(gap)<1&&
+        getComputedStyle(label,'::before').content==='none'&&dot.width==='2px'&&dot.height==='2px'&&dot.backgroundColor===dot.color&&
         label.parentElement.disabled&&/^[\d,]+ 秒$/.test(clock.textContent)&&
         Math.abs(clock.lastElementChild.getBoundingClientRect().right-clock.getBoundingClientRect().right)<.5&&
         Math.abs(clock.getBoundingClientRect().right-label.parentElement.getBoundingClientRect().right)<1;
-    }),'Keep the highlight inside the phase label and separate it from whole seconds by one dot');
+    }),'Use plain phase text separated from whole seconds by one solid dot');
   };
   const checkStaticStatus=async()=>assert.ok(await status.evaluate(label=>{
     const style=getComputedStyle(label);
@@ -250,22 +250,9 @@ async function checkPacketProgress(page) {
   // Details can be opened long after the row started waiting for tokens.
   await page.evaluate(()=>{$('headers-content').replaceChildren();renderHeaders(state.detail);});
   await checkLoading();
-  await page.waitForFunction(()=>{
-    const sweep=(selector,name)=>document.querySelector(selector)?.getAnimations({subtree:true}).find(a=>a.animationName===name);
-    const dots=sweep('#packet-rows .selected .packet-tokens','metric-shimmer');
-    const sheen=sweep('#headers-content .request-status','request-status-sheen');
-    return dots?.startTime===0&&sheen?.startTime===0&&dots.effect.getTiming().duration===sheen.effect.getTiming().duration;
-  });
-  assert.ok(await status.evaluate(label=>{
-    const sweep=label.getAnimations().find(a=>a.animationName==='request-status-sheen');
-    const saved=sweep.currentTime,style=getComputedStyle(label);
-    const positions=[0,825,1650,1899].map(time=>{
-      sweep.currentTime=time;
-      return [parseFloat(style.backgroundPositionX),label.getBoundingClientRect().right];
-    });
-    sweep.currentTime=saved;
-    return positions.every(([x,right],i)=>Math.abs(x-[100,50,0,0][i])<.01&&right===positions[0][1]);
-  }),'Sweep from left to right and pause off the text without moving the label');
+  await page.waitForFunction(()=>document.querySelector('#packet-rows .selected .packet-tokens')
+    .getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer'&&a.startTime===0));
+  await checkStaticStatus();
   await page.evaluate(()=>{document.documentElement.dataset.clientAnimations='false';});
   await checkStaticStatus();
   await page.evaluate(()=>{delete document.documentElement.dataset.clientAnimations;});
@@ -673,12 +660,15 @@ async function checkPacketFollowing(page) {
     const timer=$('request-duration-value'),started=timer.dataset.startedMs;
     const running=timer.querySelector('.request-duration-whole'),reading=running.closest('.request-metric-value');
     const unit=reading.lastElementChild,unitLeft=unit.getBoundingClientRect().left;
-    const separator=()=>reading.getBoundingClientRect().left+parseFloat(getComputedStyle(reading,'::before').width)/2;
-    function checkClockAlignment(){
+    const separator=()=>{
+      const dot=getComputedStyle(reading,'::before');
+      return reading.getBoundingClientRect().left+parseFloat(dot.left)+parseFloat(dot.width)/2;
+    };
+    function checkClockAlignment(offset=0){
       const dot=separator(),before=dot-reading.previousElementSibling.getBoundingClientRect().right;
       const after=running.getBoundingClientRect().left-dot;
-      if(before<4||before>8||Math.abs(before-after)>.5)
-        throw Error('The separator should follow the digits with equal gaps: '+before+' / '+after);
+      if(Math.abs(before-6-offset)>.5||Math.abs(after-6)>.5)
+        throw Error('Unexpected separator spacing: '+before+' / '+after);
       if(Math.abs(unit.getBoundingClientRect().left-unitLeft)>.5||
           Math.abs(unit.getBoundingClientRect().right-timer.getBoundingClientRect().right)>.5)
         throw Error('Keep the unit anchored to the right edge');
@@ -688,14 +678,40 @@ async function checkPacketFollowing(page) {
       return [style.transitionProperty,style.transitionDuration,style.transitionTimingFunction].join(' ');
     };
     const before=phaseStyle(timer.querySelector('.request-status'));
-    for(const sec of [0,9,10,99,100,999,1000,9999]){
+    for(const sec of [0,9,10,19,98,99,100,999,1000,9999]){
       timer.dataset.startedMs=String(Date.now()-sec*1000);
       refreshRequestClocks();
       if(running.textContent!==nf.format(sec))throw Error('Expected the live clock to show '+sec);
       checkClockAlignment();
       if(Math.abs(running.getBoundingClientRect().right-unitLeft)>.5)
         throw Error('Do not reserve decimal space while the clock is running');
+      const slide=running.getAnimations()[0];
+      if(![9,99,999,9999].includes(sec)){
+        if(slide)throw Error('Ordinary ticks must not animate');
+        continue;
+      }
+      const {duration,delay}=slide.effect.getTiming();
+      if(duration!==240||Math.abs(delay+duration/2-1000)>50)throw Error('Center the slide on the rollover');
+      slide.pause();
+      const dots=[];
+      for(const p of [0,.25,.49,.5,.75,.99]){
+        slide.currentTime=delay+p*duration;
+        if(p===.5)refreshDurationSeconds(timer,(sec+1)*1000,1000);
+        if(running.textContent!==nf.format(sec+(p>=.5?1:0))||running.getAnimations()[0]!==slide)
+          throw Error('Change the digits once without restarting the slide');
+        checkClockAlignment();
+        const text=document.createRange();text.selectNodeContents(running);
+        if(Math.abs(text.getBoundingClientRect().right-unitLeft)>.5)throw Error('Keep the entire number right-aligned');
+        dots.push(separator());
+      }
+      slide.cancel();
+      if(dots.some((x,i)=>i&&x>=dots[i-1])||dots[2]-dots[3]>.5||Math.abs(dots.at(-1)-separator())>.1)
+        throw Error('The dot must move continuously through '+sec+': '+dots);
     }
+    document.documentElement.dataset.clientAnimations='false';
+    timer.dataset.startedMs=String(Date.now()-99000);refreshRequestClocks();
+    if(running.getAnimations().length)throw Error('Respect disabled motion on rollover');
+    delete document.documentElement.dataset.clientAnimations;
     timer.dataset.startedMs=started;
     refreshRequestClocks();
     const whole=running.firstChild,seconds=Number(whole.nodeValue);
@@ -718,12 +734,16 @@ async function checkPacketFollowing(page) {
     const digits=fraction.getAnimations()[0];
     if(!digits||digits.effect.getTiming().duration!==expansion.effect.getTiming().duration)
       throw Error('Open the decimal places in sync with the details');
-    const widths=[];
+    const gap=status.getAnimations().find(a=>a.effect.getKeyframes().some(frame=>frame.marginRight));
+    if(!gap||gap.effect.getTiming().duration!==240)throw Error('Let the shorter label share the decimal expansion');
+    const widths=[],shift=parseFloat(gap.effect.getKeyframes()[0].marginRight);
+    const finalWidth=parseFloat(digits.effect.getKeyframes().at(-1).width);
+    if(!(shift>0&&Math.abs(shift-finalWidth*.6)<.1))throw Error('Absorb part of the decimal width in the temporary gap');
     const settledText=[status,running,...metrics.map(b=>b.lastElementChild),...fields.querySelectorAll('dt')];
     const heights=[0,.15,.5,.95].map(progress=>{
-      for(const a of [expansion,digits]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
+      for(const a of [expansion,digits,gap]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
       const current=fraction.previousElementSibling,rect=current.getBoundingClientRect();
-      checkClockAlignment();
+      checkClockAlignment(shift*(1-gap.effect.getComputedTiming().progress));
       const opened=fraction.getBoundingClientRect().width;
       widths.push(opened);
       if(Math.abs(separator()-dotLeft+opened)>.5)throw Error('Move the separator with the visible decimal width');
@@ -732,7 +752,7 @@ async function checkPacketFollowing(page) {
       if(settledText.some(node=>{
         const style=getComputedStyle(node);
         return style.opacity!=='1'||style.maskImage!=='none'||style.transform!=='none'||
-          node.getAnimations().some(a=>node!==status||a.transitionProperty!=='color');
+          node.getAnimations().some(a=>a!==gap&&(node!==status||a.transitionProperty!=='color'));
       }))throw Error('Show the status and field text without a separate fade, wipe or slide');
       return fields.offsetHeight;
     });
@@ -771,9 +791,9 @@ async function checkPacketFollowing(page) {
       throw Error('Refreshing must keep the original expansion and interaction lock');
     await until(()=>!token.parentElement.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer'),
       'Finished totals must not keep a shimmer running');
-    for(const animation of [expansion,digits,...reveals]){animation.currentTime=0;animation.play();}
-    await Promise.all([expansion.ready,wipe.ready,digits.ready]);
-    if([wipe,digits].some(a=>Math.abs(expansion.startTime-a.startTime)>.1))
+    for(const animation of [expansion,digits,gap,...reveals]){animation.currentTime=0;animation.play();}
+    await Promise.all([expansion.ready,wipe.ready,digits.ready,gap.ready]);
+    if([wipe,digits,gap].some(a=>Math.abs(expansion.startTime-a.startTime)>.1))
       throw Error('The list, fractional digits and details must use the same frame');
     // If the compositor delays one column, the other must not start the hold early.
     wipe.pause();
@@ -783,6 +803,7 @@ async function checkPacketFollowing(page) {
     await wipe.finished;
     const settled=performance.now();
     await until(()=>metrics.every(b=>!b.inert),'Details must unlock after expanding');
+    checkClockAlignment();
     if(getComputedStyle(token).maskImage!=='none')throw Error('Finished list numbers should not keep a mask');
     if(metrics.some(b=>getComputedStyle(b,'::before').maskImage!=='none'))
       throw Error('The placeholder must disappear without a background flash when the totals unlock');
@@ -1816,6 +1837,22 @@ async function checkPacketMetricSync(browser){
     await poll(true);
     check(first,'2,100','0.48 秒|2,100|88');
     if(!state.older||!state.canLoadPrevious)throw Error('Finishing the selection must not reset pagination');
+  });
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.waitForFunction(()=>!document.querySelector('.request-metric[inert]'));
+  await page.evaluate(()=>{
+    const live={...state.detail,state:'streaming',live_timing:{started_at_ms:Date.now()-99000}};
+    renderHeaders(live,null);
+    const whole=document.querySelector('.request-duration-whole'),carry=whole.getAnimations()[0];
+    const {duration,delay}=carry.effect.getTiming();
+    carry.pause();carry.currentTime=delay+duration*.4;
+    const left=()=>whole.parentElement.getBoundingClientRect().left;
+    const midway=left();
+    renderHeaders(live,null);
+    if(whole.getAnimations()[0]!==carry)throw Error('Do not restart an in-flight rollover on refresh');
+    renderHeaders({...live,state:'complete',duration_ms:99995},null);
+    if(carry.playState!=='idle'||Math.abs(left()-midway)>.1||whole.parentElement.textContent!=='100.0 秒')
+      throw Error('The final decimal must take over from the current position of the rollover');
   });
   assert.deepEqual(errors,[]);
   await page.close();

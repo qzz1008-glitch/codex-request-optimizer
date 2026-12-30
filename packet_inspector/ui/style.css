@@ -796,7 +796,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-status.request-complete{color:var(--green)}
 .request-status.request-failed{color:var(--danger)}
 .request-status.request-interrupted{color:var(--muted)}
-#headers-content,.packet-tokens{--result-reveal-ms:240}
+#headers-content,.packet-tokens{--result-reveal-ms:240;--result-ease:cubic-bezier(.333333,0,.666667,1)}
 .request-result-fields{display:grid;grid-template-rows:1fr}
 .request-result-fields>.request-overview-facts{min-height:0;min-width:0}
 .request-duration{flex:none}
@@ -818,9 +818,11 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-duration .request-metric{display:flex;align-items:center;min-width:0;padding:0}
 .request-duration .request-metric-value{position:relative;display:flex;align-items:center;padding-left:12px}
 .request-duration .request-metric-value::before{
-  content:"·";position:absolute;left:0;width:12px;text-align:center;color:var(--muted)
+  content:"";position:absolute;left:5px;width:2px;height:2px;border-radius:50%;color:var(--muted);background:currentColor
 }
 .request-metric-value{display:inline-block;vertical-align:top;pointer-events:none}
+/* The new number briefly exceeds its animated width. Let it overflow toward the dot. */
+.request-duration-whole{display:flex;justify-content:flex-end;flex:none;min-width:0}
 .request-duration-fraction{flex:none;overflow:hidden;text-align:start}
 .request-duration-unit{white-space:pre}
 .packet-token-value{
@@ -839,28 +841,13 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .packet-tokens::before{left:calc(50% - 12px)}
 .packet-tokens[aria-busy]::before{display:block}
 @container style(--ui-motion:full){
-  .request-status{transition:color .12s ease}
-  .request-status,.packet-tokens{--sweep-period:1.9s}
-  @media screen and (forced-colors:none){
-    @supports (background-clip:text) and (-webkit-text-fill-color:transparent){
-      [data-pending-request] .request-status:not(.request-failed,.request-interrupted){
-        /* Keep the phase hue and bound the lightness of both ends of the sweep. */
-        --shade:light-dark(oklch(from currentColor 35% c h),oklch(from currentColor 71% c h));
-        --shine:light-dark(oklch(from currentColor 56% c h),oklch(from currentColor 96% calc(c * .35) h));
-        background-color:currentColor;
-        background-image:linear-gradient(102deg in oklab,var(--shade) 37%,var(--shine),var(--shade) 63%);
-        background-size:300% 100%;background-repeat:no-repeat;
-        background-clip:text;-webkit-text-fill-color:transparent;
-        animation:request-status-sheen var(--sweep-period) linear infinite
-      }
-    }
-  }
+  .request-status{transition:color calc(var(--result-reveal-ms) * 1ms) var(--result-ease)}
   .packet-tokens::before{
     /* One moving highlight spans adjacent dots without wrapping onto the first. */
     color:transparent;
     background-image:linear-gradient(90deg,transparent 32%,currentColor 50%,transparent 68%);
     background-size:200% 100%;background-repeat:no-repeat;
-    animation:metric-shimmer var(--sweep-period) linear infinite
+    animation:metric-shimmer 1.9s linear infinite
   }
   .packet-tokens:not([aria-busy])::before{
     opacity:0;transition:opacity calc(var(--unfold-time) / 3) ease-out,display calc(var(--unfold-time) / 3) allow-discrete
@@ -871,11 +858,6 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
     transition:mask-position var(--unfold),opacity calc(var(--unfold-time) / 2) var(--unfold-ease),
       mask-image 0s var(--unfold-time) allow-discrete
   }
-}
-/* The highlight starts and ends outside the text, so the reset is invisible. */
-@keyframes request-status-sheen{
-  from{background-position:100% 0}
-  86.8421%,to{background-position:0% 0}
 }
 /* Cross one dot every 550 ms, at full intensity from the first center to
    the third. Reset invisibly during the final 250 ms of the 1900 ms loop. */

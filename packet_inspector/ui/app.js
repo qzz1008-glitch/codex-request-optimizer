@@ -3727,6 +3727,10 @@ function renderProtectionPanelState() {
 const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
 const shortSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
 const packetResultHoldMs=300;
+function requestClockMotion(node) {
+  const css=getComputedStyle(node);
+  return {duration:Number(css.getPropertyValue("--result-reveal-ms")),easing:css.getPropertyValue("--result-ease")};
+}
 function packetResultReveal(id,previous) {
   // A late usage lookup may only animate the list count, while a fast
   // request may only expand the details. Never wait on the looping dots.
@@ -3738,16 +3742,25 @@ function packetResultReveal(id,previous) {
   if(previous?.unfold){
     const root=$("headers-content"),fields=root.querySelector(".request-result-fields");
     const fraction=root.querySelector(".request-duration-fraction");
-    const duration=Number(getComputedStyle(root).getPropertyValue("--result-reveal-ms"));
+    const motion=requestClockMotion(root);
     const expand=(node,frames)=>{
-      const slide=node.animate(frames,{duration,easing:"cubic-bezier(.22,.7,.25,1)"});
+      const slide=node.animate(frames,motion);
       if(count?.startTime!=null)slide.startTime=count.startTime;
       pending.push(slide.finished);
     };
-    // Let the decimal push the label and separator left just like another whole digit.
-    if(fraction)expand(fraction,[
-      {width:"0px"},{width:fraction.getBoundingClientRect().width+"px"}
-    ]);
+    if(fraction){
+      const whole=fraction.previousElementSibling,status=root.querySelector(".request-status");
+      const width=fraction.getBoundingClientRect().width;
+      // A shorter final label gives back space while the decimal opens.
+      // Absorb part of that travel in the gap so the word doesn't bounce.
+      const offset=Math.min(width*.6,(previous.labelWidth??0)-status.getBoundingClientRect().width);
+      if(offset>0)expand(status,{marginRight:[offset+"px","0px"]});
+      if(previous.wholeWidth!=null){
+        const end=whole.getBoundingClientRect().width;
+        if(Math.abs(previous.wholeWidth-end)>.1)expand(whole,{width:[previous.wholeWidth+"px",end+"px"]});
+      }
+      expand(fraction,{width:["0px",width+"px"]});
+    }
     if(fields)expand(fields,[
       {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
     ]);
@@ -4257,6 +4270,30 @@ function overflowRoundLabel(number) {
   return t("第{round}轮").replace("{round}",number);
 }
 let requestClockTimer=null;
+function refreshDurationSeconds(clock,elapsed,remaining) {
+  const whole=clock.querySelector(".request-duration-whole"),second=Math.floor(elapsed/1000);
+  const text=nf.format(second);
+  setText(whole,text);
+  const carry=whole.getAnimations()[0];
+  if(carry){
+    if(carry.id===clock.dataset.startedMs&&motionEnabled())return;
+    carry.cancel();
+  }
+  if(second%10!==9||!motionEnabled())return;
+  const next=nf.format(second+1);
+  if(next.length===text.length)return;
+  // Center the width change on the tick. The clock still updates all digits
+  // at once, right-aligned against the stationary unit. Measure grouping too.
+  const probe=el("span","",next);
+  probe.style.cssText="position:absolute;visibility:hidden;white-space:pre";
+  whole.after(probe);
+  const from=whole.getBoundingClientRect().width,to=probe.getBoundingClientRect().width;
+  probe.remove();
+  const motion=requestClockMotion(whole);
+  whole.animate({width:[from+"px",to+"px"]},{
+    ...motion,id:clock.dataset.startedMs,delay:remaining-motion.duration/2
+  });
+}
 function refreshRequestClocks() {
   if(requestClockTimer!==null)clearTimeout(requestClockTimer);
   requestClockTimer=null;
@@ -4270,10 +4307,10 @@ function refreshRequestClocks() {
   for(const clock of [duration,$("overflow-round-clock")]){
     if(!clock?.dataset.startedMs)continue;
     const elapsed=Math.max(0,now-Number(clock.dataset.startedMs));
-    const seconds=nf.format(Math.floor(elapsed/1000));
-    if(clock===duration)setText(clock.querySelector(".request-duration-whole"),seconds);
-    else setText(clock,seconds+" "+t("秒"));
-    delay=Math.min(delay,1000-elapsed%1000);
+    const remaining=1000-elapsed%1000;
+    if(clock===duration)refreshDurationSeconds(clock,elapsed,remaining);
+    else setText(clock,nf.format(Math.floor(elapsed/1000))+" "+t("秒"));
+    delay=Math.min(delay,remaining);
   }
   if(Number.isFinite(delay))requestClockTimer=setTimeout(refreshRequestClocks,Math.ceil(delay));
 }
@@ -6065,6 +6102,15 @@ function renderHeaders(m,finished=finishedRequestSummary(m)) {
   const root=document.createDocumentFragment();
   root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
   const container=$("headers-content");
+  if(m.id&&!requestPending(m)&&$("request-status-value")?.dataset.pendingRequest===m.id){
+    // Capture only the live-to-final handoff, including a carry in progress.
+    const whole=container.querySelector(".request-duration-whole"),carry=whole?.getAnimations()[0];
+    if(whole&&packetResult?.id===m.id&&motionEnabled()){
+      packetResult.labelWidth=container.querySelector(".request-status").getBoundingClientRect().width;
+      if(carry)packetResult.wholeWidth=whole.getBoundingClientRect().width;
+    }
+    carry?.cancel();
+  }
   reconcileContent(container,root);renderProtectionPanelState();
   requestMetrics.place();
   trackPacketResult(m,container.querySelectorAll(".request-metric"));
@@ -6252,9 +6298,9 @@ $("session-search").addEventListener("input",renderSessions);
 $("packet-list").addEventListener("scroll",loadMorePackets,{passive:true});
 const requestInfoTabs=$("request-info-tabs");
 const requestDetailPane=requestInfoTabs.closest(".detail");
-// The pending list row and its status can mount in different frames. Share one animation clock.
+// Pending list rows can mount in different frames. Keep their loading dots in sync.
 document.addEventListener("animationstart",event=>{
-  if(event.animationName!=="metric-shimmer"&&event.animationName!=="request-status-sheen")return;
+  if(event.animationName!=="metric-shimmer")return;
   const sweep=event.target.getAnimations({subtree:true}).find(a=>a.animationName===event.animationName);
   if(sweep)sweep.startTime=0;
 });
