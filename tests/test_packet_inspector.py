@@ -668,6 +668,61 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(store.stats()["count"], 1)
         self.assertGreater(store.wait_for_revision(revision, timeout=0), revision)
 
+    def test_hidden_get_stages_only_change_the_all_requests_revision(self):
+        store = Store(self.path)
+        post = store.add({"method": "POST", "thread_id": "live"})
+        stats = store.stats()
+        visible, revision = stats["visible_revision"], stats["revision"]
+        models = store.add({"method": "GET", "path": "/models"})
+        for fields in (None, {"request_stage": "sending"}, {"state": "streaming", "status": 200},
+                       {"state": "complete", "response_bytes": 186762}):
+            if fields:
+                store.update(models, **fields)
+            stats = store.stats()
+            self.assertGreater(stats["revision"], revision)
+            revision = stats["revision"]
+            self.assertEqual(stats["visible_revision"], visible)
+            self.assertEqual(store.wait_for_revision(visible, timeout=0, include_get=False), visible)
+        self.assertEqual([p["id"] for p in store.list()], [post])
+        self.assertEqual({p["id"] for p in store.list(include_get=True)}, {post, models})
+        store.update(post, state="complete", status=200)
+        finished = store.wait_for_revision(visible, timeout=0, include_get=False)
+        self.assertGreater(finished, visible)
+        self.assertEqual(Store(self.path).stats()["visible_revision"], finished)
+
+    def test_hidden_get_evicting_a_visible_request_still_refreshes_the_list(self):
+        store = Store(self.path)
+        post = store.add({"method": "POST", "thread_id": "live"})
+        store.update(post, state="complete", status=200)
+        before = store.stats()
+        store.configure_limits(before["stored"] + 100)
+        models = store.add({"method": "GET", "path": "/models"})
+        self.assertEqual([p["id"] for p in store.list(include_get=True)], [models])
+        self.assertEqual(store.list(), [])
+        self.assertGreater(store.stats()["visible_revision"], before["visible_revision"])
+
+    def test_visible_revision_survives_older_writers_and_rollbacks(self):
+        store = Store(self.path)
+        packet = store.add({"method": "POST"})
+        store.update(packet, state="complete", status=200)
+        # Simulate an existing database without the default-list cursor.
+        with store.connect() as db:
+            db.execute("DROP TRIGGER packet_visible_insert")
+            db.execute("DROP TRIGGER packet_visible_delete")
+            db.execute("DROP TABLE packet_visible_state")
+        upgraded = Store(self.path)
+        before = upgraded.stats()
+        self.assertEqual(before["visible_revision"], before["revision"])
+        with self.assertRaises(RuntimeError), store.connect() as db:
+            db.execute("DELETE FROM packets WHERE id=?", (packet,))
+            raise RuntimeError("rollback")
+        self.assertEqual(upgraded.stats()["visible_revision"], before["visible_revision"])
+        with store.connect() as db:
+            db.execute("INSERT OR IGNORE INTO packet_index_state VALUES(1,0)")
+            db.execute("UPDATE packets SET meta=json_set(meta,'$.method','GET') WHERE id=?", (packet,))
+        self.assertEqual(upgraded.list(), [])
+        self.assertGreater(upgraded.stats()["visible_revision"], before["visible_revision"])
+
     def test_null_body_metadata_is_bounded_and_newest_records_survive(self):
         s=Store(self.path,max_bytes=1000000)
         live=s.add({"wire_bytes":0},None)
@@ -1559,6 +1614,12 @@ class RelayTests(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertEqual(result, {"revision": self.server.store.stats()["revision"]})
             self.assertGreater(result["revision"], after)
+            before_get = self.server.store.stats()["visible_revision"]
+            self.server.store.add({"method": "GET", "path": "/models"})
+            code, visible = self.api(f"/api/packets/wait?after={status['storage']['visible_revision']}&include_get=0")
+            self.assertEqual(code, 200)
+            self.assertEqual(visible, {"revision": before_get})
+            self.assertGreater(self.server.store.stats()["revision"], result["revision"])
         for after in ("", "-1", "1.2", "1"*17):
             self.assertEqual(self.api(f"/api/packets/wait?after={after}")[0], 400)
 

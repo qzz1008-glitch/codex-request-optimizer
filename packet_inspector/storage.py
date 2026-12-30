@@ -110,6 +110,17 @@ class Store:
             wire_bytes INTEGER NOT NULL, stored_bytes INTEGER NOT NULL, meta TEXT NOT NULL)""")
         c.execute("CREATE TABLE IF NOT EXISTS packet_index_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL)")
         c.execute("INSERT OR IGNORE INTO packet_index_state VALUES(1,0)")
+        # Older workers insert two values into packet_index_state during handover.
+        # Track the default list separately. Summary replacements delete then insert,
+        # so this also covers method changes and visible rows pruned by a GET.
+        c.execute("""CREATE TABLE IF NOT EXISTS packet_visible_state (
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL)""")
+        c.execute("INSERT OR IGNORE INTO packet_visible_state SELECT singleton, revision FROM packet_index_state")
+        for event, row in (("INSERT", "NEW"), ("DELETE", "OLD")):
+            c.execute(f"""CREATE TRIGGER IF NOT EXISTS packet_visible_{event.lower()}
+                AFTER {event} ON packet_summaries WHEN {row}.method!='GET' BEGIN
+                UPDATE packet_visible_state SET revision=revision+1 WHERE singleton=1;
+                END""")
         for event in ("INSERT", "UPDATE"):
             # External INSERT OR REPLACE writers need an explicit delete too.
             # SQLite normally skips delete triggers on implicit replacements.
@@ -190,11 +201,12 @@ class Store:
             if not enabled:
                 self._writes.notify_all()
 
-    def packet_revision(self):
+    def packet_revision(self, *, include_get=True):
+        table = "packet_index_state" if include_get else "packet_visible_state"
         with self.connect() as c:
-            return c.execute("SELECT revision FROM packet_index_state WHERE singleton=1").fetchone()[0]
+            return c.execute(f"SELECT revision FROM {table} WHERE singleton=1").fetchone()[0]
 
-    def wait_for_revision(self, after, timeout=12):
+    def wait_for_revision(self, after, timeout=12, *, include_get=True):
         """Wait for committed packet changes without holding a DB handle or the writer lock."""
         deadline = time.monotonic() + timeout
         while True:
@@ -204,7 +216,7 @@ class Store:
                 if not self._revision_waits_enabled:
                     return after
                 sequence = self._write_sequence
-            revision = self.packet_revision()
+            revision = self.packet_revision(include_get=include_get)
             remaining = deadline - time.monotonic()
             if revision != after or remaining <= 0:
                 return revision
@@ -454,7 +466,8 @@ class Store:
     def stats(self):
         with self.connect() as c:
             c.execute("BEGIN")
-            revision = c.execute("SELECT revision FROM packet_index_state WHERE singleton=1").fetchone()[0]
+            revision, visible_revision = c.execute("""SELECT a.revision, v.revision FROM packet_index_state a
+                JOIN packet_visible_state v USING(singleton) WHERE singleton=1""").fetchone()
             scope = packet_rollups.statistics(c)
             filters = packet_rollups.filter_options(c)
             observed = c.execute("SELECT coalesce(sum(observed),0) FROM packet_rollups").fetchone()[0]
@@ -471,7 +484,7 @@ class Store:
             except FileNotFoundError:
                 pass  # A concurrent SQLite close can checkpoint and unlink WAL files.
         return {"count": scope["recorded_requests"], "observed_active": observed, "revision": revision,
-                "record_scope": scope, "filter_options": filters,
+                "visible_revision": visible_revision, "record_scope": scope, "filter_options": filters,
                 "oldest_created": oldest_created, "disk_bytes": disk_bytes,
                 "max_bytes": self.max_bytes, "stored": stored,
                 "threads": [dict(r) for r in threads]}

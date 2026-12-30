@@ -220,6 +220,7 @@ class RuntimeSettingsTests(unittest.TestCase):
             self.assertEqual(result["budget_bytes"], self.server.settings["budget_bytes"])
             self.assertEqual(result["packet_size_protection_enabled"], self.server.settings["packet_size_protection_enabled"])
             after = path + "&after=" + result["version"]
+            self.server.store.add({"method": "GET", "path": "/models"})
             self.assertEqual(self.api(after), (200, {"state": "unchanged"}))
             read.assert_called_once()
             labels.return_value = 6

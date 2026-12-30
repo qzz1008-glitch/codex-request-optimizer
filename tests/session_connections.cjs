@@ -4,7 +4,7 @@ const source=fs.readFileSync('packet_inspector/ui/app.js','utf8'),context={t:val
 vm.createContext(context);
 vm.runInContext(fs.readFileSync('packet_inspector/ui/session_ui.js','utf8'),context);
 vm.runInContext(source.slice(source.indexOf('function sessionConnections('),source.indexOf('function renderSessionConnections(')),context);
-vm.runInContext(source.slice(source.indexOf('function preserveSessionTitles('),source.indexOf('function purposeFromMetadata(')),context);
+vm.runInContext(source.slice(source.indexOf('function preserveSessionTitles('),source.indexOf('const dateFormat =')),context);
 const group=(id,extra={})=>({thread_id:id,members:[{thread_id:id}],...extra});
 const links=(rows,selected)=>JSON.parse(JSON.stringify(context.sessionConnections(rows,selected)));
 const session=(id,extra={})=>({thread_id:id,packet_count:1,updated_at:100,...extra});

@@ -1305,7 +1305,7 @@ class Handler(BaseHTTPRequestHandler):
                     context_revision, context = self.server.link.session_context()
                 if view == "tray":
                     # Recheck activity deadlines in the panel without rereading history on every tick.
-                    version = f"{self.server.store.packet_revision()}.{revision}.{context_revision}"
+                    version = f"{self.server.store.packet_revision(include_get=False)}.{revision}.{context_revision}"
                     if one("after") == version:
                         self._json(200, {"state": "unchanged"})
                         return
@@ -1355,7 +1355,7 @@ class Handler(BaseHTTPRequestHandler):
             after = one("after")
             if not re.fullmatch(r"[0-9]{1,16}", after):
                 raise ValueError("invalid packet revision")
-            revision = self.server.store.wait_for_revision(int(after))
+            revision = self.server.store.wait_for_revision(int(after), include_get=one("include_get") != "0")
             try:
                 self._json(200, {"revision": revision})
             except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):

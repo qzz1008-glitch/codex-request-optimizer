@@ -768,6 +768,13 @@ function purposeFromMetadata(meta) {
   const kinds=[meta.request_purpose,meta.request_kind,meta.session_kind];
   return kinds.find(kind=>kind!=="subagent"&&Object.hasOwn(auxiliaryLabels,kind))??(kinds.includes("subagent")?"subagent":null);
 }
+function packetRevision(storage,includeGet=false) {
+  // An older relay can still serve the desktop during an upgrade.
+  return includeGet?storage?.revision:storage?.visible_revision??storage?.revision;
+}
+function listRevision(storage) {
+  return packetRevision(storage,state.filters.kind==="other");
+}
 const dateFormat = new Intl.DateTimeFormat("zh-CN",{month:"2-digit",day:"2-digit"});
 const minuteFormat = new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 const clockFormat = new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
@@ -968,9 +975,9 @@ function setFilterOptions(key, options) {
   select.dataset.hint=chosen?chosen.title||chosen.label:"";
 }
 async function refreshFilters() {
-  const storage=state.status?.storage,revision=storage?.revision;
+  const storage=state.status?.storage,revision=packetRevision(storage);
   const {kinds,statuses,threads}=storage?.filter_options??await api("/api/packet-filters");
-  if(revision!==state.status?.storage?.revision)return;
+  if(revision!==packetRevision(state.status?.storage))return;
   const same=(a,b)=>a?.length===b.length&&b.every((value,i)=>value===a[i]);
   if(!same(state.filterOptions?.kinds,kinds)||!same(state.filterOptions?.statuses,statuses)){
     state.filterOptions={kinds,statuses};
@@ -1009,7 +1016,7 @@ async function watchSessionLabels(revision) {
 }
 async function refreshSessionSummaries(fromLabels=false) {
   if(!state.status)return;
-  const revision=state.status.storage?.revision;
+  const revision=packetRevision(state.status.storage);
   const changed=revision!==state.sessionRevision;
   // Names and native token lookups can change without a packet write.
   if(!fromLabels&&!changed&&!sessionMetadataFailed&&Date.now()-sessionMetadataAt<5000)return;
@@ -2077,7 +2084,7 @@ async function followLatestPacket() {
 function loadMorePackets() {
   if(state.listController || document.hidden)return;
   const list=$("packet-list");
-  if(followsLatestPackets()&&state.listRevision!==state.status?.storage.revision)
+  if(followsLatestPackets()&&state.listRevision!==listRevision(state.status?.storage))
     return loadPackets({background:true}).catch(fail);
   if(state.canLoadPrevious&&list.scrollTop<180)return loadPackets({page:"previous"}).catch(fail);
   if(state.canLoadMore&&list.scrollHeight-list.scrollTop-list.clientHeight<=180)return loadPackets({page:"next"}).catch(fail);
@@ -2166,7 +2173,7 @@ async function loadPackets({page="first",background=false,targetId=null}={}) {
   renderListEmpty();
   renderListLoading(append||state.sort==="input_tokens");
   let loaded=false;
-  const revision=state.status?.storage.revision;
+  const revision=listRevision(state.status?.storage);
   const q=new URLSearchParams({limit:String(packetPageSize),sort:state.sort,direction:state.direction});
   if(state.filters.kind)q.set("kind",state.filters.kind);
   if(state.filters.status)q.set("status",state.filters.status);
@@ -6322,6 +6329,7 @@ for(const b of document.querySelectorAll("[data-sort]")) b.addEventListener("cli
 });
 function syncPacketFilter(select) {
   state.filters[select.dataset.filter]=select.value;
+  if(select.dataset.filter==="kind")void watchPackets();
   select.classList.toggle("filtered",!!select.value);
   select.dataset.hint=select.value?select.selectedOptions[0]?.textContent||select.value:"";
 }
@@ -6759,7 +6767,7 @@ class TokenTrendView {
   async refresh(force=false) {
     const status=this.services.status();
     if(!status||!this.active||document.hidden||this.loading||this.paintRefresh)return;
-    const revision=status.storage?.revision,now=Date.now();
+    const revision=packetRevision(status.storage),now=Date.now();
     let full=force||!this.lastFull||now-this.lastFull>=30000||!this.covers(this.loadedBounds);
     if(!full&&revision===this.revision){this.render(false,true);this.hydrate();return;}
     const controller=new AbortController();this.controller=controller;this.loading=true;this.error=false;
@@ -6819,7 +6827,7 @@ class TokenTrendView {
           if(direction&&!this.error)this.slideToSession(direction);
           else this.render();
           this.hydrate();
-          if(!this.error&&revision!==this.services.status()?.storage?.revision)void this.refresh();
+          if(!this.error&&revision!==packetRevision(this.services.status()?.storage))void this.refresh();
         }
       }
     }
@@ -7412,6 +7420,7 @@ function setWorkspaceView(view,packet=null,{preserveSharing=false}={}) {
   if(workspaceView!=="records"){packetFollowFrom=null;cancelTokenRead();state.listController?.abort();}
   else if(packet)openTrendRecord(packet);
   else if(state.status&&!state.traySession){loadPackets({background:true}).catch(fail);loadTokenWindow();loadListTokens();}
+  if(state.status)void watchPackets();
 }
 $("view-records").onclick=()=>setWorkspaceView("records");$("view-trends").onclick=()=>setWorkspaceView("trends");
 $("view-sharing")?.addEventListener("click",()=>setWorkspaceView("sharing"));
@@ -7425,23 +7434,28 @@ try {
 let packetWatch=null,packetWatchTimer=null,pollQueued=false;
 function stopPacketWatch() {
   clearTimeout(packetWatchTimer);packetWatchTimer=null;
-  packetWatch?.abort();packetWatch=null;
+  packetWatch?.controller.abort();packetWatch=null;
 }
 async function watchPackets() {
-  const status=state.status,after=status?.storage?.revision;
-  if(document.hidden||state.polling||packetWatch||packetWatchTimer!==null||!Number.isSafeInteger(after))return;
-  const controller=new AbortController();packetWatch=controller;
+  const storage=state.status?.storage;
+  const includeGet=storage?.visible_revision==null||workspaceView==="sharing"||
+    (workspaceView==="records"&&state.filters.kind==="other");
+  const after=packetRevision(storage,includeGet);
+  if(document.hidden||state.polling||packetWatchTimer!==null||!Number.isSafeInteger(after))return;
+  if(packetWatch?.includeGet===includeGet)return;
+  if(packetWatch)stopPacketWatch();
+  const controller=new AbortController();packetWatch={controller,includeGet};
   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(17000)]);
   let delay=150;
   try {
-    const update=await api("/api/packets/wait?after="+after,undefined,signal);
+    const update=await api("/api/packets/wait?after="+after+(includeGet?"":"&include_get=0"),undefined,signal);
     if(!Number.isSafeInteger(update?.revision))throw Error("invalid packet revision");
-    if(!signal.aborted&&update.revision!==after&&update.revision!==state.status?.storage?.revision)await poll(true);
+    if(!signal.aborted&&update.revision!==after&&update.revision!==packetRevision(state.status?.storage,includeGet))await poll(true);
   } catch {
     // The independent status check also covers restarts and writes by a draining worker.
     delay=statusPollInterval;
   } finally {
-    if(packetWatch===controller) {
+    if(packetWatch?.controller===controller) {
       packetWatch=null;
       packetWatchTimer=setTimeout(()=>{packetWatchTimer=null;void watchPackets();},delay);
     }
@@ -7457,23 +7471,23 @@ async function poll(urgent=false) {
   if(state.polling){if(urgent)pollQueued=true;return;}
   state.polling=true;
   try {
-    const previous=state.status?.storage.revision;
+    const previous=state.status?.storage;
     await refreshStatus();
     if(document.hidden||!state.status)return;
     if(workspaceView==="sharing") {
-      if(urgent||previous!==state.status.storage.revision)globalThis.InspectorSharing?.refreshUsage?.();
+      if(urgent||previous?.revision!==state.status.storage.revision)globalThis.InspectorSharing?.refreshUsage?.();
       return;
     }
-    const revision=state.status.storage.revision;
+    const revision=listRevision(state.status.storage);
     // Show a finished request without waiting for unrelated session names and filters.
     if(workspaceView==="records"&&state.detail&&requestPending(state.detail)){
       if(followsLatestPackets()&&state.listRevision!==revision)void loadPackets({background:true}).catch(fail);
-      else if(!state.listController&&state.manualPacketRequest!==state.detailRequest&&(!urgent||previous!==revision)){
+      else if(!state.listController&&state.manualPacketRequest!==state.detailRequest&&(!urgent||listRevision(previous)!==revision)){
         // Scrolling into history freezes pagination, not the selected request.
         await selectPacket(state.selected,true);
       }
     }
-    const filters=state.filterRevision!==revision?refreshFilters():null;
+    const filters=state.filterRevision!==packetRevision(state.status.storage)?refreshFilters():null;
     if(workspaceView==="trends")void tokenTrendView.refresh().catch(fail);
     await Promise.all([filters,refreshSessionSummaries()]);
     if(workspaceView!=="records"||document.hidden)return;

@@ -1595,24 +1595,28 @@ async function openPage(browser,initialSession=null){
       created:first+n,model:'test',state:'complete',status:200,decoded_bytes:200,outbound_wire_bytes:165,
       upstream_usage:{input_tokens:n*100}});
     const rows=Array.from({length:24},(_,i)=>packet(24-i));
-    const data=window.data={rows,revision:1,snapshots:0,errors:[],publish(){
-      data.revision++;data.wake?.();
+    const data=window.data={rows,revision:1,snapshots:0,errors:[],publish(visible=true){
+      data.revision++;
+      if(visible&&data.visibleRevision!=null)data.visibleRevision++;
+      if(visible||data.watchAll)data.wake?.();
     },add(n,thread){rows.unshift(packet(n,thread));data.publish();}};
     fail=error=>data.errors.push(error.message);
     api=tokenTrendView.services.api=async(path,body,signal)=>{
       const {pathname,searchParams:q}=new URL(path,location.href);
       const ids=[...new Set(rows.map(p=>p.thread_id))];
       if(pathname==='/api/status')return {packet_updates_supported:true,trend_packets_supported:true,
-        storage:{revision:data.revision,count:rows.length,oldest_created:first},budget_bytes:1000000,profile:{active:true}};
+        storage:{revision:data.revision,visible_revision:data.visibleRevision,count:rows.length,oldest_created:first},budget_bytes:1000000,profile:{active:true}};
       if(pathname==='/api/packets/wait'){
         if(data.wake)data.errors.push('Unexpected concurrent wait');
-        if(Number(q.get('after'))===data.revision)await new Promise(resolve=>{
+        const all=data.watchAll=q.get('include_get')!=='0';
+        const revision=()=>all?data.revision:data.visibleRevision;
+        if(Number(q.get('after'))===revision())await new Promise(resolve=>{
           data.wake=()=>{data.wake=null;resolve();};
           signal.addEventListener('abort',data.wake,{once:true});
         });
         signal.throwIfAborted();
         if(data.drop){data.drop=false;throw Error('Connection closed during upgrade');}
-        return {revision:data.revision};
+        return {revision:revision()};
       }
       if(pathname==='/api/tray-status')return {recorded_sessions:ids.length,first_recorded_at:first,last_recorded_at:rows[0].created};
       if(pathname==='/api/context-settings')return {model:'test',default_context_tokens:258400};
@@ -1628,7 +1632,8 @@ async function openPage(browser,initialSession=null){
         return {state:'available',sessions};
       }
       if(pathname==='/api/packets'){
-        return structuredClone(rows.filter(p=>!q.has('thread')||p.thread_id===q.get('thread')).slice(0,+q.get('limit')));
+        return structuredClone(rows.filter(p=>(p.method!=='GET'||q.get('include_get')==='1')&&
+          (!q.has('thread')||p.thread_id===q.get('thread'))).slice(0,+q.get('limit')));
       }
       if(pathname.endsWith('/token-window'))return {state:'unavailable'};
       if(pathname.endsWith('/export'))return {view:{body:{input:[]}}};
@@ -1639,6 +1644,36 @@ async function openPage(browser,initialSession=null){
     await poll();
   });
   return {page,errors,sessionLoading};
+}
+async function checkHiddenRequests(browser){
+  const {page,errors}=await openPage(browser);
+  await page.waitForFunction(()=>data.wake&&state.detail&&!state.listController);
+  const reads=await page.evaluate(async()=>{
+    // Switch from a legacy worker to one that can wait only for non-GET writes.
+    data.visibleRevision=data.revision;
+    await poll();
+    const before=state.listRequest;
+    const models={...data.rows[0],method:'GET',path:'/models',id:'e'.repeat(32)};
+    data.rows.unshift(models);
+    for(const stage of ['captured','sending','streaming','complete']){
+      models.state=stage;data.publish(false);
+      await poll();
+      loadMorePackets();
+    }
+    return [data.watchAll,state.listRequest-before,state.packets.some(p=>p.method==='GET')];
+  });
+  assert.deepEqual(reads,[false,0,false],'Hidden model refreshes must not reload the default list');
+  await page.selectOption('#filter-kind','other');
+  await page.waitForFunction(()=>data.wake&&data.watchAll&&!state.listController&&state.packets[0]?.method==='GET');
+  await page.evaluate(()=>{data.rows[0].status=403;data.publish(false);});
+  await page.waitForFunction(()=>state.packets[0]?.status===403&&!state.listController);
+  await page.selectOption('#filter-kind','');
+  await page.waitForFunction(()=>data.wake&&!data.watchAll&&!state.listController&&state.packets[0]?.method==='POST');
+  await page.evaluate(()=>data.add(25,'s24'));
+  await page.waitForFunction(()=>state.packets[0]?.upstream_usage.input_tokens===2500&&!state.listController);
+  assert.deepEqual(await page.evaluate(()=>data.errors),[]);
+  assert.deepEqual(errors,[]);
+  await page.close();
 }
 async function checkPacketMetricSync(browser){
   const {page,errors}=await openPage(browser);
@@ -1835,5 +1870,5 @@ async function run(browser){
   console.log(JSON.stringify({livePackets:'passed'}));
 }
 (async()=>{const browser=await chromium.launch({executablePath,headless:true});
-  try{await checkSessionContextCache(browser);await checkTrayNavigation(browser);await checkPacketMetricSync(browser);await run(browser);}finally{await browser.close();}
+  try{await checkSessionContextCache(browser);await checkTrayNavigation(browser);await checkHiddenRequests(browser);await checkPacketMetricSync(browser);await run(browser);}finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
