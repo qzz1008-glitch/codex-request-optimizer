@@ -7,9 +7,11 @@ import json
 import os
 from pathlib import Path
 import re
+import threading
 import time
 
 from . import VERSION
+from .memory_trace import capture
 from .startup_diagnostics import log_directory
 
 INTERVAL = 30
@@ -25,8 +27,10 @@ MIB = 1024 * 1024
 PAGE = Path(__file__).with_name("memory_probe.js").read_text(encoding="utf8")
 COUNTERS = ("animations", "dialogs", "elements", "images", "packet_rows", "session_rows", "list_reads", "detail_reads",
             "token_cache", "body_nodes", "active_requests", "timers", "input_labels",
-            "interval_ms", "ring_transitions", "bar_transitions")
-COUNTERS += tuple(f"{name}_{field}" for name in ("status", "sessions", "packets", "tray", "filters", "long_tasks")
+            "interval_ms", "page_age_ms", "ring_transitions", "bar_transitions")
+ROUTES = ("status", "sessions", "packets", "details", "other", "tray", "filters")
+COUNTERS += tuple(f"{name}_decoded_bytes_total" for name in ROUTES)
+COUNTERS += tuple(f"{name}_{field}" for name in (*ROUTES, "long_tasks")
                   for field in ("count", "ms", "max_ms"))
 HEAP = {"usedSize": "js_used_mib", "totalSize": "js_capacity_mib",
         "embedderHeapUsedSize": "blink_mib", "backingStorageSize": "backing_mib"}
@@ -281,15 +285,77 @@ class MemoryJournal:
             self.high_water = max(self.high_water, total)
 
 
+class RendererJournal:
+    """Compare the main renderer with its last successful allocator snapshot."""
+
+    def __init__(self, directory):
+        self.path = Path(directory) / "renderer.json"
+        self.recent = deque(maxlen=16)
+        self.last = None
+        self.next_probe = 0
+        self.worker = None
+
+    def sample(self, window, sample, now):
+        if self.worker is not None and self.worker.is_alive():
+            return
+        view = sample["windows"].get("main", {})
+        pid = view.get("renderer_pid")
+        if not pid or not view.get("visible") or view.get("hidden") or "js_used_mib" not in view:
+            return
+        proc = next((p for p in sample["processes"] if p["pid"] == pid), None)
+        if not proc or now < self.next_probe:
+            return
+        previous = self.last if self.last and self.last["pid"] == pid else None
+        reason = "baseline"
+        if previous:
+            change = proc["private_mib"] - previous["private_mib"]
+            if abs(change) < GROWTH_MIB:
+                return
+            reason = "growth" if change > 0 else "drop"
+        row = {"time": sample["time"], "version": sample["version"], "pid": pid, "reason": reason,
+               "private_mib": proc["private_mib"], "working_set_mib": proc.get("working_set_mib"), "page": view}
+        self.next_probe = now + FOLLOW_UP
+        self.worker = threading.Thread(target=self._record, args=(window.native, row, previous, now),
+                                       name="renderer-memory", daemon=True)
+        self.worker.start()
+
+    def _record(self, form, row, previous, now):
+        from .router import atomic_json
+        started = time.monotonic()
+        row.update(capture(form, row["pid"], _invoke))
+        row["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+        if row["status"] == "ok":
+            if previous:
+                row["since"] = previous["time"]
+                row["private_delta_mib"] = round(row["private_mib"] - previous["private_mib"], 1)
+                before = previous["effective_mib"]
+                row["effective_delta_mib"] = {k: round(v - before[k], 3)
+                                              for k, v in row["effective_mib"].items() if k in before}
+            self.last = row
+        else:
+            self.next_probe = now + WINDOW
+        self.recent.append(row)
+        try:
+            # Preserve the incident if the desktop was restarted to release memory.
+            if len(self.recent) == 1 and self.path.is_file():
+                self.path.replace(self.path.with_name("renderer-previous.json"))
+            atomic_json(self.path, {"samples": list(self.recent)})
+        except OSError:
+            pass  # A locked log must not affect the UI.
+
+
 def monitor(data_dir, window, panel, closed):
     """Independent of forwarding and idle release, including on shutdown."""
     root = Path(data_dir)
     journal = MemoryJournal(log_directory(root))
+    renderer = RendererJournal(journal.directory)
     while not closed.wait(INTERVAL):
         try:
             sample = snapshot(root, {"main": window, "tray": panel.window})
             if not closed.is_set():
-                journal.record(sample, time.monotonic())
+                now = time.monotonic()
+                journal.record(sample, now)
+                renderer.sample(window, sample, now)
         except Exception:
             # Diagnostics must not affect startup or shutdown on a locked log directory.
             continue

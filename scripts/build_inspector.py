@@ -22,8 +22,9 @@ from packet_inspector.managed_runtime import (EMBEDDED_RUNTIME, LAYOUT_FILE, RUN
                                               assemble_runtime, read_layout)
 
 ROOT=Path(__file__).resolve().parents[1]
-DEV_DIAGNOSTICS = {"packet_inspector.memory_diagnostics", "packet_inspector.retry_diagnostics",
-                   "packet_inspector.developer_diagnostics", "packet_inspector.process_identity"}
+WINDOWS_DIAGNOSTICS = {"packet_inspector.memory_diagnostics", "packet_inspector.memory_trace"}
+DEV_DIAGNOSTICS = WINDOWS_DIAGNOSTICS | {"packet_inspector.retry_diagnostics",
+                                        "packet_inspector.developer_diagnostics", "packet_inspector.process_identity"}
 MEMORY_PROBE = "packet_inspector/memory_probe.js"
 # GetProcessTimes uses this Python module from inside the win32process extension.
 WINDOWS_PROBE_IMPORTS = ("win32timezone",)
@@ -129,7 +130,7 @@ def freeze_release_notes(snapshot, work):
 def diagnostic_modules(mode, windows):
     if mode != "dev":
         return set()
-    return DEV_DIAGNOSTICS if windows else DEV_DIAGNOSTICS - {"packet_inspector.memory_diagnostics"}
+    return DEV_DIAGNOSTICS if windows else DEV_DIAGNOSTICS - WINDOWS_DIAGNOSTICS
 
 
 def verify_diagnostics(mode, windows, modules, entries):

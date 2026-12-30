@@ -7,16 +7,22 @@
       ["/api/status", "status"], ["/api/session-summaries", "sessions"],
       ["/api/packets", "packets"], ["/api/tray-status", "tray"], ["/api/packet-filters", "filters"]
     ]);
-    const counts = {ring_transitions: 0, bar_transitions: 0};
-    for (const name of [...routes.values(), "long_tasks"]) {
+    const counts = {ring_transitions: 0, bar_transitions: 0}, totals = {};
+    for (const name of [...routes.values(), "details", "other", "long_tasks"]) {
       counts[name + "_count"] = counts[name + "_ms"] = counts[name + "_max_ms"] = 0;
+      if (name !== "long_tasks") totals[name + "_decoded_bytes_total"] = 0;
     }
     if (typeof PerformanceObserver !== "undefined") {
       const observer = new PerformanceObserver(list => {
         for (const entry of list.getEntries()) {
           let name;
           if (entry.entryType === "longtask") name = "long_tasks";
-          else if (entry.initiatorType === "fetch") name = routes.get(new URL(entry.name).pathname);
+          else if (entry.initiatorType === "fetch") {
+            const url = new URL(entry.name);
+            const detail = /^\/api\/packets\/[^/]+$/.test(url.pathname) && url.searchParams.get("view") !== "title";
+            name = routes.get(url.pathname) || (detail ? "details" : "other");
+            totals[name + "_decoded_bytes_total"] += entry.decodedBodySize || 0;
+          }
           if (!name) continue;
           counts[name + "_count"]++;
           counts[name + "_ms"] += entry.duration;
@@ -31,7 +37,7 @@
     }, true);
     let start = performance.now();
     return () => {
-      const now = performance.now(), result = {interval_ms: Math.round(now - start)};
+      const now = performance.now(), result = {...totals, page_age_ms: Math.round(now), interval_ms: Math.round(now - start)};
       start = now;
       for (const key in counts) {
         result[key] = Math.round(counts[key]);

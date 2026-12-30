@@ -111,6 +111,10 @@ class MemoryDiagnosticsTests(unittest.TestCase):
         self.assertIn(str(count), [e["triggered_at"] for e in events])
 
     def test_untrusted_fields_never_enter_logs(self):
+        self.assertEqual(memory._metrics({"page_age_ms": 125, "packets_decoded_bytes_total": 12345,
+                                          "details_decoded_bytes_total": "secret", "other_decoded_bytes_total": -1,
+                                          "details_count": 4, "secret_decoded_bytes_total": 10}, {}, {}),
+                         {"page_age_ms": 125, "packets_decoded_bytes_total": 12345, "details_count": 4})
         result = memory._metrics({"view": "records", "tab": "sensitive", "title": "sensitive",
                                   "list_reads": "sensitive", "dialogs": {}, "hidden": False, "timers": 2,
                                   "sessions_count": 12, "status_ms": 234, "status_max_ms": 42, "packets_ms": -1,
