@@ -3744,15 +3744,10 @@ function packetResultReveal(id,previous) {
       if(count?.startTime!=null)slide.startTime=count.startTime;
       pending.push(slide.finished);
     };
-    if(fraction){
-      // Slide just the number left as its decimal places become visible.
-      // The separator and the unit never participate in this animation.
-      const width=fraction.getBoundingClientRect().width;
-      expand(fraction.parentElement,[
-        {transform:`translateX(${width}px)`,clipPath:`inset(0 ${width}px 0 0)`},
-        {transform:"translateX(0)",clipPath:"inset(0 0 0 0)"}
-      ]);
-    }
+    // Let the decimal push the label and separator left just like another whole digit.
+    if(fraction)expand(fraction,[
+      {width:"0px"},{width:fraction.getBoundingClientRect().width+"px"}
+    ]);
     if(fields)expand(fields,[
       {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
     ]);
@@ -3791,10 +3786,9 @@ function durationText(ms) {
   return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":durationSecondsFormat.format(ms/1000)+" "+t("秒");
 }
 function requestDurationValue(ms,running=false) {
-  const value=el("span","request-metric-value"),number=el("span","request-duration-number");
+  const value=el("span","request-metric-value");
   const whole=el("span","request-duration-whole"),fraction=el("span","request-duration-fraction");
-  number.append(whole,fraction);
-  value.append(number,el("span","request-duration-unit"," "+t("秒")));
+  value.append(whole,fraction,el("span","request-duration-unit"," "+t("秒")));
   if(running)whole.textContent=nf.format(Math.floor(ms/1000));
   else{
     const format=ms<1000?shortSecondsFormat:durationSecondsFormat;

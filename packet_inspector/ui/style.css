@@ -821,9 +821,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   content:"·";position:absolute;left:0;width:12px;text-align:center;color:var(--muted)
 }
 .request-metric-value{display:inline-block;vertical-align:top;pointer-events:none}
-/* 0.00 and 99.9 share one compact slot. Longer timers reserve only their decimal. */
-.request-duration-number{min-width:calc(3ch + .3em);text-align:end}
-.request-duration[role=timer] .request-duration-number::before{content:".0";visibility:hidden}
+.request-duration-fraction{flex:none;overflow:hidden;text-align:start}
 .request-duration-unit{white-space:pre}
 .packet-token-value{
   display:block;width:fit-content;margin-inline:auto;

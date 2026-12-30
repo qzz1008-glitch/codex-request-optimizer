@@ -674,27 +674,27 @@ async function checkPacketFollowing(page) {
     const running=timer.querySelector('.request-duration-whole'),reading=running.closest('.request-metric-value');
     const unit=reading.lastElementChild,unitLeft=unit.getBoundingClientRect().left;
     const separator=()=>reading.getBoundingClientRect().left+parseFloat(getComputedStyle(reading,'::before').width)/2;
-    function checkClockAlignment(dot){
-      if(Math.abs(separator()-dot)>.5||Math.abs(unit.getBoundingClientRect().left-unitLeft)>.5||
+    function checkClockAlignment(){
+      const dot=separator(),before=dot-reading.previousElementSibling.getBoundingClientRect().right;
+      const after=running.getBoundingClientRect().left-dot;
+      if(before<4||before>8||Math.abs(before-after)>.5)
+        throw Error('The separator should follow the digits with equal gaps: '+before+' / '+after);
+      if(Math.abs(unit.getBoundingClientRect().left-unitLeft)>.5||
           Math.abs(unit.getBoundingClientRect().right-timer.getBoundingClientRect().right)>.5)
-        throw Error('The separator must stay fixed and the timer must end at the right edge');
+        throw Error('Keep the unit anchored to the right edge');
     }
     const phaseStyle=label=>{
       const style=getComputedStyle(label);
       return [style.transitionProperty,style.transitionDuration,style.transitionTimingFunction].join(' ');
     };
     const before=phaseStyle(timer.querySelector('.request-status'));
-    for(const range of [[0,9,10,99],[100,999],[1000,9999]]){
-      let dot;
-      for(const sec of range){
-        timer.dataset.startedMs=String(Date.now()-sec*1000);
-        refreshRequestClocks();
-        if(running.textContent!==nf.format(sec))throw Error('Expected the live clock to show '+sec);
-        dot??=separator();
-        checkClockAlignment(dot);
-        const gap=running.getBoundingClientRect().left-dot;
-        if(gap<4||gap>(sec<10?24:17))throw Error('Unexpected gap before '+sec+' seconds: '+gap);
-      }
+    for(const sec of [0,9,10,99,100,999,1000,9999]){
+      timer.dataset.startedMs=String(Date.now()-sec*1000);
+      refreshRequestClocks();
+      if(running.textContent!==nf.format(sec))throw Error('Expected the live clock to show '+sec);
+      checkClockAlignment();
+      if(Math.abs(running.getBoundingClientRect().right-unitLeft)>.5)
+        throw Error('Do not reserve decimal space while the clock is running');
     }
     timer.dataset.startedMs=started;
     refreshRequestClocks();
@@ -715,18 +715,18 @@ async function checkPacketFollowing(page) {
     if(!expansion||expansion.effect.getTiming().delay!==0||status.textContent!=='完成')
       throw Error('Expand the details in the same frame as the final status');
     const fraction=metrics[0].querySelector('.request-duration-fraction');
-    const digits=fraction.parentElement.getAnimations()[0];
+    const digits=fraction.getAnimations()[0];
     if(!digits||digits.effect.getTiming().duration!==expansion.effect.getTiming().duration)
       throw Error('Open the decimal places in sync with the details');
-    const integers=[],edges=[];
+    const widths=[];
     const settledText=[status,running,...metrics.map(b=>b.lastElementChild),...fields.querySelectorAll('dt')];
     const heights=[0,.15,.5,.95].map(progress=>{
       for(const a of [expansion,digits]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
-      edges.push(status.getBoundingClientRect().left);
       const current=fraction.previousElementSibling,rect=current.getBoundingClientRect();
-      checkClockAlignment(dotLeft);
-      integers.push(rect.left);
-      const opened=digits.effect.getComputedTiming().progress*fraction.getBoundingClientRect().width;
+      checkClockAlignment();
+      const opened=fraction.getBoundingClientRect().width;
+      widths.push(opened);
+      if(Math.abs(separator()-dotLeft+opened)>.5)throw Error('Move the separator with the visible decimal width');
       if(current.firstChild!==whole||Math.abs(rect.left-clockOrigin.left+opened)>.5||Math.abs(rect.top-clockOrigin.top)>.5)
         throw Error('Keep the original seconds and move them left by the visible decimal width');
       if(settledText.some(node=>{
@@ -737,8 +737,8 @@ async function checkPacketFollowing(page) {
       return fields.offsetHeight;
     });
     if(heights[0]!==0||heights[1]<=0||heights[1]>=heights[2])throw Error('Expected a smooth two-row expansion: '+heights);
-    if(integers[0]<=integers[1]||integers[1]<=integers[2]||Math.max(...edges)-Math.min(...edges)>.5)
-      throw Error('Only the number should move as the decimal places appear: '+integers+' / '+edges);
+    if(widths[0]!==0||widths[0]>=widths[1]||widths[1]>=widths[2])
+      throw Error('Expand the decimal smoothly without a leading gap: '+widths);
     const ends=metrics.map(b=>b.lastElementChild.getBoundingClientRect().right);
     if(Math.max(...ends)-Math.min(...ends)>.5)throw Error('Align the right edges of all three totals');
 
