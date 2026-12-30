@@ -92,6 +92,10 @@ class Callbacks(list):
         self.append(callback)
         return self
 
+    def __isub__(self, callback):
+        self.remove(callback)
+        return self
+
 
 class WebViewMemoryTests(unittest.TestCase):
     def setUp(self):
@@ -100,6 +104,44 @@ class WebViewMemoryTests(unittest.TestCase):
         self.form = SimpleNamespace(browser=SimpleNamespace(webview=self.view), Visible=False,
                                     WindowState="Normal", IsDisposed=False, Disposing=False,
                                     VisibleChanged=Callbacks(), Resize=Callbacks())
+
+    def response_events(self):
+        browser = self.form.browser
+        browser.pywebview_window = SimpleNamespace(events=SimpleNamespace(response_received=Callbacks()))
+        browser.on_web_resource_response = Mock()
+        return Callbacks([browser.on_web_resource_response])
+
+    def test_only_unused_response_handler_removed_on_successful_initialization(self):
+        manage_webview_memory(self.form, detach_unused_response_listener=True)
+        ready = self.view.CoreWebView2InitializationCompleted[0]
+        responses = self.response_events()
+        other = Mock()
+        responses += other
+        requests = Callbacks([other])
+        self.view.CoreWebView2 = SimpleNamespace(WebResourceResponseReceived=responses,
+                                                WebResourceRequested=requests)
+        ready(self.view, SimpleNamespace(IsSuccess=False))
+        self.assertEqual(len(responses), 2)
+        ready(self.view, SimpleNamespace(IsSuccess=True))
+        self.assertEqual(responses, [other])
+        self.assertEqual(requests, [other])
+
+    def test_existing_control_keeps_subscribers_and_tray_listener(self):
+        for detach, subscribed in ((False, False), (True, True), (True, False)):
+            with self.subTest(detach=detach, subscribed=subscribed):
+                responses = self.response_events()
+                if subscribed:
+                    self.form.browser.pywebview_window.events.response_received += Mock()
+                self.view.CoreWebView2 = SimpleNamespace(WebResourceResponseReceived=responses)
+                manage_webview_memory(self.form, detach_unused_response_listener=detach)
+                self.assertEqual(bool(responses), subscribed or not detach)
+
+    def test_absent_response_handler_does_not_disable_hidden_window_policy(self):
+        self.response_events()
+        self.view.CoreWebView2 = SimpleNamespace(MemoryUsageTargetLevel=self.level.Normal,
+                                                WebResourceResponseReceived=Callbacks())
+        manage_webview_memory(self.form, detach_unused_response_listener=True)
+        self.assertEqual(self.view.CoreWebView2.MemoryUsageTargetLevel, self.level.Low)
 
     def test_hidden_until_shown_then_minimized_and_restored(self):
         manage_webview_memory(self.form)

@@ -16,9 +16,10 @@ from .taskbar import TaskbarAttention
 EXIT_PROPERTY = "CodexRequestOptimizer.ExitWindow"
 
 
-def manage_webview_memory(form):
-    """Request a smaller working set while a WinForms WebView2 is hidden."""
-    view = getattr(getattr(form, "browser", None), "webview", None)
+def manage_webview_memory(form, *, detach_unused_response_listener=False):
+    """Configure response retention and the hidden WebView2 working set on the UI thread."""
+    browser = getattr(form, "browser", None)
+    view = getattr(browser, "webview", None)
     if view is None:
         return
 
@@ -26,6 +27,16 @@ def manage_webview_memory(form):
         if event is not None and not event.IsSuccess:
             return
         core = control.CoreWebView2
+        if detach_unused_response_listener:
+            # pywebview subscribes during initialization even without Python listeners.
+            # WebView2 then retains response buffers for repeated list refreshes.
+            try:
+                if len(browser.pywebview_window.events.response_received) == 0:
+                    core.WebResourceResponseReceived -= browser.on_web_resource_response
+            except Exception:
+                # Other backend versions may not install this handler.
+                pass
+
         try:
             current = core.MemoryUsageTargetLevel
             low, normal = type(current).Low, type(current).Normal

@@ -203,7 +203,7 @@ class WindowChrome:
             return
 
         self._prepare_drag_regions()
-        manage_webview_memory(self._window.native)
+        manage_webview_memory(self._window.native, detach_unused_response_listener=True)
         # Install on the UI thread before WinForms processes its first maximize.
         user = _window_api()
         common, callback_type = window_subclass_api()
