@@ -94,7 +94,7 @@ def verify_mode(release, directory, mode):
         assert json.loads(profile_path.read_text())["mode"] == mode
         before = local_json(port, "/api/status")
         verify_presentation(data, before)
-        # The tray preloads the single desktop host. The probe needs to own it,
+        # The tray check opens the single desktop host. The probe needs to own it,
         # and the editable profile must not race with that host's startup write.
         close_test_desktop(data)
         external = None

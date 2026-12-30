@@ -15,7 +15,7 @@ import time
 
 from packet_inspector.router import control_worker, local_json, process_alive, worker_info
 from packet_inspector.upgrade import CONTINUITY_UNSUPPORTED, Upgrade, digest, free_port
-from packet_inspector.window_lifecycle import request_window_exit, tray_panel_host_running
+from packet_inspector.window_lifecycle import request_window_exit, tray_panel_host_running, tray_panel_ready
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -69,8 +69,20 @@ def verify_presentation(data, status):
     user.FindWindowW.restype = wintypes.HWND
     runtime = json.loads((data / "router-workers" / (worker["id"] + ".runtime.json")).read_text(encoding="utf8"))
     entry = json.loads((data / "runtime.json").read_text(encoding="utf8"))
-    assert user.FindWindowW("CodexPacketInspectorTray-" + str(runtime["pid"]), None)
+    tray = user.FindWindowW("CodexPacketInspectorTray-" + str(runtime["pid"]), None)
+    assert tray
     wait_for(lambda: not user.FindWindowW("CodexPacketInspectorTray-" + str(entry["pid"]), None), seconds=5)
+    # Quiet installs keep only the notification icon alive. Exercise the
+    # worker's right-click callback to start the panel on demand. Do not
+    # disturb the main window restored by an in-place desktop upgrade.
+    if not tray_panel_host_running(data):
+        if not data.resolve().is_relative_to((ROOT / ".local").resolve()):
+            raise ValueError("Only disposable verification trays may be opened")
+        user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user.PostMessageW.restype = wintypes.BOOL
+        if not user.PostMessageW(tray, 0x8001, 1, 0x205):  # NativeTray callback, WM_RBUTTONUP
+            raise ctypes.WinError(ctypes.get_last_error())
+        wait_for(lambda: tray_panel_ready(data), seconds=40)
     wait_for(lambda: tray_panel_host_running(data), seconds=30)
 
 
@@ -233,7 +245,7 @@ def main():
         root_pid = json.loads((data / "runtime.json").read_text(encoding="utf8"))["pid"]
         first_worker = first["worker_id"]
         if options.desktop:
-            # The worker has already preloaded a tray host for this data directory.
+            # The tray check opened a host for this data directory.
             # Release its single-window mutex before starting the checking window.
             close_test_desktop(data)
             report = data / "desktop-upgrade-check.json"
