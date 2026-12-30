@@ -2030,7 +2030,7 @@ function renderList({countsOnly=false}={}) {
     const compressed=el("td","packet-compressed"),markers=renderProtectionMarkers(flags);
     compressed.dataset.hint=after.dataset.hint;compressed.append(after);if(markers)compressed.append(markers);row.append(compressed);
     const tokens=el("td","packet-tokens");
-    tokens.append(el("span","packet-token-value"));
+    tokens.append(el("span","packet-token-value"),el("span","packet-token-dots"));
     renderListTokens(p,tokens);row.append(tokens);
     bindSelectableRow(row,current=>selectPacket(current.dataset.packetId));rows.push(row);
     if(!current)added.push(row);

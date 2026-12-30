@@ -833,23 +833,23 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   mask-image:linear-gradient(to left,transparent var(--metric-width),#000 var(--unfold-travel))
 }
 /* Square tiles keep each dot centered on the same pixel grid in both axes. */
-.packet-tokens::before{
-  content:"";display:none;position:absolute;top:calc(50% - 4px);width:24px;height:8px;pointer-events:none;
+.packet-token-dots{
+  display:none;position:absolute;top:calc(50% - 4px);left:calc(50% - 12px);
+  width:24px;height:8px;overflow:clip;pointer-events:none;
   mask:radial-gradient(circle,#000 2px,transparent 3px) center/8px 100% repeat-x;
   background-color:color-mix(in srgb,var(--muted) 46%,transparent)
 }
-.packet-tokens::before{left:calc(50% - 12px)}
-.packet-tokens[aria-busy]::before{display:block}
+.packet-tokens[aria-busy]>.packet-token-dots{display:block}
 @container style(--ui-motion:full){
   .request-status{transition:color calc(var(--result-reveal-ms) * 1ms) var(--result-ease)}
-  .packet-tokens::before{
-    /* One moving highlight spans adjacent dots without wrapping onto the first. */
-    --shimmer-peak:color-mix(in srgb,var(--accent) 82%,var(--muted));
-    background-image:linear-gradient(90deg,transparent 32%,currentColor 50%,transparent 68%);
-    background-size:200% 100%;background-repeat:no-repeat;
+  /* Keep the mask and gradient static. Only the strip moves under the dots. */
+  .packet-token-dots::before{
+    content:"";display:block;width:200%;height:100%;
+    color:color-mix(in srgb,var(--accent) 82%,var(--muted));
+    background:linear-gradient(90deg,transparent 32%,currentColor 50%,transparent 68%);
     animation:metric-shimmer 1.9s steps(6) infinite
   }
-  .packet-tokens:not([aria-busy])::before{
+  .packet-tokens:not([aria-busy])>.packet-token-dots{
     opacity:0;transition:opacity calc(var(--unfold-time) / 3) ease-out,display calc(var(--unfold-time) / 3) allow-discrete
   }
   .packet-tokens[aria-busy]>.packet-token-value{mask-position:100% 0;opacity:0}
@@ -862,10 +862,10 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 /* Six steps per half dot (275 ms), including each center and handoff.
    Hold the last position during the 250 ms dark pause to avoid repainting. */
 @keyframes metric-shimmer{
-  0%{background-position:100% 0;color:transparent}
-  14.47368%{background-position:83.33333% 0;color:var(--shimmer-peak);animation-timing-function:steps(24)}
-  72.36842%{background-position:16.66667% 0;color:var(--shimmer-peak)}
-  86.8421%,100%{background-position:0% 0;color:transparent}
+  0%{transform:translateX(-24px);opacity:0}
+  14.47368%{transform:translateX(-20px);opacity:1;animation-timing-function:steps(24)}
+  72.36842%{transform:translateX(-4px);opacity:1}
+  86.8421%,100%{transform:translateX(0);opacity:0}
 }
 .request-metric:enabled:not([inert])::after{
   content:"";position:absolute;left:3px;top:50%;width:5px;height:5px;border-left:1.5px solid;border-bottom:1.5px solid;

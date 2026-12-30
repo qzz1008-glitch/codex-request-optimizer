@@ -200,18 +200,21 @@ async function checkPacketProgress(page) {
   await refresh(p);
   await checkLoading();
   assert.ok(await listTokens.evaluate(cell=>{
-    const dots=getComputedStyle(cell,'::before');
+    const dots=getComputedStyle(cell.querySelector('.packet-token-dots'));
     return cell.ariaBusy==='true'&&cell.ariaLabel==='等待输入 Token 记录'&&cell.dataset.hint===''&&!cell.textContent&&
-      dots.animationName==='metric-shimmer'&&Math.abs(parseFloat(dots.left)*2+parseFloat(dots.width)-cell.clientWidth)<=1;
+      dots.display==='block'&&Math.abs(parseFloat(dots.left)*2+parseFloat(dots.width)-cell.clientWidth)<=1;
   }),'Awaiting input tokens should use centered dots in the list');
   assert.ok(await listTokens.evaluate(node=>{
-    const sweep=node.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer');
-    const style=getComputedStyle(node,'::before');
-    const pitch=parseFloat(style.maskSize);
-    if(!style.maskImage.startsWith('radial-gradient(')||style.maskRepeat!=='repeat-x'||
-       pitch!==8||parseFloat(style.height)!==pitch||parseFloat(style.width)!==3*pitch)return false;
-    if(style.backgroundSize!=='200% 100%'||style.backgroundRepeat!=='no-repeat'||
+    const dots=node.querySelector('.packet-token-dots'),mask=getComputedStyle(dots);
+    const sweep=dots.getAnimations({subtree:true}).find(a=>a.animationName==='metric-shimmer');
+    const style=getComputedStyle(dots,'::before'),pitch=parseFloat(mask.maskSize);
+    if(!mask.maskImage.startsWith('radial-gradient(')||mask.maskRepeat!=='repeat-x'||
+       pitch!==8||parseFloat(mask.height)!==pitch||parseFloat(mask.width)!==3*pitch)return false;
+    if(!style.backgroundImage.startsWith('linear-gradient(')||parseFloat(style.width)!==6*pitch||
        sweep.effect.getTiming().duration!==1900)return false;
+    // Leave the mask and gradient unchanged throughout the compositor animation.
+    const allowed=new Set(['offset','computedOffset','easing','composite','transform','opacity']);
+    if(sweep.effect.getKeyframes().some(frame=>Object.keys(frame).some(key=>!allowed.has(key))))return false;
     // Sample all three centers and both handoffs, then the invisible return.
     const originalTime=sweep.currentTime;
     try{
@@ -219,24 +222,16 @@ async function checkPacketProgress(page) {
       const frames=new Set();
       for(let ms=0;ms<1900;ms+=10){
         sweep.currentTime=ms;
-        frames.add(style.backgroundPositionX+' '+style.color);
+        frames.add(style.transform+' '+style.opacity);
       }
       if(frames.size<31||frames.size>39)return false;
-      // Compare the rendered alpha, independent of CSS color space and rounding.
-      const ctx=new OffscreenCanvas(1,1).getContext('2d',{willReadFrequently:true});
-      const alpha=()=>{
-        ctx.clearRect(0,0,1,1);
-        ctx.fillStyle=style.color;
-        ctx.fillRect(0,0,1,1);
-        return ctx.getImageData(0,0,1,1).data[3];
-      };
       return [275,550,825,1100,1375].every((ms,i)=>{
         sweep.currentTime=ms;
-        const x=3*pitch*(1-parseFloat(style.backgroundPositionX)/100);
-        return Math.abs(x-(i+1)*pitch/2)<.01&&alpha()===255;
+        const x=new DOMMatrixReadOnly(style.transform).m41+parseFloat(style.width)/2;
+        return Math.abs(x-(i+1)*pitch/2)<.01&&Number(style.opacity)===1;
       })&&[0,1650,1775,1899].every(ms=>{
         sweep.currentTime=ms;
-        return alpha()===0;
+        return Number(style.opacity)===0;
       });
     }finally{sweep.currentTime=originalTime;}
   }),'The list dots should sweep at about 20 fps and go dark between passes');
@@ -262,6 +257,10 @@ async function checkPacketProgress(page) {
   await checkStaticStatus();
   await page.evaluate(()=>{document.documentElement.dataset.clientAnimations='false';});
   await checkStaticStatus();
+  assert.ok(await listTokens.evaluate(cell=>{
+    const dots=cell.querySelector('.packet-token-dots');
+    return dots.getClientRects().length===1&&!dots.getAnimations({subtree:true}).length;
+  }),'With animations disabled the three dots should stay visible and still');
   await page.evaluate(()=>{delete document.documentElement.dataset.clientAnimations;});
   await checkLoading();
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
@@ -775,8 +774,8 @@ async function checkPacketFollowing(page) {
     range.selectNodeContents(token);
     if(Math.abs(token.getBoundingClientRect().width-range.getBoundingClientRect().width)>1)
       throw Error('The list reveal must use the text width even for short totals');
-    const fade=token.parentElement.getAnimations({subtree:true}).find(a=>
-      a.effect.pseudoElement==='::before'&&a.transitionProperty==='opacity');
+    const fade=token.parentElement.querySelector('.packet-token-dots').getAnimations()
+      .find(a=>a.transitionProperty==='opacity');
     const wipe=reveals.find(a=>a.transitionProperty?.includes('mask-position'));
     if(!wipe||wipe.effect.getTiming().delay!==0)throw Error('Unfold the list count as soon as its dots disappear');
     const {duration}=wipe.effect.getTiming();
