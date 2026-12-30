@@ -118,6 +118,17 @@ def resolve_probe(host, port, timeout):
     return result["addresses"]
 
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    # ctypes keeps a pointer type for each Structure class for the process lifetime.
+    # Reuse the layout across status polls, never the caller-owned native buffers.
+    class _WinHttpProxyConfig(ctypes.Structure):
+        _fields_ = [("auto_detect", wintypes.BOOL), ("pac", ctypes.c_void_p),
+                    ("proxy", ctypes.c_void_p), ("bypass", ctypes.c_void_p)]
+
+
 def windows_proxy_settings():
     result = {"available": os.name == "nt"}
     if os.name != "nt":
@@ -145,14 +156,9 @@ def windows_proxy_settings():
     # Windows stores automatic detection flags outside the simple ProxyServer
     # registry values. This API reads that configuration without fetching a PAC.
     try:
-        import ctypes
-        from ctypes import wintypes
-        class ProxyConfig(ctypes.Structure):
-            _fields_ = [("auto_detect", wintypes.BOOL), ("pac", ctypes.c_void_p),
-                        ("proxy", ctypes.c_void_p), ("bypass", ctypes.c_void_p)]
-        config = ProxyConfig()
+        config = _WinHttpProxyConfig()
         query = ctypes.WinDLL("winhttp", use_last_error=True).WinHttpGetIEProxyConfigForCurrentUser
-        query.argtypes, query.restype = [ctypes.POINTER(ProxyConfig)], wintypes.BOOL
+        query.argtypes, query.restype = [ctypes.POINTER(_WinHttpProxyConfig)], wintypes.BOOL
         free = ctypes.WinDLL("kernel32").GlobalFree
         free.argtypes, free.restype = [ctypes.c_void_p], ctypes.c_void_p
         try:

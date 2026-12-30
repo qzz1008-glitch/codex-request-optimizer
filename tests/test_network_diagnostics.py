@@ -19,7 +19,7 @@ from urllib.request import Request, ProxyHandler, build_opener
 from packet_inspector.developer_diagnostics import network_report
 from packet_inspector.network_diagnostics import (
     DiagnosticHTTPHandler, DiagnosticHTTPSHandler, NetworkDiagnostics, error_body,
-    environment_snapshot, resolve_probe, safe_url)
+    environment_snapshot, resolve_probe, safe_url, windows_proxy_settings)
 from packet_inspector.server import Handler, InspectorServer
 from packet_inspector.overflow import OverflowFailure
 from packet_inspector.storage_paths import resolve_directory
@@ -402,6 +402,27 @@ class DevelopmentReports(NetworkRelayFixture):
 
 
 class DiagnosticDataTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "WinHTTP is Windows-only")
+    def test_proxy_polls_reuse_the_native_type_but_read_fresh_settings(self):
+        import ctypes
+
+        configs = []
+
+        def read_config(pointer):
+            config = pointer._obj
+            configs.append(config)
+            config.auto_detect = len(configs) % 2
+            config.proxy = 123
+            return True
+
+        with patch.object(ctypes, "WinDLL") as dll:
+            dll.return_value.WinHttpGetIEProxyConfigForCurrentUser.side_effect = read_config
+            results = [windows_proxy_settings() for _ in range(3)]
+            self.assertEqual([r["windows_auto_detect"] for r in results], [True, False, True])
+            self.assertEqual(dll.return_value.GlobalFree.call_count, 3)
+        self.assertEqual(len({id(c) for c in configs}), 3)
+        self.assertEqual(len({type(c) for c in configs}), 1)
+
     def test_connection_snapshot_includes_bounded_redacted_provider_warnings(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(NetworkDiagnostics, "_probe"):
             journal = NetworkDiagnostics(directory, {})
