@@ -3653,7 +3653,7 @@ async function openSettings() {
 }
 function packetDetailVersion(p) {
   return JSON.stringify([p.state,p.status,p.client_error_status,p.network_error?.message,p.relay_error,
-    transferVersion(p),p.overflow_round_sizes,p.overflow_round_durations_ms,
+    transferVersion(p),p.live_timing?.started_at_ms,p.overflow_round_sizes,p.overflow_round_durations_ms,
     p.overflow_round_started_ms,p.transport_compression_ms,p.overflow_compaction_ms,
     p.send_started_ms,p.retry_started_ms,p.sent_ms,p.headers_ms,p.duration_ms,
     p.outbound_wire_bytes,p.outbound_content_encoding,
@@ -3725,6 +3725,7 @@ function renderProtectionPanelState() {
   }
 }
 const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
+const shortSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
 const packetResultHoldMs=300;
 function packetResultReveal(id,previous) {
   // A late usage lookup may only animate the list count, while a fast
@@ -3734,14 +3735,20 @@ function packetResultReveal(id,previous) {
   const count=listTokenCells.get(id)?.firstElementChild?.getAnimations()
     .find(a=>a.transitionProperty?.includes("mask-position"));
   if(count)pending.push(count.finished);
-  const fields=previous?.unfold&&$("headers-content").querySelector(".request-result-fields");
-  if(fields){
-    const duration=Number(getComputedStyle(fields).getPropertyValue("--result-reveal-ms"));
-    const slide=fields.animate([
+  if(previous?.unfold){
+    const root=$("headers-content"),fields=root.querySelector(".request-result-fields");
+    const fraction=root.querySelector(".request-duration-fraction");
+    const duration=Number(getComputedStyle(root).getPropertyValue("--result-reveal-ms"));
+    const expand=(node,frames)=>{
+      const slide=node.animate(frames,{duration,easing:"cubic-bezier(.22,.7,.25,1)"});
+      if(count?.startTime!=null)slide.startTime=count.startTime;
+      pending.push(slide.finished);
+    };
+    // Keep the seconds unit anchored while inserting the fractional digits.
+    if(fraction)expand(fraction,[{width:"0px"},{width:fraction.getBoundingClientRect().width+"px"}]);
+    if(fields)expand(fields,[
       {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
-    ],{duration,easing:"cubic-bezier(.22,.7,.25,1)"});
-    if(count?.startTime!=null)slide.startTime=count.startTime;
-    pending.push(slide.finished);
+    ]);
   }
   return pending.length?Promise.allSettled(pending):null;
 }
@@ -3775,6 +3782,14 @@ function durationText(ms) {
   if(!Number.isFinite(ms)||ms<0)return "—";
   if(ms>0&&ms<.1)return "<0.1 ms";
   return ms<1000?nf.format(Math.round(ms*10)/10)+" ms":durationSecondsFormat.format(ms/1000)+" "+t("秒");
+}
+function requestDurationValue(ms) {
+  const format=ms<1000?shortSecondsFormat:durationSecondsFormat;
+  const seconds=ms>0&&ms<10?"<0.01":format.format(ms/1000);
+  const [whole,fraction]=seconds.split(".");
+  const value=el("span","request-metric-value",whole);
+  value.append(el("span","request-duration-fraction","."+fraction),el("span",""," "+t("秒")));
+  return value;
 }
 function finishedRequestSummary(m) {
   if(!requestPending(m))return null;
@@ -3831,10 +3846,11 @@ function requestMetric(value,label,kind,m,total,parts,format) {
   button.dataset.kind=kind;
   button.dataset.renderKey=kind+":"+m.id;
   value.append(button);
-  const text=Number.isFinite(total)&&total>=0?format(total):"—";
-  button.append(el("span","request-metric-value",text));
+  const reading=duration?requestDurationValue(total):
+    el("span","request-metric-value",Number.isFinite(total)&&total>=0?format(total):"—");
+  button.append(reading);
   button.disabled=parts.length===0;
-  const labels=[label+" · "+text];
+  const labels=[label+" · "+reading.textContent];
   const tip=el("div","request-breakdown-hint"),bar=el("div",duration?"request-duration-bar":"token-subset");
   tip.id="request-breakdown-"+kind;
   tip.setAttribute("popover","manual");
@@ -3900,6 +3916,15 @@ function renderRequestResult(section,facts,m) {
   value.append(status);
   if(requestPending(m)){
     value.dataset.pendingRequest=m.id;
+    // Use the same origin as the final duration, even across stages and retries.
+    const started=m.live_timing?.started_at_ms??m.created*1000;
+    if(Number.isFinite(started)&&started>0){
+      const clock=el("span","request-clock");
+      clock.id="request-clock";
+      clock.setAttribute("role","timer");
+      clock.dataset.startedMs=String(Math.round(started));
+      value.append(clock);
+    }
     return;
   }
   if(Number.isFinite(m.duration_ms)&&m.duration_ms>=0){
@@ -4229,11 +4254,15 @@ function refreshRequestClocks() {
     requestMetrics.close();
     return;
   }
-  const clock=$("overflow-round-clock");
-  if(!clock)return;
-  const elapsed=Math.max(0,Date.now()-Number(clock.dataset.startedMs));
-  setText(clock,Math.floor(elapsed/1000)+" "+t("秒"));
-  requestClockTimer=setTimeout(refreshRequestClocks,1000-elapsed%1000);
+  const now=Date.now();
+  let delay=Infinity;
+  for(const clock of [$("request-clock"),$("overflow-round-clock")]){
+    if(!clock)continue;
+    const elapsed=Math.max(0,now-Number(clock.dataset.startedMs));
+    setText(clock,nf.format(Math.floor(elapsed/1000))+" "+t("秒"));
+    delay=Math.min(delay,1000-elapsed%1000);
+  }
+  if(Number.isFinite(delay))requestClockTimer=setTimeout(refreshRequestClocks,Math.ceil(delay));
 }
 function renderOverflowRounds(details,m) {
   details.classList.add("overflow-rounds");

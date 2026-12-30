@@ -68,7 +68,7 @@ vm.runInContext(source.slice(source.indexOf('function renderProtectionPanelState
 vm.runInContext(source.slice(source.indexOf('function renderHeaders('),source.indexOf('async function setInterfaceLanguage(')),context);
 vm.runInContext(source.slice(source.indexOf('function packetDetailVersion('),source.indexOf('async function selectPacket(')),context);
 const waitingPacket={id:'pending',state:'captured',status:null};
-for(const fields of [{image_paths:['C:\\image.png']},
+for(const fields of [{image_paths:['C:\\image.png']},{live_timing:{started_at_ms:1700000000000}},
   {upstream_usage:{input_tokens:123},reported_usage:{input_tokens:500000}},
   {configured_retry_delay_ms:30000},{upstream_retry_delay_ms:355000},{overflow_round_sizes:[300000,200000,null]},
   {overflow_round_durations_ms:[2300]},{overflow_round_started_ms:1700000000000},
@@ -389,11 +389,15 @@ assert.equal(context.durationText(1234),'1.2 秒');
 assert.equal(context.durationText(1250),'1.3 秒');
 assert.equal(context.durationText(10821554),'10,821.6 秒');
 assert.equal(context.durationText(null),'—');
+for(const [ms,expected] of [[0,'0.00 秒'],[2,'<0.01 秒'],[20,'0.02 秒'],[435,'0.44 秒'],
+    [1000,'1.0 秒'],[12560,'12.6 秒'],[10821554,'10,821.6 秒']])
+  assert.equal(context.requestDurationValue(ms).textContent,expected);
 assert.notEqual(context.packetDetailVersion(timed),context.packetDetailVersion({...timed,sent_ms:510}));
 for(const field of ['transport_compression_ms','overflow_compaction_ms'])
   assert.notEqual(context.packetDetailVersion(timed),context.packetDetailVersion({...timed,[field]:10}));
 english=true;
 context.renderHeaders({...historicalImageRequest,...timed});
+assert.equal(context.requestDurationValue(375).textContent,'0.38 s');
 const durationBar=descendants(rendered).find(n=>n.className==='request-duration-bar');
 assert.equal(basicFacts().Duration,undefined);
 assert.equal(metric('duration').textContent,'2.0 s');

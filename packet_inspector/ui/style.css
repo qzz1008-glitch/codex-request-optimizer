@@ -796,7 +796,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-status.request-complete{color:var(--green)}
 .request-status.request-failed{color:var(--danger)}
 .request-status.request-interrupted{color:var(--muted)}
-.request-result-fields,.packet-tokens{--result-reveal-ms:240}
+#headers-content,.packet-tokens{--result-reveal-ms:240}
 .request-result-fields{display:grid;grid-template-rows:1fr}
 .request-result-fields>.request-overview-facts{min-height:0;min-width:0}
 .request-duration{flex:none}
@@ -807,19 +807,23 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   --unfold-time:calc(var(--result-reveal-ms) * 1ms);--unfold-ease:cubic-bezier(.32,.08,.42,1);
   --unfold:var(--unfold-time) var(--unfold-ease)
 }
-.request-overview-facts .request-metric{
-  position:relative;isolation:isolate;display:block;margin:0;min-width:var(--metric-width);min-height:0;height:18px;
-  padding:0 0 0 15px;border:0;border-radius:4px;background:transparent;box-shadow:none;
+.request-overview-facts .request-metric,.request-clock{
+  position:relative;display:block;height:18px;padding:0 0 0 15px;
   color:var(--ink);font:inherit;font-size:12px;font-weight:500;line-height:18px;letter-spacing:normal;
-  font-variant-numeric:tabular-nums;text-align:end;white-space:nowrap;cursor:pointer;opacity:1
+  font-variant-numeric:tabular-nums;text-align:end;white-space:nowrap
+}
+.request-overview-facts .request-metric{
+  isolation:isolate;margin:0;min-width:var(--metric-width);min-height:0;
+  border:0;border-radius:4px;background:transparent;box-shadow:none;cursor:pointer;opacity:1
 }
 .request-overview-facts .request-metric:disabled{cursor:default}
 .request-duration .request-metric{min-width:0}
-.request-duration .request-metric::before{
+.request-duration .request-metric::before,.request-clock::before{
   content:"·";position:absolute;left:0;width:15px;text-align:center;color:var(--muted)
 }
 .request-duration .request-metric:enabled:not([inert]):is(:hover,:focus-visible,[aria-expanded=true])::before{opacity:0}
 .request-metric-value{display:inline-block;vertical-align:top;pointer-events:none}
+.request-duration-fraction{display:inline-block;vertical-align:top;overflow:hidden;text-align:start}
 .packet-token-value{
   display:block;width:fit-content;margin-inline:auto;
   mask-size:calc(100% + var(--unfold-travel)) 100%;mask-repeat:no-repeat

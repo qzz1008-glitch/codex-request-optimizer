@@ -164,6 +164,7 @@ async function checkPacketProgress(page) {
   const duration=details.locator('.request-duration .request-metric'),elapsed=()=>duration.textContent();
   const durationBar=details.locator('.request-duration-bar');
   const status=details.locator('.request-status');
+  const clock=details.locator('#request-clock');
   const checkStatus=async()=>{
     assert.ok(await status.evaluate(label=>{
       const selected=document.querySelector('#packet-rows .selected');
@@ -178,11 +179,14 @@ async function checkPacketProgress(page) {
     assert.ok(await status.evaluate(label=>{
       const style=getComputedStyle(label),text=document.createRange();
       text.selectNodeContents(label);
-      const gap=label.parentElement.getBoundingClientRect().right-text.getBoundingClientRect().right;
+      const clock=label.nextElementSibling;
+      const gap=clock.getBoundingClientRect().left-text.getBoundingClientRect().right;
       return style.animationName==='request-status-sheen'&&style.backgroundClip==='text'&&
         style.backgroundImage.startsWith('linear-gradient(')&&Math.abs(gap)<1&&
-        getComputedStyle(label,'::before').content==='none';
-    }),'The moving highlight stays inside the right-aligned text without trailing dots');
+        getComputedStyle(label,'::before').content==='none'&&getComputedStyle(clock,'::before').content==='"·"'&&
+        clock.getAttribute('role')==='timer'&&/^[\d,]+ 秒$/.test(clock.textContent)&&
+        Math.abs(clock.getBoundingClientRect().right-label.parentElement.getBoundingClientRect().right)<1;
+    }),'Keep the highlight inside the phase label and separate it from whole seconds by one dot');
   };
   const checkStaticStatus=async()=>assert.ok(await status.evaluate(label=>{
     const style=getComputedStyle(label);
@@ -230,7 +234,9 @@ async function checkPacketProgress(page) {
   }),'The list dots sweep continuously and go dark between passes');
   assert.equal(await height(),baseline);
   const preparing=await color();
-  assert.equal(await page.evaluate(()=>requestClockTimer),null);
+  assert.equal(await clock.getAttribute('data-started-ms'),String(started_at_ms));
+  const initialTime=await clock.textContent();
+  assert.notEqual(await page.evaluate(()=>requestClockTimer),null);
   await listTokens.hover();
   await page.waitForTimeout(390);
   assert.equal(await page.locator('.hover-hint:visible').count(),0,'Loading tokens must not show their own or the row tooltip');
@@ -238,6 +244,7 @@ async function checkPacketProgress(page) {
   await page.waitForTimeout(390);
   assert.equal(await page.locator('.hover-hint:visible').count(),0);
   assert.equal(await breakdown.count(),0);
+  await page.waitForFunction(initial=>$('request-clock').textContent!==initial,initialTime);
   await page.mouse.move(1,1);
   // Details can be opened long after the row started waiting for tokens.
   await page.evaluate(()=>{$('headers-content').replaceChildren();renderHeaders(state.detail);});
@@ -264,6 +271,7 @@ async function checkPacketProgress(page) {
   await checkLoading();
   await refresh(Object.assign(p,{request_stage:'compressing',live_timing:{started_at_ms,stage_started_ms:1000}}));
   await checkLoading();
+  assert.equal(await clock.getAttribute('data-started-ms'),String(started_at_ms),'Changing phase must not reset elapsed time');
   assert.match(await details.textContent(),/传输压缩中/);
   const purple=await color();
   await refresh(Object.assign(p,{request_stage:'compacting',overflow_original_wire_bytes:953650,overflow_budget_bytes:100000,
@@ -302,6 +310,7 @@ async function checkPacketProgress(page) {
   assert.deepEqual(await rounds.locator('.overflow-round-after').allTextContents(),[' → 738.5 KB',' → ']);
   assert.equal(await times.first().textContent(),'6.8 秒');
   assert.equal(await rounds.last().locator('#overflow-round-clock').count(),1);
+  assert.equal(await clock.getAttribute('data-started-ms'),String(started_at_ms),'Round and request clocks have separate origins');
   assert.doesNotMatch(await overflow.textContent(),/已保存进度|原请求|大小上限|当前大小|处理前大小/);
   const hint=await row.locator('.packet-compressed').getAttribute('data-hint');
   assert.match(hint,/114 \/ 381 条/);
@@ -317,6 +326,7 @@ async function checkPacketProgress(page) {
   assert.deepEqual(await rounds.locator('.overflow-round-after').allTextContents(),[' → 738.5 KB',' → 超时']);
   assert.deepEqual(await times.allTextContents(),['6.8 秒','228.2 秒']);
   assert.equal(await page.evaluate(()=>requestClockTimer),null);
+  assert.equal(await clock.count(),0);
   await checkStatus();
   await checkStaticStatus();
   assert.equal(await duration.count(),0,'A missing duration leaves no dangling separator');
@@ -348,10 +358,13 @@ async function checkPacketProgress(page) {
   assert.equal(await listTokens.getAttribute('aria-busy'),'true');
   assert.equal(await height(),baseline);
   const receiving=await color();
-  assert.equal(await page.evaluate(()=>requestClockTimer),null,'No live duration updates while receiving');
-  await page.evaluate(()=>{showTab('overview');showTab('headers');});
+  assert.ok(await clock.evaluate(n=>+n.textContent.split(' ')[0]>=22),'Count from the request start, not the response headers');
+  await page.evaluate(()=>showTab('overview'));
+  assert.equal(await page.evaluate(()=>requestClockTimer),null,'Hidden details must not keep the clock running');
+  await page.evaluate(()=>showTab('headers'));
   await checkLoading();
-  await status.hover();
+  assert.notEqual(await page.evaluate(()=>requestClockTimer),null);
+  await clock.hover();
   const pendingHeight=await status.evaluate(n=>n.closest('section').offsetHeight);
   const completed={...p,state:'complete',status:200,native_retry_advised:true,native_retry_delay_ms:30000,
     transport_compression_ms:1000,overflow_compaction_ms:8000,
@@ -392,6 +405,7 @@ async function checkPacketProgress(page) {
   await page.waitForFunction(()=>data.wake&&state.detail?.state==='complete'&&!state.listController);
   await page.waitForFunction(()=>!document.querySelector('.request-metric[inert]'));
   assert.equal(await elapsed(),'20.0 秒');
+  assert.equal(await clock.count(),0);
   await checkStatus();
   assert.equal(await status.textContent(),'完成');
   await checkStaticStatus();
@@ -651,15 +665,22 @@ async function checkPacketFollowing(page) {
     await live();
     const metrics=Array.from($('headers-content').querySelectorAll('.request-metric'));
     const values=metrics.map(b=>b.textContent);
-    if(values.join('|')!=='500 ms|6,500|200')throw Error('Show the three final totals before switching: '+values);
+    if(values.join('|')!=='0.50 秒|6,500|200')throw Error('Show the three final totals before switching: '+values);
     const header=$('headers-content'),status=header.querySelector('.request-status');
     const fields=header.querySelector('.request-result-fields');
     const expansion=fields.getAnimations().find(a=>a.effect.getKeyframes().some(frame=>frame.gridTemplateRows));
     if(!expansion||expansion.effect.getTiming().delay!==0||status.textContent!=='完成')
       throw Error('Expand the details in the same frame as the final status');
+    const fraction=metrics[0].querySelector('.request-duration-fraction');
+    const digits=fraction.getAnimations()[0];
+    if(!digits||digits.effect.getTiming().duration!==expansion.effect.getTiming().duration)
+      throw Error('Open the decimal places in sync with the details');
+    const widths=[],units=[];
     const settledText=[status,...metrics.map(b=>b.firstElementChild),...fields.querySelectorAll('dt')];
-    const heights=[0,.15,.5].map(fraction=>{
-      expansion.pause();expansion.currentTime=expansion.effect.getTiming().duration*fraction;
+    const heights=[0,.15,.5].map(progress=>{
+      for(const a of [expansion,digits]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
+      widths.push(fraction.getBoundingClientRect().width);
+      units.push(fraction.nextElementSibling.getBoundingClientRect().left);
       if(settledText.some(node=>{
         const style=getComputedStyle(node);
         return style.opacity!=='1'||style.maskImage!=='none'||style.transform!=='none'||node.getAnimations().length;
@@ -667,6 +688,8 @@ async function checkPacketFollowing(page) {
       return fields.offsetHeight;
     });
     if(heights[0]!==0||heights[1]<=0||heights[1]>=heights[2])throw Error('Expected a smooth two-row expansion: '+heights);
+    if(widths[0]!==0||widths[1]<=0||widths[1]>=widths[2]||Math.max(...units)-Math.min(...units)>.5)
+      throw Error('Reveal fractional digits without shifting the unit: '+widths+' / '+units);
     const ends=metrics.map(b=>b.firstElementChild.getBoundingClientRect().right);
     if(Math.max(...ends)-Math.min(...ends)>.5)throw Error('Align the right edges of all three totals');
 
@@ -699,9 +722,10 @@ async function checkPacketFollowing(page) {
       throw Error('Refreshing must keep the original expansion and interaction lock');
     await until(()=>!token.parentElement.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer'),
       'Finished totals must not keep a shimmer running');
-    for(const animation of [expansion,...reveals]){animation.currentTime=0;animation.play();}
-    await Promise.all([expansion.ready,wipe.ready]);
-    if(Math.abs(expansion.startTime-wipe.startTime)>.1)throw Error('Both transitions must use the same frame');
+    for(const animation of [expansion,digits,...reveals]){animation.currentTime=0;animation.play();}
+    await Promise.all([expansion.ready,wipe.ready,digits.ready]);
+    if([wipe,digits].some(a=>Math.abs(expansion.startTime-a.startTime)>.1))
+      throw Error('All three transitions must use the same frame');
     // If the compositor delays one column, the other must not start the hold early.
     wipe.pause();
     await expansion.finished;
@@ -1707,7 +1731,7 @@ async function checkPacketMetricSync(browser){
     if(!release||lookups!==1)throw Error('Selection should join the same history lookup');
     release();
     await new Promise(requestAnimationFrame);
-    check(native,'1,700','170 ms|1,700|54');
+    check(native,'1,700','0.17 秒|1,700|54');
     if(listTokenCells.get(live.id).ariaBusy!=='true')throw Error('Unrelated stream was changed');
 
     // Hold a stale list response while the user opens newly finished details.
@@ -1717,9 +1741,9 @@ async function checkPacketMetricSync(browser){
     await new Promise(requestAnimationFrame);
     Object.assign(live,{state:'complete',duration_ms:435,upstream_usage:{input_tokens:2310,output_tokens:84}});
     await selectPacket(live.id);
-    check(live,'2,310','435 ms|2,310|84');
+    check(live,'2,310','0.44 秒|2,310|84');
     holdPage=null;resume();await pageRead;
-    check(live,'2,310','435 ms|2,310|84');
+    check(live,'2,310','0.44 秒|2,310|84');
     let mutations=0;
     const changes=new MutationObserver(records=>{mutations+=records.length;});
     for(const p of [native,live])changes.observe(cell(p),{attributeFilter:['aria-busy'],subtree:true,childList:true});
@@ -1727,8 +1751,8 @@ async function checkPacketMetricSync(browser){
     cacheListTokens({...native,state:'streaming'},{state:'unavailable'});
     for(const p of [native,live,native,live,live]){
       await selectPacket(p.id);
-      if(p===native)check(native,'1,700','170 ms|1,700|54');
-      else check(live,'2,310','435 ms|2,310|84');
+      if(p===native)check(native,'1,700','0.17 秒|1,700|54');
+      else check(live,'2,310','0.44 秒|2,310|84');
     }
     if(lookups!==1||mutations||changes.takeRecords().length)throw Error('Reselecting a resolved packet restarted its loading indicator');
     changes.disconnect();
@@ -1741,7 +1765,7 @@ async function checkPacketMetricSync(browser){
     Object.assign(first,{state:'complete',duration_ms:480,upstream_usage:{input_tokens:2100,output_tokens:88}});
     data.revision++;
     await poll(true);
-    check(first,'2,100','480 ms|2,100|88');
+    check(first,'2,100','0.48 秒|2,100|88');
     if(!state.older||!state.canLoadPrevious)throw Error('Finishing the selection must not reset pagination');
   });
   assert.deepEqual(errors,[]);
