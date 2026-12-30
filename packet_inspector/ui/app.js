@@ -3727,7 +3727,7 @@ function renderProtectionPanelState() {
 const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
 const shortSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
 const packetResultHoldMs=300;
-function packetResultReveal(id,previous) {
+function packetResultReveal(id,previous,statusWidth) {
   // A late usage lookup may only animate the list count, while a fast
   // request may only expand the details. Never wait on the looping dots.
   const pending=[];
@@ -3744,15 +3744,22 @@ function packetResultReveal(id,previous) {
       if(count?.startTime!=null)slide.startTime=count.startTime;
       pending.push(slide.finished);
     };
-    // Keep the seconds unit anchored while inserting the fractional digits.
-    if(fraction)expand(fraction,[{width:"0px"},{width:fraction.getBoundingClientRect().width+"px"}]);
+    if(fraction){
+      // Interpolate the whole line first. The decimal places grow into the
+      // room left by the shorter status without moving the seconds unit.
+      const line=$("request-status-value");
+      if(statusWidth)expand(line,[
+        {minWidth:statusWidth+"px"},{minWidth:line.getBoundingClientRect().width+"px"}
+      ]);
+      expand(fraction,[{width:"0px"},{width:fraction.getBoundingClientRect().width+"px"}]);
+    }
     if(fields)expand(fields,[
       {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
     ]);
   }
   return pending.length?Promise.allSettled(pending):null;
 }
-function trackPacketResult(m,metrics) {
+function trackPacketResult(m,metrics,statusWidth) {
   if(!m.id||m.id!==state.selected)return;
   if(requestPending(m)){packetResult={id:m.id,unfold:true};return;}
   const previous=packetResult?.id===m.id?packetResult:null;
@@ -3760,7 +3767,7 @@ function trackPacketResult(m,metrics) {
   // must not restart the hold. Failed requests can have no usage at all.
   const signature=Array.from(metrics,metric=>metric.textContent).join("\n");
   const changed=previous?.signature!==signature;
-  const reveal=changed&&motionEnabled()?packetResultReveal(m.id,previous):previous?.reveal;
+  const reveal=changed&&motionEnabled()?packetResultReveal(m.id,previous,statusWidth):previous?.reveal;
   if(reveal)for(const button of metrics)button.inert=true;
   if(!changed)return;
   const result=packetResult={id:m.id,signature,reveal,ready:false};
@@ -6052,9 +6059,12 @@ function renderHeaders(m,finished=finishedRequestSummary(m)) {
   const root=document.createDocumentFragment();
   root.append(requestBasicsPanel(m),requestForwardingPanel(m),requestProtectionPanel(m));
   const container=$("headers-content");
+  const line=$("request-status-value");
+  const statusWidth=m.id&&line?.dataset.pendingRequest===m.id&&!requestPending(m)
+    ?line.getBoundingClientRect().width:0;
   reconcileContent(container,root);renderProtectionPanelState();
   requestMetrics.place();
-  trackPacketResult(m,container.querySelectorAll(".request-metric"));
+  trackPacketResult(m,container.querySelectorAll(".request-metric"),statusWidth);
   refreshRequestClocks();
 }
 async function setInterfaceLanguage(language,{persist=true}={}) {

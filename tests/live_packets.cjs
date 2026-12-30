@@ -659,6 +659,7 @@ async function checkPacketFollowing(page) {
     add();add();await live();
     await packetScroll?.finished;
     selected(source.id,'New arrivals must wait for the streaming request');
+    const runningLeft=$('request-status-value').firstElementChild.getBoundingClientRect().left;
     Object.assign(source,{state:'complete',duration_ms:500,upstream_usage:{
       input_tokens:6500,input_tokens_details:{cached_tokens:3000},
       output_tokens:200,output_tokens_details:{reasoning_tokens:120}}});
@@ -675,10 +676,14 @@ async function checkPacketFollowing(page) {
     const digits=fraction.getAnimations()[0];
     if(!digits||digits.effect.getTiming().duration!==expansion.effect.getTiming().duration)
       throw Error('Open the decimal places in sync with the details');
-    const widths=[],units=[];
+    const fit=status.parentElement.getAnimations()[0];
+    if(!fit||fit.effect.getTiming().duration!==expansion.effect.getTiming().duration)
+      throw Error('Resize the status and timer as one line');
+    const widths=[],units=[],edges=[];
     const settledText=[status,...metrics.map(b=>b.firstElementChild),...fields.querySelectorAll('dt')];
-    const heights=[0,.15,.5].map(progress=>{
-      for(const a of [expansion,digits]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
+    const heights=[0,.15,.5,.95].map(progress=>{
+      for(const a of [expansion,digits,fit]){a.pause();a.currentTime=a.effect.getTiming().duration*progress;}
+      edges.push(status.getBoundingClientRect().left);
       widths.push(fraction.getBoundingClientRect().width);
       units.push(fraction.nextElementSibling.getBoundingClientRect().left);
       if(settledText.some(node=>{
@@ -690,6 +695,9 @@ async function checkPacketFollowing(page) {
     if(heights[0]!==0||heights[1]<=0||heights[1]>=heights[2])throw Error('Expected a smooth two-row expansion: '+heights);
     if(widths[0]!==0||widths[1]<=0||widths[1]>=widths[2]||Math.max(...units)-Math.min(...units)>.5)
       throw Error('Reveal fractional digits without shifting the unit: '+widths+' / '+units);
+    const travel=edges.slice(1).reduce((sum,x,i)=>sum+Math.abs(x-edges[i]),0);
+    if(Math.abs(edges[0]-runningLeft)>.5||travel>Math.abs(edges.at(-1)-edges[0])+.5)
+      throw Error('The status must keep its starting edge and never shrink then grow: '+runningLeft+' / '+edges);
     const ends=metrics.map(b=>b.firstElementChild.getBoundingClientRect().right);
     if(Math.max(...ends)-Math.min(...ends)>.5)throw Error('Align the right edges of all three totals');
 
@@ -722,10 +730,10 @@ async function checkPacketFollowing(page) {
       throw Error('Refreshing must keep the original expansion and interaction lock');
     await until(()=>!token.parentElement.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer'),
       'Finished totals must not keep a shimmer running');
-    for(const animation of [expansion,digits,...reveals]){animation.currentTime=0;animation.play();}
-    await Promise.all([expansion.ready,wipe.ready,digits.ready]);
-    if([wipe,digits].some(a=>Math.abs(expansion.startTime-a.startTime)>.1))
-      throw Error('All three transitions must use the same frame');
+    for(const animation of [expansion,digits,fit,...reveals]){animation.currentTime=0;animation.play();}
+    await Promise.all([expansion.ready,wipe.ready,digits.ready,fit.ready]);
+    if([wipe,digits,fit].some(a=>Math.abs(expansion.startTime-a.startTime)>.1))
+      throw Error('The list, status, fractional digits and details must use the same frame');
     // If the compositor delays one column, the other must not start the hold early.
     wipe.pause();
     await expansion.finished;
