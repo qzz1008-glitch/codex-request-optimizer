@@ -100,6 +100,13 @@ async function run(){
       const css=getComputedStyle(cell);
       return css.borderWidth!=='0px'||css.boxShadow.includes('inset');
     });
+    window.summaryRule=table=>{
+      const label=table.querySelector('.forwarding-total th'),rule=getComputedStyle(label,'::after');
+      if(rule.content==='none')return null;
+      return {pattern:rule.backgroundImage,height:rule.height,bottom:rule.bottom,
+        start:rule.insetInlineStart,indent:getComputedStyle(label).paddingInlineStart,
+        end:table.getBoundingClientRect().width-parseFloat(rule.left)-parseFloat(rule.width)};
+    };
     window.render=(width,lang,dark=false,mixed=false)=>{
       uiI18n.setLanguage(lang,{persist:false});
       document.documentElement.toggleAttribute('data-system-dark',dark);
@@ -137,7 +144,8 @@ async function run(){
         childLabels:files.map(row=>labelStyle(row.cells[0])),
         names:files.map(row=>row.cells[0].textContent),
         labelHasHint:files.some(row=>row.querySelector('.image-comparison-label').closest('[data-hint],[data-hint-overflow],[title]')),
-        backgrounds,hasDividers:window.hasTableDividers(table),changeWidth:table.tHead.rows[0].cells[2].offsetWidth,
+        backgrounds,hasDividers:window.hasTableDividers(table),rule:window.summaryRule(table),
+        changeWidth:table.tHead.rows[0].cells[2].offsetWidth,
         sizes:Array.from(table.querySelectorAll('.forwarding-value'),el=>el.textContent),
         totalWeights:Array.from(table.querySelectorAll('.forwarding-total :is(.forwarding-value,.forwarding-percent)'),el=>getComputedStyle(el).fontWeight),
         detailWeights:changes.map(el=>getComputedStyle(el).fontWeight),
@@ -187,7 +195,12 @@ async function run(){
     assert.deepEqual(layout.labels,lang==='en'?['Field',null,'Percentage change',null]:['字段',null,'变化百分比',null]);
     assert.equal(layout.headerHeight,layout.referenceHeight);
     assert(layout.changeWidth<=62,'Keep the percentage column compact');
-    assert.equal(layout.hasDividers,false,'Reserve separator lines for sections outside the table');
+    assert.equal(layout.hasDividers,false,'Keep individual cells free of borders and inset lines');
+    assert.match(layout.rule.pattern,/repeating-linear-gradient/);
+    assert.equal(layout.rule.height,'1px');
+    assert.equal(layout.rule.bottom,'0px');
+    assert.equal(layout.rule.start,layout.rule.indent,'Align the dashed rule with the request label');
+    assert(Math.abs(layout.rule.end-4)<1,'Span all four columns with a small end inset');
     assert.notEqual(layout.backgrounds[0][0],layout.backgrounds[0][1]);
     for(const pair of layout.backgrounds){
       assert.deepEqual(pair,layout.backgrounds[0],'Tint the full before and after columns');
@@ -232,12 +245,14 @@ async function run(){
       const method=output.querySelector('.forwarding-method').getBoundingClientRect();
       const value=output.querySelector('.forwarding-value').getBoundingClientRect();
       return {rows:table.querySelectorAll('tbody tr').length,height:output.offsetHeight,headerHeight:table.tHead.offsetHeight,
-        hasDividers:window.hasTableDividers(table),labelWeight:getComputedStyle(table.querySelector('.forwarding-total th')).fontWeight,
+        hasDividers:window.hasTableDividers(table),rule:window.summaryRule(table),
+        labelWeight:getComputedStyle(table.querySelector('.forwarding-total th')).fontWeight,
         labels:Array.from(output.querySelector('.forwarding-measure').children,node=>node.textContent),
         fits:output.scrollWidth<=output.clientWidth+1&&(method.right<value.left||method.bottom<=value.top)};
     },{lang,width});
     assert.equal(plain.rows,1);
     assert.equal(plain.hasDividers,false,'A single request row needs no divider');
+    assert.equal(plain.rule,null,'Omit the dashed rule when there are no details');
     assert.equal(plain.labelWeight,'400','Keep a standalone request label consistent with the overview');
     assert(plain.headerHeight>=26,'Keep the request headers visible even without image details');
     assert.deepEqual(plain.labels,[lang==='en'?'zstd · Level 16':'zstd · 16 级','503.1 KB']);

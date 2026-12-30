@@ -2388,7 +2388,17 @@ button.needs-reconnect[interestfor]{interest-delay-start:200ms;interest-delay-en
 .forwarding-table .forwarding-delta{text-align:center;padding:0;color:var(--forward-muted);font-size:11px;white-space:nowrap}
 .forwarding-percent{display:inline-block}
 .forwarding-total :is(.forwarding-value,.forwarding-percent){font-weight:600}
+.forwarding-table tbody:not(:last-child) .forwarding-total{position:relative}
 .forwarding-table tbody:not(:last-child) .forwarding-total th{font-weight:600}
+/* Anchor one continuous dash pattern to the row without adding a table cell. */
+.forwarding-table tbody:not(:last-child) .forwarding-total>th::after{
+  content:"";position:absolute;inset-block-end:0;inset-inline:var(--detail-subgroup-indent) 4px;
+  block-size:1px;pointer-events:none;
+  background:repeating-linear-gradient(to right,color-mix(in srgb,var(--muted) 52%,transparent) 0 2px,transparent 2px 5px)
+}
+@media(forced-colors:active){
+  .forwarding-total>th::after{border-block-end:1px dashed CanvasText}
+}
 .forwarding-measure{
   display:flex;align-items:baseline;justify-content:flex-end;column-gap:4px
 }
