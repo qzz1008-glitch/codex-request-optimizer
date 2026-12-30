@@ -3719,24 +3719,36 @@ function renderProtectionPanelState() {
 }
 const durationSecondsFormat=new Intl.NumberFormat("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1});
 const packetResultHoldMs=300;
+function packetResultReveal(id,previous) {
+  // A late usage lookup may only animate the list count, while a fast
+  // request may only expand the details. Never wait on the looping dots.
+  const pending=[];
+  if(previous?.reveal)pending.push(previous.reveal);
+  const count=listTokenCells.get(id)?.firstElementChild?.getAnimations()
+    .find(a=>a.transitionProperty?.includes("mask-position"));
+  if(count)pending.push(count.finished);
+  const fields=previous?.unfold&&$("headers-content").querySelector(".request-result-fields");
+  if(fields){
+    const duration=Number(getComputedStyle(fields).getPropertyValue("--result-reveal-ms"));
+    const slide=fields.animate([
+      {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
+    ],{duration,easing:"cubic-bezier(.22,.7,.25,1)"});
+    if(count?.startTime!=null)slide.startTime=count.startTime;
+    pending.push(slide.finished);
+  }
+  return pending.length?Promise.allSettled(pending):null;
+}
 function trackPacketResult(m,metrics) {
   if(!m.id||m.id!==state.selected)return;
   if(requestPending(m)){packetResult={id:m.id,unfold:true};return;}
   const previous=packetResult?.id===m.id?packetResult:null;
-  // Paint the final status and duration immediately. Only the block below
-  // them expands, once per incoming result, even if details refresh mid-slide.
-  let reveal=previous?.reveal;
-  if(previous?.unfold&&motionEnabled()){
-    const fields=$("headers-content").querySelector(".request-result-fields");
-    if(fields)reveal=fields.animate([
-      {gridTemplateRows:"0fr",overflow:"hidden"},{gridTemplateRows:"1fr",overflow:"hidden"}
-    ],{duration:240,easing:"cubic-bezier(.22,.7,.25,1)"}).finished.catch(()=>{});
-  }
-  if(reveal)for(const button of metrics)button.inert=true;
   // Only the visible totals matter. A later breakdown or a hover animation
   // must not restart the hold. Failed requests can have no usage at all.
   const signature=Array.from(metrics,metric=>metric.textContent).join("\n");
-  if(previous?.signature===signature)return;
+  const changed=previous?.signature!==signature;
+  const reveal=changed&&motionEnabled()?packetResultReveal(m.id,previous):previous?.reveal;
+  if(reveal)for(const button of metrics)button.inert=true;
+  if(!changed)return;
   const result=packetResult={id:m.id,signature,reveal,ready:false};
   requestAnimationFrame(async()=>{
     if(result.reveal)await result.reveal;

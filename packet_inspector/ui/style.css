@@ -796,6 +796,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-status.request-complete{color:var(--green)}
 .request-status.request-failed{color:var(--danger)}
 .request-status.request-interrupted{color:var(--muted)}
+.request-result-fields,.packet-tokens{--result-reveal-ms:240}
 .request-result-fields{display:grid;grid-template-rows:1fr}
 .request-result-fields>.request-overview-facts{min-height:0;min-width:0}
 .request-duration{flex:none}
@@ -803,7 +804,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
 .request-metric,.packet-tokens{--metric-width:64px}
 .packet-tokens{
   position:relative;--unfold-travel:calc(var(--metric-width) + 16px);
-  --unfold-time:.46s;--unfold-ease:cubic-bezier(.32,.08,.42,1);
+  --unfold-time:calc(var(--result-reveal-ms) * 1ms);--unfold-ease:cubic-bezier(.32,.08,.42,1);
   --unfold:var(--unfold-time) var(--unfold-ease)
 }
 .request-overview-facts .request-metric{
@@ -859,7 +860,7 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
     animation:metric-shimmer var(--sweep-period) linear infinite
   }
   .packet-tokens:not([aria-busy])::before{
-    opacity:0;transition:opacity .16s ease-out,display .16s allow-discrete
+    opacity:0;transition:opacity calc(var(--unfold-time) / 3) ease-out,display calc(var(--unfold-time) / 3) allow-discrete
   }
   .packet-tokens[aria-busy]>.packet-token-value{mask-position:100% 0;opacity:0}
   /* Keep the mask through the wipe, then release it on settled rows. */

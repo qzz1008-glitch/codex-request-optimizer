@@ -670,7 +670,7 @@ async function checkPacketFollowing(page) {
     const ends=metrics.map(b=>b.firstElementChild.getBoundingClientRect().right);
     if(Math.max(...ends)-Math.min(...ends)>.5)throw Error('Align the right edges of all three totals');
 
-    // The middle column keeps its own dot-to-number transition.
+    // The list count and the expanding details share a finish time.
     const token=$('packet-rows').querySelector('tr.selected .packet-token-value');
     const reveals=token.getAnimations(),range=document.createRange();
     range.selectNodeContents(token);
@@ -681,6 +681,8 @@ async function checkPacketFollowing(page) {
     const wipe=reveals.find(a=>a.transitionProperty?.includes('mask-position'));
     if(!wipe||wipe.effect.getTiming().delay!==0)throw Error('Unfold the list count as soon as its dots disappear');
     const {duration}=wipe.effect.getTiming();
+    if(duration!==240||duration!==expansion.effect.getTiming().duration)
+      throw Error('Finish the list transition and the details together in 240 ms');
     if(!fade||fade.effect.getTiming().delay!==0||fade.effect.getTiming().duration>=duration)
       throw Error('List dots must fade immediately and clear before the number finishes opening');
     const style=getComputedStyle(token);
@@ -697,11 +699,17 @@ async function checkPacketFollowing(page) {
       throw Error('Refreshing must keep the original expansion and interaction lock');
     await until(()=>!token.parentElement.getAnimations({subtree:true}).some(a=>a.animationName==='metric-shimmer'),
       'Finished totals must not keep a shimmer running');
-    for(const animation of reveals)animation.play();
-    expansion.currentTime=0;expansion.play();
+    for(const animation of [expansion,...reveals]){animation.currentTime=0;animation.play();}
+    await Promise.all([expansion.ready,wipe.ready]);
+    if(Math.abs(expansion.startTime-wipe.startTime)>.1)throw Error('Both transitions must use the same frame');
+    // If the compositor delays one column, the other must not start the hold early.
+    wipe.pause();
     await expansion.finished;
-    await until(()=>metrics.every(b=>!b.inert),'Details must unlock after expanding');
+    if(metrics.some(b=>!b.inert)||packetResult.ready)throw Error('The input count is still moving');
+    wipe.play();
+    await wipe.finished;
     const settled=performance.now();
+    await until(()=>metrics.every(b=>!b.inert),'Details must unlock after expanding');
     if(getComputedStyle(token).maskImage!=='none')throw Error('Finished list numbers should not keep a mask');
     if(metrics.some(b=>getComputedStyle(b,'::before').maskImage!=='none'))
       throw Error('The placeholder must disappear without a background flash when the totals unlock');
