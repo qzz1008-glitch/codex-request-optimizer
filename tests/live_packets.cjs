@@ -211,10 +211,17 @@ async function checkPacketProgress(page) {
     if(!style.maskImage.startsWith('radial-gradient(')||style.maskRepeat!=='repeat-x'||
        pitch!==8||parseFloat(style.height)!==pitch||parseFloat(style.width)!==3*pitch)return false;
     if(style.backgroundSize!=='200% 100%'||style.backgroundRepeat!=='no-repeat'||
-       style.animationTimingFunction!=='linear'||sweep.effect.getTiming().duration!==1900)return false;
+       sweep.effect.getTiming().duration!==1900)return false;
     // Sample all three centers and both handoffs, then the invisible return.
     const originalTime=sweep.currentTime;
     try{
+      // Sample the rendered gradient independently of the display refresh rate.
+      const frames=new Set();
+      for(let ms=0;ms<1900;ms+=10){
+        sweep.currentTime=ms;
+        frames.add(style.backgroundPositionX+' '+style.color);
+      }
+      if(frames.size<31||frames.size>39)return false;
       // Compare the rendered alpha, independent of CSS color space and rounding.
       const ctx=new OffscreenCanvas(1,1).getContext('2d',{willReadFrequently:true});
       const alpha=()=>{
@@ -232,7 +239,7 @@ async function checkPacketProgress(page) {
         return alpha()===0;
       });
     }finally{sweep.currentTime=originalTime;}
-  }),'The list dots sweep continuously and go dark between passes');
+  }),'The list dots should sweep at about 20 fps and go dark between passes');
   assert.equal(await height(),baseline);
   const preparing=await color();
   assert.equal(await clock.getAttribute('data-started-ms'),String(started_at_ms));

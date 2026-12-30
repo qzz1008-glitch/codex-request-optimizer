@@ -844,10 +844,10 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
   .request-status{transition:color calc(var(--result-reveal-ms) * 1ms) var(--result-ease)}
   .packet-tokens::before{
     /* One moving highlight spans adjacent dots without wrapping onto the first. */
-    color:transparent;
+    --shimmer-peak:color-mix(in srgb,var(--accent) 82%,var(--muted));
     background-image:linear-gradient(90deg,transparent 32%,currentColor 50%,transparent 68%);
     background-size:200% 100%;background-repeat:no-repeat;
-    animation:metric-shimmer 1.9s linear infinite
+    animation:metric-shimmer 1.9s steps(6) infinite
   }
   .packet-tokens:not([aria-busy])::before{
     opacity:0;transition:opacity calc(var(--unfold-time) / 3) ease-out,display calc(var(--unfold-time) / 3) allow-discrete
@@ -859,12 +859,13 @@ button.other-session-group{background:var(--surface-purple,#f5f2fc);border-color
       mask-image 0s var(--unfold-time) allow-discrete
   }
 }
-/* Cross one dot every 550 ms, at full intensity from the first center to
-   the third. Reset invisibly during the final 250 ms of the 1900 ms loop. */
+/* Six steps per half dot (275 ms), including each center and handoff.
+   Hold the last position during the 250 ms dark pause to avoid repainting. */
 @keyframes metric-shimmer{
-  0%,100%{background-position:100% 0;color:transparent}
-  14.4737%,72.3684%{color:color-mix(in srgb,var(--accent) 82%,var(--muted))}
-  86.8421%{background-position:0% 0;color:transparent}
+  0%{background-position:100% 0;color:transparent}
+  14.47368%{background-position:83.33333% 0;color:var(--shimmer-peak);animation-timing-function:steps(24)}
+  72.36842%{background-position:16.66667% 0;color:var(--shimmer-peak)}
+  86.8421%,100%{background-position:0% 0;color:transparent}
 }
 .request-metric:enabled:not([inert])::after{
   content:"";position:absolute;left:3px;top:50%;width:5px;height:5px;border-left:1.5px solid;border-bottom:1.5px solid;
